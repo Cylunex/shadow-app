@@ -2,6 +2,7 @@ package com.shadow.bot
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDate
 
 private val projectIdPattern = Regex("[a-z][a-z0-9_-]{0,39}")
 
@@ -12,12 +13,13 @@ data class EcosystemProject(
     val description: String,
     val category: String,
     val preview: String?,
+    val weightTrend: Boolean = false,
 ) {
     init { require(projectIdPattern.matches(id)) }
 }
 
-data class ProjectDirectory(val generation: String, val epoch: Long, val projects: List<EcosystemProject>, val connectionId: String = "")
-data class ProjectRecord(val title: String, val detail: String)
+data class ProjectDirectory(val generation: String, val epoch: Long, val projects: List<EcosystemProject>, val connectionId: String = "", val nativeResources: Boolean = false, val resourceLists: Boolean = false, val projectActivity: Boolean = false)
+data class ProjectRecord(val title: String, val detail: String, val ref: ResourceRef? = null)
 data class ProjectPreview(val projectId: String, val title: String, val items: List<ProjectRecord>)
 
 private fun JSONObject.label(key: String, max: Int = 240): String? =
@@ -32,7 +34,7 @@ internal fun parseProjects(rows: JSONArray?): List<EcosystemProject>? {
             val id = row.label("id")?.takeIf(projectIdPattern::matches) ?: continue
             val name = row.label("name") ?: continue
             if (seen.add(id)) add(EcosystemProject(id, name, row.label("title").orEmpty(), row.label("description").orEmpty(),
-                row.label("category").orEmpty(), row.label("preview")))
+                row.label("category").orEmpty(), row.label("preview"), id == "life" && row.opt("weightTrend") == true))
         }
     }
 }
@@ -40,15 +42,111 @@ internal fun parseProjects(rows: JSONArray?): List<EcosystemProject>? {
 internal fun parseProjectPreview(project: EcosystemProject, response: JSONObject): ProjectPreview {
     val title = requireNotNull(project.preview)
     require(response.label("projectId") == project.id && response.label("title") == title) { "项目已变更，请重新读取。" }
+    return ProjectPreview(project.id, title, parseProjectRows(project, response, limit = 6))
+}
+
+data class ResourceListPage(val projectId: String, val title: String, val items: List<ProjectRecord>, val nextCursor: String?)
+
+internal fun requireResourceCursor(cursor: String) {
+    require(cursor.isNotBlank() && cursor.length <= 2048 && cursor.none(Char::isISOControl)) { "记录列表游标无效。" }
+}
+
+internal fun parseResourceList(project: EcosystemProject, response: JSONObject): ResourceListPage {
+    val title = requireNotNull(project.preview)
+    require(response.label("projectId") == project.id && response.label("title") == title) { "返回的记录列表与项目不一致。" }
+    require(response.has("nextCursor")) { "记录列表缺少游标。" }
+    val next = if (response.isNull("nextCursor")) null else {
+        requireNotNull(response.opt("nextCursor") as? String) { "记录列表游标无效。" }.also(::requireResourceCursor)
+    }
+    return ResourceListPage(project.id, title, parseProjectRows(project, response, limit = 20), next)
+}
+
+private fun parseProjectRows(project: EcosystemProject, response: JSONObject, limit: Int): List<ProjectRecord> {
     val rows = response.getJSONArray("items")
-    require(rows.length() <= 6) { "项目记录数量超出预览范围。" }
-    return ProjectPreview(project.id, title, rows.objects().map { row ->
+    require(rows.length() <= limit) { "项目记录数量超出单页上限。" }
+    return rows.objects().map { row ->
         val itemTitle = requireNotNull(row.label("title")) { "项目记录缺少标题。" }
         val detail = when (val value = row.opt("detail")) {
             null, JSONObject.NULL -> ""
-            is String -> value.trim().also { require(it.length <= 240) { "项目记录超出预览范围。" } }
+            is String -> value.trim().also { require(it.length <= 240) { "项目记录详情超过长度上限。" } }
             else -> throw IllegalArgumentException("项目记录格式无效。")
         }
-        ProjectRecord(itemTitle, detail)
-    })
+        val ref = parseResourceRef(row.optJSONObject("ref"))?.takeIf { it.projectId == project.id && it != ResourceRef.weightTrend }
+        ProjectRecord(itemTitle, detail, ref)
+    }
+}
+
+private val mealId = Regex("[a-z][a-z0-9_]{7,127}")
+private val libraryId = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+private val tradeId = Regex("[1-9][0-9]{0,15}")
+
+data class ResourceRef(val kind: String, val id: String) {
+    init {
+        require(when (kind) {
+            "life.meal" -> mealId.matches(id)
+            "life.weightTrend" -> id == "30d"
+            "novel.book", "mdc.work" -> libraryId.matches(id)
+            "foliant.trade" -> tradeId.matches(id) && id.toLong() <= 9007199254740991L
+            else -> false
+        }) { "资源引用无效。" }
+    }
+    val projectId get() = kind.substringBefore('.')
+    val label get() = when (kind) {
+        "life.meal" -> "餐食记录"
+        "life.weightTrend" -> "体重趋势"
+        "novel.book" -> "书架藏书"
+        "mdc.work" -> "片库作品"
+        else -> "成交记录"
+    }
+    companion object { val weightTrend = ResourceRef("life.weightTrend", "30d") }
+}
+
+fun parseResourceRef(row: JSONObject?): ResourceRef? {
+    if (row == null || row.length() != 2) return null
+    val kind = row.opt("kind") as? String ?: return null
+    val id = row.opt("id") as? String ?: return null
+    return try { ResourceRef(kind, id) } catch (_: IllegalArgumentException) { null }
+}
+
+data class ResourceField(val label: String, val value: String)
+data class ResourceFood(val name: String, val detail: String)
+data class ResourcePoint(val date: LocalDate, val value: Double)
+data class ResourcePage(val ref: ResourceRef, val title: String, val subtitle: String,
+    val fields: List<ResourceField>, val points: List<ResourcePoint> = emptyList(), val foods: List<ResourceFood> = emptyList())
+
+fun EcosystemProject.provides(ref: ResourceRef) =
+    id == ref.projectId && (if (ref == ResourceRef.weightTrend) weightTrend else preview != null)
+
+internal fun parseResourcePage(ref: ResourceRef, row: JSONObject): ResourcePage {
+    require(parseResourceRef(row.optJSONObject("ref")) == ref) { "返回的记录与引用不一致。" }
+    val title = requireNotNull(row.label("title")) { "记录缺少标题。" }
+    val subtitle = if (row.isNull("subtitle")) "" else (row.opt("subtitle") as? String)?.trim()
+    require(subtitle != null && subtitle.length <= 240) { "记录副标题无效。" }
+    val fields = row.getJSONArray("fields")
+    require(fields.length() <= 20) { "记录字段超过上限。" }
+    val details = fields.objects().map {
+        ResourceField(requireNotNull(it.label("label", 80)) { "记录字段缺少名称。" },
+            requireNotNull(it.label("value", 600)) { "记录字段缺少内容。" })
+    }
+    val series = if (row.has("points")) row.getJSONArray("points") else JSONArray()
+    require(series.length() <= 30 && (series.length() == 0 || ref == ResourceRef.weightTrend)) { "趋势数据格式无效。" }
+    var previous: LocalDate? = null
+    val points = series.objects().map {
+        val stamp = requireNotNull(it.label("date", 10)) { "测量日期缺失。" }
+        val date = try { LocalDate.parse(stamp) } catch (_: java.time.DateTimeException) { throw IllegalArgumentException("测量日期无效。") }
+        val kg = (it.opt("value") as? Number)?.toDouble()
+        require(date.toString() == stamp && previous?.let(date::isAfter) != false && kg != null && kg.isFinite() && kg > 0) { "体重测量数据无效。" }
+        previous = date
+        ResourcePoint(date, kg)
+    }
+    require(points.isEmpty() || points.last().date.toEpochDay() - points.first().date.toEpochDay() < 30) { "测量超出了 30 天时间范围。" }
+    val dishes = if (row.has("foods")) row.getJSONArray("foods") else JSONArray()
+    require(dishes.length() <= 100 && (dishes.length() == 0 || ref.kind == "life.meal")) { "餐食明细超出范围。" }
+    val foods = dishes.objects().map { dish ->
+        val name = requireNotNull(dish.label("name", 240)) { "食物缺少名称。" }
+        val detail = dish.opt("detail") as? String
+        require(detail != null && detail.length <= 600) { "食物明细无效。" }
+        ResourceFood(name, detail)
+    }
+    return ResourcePage(ref, title, subtitle, details, points, foods)
 }

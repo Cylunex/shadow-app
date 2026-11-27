@@ -37,18 +37,39 @@ if (process.argv[4] === 'browser') {
 }
 let lifeServer, life;
 if (process.argv[3]) {
+  const food = { id: 'food_fixture', name: '合成米饭', food_ref_id: null, free_text: null, quantity: '1', unit: '碗',
+    amount_g: null, energy_kcal: '210', protein_g: null, fat_g: null, carb_g: null, fiber_g: null, sodium_mg: null,
+    consumed_fraction: null, provenance: null, grouping_origin: null, estimate: false, revision: 1 };
   lifeServer = createServer(async (req, res) => {
     if (req.headers.authorization !== 'Bearer synthetic-fixture') { res.writeHead(403); res.end(); return; }
     res.setHeader('content-type', 'application/json');
+    const url = new URL(req.url, 'http://localhost');
     if (req.url === '/api/capabilities?include_schemas=true') {
-      res.end(JSON.stringify({ capabilities: [{ name: 'life.list_meals', description: 'Synthetic meals',
-        input_schema: { type: 'object', properties: { limit: { type: 'integer' } }, additionalProperties: false } }] }));
+      const properties = {
+        'life.list_meals': { limit: { type: 'integer' }, cursor: { type: 'string' } },
+        'life.get_record': { id: { type: 'string' }, sections: { type: 'array', items: { type: 'string' } } },
+        'health.trend': { metric_key: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, limit: { type: 'integer' } },
+      };
+      res.end(JSON.stringify({ capabilities: Object.entries(properties).map(([name, properties]) => ({ name, description: name,
+        input_schema: { type: 'object', properties, additionalProperties: false } })) }));
       return;
     }
-    if (req.method === 'GET' && req.url === '/api/meals?limit=6') {
+    if (req.method === 'GET' && url.pathname === '/api/meals') {
       res.end(JSON.stringify({ items: [{ id: 'meal_fixture', occurred_on: '2026-01-01', occurred_at: null, time_zone: 'Asia/Shanghai',
-        meal_type: 'lunch', note: null, revision: 1, items: [], payments: [], source_ids: [] }],
+        meal_type: 'lunch', note: null, revision: 1, items: [food], payments: [], source_ids: [] }],
         next_cursor: null, as_of: '2026-01-01T12:00:00Z' }));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/life/records/meal_fixture' && url.searchParams.get('sections') === 'meal') {
+      res.end(JSON.stringify({ kind: 'meal', meal_id: 'meal_fixture', occurred_on: '2026-01-01', meal_type: 'lunch',
+        note: '午休时吃的合成午餐', items: [{ ...food, position: 0, meal_id: 'meal_fixture', evidence_note: null }], state: 'active' }));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/health/trend' && url.searchParams.get('metric_key') === 'weight') {
+      const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+      const points = [from, to].map((day, i) => ({ id: 'weight_fixture_' + i, occurred_on: day, occurred_at: null,
+        value: i ? '62.5' : '63', unit: 'kg', source_kind: 'manual', revision: 1 }));
+      res.end(JSON.stringify({ metric_key: 'weight', points, coverage: { from, to, points: 2, truncated: false }, as_of: new Date().toISOString() }));
       return;
     }
     if (req.method !== 'POST' || req.url !== '/api/assets') { res.writeHead(404); res.end(); return; }
@@ -66,7 +87,14 @@ const store = new Store(join(root, 'state.sqlite'));
 const runtime = new Runtime({ store, memory: new Memory(store), config,
   speech: process.argv[4] === 'mobile' ? () => ({ synthesize: async () => ({ bytes: Buffer.concat([Buffer.from('ID3'), Buffer.alloc(200)]), type: 'audio/mpeg' }) }) : undefined,
   driver: { availableTools: () => [], run: async (context, tools, _prompt, options) => {
-    if (context.kind === 'chat') return { state: 'completed', text: 'synthetic Losna reply' };
+    if (context.kind === 'chat') {
+      const card = tools.find(tool => tool.name === 'companion_resource_card');
+      if (card && context.sourceIds?.some(id => store.get('sources', id)?.resourceRef)) {
+        const detail = await card.execute({ action: 'attach', choice: 1 });
+        if (detail.title) return { state: 'completed', text: '已读到' + detail.title };
+      }
+      return { state: 'completed', text: 'synthetic Losna reply' };
+    }
     await mkdir(options.workspace.directory, { recursive: true });
     await writeFile(join(options.workspace.directory, 'report.txt'), 'synthetic artifact content');
     await tools.find(tool => tool.name === 'companion_finish').execute({ state: 'completed', summary: 'synthetic work finished', artifacts: ['report.txt'] });
@@ -76,6 +104,11 @@ const runtime = new Runtime({ store, memory: new Memory(store), config,
   broker: { life: life ?? { connect: async () => [] }, close: async () => life?.close() }, qq: { close: async () => {} },
 });
 store.put('sources', { id: 'fixture-evidence', person: 'owner', text: 'synthetic work request', state: 'processed' });
+if (life) {
+  const garden = { person: 'owner', ...runtime.origin([], { entryId: 'losna' }), projectId: 'garden' };
+  store.put('sources', { ...garden, id: 'garden-note', text: '把今天的旅行笔记整理成草稿', state: 'processed', receivedAt: 1 });
+  store.put('work', { ...garden, id: 'garden-work', goal: '整理旅行笔记', result: '已归纳三段素材', state: 'completed', sourceIds: ['garden-note'] });
+}
 store.put('work', { id: 'fixture-work', person: 'owner', entryId: 'losna', domain: 'general', workspace: 'scratch',
   goal: 'synthetic report', state: 'waiting', paused: true, sourceIds: ['fixture-evidence'], plan: [{ content: 'write report', status: 'pending' }] });
 if (process.argv[4] === 'browser') {

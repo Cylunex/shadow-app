@@ -4,7 +4,11 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import java.io.File
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
@@ -19,6 +23,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -53,10 +58,11 @@ class EcosystemScreenTest {
         val state = mutableStateOf(initial)
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
-                BotTheme { EcosystemScreen(state.value, vm) }
+                BotTheme { EcosystemScreen(state.value.copy(destination = vm.state.collectAsState().value.destination), vm) }
             }
         }
         val list = compose.onAllNodes(hasScrollToIndexAction())[0]
+        list.performScrollToNode(hasText("Life"))
         compose.onNodeWithText("Life").assertIsDisplayed()
         list.performScrollToNode(hasText("当前服务未提供项目目录。"))
         compose.onNodeWithText("当前服务未提供项目目录。").assertIsDisplayed()
@@ -71,10 +77,12 @@ class EcosystemScreenTest {
         compose.runOnIdle { state.value = connected }
         compose.onNodeWithText("我的书架").assertIsDisplayed()
         compose.runOnIdle { state.value = initial.copy(bot = initial.bot.copy(needsLogin = true)) }
-        compose.onNodeWithText("返回项目目录").assertDoesNotExist()
+        compose.onNodeWithText("当前连接已失效，重新连接后可查看此项目。").assertIsDisplayed()
+        compose.onNodeWithText("我的项目").assertDoesNotExist()
+        compose.onNodeWithText("返回项目目录").performClick()
         compose.runOnIdle { state.value = initial.copy(bot = initial.bot.copy(offline = true)) }
         compose.onNodeWithText("查看我的书架").assertDoesNotExist()
-        list.performScrollToIndex(0)
+        list.performScrollToNode(hasText("Media"))
         compose.onNodeWithText("Media").assertIsDisplayed()
         list.performScrollToNode(hasText("暂时无法读取项目目录。"))
         compose.onNodeWithText("暂时无法读取项目目录。").assertIsDisplayed()
@@ -110,5 +118,147 @@ class EcosystemScreenTest {
         compose.runOnIdle { assertEquals(expected, collected); assertEquals("", discussed) }
         compose.onNodeWithText("带到助手草稿").performClick()
         compose.runOnIdle { assertEquals(expected, discussed) }
+    }
+
+    @Test fun nativeRowsOpenOriginalDetailsAndShareOnlyOnTheExplicitAction() {
+        val ref = ResourceRef("novel.book", "book_18")
+        val page = ResourcePage(ref, "合成藏书", "阅读中", listOf(ResourceField("阅读进度", "三十章")))
+        val opened = mutableStateOf(false)
+        var selected: ResourceRef? = null
+        var collected = ""
+        compose.setContent {
+            BotTheme {
+                if (opened.value) ResourcePageContent(page, true, { selected = page.ref }, {}, { collected = it })
+                else NativeRecordRow(ref, ProjectRecord(page.title, page.subtitle, ref)) { opened.value = true }
+            }
+        }
+        compose.onNodeWithText("合成藏书").performClick()
+        compose.onNodeWithText("三十章").assertIsDisplayed()
+        assertNull(selected)
+        compose.onNodeWithText("收藏摘要").performClick()
+        assertEquals("合成藏书\n来源  Novel · 书架藏书摘要\n记录编号  book_18\n阅读中\n阅读进度  三十章", collected)
+        assertNull(selected)
+        compose.onNodeWithText("发送到对话").performClick()
+        assertEquals(ref, selected)
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun trendProvidesRealPointsAsAccessibleRowsAndSupportsAnEmptyResult() {
+        val points = listOf(ResourcePoint(java.time.LocalDate.of(2026, 11, 1), 63.8),
+            ResourcePoint(java.time.LocalDate.of(2026, 11, 7), 63.1), ResourcePoint(java.time.LocalDate.of(2026, 11, 12), 63.4),
+            ResourcePoint(java.time.LocalDate.of(2026, 11, 17), 62.5))
+        val page = mutableStateOf(ResourcePage(ResourceRef.weightTrend, "近 30 天体重", "", emptyList(), points))
+        compose.setContent { BotTheme { androidx.compose.material3.Surface { ResourcePageContent(page.value, false, {}, {}, {}) } } }
+        compose.onNodeWithContentDescription("体重趋势，4 天有测量，最低 62.5 kg，最高 63.8 kg").assertExists()
+        System.getProperty("botScreenshots")?.let { directory ->
+            val bitmap = compose.runOnIdle {
+                val view = compose.activity.window.decorView
+                Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
+            }
+            File(directory).mkdirs()
+            File(directory, "weight-trend-320.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+        }
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("每日测量"))
+        assertTrue(compose.onAllNodesWithText("62.5 kg").fetchSemanticsNodes().isNotEmpty())
+        compose.onNodeWithText("发送到对话").assertDoesNotExist()
+        compose.runOnIdle { page.value = page.value.copy(points = emptyList()) }
+        list.performScrollToIndex(0)
+        compose.onNodeWithText("近 30 天暂无体重测量。").assertIsDisplayed()
+    }
+
+    @Test fun pickerShowsAvailableProjectsAndOmitsLocalLaunchersAndLinks() {
+        val vm = BotViewModel(compose.activity.application)
+        val project = EcosystemProject("life", "Life", "生活记录", "", "", "近期餐食", weightTrend = true)
+        val directory = ProjectDirectory("host", 0, listOf(project), nativeResources = true)
+        compose.setContent { BotTheme { EcosystemScreen(ScreenState(destination = Destination.ResourcePicker,
+            bot = BotState(connected = true, capabilities = setOf("nativeResources"), projectDirectory = directory)), vm) } }
+        compose.onNodeWithText("选择来源项目").assertIsDisplayed()
+        compose.onNodeWithText("本机应用").assertDoesNotExist()
+        compose.onNodeWithText("查看近期餐食").performClick()
+        assertEquals(Destination.Project("life", true), vm.state.value.destination)
+    }
+
+    @Test fun pickerPagesRetryTheSameCursorAndOpenOlderRowsWithoutMixingConnections() {
+        val project = EcosystemProject("novel", "Novel", "藏书", "", "", "我的书架")
+        val directory = mutableStateOf(ProjectDirectory("host", 1, listOf(project), "first", true, true))
+        val first = ProjectRecord("新书", "在读", ResourceRef("novel.book", "book1"))
+        val older = ProjectRecord("以前读过的书", "已读", ResourceRef("novel.book", "book2"))
+        val calls = mutableListOf<String?>()
+        var failOnce = true
+        val route = Destination.Project(project.id, picking = true)
+        val destination = mutableStateOf<Destination>(route)
+        val newer = listOf(first) + List(15) { ProjectRecord("书架记录 $it", "", ResourceRef("novel.book", "middle_$it")) }
+        var memory: ProjectBrowseMemory? = null
+        compose.setContent { BotTheme {
+            val current = directory.value
+            val state = ScreenState(destination = destination.value, bot = BotState(connected = true, projectDirectory = current))
+            val browser = rememberProjectBrowseMemory(state)
+            androidx.compose.runtime.SideEffect { memory = browser }
+            if (destination.value is Destination.Resource) {
+                androidx.compose.material3.TextButton(onClick = { destination.value = route }) { androidx.compose.material3.Text("返回书架") }
+            } else ProjectRecords(current, project, true, true, true, read = { cursor ->
+                calls += cursor
+                if (cursor == "second" && failOnce) { failOnce = false; throw ApiFailure(503, "暂不可读") }
+                ResourceListPage(project.id, "我的书架",
+                    if (current.connectionId != "first") emptyList() else if (cursor == null) newer else listOf(first, older),
+                    if (cursor == null && current.connectionId == "first") "second" else null)
+            }, onBack = {}, onRefreshConnection = {}, onOpen = { destination.value = Destination.Resource(it, route) }, onCollect = {}, onDiscuss = {}, memory = browser)
+        } }
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("加载更多"))
+        compose.onNodeWithText("加载更多").performClick()
+        list.performScrollToNode(hasText("重试此页"))
+        compose.onNodeWithText("重试此页").performClick()
+        list.performScrollToNode(hasText("以前读过的书"))
+        val original = compose.runOnIdle { requireNotNull(memory).list.firstVisibleItemIndex }
+        assertTrue(original > 0)
+        compose.onNodeWithText("以前读过的书").performClick()
+        assertEquals(older.ref, (destination.value as Destination.Resource).ref)
+        compose.onNodeWithText("返回书架").performClick()
+        compose.onNodeWithText("以前读过的书").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(original, requireNotNull(memory).list.firstVisibleItemIndex)
+            assertEquals(listOf(null, "second", "second"), calls)
+        }
+        list.performScrollToNode(hasText("新书"))
+        compose.onAllNodesWithText("新书").assertCountEquals(1)
+        compose.runOnIdle { directory.value = directory.value.copy(connectionId = "second account") }
+        list.performScrollToNode(hasText("项目中暂时没有可显示的记录。"))
+        compose.onNodeWithText("以前读过的书").assertDoesNotExist()
+        assertNull(calls.last())
+    }
+
+    @Test fun catalogWithActivityOpensProjectsThatLackResourceCards() {
+        val vm = BotViewModel(compose.activity.application)
+        val project = EcosystemProject("garden", "Garden", "私人创作", "", "", null)
+        val directory = ProjectDirectory("host", 1, listOf(project), projectActivity = true)
+        compose.setContent { BotTheme { EcosystemScreen(ScreenState(bot = BotState(connected = true, projectDirectory = directory)), vm) } }
+        compose.onNodeWithText("Garden · 私人创作").performClick()
+        assertEquals(Destination.Project("garden"), vm.state.value.destination)
+    }
+
+    @Test fun nativeActivityOpensEachPartnersContentAndFreshEmptyResultsWithdrawIt() {
+        val project = EcosystemProject("garden", "Garden", "私人创作", "", "", null)
+        val directory = ProjectDirectory("host", 1, listOf(project), projectActivity = true)
+        val message = ProjectMessage("source", "user", "writer", "写作伙伴", "提纲和原文", 0)
+        val work = ProjectWork("work", "reader", "阅读伙伴", "交叉核对", "completed", "已核对原始材料")
+        var current = ProjectActivity("garden", "host", 1, listOf(message), listOf(work))
+        compose.setContent { BotTheme { ProjectActivityView(directory, project, true, { current }, {}, {}) } }
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("与写作伙伴的对话"))
+        compose.onNodeWithText("展开消息内容").performClick()
+        compose.onNodeWithText("消息内容").assertIsDisplayed()
+        compose.onNodeWithText("提纲和原文").assertExists()
+        list.performScrollToNode(hasText("交叉核对"))
+        compose.onNodeWithText("交叉核对").performClick()
+        list.performScrollToNode(hasText("已核对原始材料"))
+        compose.onNodeWithText("已核对原始材料").assertIsDisplayed()
+        compose.runOnIdle { current = current.copy(messages = emptyList(), works = emptyList()) }
+        list.performScrollToIndex(0)
+        compose.onNodeWithText("重新读取").performClick()
+        compose.onNodeWithText("这个项目还没有对话或事项。").assertIsDisplayed()
+        compose.onNodeWithText("已核对原始材料").assertDoesNotExist()
     }
 }

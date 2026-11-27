@@ -441,7 +441,8 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         }
         if (!currentSession()) return
         // Publish withdrawals immediately even if a later inbox or snapshot read fails.
-        val directory = hello.projects?.let { ProjectDirectory(hello.generation, hello.memoryEpoch, it, projectConnectionId) }
+        val directory = hello.projects?.let { ProjectDirectory(hello.generation, hello.memoryEpoch, it, projectConnectionId,
+            "nativeResources" in hello.capabilities, "resourceLists" in hello.capabilities, "projectActivity" in hello.capabilities) }
         if (mutable.value.projectDirectory != directory) mutable.value = mutable.value.copy(projectDirectory = directory)
         if (generation != hello.generation || memoryEpoch != hello.memoryEpoch || "browserHandoff" !in hello.capabilities) clearBrowser()
         if (generation != hello.generation || memoryEpoch != hello.memoryEpoch || "commitmentDetails" !in hello.capabilities || ("commitmentBrowse" in mutable.value.capabilities) != ("commitmentBrowse" in hello.capabilities)) clearCommitments()
@@ -611,6 +612,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
             // Consuming the draft and queuing its command is one durable write.
             // A killed process cannot restore both an already queued message and its sendable draft.
             if (consume != null) saved = if (consume.action == "message") saved.copy(
+                resourceDrafts = if (consume.resource != null && saved.resourceDrafts[consume.entryId] == consume.resource) saved.resourceDrafts - consume.entryId else saved.resourceDrafts,
                 drafts = if (saved.drafts[consume.entryId]?.trim() == consume.text) saved.drafts - consume.entryId else saved.drafts,
                 attachmentDrafts = saved.attachmentDrafts + (consume.entryId to saved.attachmentDrafts[consume.entryId].orEmpty()
                     .filterNot { draft -> consume.attachments.any { it.id == draft.id } }))
@@ -637,18 +639,21 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
             throw error
         }
     }
-    suspend fun send(text: String, attachments: List<Attachment> = emptyList()): Boolean {
+    suspend fun send(text: String, attachments: List<Attachment> = emptyList(), resource: ResourceDraft? = null,
+        onQueued: () -> Unit = {}): Boolean {
         var queued = false
         val entryId = mutable.value.selected
         operation {
             requireNotNull(entryId)
             require(boundSession?.gateway == null || "chat" in mutable.value.capabilities) { "当前网关未开放消息发送。" }
-            require((text.isNotBlank() || attachments.isNotEmpty()) && text.length <= 4000) { "请输入消息或选择附件，文字最多 4000 字。" }
+            require((text.isNotBlank() || attachments.isNotEmpty() || resource != null) && text.length <= 4000) { "请填写消息或添加内容，文字最多 4000 字。" }
+            require(resource == null || "nativeResources" in mutable.value.capabilities) { "当前助手服务尚未支持项目卡片。" }
             require(attachments.isEmpty() || "attachments" in mutable.value.capabilities) { "当前服务尚未启用附件消息。" }
             require(mutable.value.pending.size < 20) { "请先处理已有待发送消息。" }
-            val message = PendingCommand(UUID.randomUUID().toString(), entryId, text.trim(), System.currentTimeMillis(), attachments = attachments)
+            val message = PendingCommand(UUID.randomUUID().toString(), entryId, text.trim(), System.currentTimeMillis(), attachments = attachments, resource = resource)
             persist(mutable.value.pending + message, consume = message)
             queued = true
+            onQueued()
             transmit(message)
         }
         return queued
@@ -662,7 +667,14 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         check(currentSession() && !mutable.value.needsLogin) { "助手连接已变化，请重新读取。" }
         require(mutable.value.roles.any { it.id == message.entryId }) { "原角色已不可用，消息尚未重发。" }
         require(message.supportedBy(mutable.value.capabilities, boundSession?.gateway != null)) { "当前服务未开放这项操作。" }
-        api.send(message, requireNotNull(generation))
+        try {
+            api.send(message, requireNotNull(generation))
+        } catch (error: ApiFailure) {
+            if (message.resource == null || error.status != 403 || error.accountDenied) throw error
+            // A domain grant can be withdrawn while this chat is still accessible.
+            refreshLocked(refreshDetails = false)
+            throw IllegalArgumentException("当前连接无法发送这张项目卡片。可以稍后重试，或移除这条待发记录。")
+        }
         persist(mutable.value.pending.filterNot { it.id == message.id })
         // An accepted command is not a completed answer; the subsequent snapshot is authoritative.
         refreshLocked()
@@ -745,11 +757,31 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         }
     }
     suspend fun readProjectPreview(directory: ProjectDirectory, project: EcosystemProject): ProjectPreview {
+        check(project in directory.projects && project.preview != null) { "项目尚未提供预览。" }
+        return readFromDirectory(directory) { api.projectPreview(project) }
+    }
+
+    suspend fun readProjectActivity(directory: ProjectDirectory, project: EcosystemProject): ProjectActivity {
+        check(directory.projectActivity && project in directory.projects) { "当前服务未提供此项目的对话与事项。" }
+        return readFromDirectory(directory) { api.projectActivity(directory, project) }
+    }
+
+    suspend fun readResourceList(directory: ProjectDirectory, project: EcosystemProject, cursor: String? = null): ResourceListPage {
+        check(directory.resourceLists && project in directory.projects && project.preview != null) { "当前服务未提供这个项目的记录列表。" }
+        return readFromDirectory(directory) { api.resourceList(project, cursor) }
+    }
+
+    suspend fun readResource(directory: ProjectDirectory, ref: ResourceRef): ResourcePage {
+        check(directory.nativeResources && directory.projects.any { it.provides(ref) }) { "当前服务未提供这项记录。" }
+        return readFromDirectory(directory) { api.resource(ref) }
+    }
+
+    private suspend fun <T> readFromDirectory(directory: ProjectDirectory, read: suspend () -> T): T {
         fun currentDirectory() = currentSession() && !mutable.value.needsLogin && mutable.value.projectDirectory == directory
-        check(currentDirectory() && project in directory.projects && project.preview != null) { "项目连接已变化，请重新打开。" }
-        // A domain skill can take seconds. Chat and permission refresh must continue during the read.
+        check(currentDirectory()) { "项目连接已变化，请重新打开。" }
+        // Domain reads must not block chat or a concurrent permission refresh.
         val result = try {
-            api.projectPreview(project)
+            read()
         } catch (error: ApiFailure) {
             when (error.status) {
                 401 -> mutex.withLock { if (currentDirectory()) withdrawAccess(error) }

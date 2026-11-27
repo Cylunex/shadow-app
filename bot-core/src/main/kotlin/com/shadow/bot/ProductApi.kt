@@ -17,6 +17,10 @@ import java.util.concurrent.TimeUnit
 
 class ApiFailure(val status: Int, message: String, val accountDenied: Boolean = false) : IOException(message)
 interface ProductApi {
+    suspend fun projectActivity(directory: ProjectDirectory, project: EcosystemProject): ProjectActivity =
+        throw ApiFailure(404, "当前服务尚未开放项目活动。")
+    suspend fun resourceList(project: EcosystemProject, cursor: String?): ResourceListPage = throw ApiFailure(404, "当前服务尚未开放记录列表。")
+    suspend fun resource(ref: ResourceRef): ResourcePage = throw ApiFailure(404, "当前服务尚未开放原生记录。")
     suspend fun projectPreview(project: EcosystemProject): ProjectPreview = throw ApiFailure(404, "当前服务尚未开放项目预览。")
     suspend fun enrollDevice(name: String): DeviceGrant = throw ApiFailure(503, "设备会话尚未启用。")
     suspend fun devices(): List<BotDevice> = throw ApiFailure(503, "设备会话尚未启用。")
@@ -109,9 +113,13 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
             })
             if (response.body?.contentType()?.subtype != "json") throw IOException("地址未返回助手数据，请检查服务地址与路径。")
             val jsonBody = requireNotNull(response.body)
-            if (path.startsWith("project-preview/")) require(!jsonBody.source().request(64 * 1024L + 1)) {
-                "项目数据超出预览范围。"
+            val limit = when {
+                path.startsWith("project-activity?") -> 384 * 1024L
+                path.startsWith("resource?") -> 640 * 1024L // A meal can contain 100 foods with names and nutrition.
+                path.startsWith("project-preview/") || path.startsWith("resource-list?") -> 64 * 1024L
+                else -> null
             }
+            if (limit != null) require(!jsonBody.source().request(limit + 1)) { "项目数据超出读取范围。" }
             JSONObject(jsonBody.string())
         }
     }
@@ -182,6 +190,18 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
             row.string("generation").takeIf(String::isNotEmpty), if (row.has("epoch")) row.getLong("epoch") else null,
             row.string("revision").takeIf(String::isNotEmpty), row.optBoolean("unchanged"))
     }
+    override suspend fun projectActivity(directory: ProjectDirectory, project: EcosystemProject): ProjectActivity =
+        parseProjectActivity(directory, project, request("project-activity?projectId=${encode(project.id)}"))
+
+    override suspend fun resourceList(project: EcosystemProject, cursor: String?): ResourceListPage {
+        cursor?.let(::requireResourceCursor)
+        val path = "resource-list?projectId=${encode(project.id)}" + cursor?.let { "&cursor=${encode(it)}" }.orEmpty()
+        return parseResourceList(project, request(path))
+    }
+
+    override suspend fun resource(ref: ResourceRef): ResourcePage =
+        parseResourcePage(ref, request("resource?kind=${encode(ref.kind)}&id=${encode(ref.id)}"))
+
     override suspend fun projectPreview(project: EcosystemProject): ProjectPreview {
         requireNotNull(project.preview) { "项目未提供数据预览。" }
         return parseProjectPreview(project, request("project-preview/${project.id}"))
@@ -214,7 +234,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         LiveReplyState(row.getString("generation"), row.getString("entryId"), row.optJSONObject("reply")?.let { LiveReply(it.getString("id"), it.getString("text")) })
     }
     private fun parseMessage(it: JSONObject) = Message(it.getString("id"), it.getString("role"), it.string("text"), it.optLong("at"), it.string("personaName"), it.string("state"),
-        (it.optJSONArray("attachments") ?: JSONArray()).objects().map(::parseAttachment))
+        (it.optJSONArray("attachments") ?: JSONArray()).objects().map(::parseAttachment), parseResourceRef(it.optJSONObject("resourceRef")), it.string("resourceTitle").take(160))
     override suspend fun history(entryId: String, before: String?, query: String): MessagePage {
         val row = request("history?entryId=${encode(entryId)}&query=${encode(query)}" + (before?.let { "&before=${encode(it)}" } ?: ""))
         return MessagePage(row.getString("generation"), row.getString("entryId"), row.getLong("epoch"), row.getString("query"),
@@ -254,6 +274,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         message.commitmentId?.let { body.put("commitmentId", it).put("expectedVersion", message.expectedVersion) }
         message.memoryId?.let { body.put("memoryId", it).put("expectedVersion", message.expectedVersion) }
         if (message.attachments.isNotEmpty()) body.put("attachmentIds", JSONArray(message.attachments.map { it.id }))
+        message.resource?.let { body.put("resourceRef", it.ref.wireJson()) }
         val result = request("commands", body)
         check(result.optBoolean("accepted")) { "消息尚未被接收。" }
         return result.getString("sourceId")

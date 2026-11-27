@@ -60,6 +60,23 @@ class BotScreenTest {
         compose.onNodeWithText("我的助手").assertIsDisplayed()
     }
 
+    @Test fun chatCardOpensItsNativeDestinationAndReturnsToTheSameChat() {
+        val vm = model()
+        val ref = ResourceRef("life.meal", "meal_fixture")
+        val conversation = bot.copy(selected = "assistant", capabilities = bot.capabilities + "nativeResources",
+            messages = listOf(Message("meal-reply", "assistant", "你中午吃的是这顿。", now,
+                resourceRef = ref, resourceTitle = "午餐 · 鸡肉饭")) +
+                (1..32).map { Message("later-$it", "user", "后续消息 $it", now + it) })
+        compose.runOnIdle { vm.navigate(Destination.Chat) }
+        compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value.copy(bot = conversation), vm) } }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("午餐 · 鸡肉饭"))
+        compose.onNodeWithText("午餐 · 鸡肉饭").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(Destination.Resource(ref, Destination.Chat), vm.state.value.destination) }
+        compose.onAllNodesWithText("餐食记录").onFirst().assertIsDisplayed()
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithText("午餐 · 鸡肉饭").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(Destination.Chat, vm.state.value.destination) }
+    }
     @Test fun incomingTextCanBeCollectedBeforeConnectingOrChoosingAnAssistant() {
         val vm = model()
         compose.runOnIdle { vm.receiveShare("旅途中读到的一段文字") }
@@ -392,7 +409,7 @@ class BotScreenTest {
         val rows = (1..40).map { Message("$it", "user", "历史消息 $it：周末一起阅读。", now + it) }
         val page = mutableStateOf(MessageContextPage("host", "assistant", 0, MessageRef("20", "user"), rows, "older", "newer"))
         compose.setContent { BotTheme { androidx.compose.material3.Surface {
-            MessageContextView(page.value, "阅读", false, false, {}, {})
+            MessageContextView(page.value, "阅读", false, false, {}, {}, {})
         } } }
         compose.onNodeWithText(rows[19].text).assertIsDisplayed()
         screenshot("history-context-320")

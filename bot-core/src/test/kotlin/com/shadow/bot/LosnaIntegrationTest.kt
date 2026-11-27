@@ -286,8 +286,41 @@ class LosnaIntegrationTest {
             assertNotNull(address)
             val api = HttpProductApi.fixture(address.toHttpUrl())
             val hello = api.handshake(); assertTrue("attachments" in hello.capabilities)
-            val life = requireNotNull(hello.projects).single { it.id == "life" }
-            assertEquals(listOf(ProjectRecord("午餐", "2026-01-01 · 午餐")), api.projectPreview(life).items)
+            val projects = requireNotNull(hello.projects)
+            val life = projects.single { it.id == "life" }
+            assertTrue("projectActivity" in hello.capabilities)
+            val directory = ProjectDirectory(hello.generation, hello.memoryEpoch, projects, projectActivity = true)
+            val garden = api.projectActivity(directory, projects.single { it.id == "garden" })
+            assertEquals("把今天的旅行笔记整理成草稿", garden.messages.single().text)
+            assertEquals("已归纳三段素材", garden.works.single().result)
+            assertTrue(api.projectActivity(directory, life).works.isEmpty())
+            val meal = ResourceRef("life.meal", "meal_fixture")
+            assertTrue("nativeResources" in hello.capabilities && "resourceLists" in hello.capabilities && life.weightTrend)
+            val row = ProjectRecord("合成米饭", "2026-01-01 · 午餐", meal)
+            assertEquals(listOf(row), api.projectPreview(life).items)
+            assertEquals(listOf(row), api.resourceList(life, null).items)
+            val detail = api.resource(meal)
+            assertTrue(detail.fields.any { it.value == "午休时吃的合成午餐" })
+            assertEquals("合成米饭", detail.foods.single().name)
+            assertTrue(detail.foods.single().detail.contains("210 kcal"))
+            val trend = api.resource(ResourceRef.weightTrend)
+            assertEquals(listOf(63.0, 62.5), trend.points.map { it.value })
+            val card = PendingCommand(UUID.randomUUID().toString(), "losna", "", 1, resource = ResourceDraft(meal, "本地标题"))
+            val cardId = api.send(card, hello.generation)
+            assertEquals(cardId, api.send(card, hello.generation))
+            var cardMessages = api.snapshot("losna").messages
+            repeat(90) {
+                if (cardMessages.none { it.role == "assistant" && it.resourceRef == meal }) {
+                    delay(100)
+                    cardMessages = api.snapshot("losna").messages
+                }
+            }
+            assertEquals(detail.title, cardMessages.single { it.id == cardId }.resourceTitle)
+            val reply = cardMessages.single { it.role == "assistant" && it.resourceRef == meal }
+            val history = api.history("losna", query = detail.title)
+            assertTrue(history.items.any { it.id == cardId && it.resourceRef == meal })
+            val nearby = api.messageContext("losna", MessageRef(reply.id, "assistant"), history.epoch)
+            assertEquals(detail, api.resource(requireNotNull(nearby.items.single { it.id == reply.id }.resourceRef)))
             val document = "synthetic attachment original".toByteArray()
             val id = UUID.randomUUID().toString()
             val first = api.uploadAttachment(id, "losna", "原始资料.pdf", "application/pdf", document)

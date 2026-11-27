@@ -7,9 +7,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import com.shadow.bot.BotRole
 import com.shadow.bot.supportedBy
 import com.shadow.bot.Attachment
+import com.shadow.bot.ResourceRef
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.PickVisualMediaRequest
@@ -52,9 +53,14 @@ import kotlinx.coroutines.launch
             (!activeOnly || it.activeWorks > 0)
     }.sortedByDescending { it.lastMessageAt }
     Column(Modifier.fillMaxSize()) {
-        if (state.sharedText != null || state.sharedUris.isNotEmpty()) Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+        if (state.sharedText != null || state.sharedUris.isNotEmpty() || state.sharedResource != null) Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-                Text(if (state.sharedUris.isEmpty()) "选择伙伴，编辑分享内容后发送" else "选择伙伴，添加 ${state.sharedUris.size} 个附件", style = MaterialTheme.typography.bodyMedium)
+                Text(when {
+                    state.sharedResource != null -> "选择伙伴，将卡片加入草稿"
+                    state.sharedUris.isEmpty() -> "选择伙伴，编辑分享内容后发送"
+                    else -> "选择伙伴，添加 ${state.sharedUris.size} 个附件"
+                }, style = MaterialTheme.typography.bodyMedium)
+                state.sharedResource?.let { Text(it.title.ifBlank { it.ref.label }, style = MaterialTheme.typography.bodySmall) }
                 state.sharedText?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 Row {
@@ -117,13 +123,18 @@ import kotlinx.coroutines.launch
                 }
             }
             items(roles, key = { it.id }) { role ->
-                ContactRow(role, state.bot.pending.count { it.entryId == role.id }, state.drafts[role.id].orEmpty(), state.attachmentDrafts[role.id].orEmpty().size) { vm.open(role) }
+                val draft = state.drafts[role.id].orEmpty().ifBlank {
+                    state.resourceDrafts[role.id]?.let { "卡片 · ${it.title.ifBlank { it.ref.label }}" }.orEmpty()
+                }
+                val replacement = state.resourceDrafts[role.id]?.takeIf { state.sharedResource != null && it.ref != state.sharedResource.ref }
+                ContactRow(role, state.bot.pending.count { it.entryId == role.id }, draft, state.attachmentDrafts[role.id].orEmpty().size,
+                    replacement?.let { it.title.ifBlank { it.ref.label } }) { vm.open(role) }
             }
         }
     }
 }
 
-@Composable private fun ContactRow(role: BotRole, pending: Int, draft: String, attachmentCount: Int, onClick: () -> Unit) {
+@Composable private fun ContactRow(role: BotRole, pending: Int, draft: String, attachmentCount: Int, replacingCard: String?, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically) {
         BotAvatar(role.name, role.id, 52.dp)
@@ -134,6 +145,7 @@ import kotlinx.coroutines.launch
                 Text(contactTime(role.lastMessageAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text(when {
+                replacingCard != null -> "将替换草稿卡片 · $replacingCard"
                 pending > 0 -> "$pending 条操作待确认"
                 draft.isNotBlank() -> "草稿 · $draft"
                 attachmentCount > 0 -> "草稿 · $attachmentCount 个附件"
@@ -148,15 +160,14 @@ import kotlinx.coroutines.launch
     }
 }
 
-@Composable internal fun Chat(state: ScreenState, vm: BotViewModel) {
+@Composable internal fun Chat(state: ScreenState, vm: BotViewModel, scroll: LazyListState) {
     val bot = state.bot
     val role = bot.roles.find { it.id == bot.selected }
     val text = state.drafts[bot.selected].orEmpty()
     val pending = bot.pending.filter { it.entryId == bot.selected }
     val messages = bot.messages.asReversed()
-    val scroll = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    var followingLatest by remember { mutableStateOf(true) }
+    var followingLatest by remember(scroll) { mutableStateOf(scroll.firstVisibleItemIndex == 0 && scroll.firstVisibleItemScrollOffset < 120) }
     val showJump by remember { derivedStateOf { scroll.firstVisibleItemIndex > 1 || scroll.firstVisibleItemScrollOffset > 120 } }
     // Reverse layout anchors existing message keys while newer messages arrive. Only a user's
     // scroll changes follow mode; a snapshot changing the list size cannot pull them out of history.
@@ -198,7 +209,8 @@ import kotlinx.coroutines.launch
                 } }
                 items(pending.asReversed(), key = { "pending:${it.id}" }) { command ->
                     Column(horizontalAlignment = Alignment.End, modifier = Modifier.fillMaxWidth()) {
-                        MessageBubble(command.text, true, "${command.label} · 等待确认", command.attachments, vm)
+                        MessageBubble(command.text, true, "${command.label} · 等待确认", command.attachments, vm,
+                            resourceRef = command.resource?.ref, resourceTitle = command.resource?.title.orEmpty())
                         Row {
                             TextButton(onClick = { vm.retry(command.id) }, enabled = !bot.busy && !bot.needsLogin && command.supportedBy(bot.capabilities, state.directGateway)) { Text("重试") }
                             TextButton(onClick = { vm.removePending(command.id) }, enabled = !bot.busy) { Text("移除记录") }
@@ -214,7 +226,8 @@ import kotlinx.coroutines.launch
                             Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 20.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                         MessageBubble(message.text, message.role == "user",
-                            listOf(if (message.role == "user") "" else message.personaName, messageTime(message.at)).filter(String::isNotBlank).joinToString(" · "), message.attachments, vm, message.id, state.deviceManaged && "companionVoice" in state.bot.capabilities)
+                            listOf(if (message.role == "user") "" else message.personaName, messageTime(message.at)).filter(String::isNotBlank).joinToString(" · "), message.attachments, vm, message.id, state.deviceManaged && "companionVoice" in state.bot.capabilities,
+                            message.resourceRef, message.resourceTitle)
                     }
                 }
                 if (bot.historyCursor != null && (!state.directGateway || "messageHistory" in bot.capabilities)) item(key = "history-loader") {
@@ -230,14 +243,22 @@ import kotlinx.coroutines.launch
         }
         if (state.speaking) TextButton(onClick = vm::stopSpeaking, modifier = Modifier.fillMaxWidth()) { Text("停止朗读") }
         val attachments = state.attachmentDrafts[bot.selected].orEmpty()
+        val resource = state.resourceDrafts[bot.selected]
+        if (resource != null) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("项目卡片 · ${resource.title.ifBlank { resource.ref.label }}", Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            IconButton(onClick = vm::removeResourceDraft) { Icon(Icons.Outlined.Close, "移除项目卡片") }
+        }
         if (attachments.isNotEmpty()) AttachmentDrafts(attachments, vm)
         if (state.directGateway && "chat" !in bot.capabilities) Text("当前网关未开放消息发送。", Modifier.padding(16.dp))
         else Composer(text, attachments, "attachments" in bot.capabilities, !bot.busy && !bot.needsLogin && bot.selected != null,
+            canPickResource = "nativeResources" in bot.capabilities, hasResource = resource != null, onPickResource = { vm.navigate(Destination.ResourcePicker) },
             onChange = vm::draft, onSend = { followingLatest = true; vm.send(text) }, onFiles = { vm.addAttachments(it) }, onDictate = vm::dictate, onVoiceStart = vm::beginDictation, onVoiceError = vm::shareError)
     }
 }
 
-@Composable private fun Composer(text: String, attachments: List<AttachmentDraft>, canAttach: Boolean, enabled: Boolean, onChange: (String) -> Unit, onSend: () -> Unit, onFiles: (List<android.net.Uri>) -> Unit, onDictate: (String) -> Unit, onVoiceStart: () -> Unit, onVoiceError: (String) -> Unit) {
+@Composable private fun Composer(text: String, attachments: List<AttachmentDraft>, canAttach: Boolean, enabled: Boolean,
+    canPickResource: Boolean, hasResource: Boolean, onPickResource: () -> Unit, onChange: (String) -> Unit, onSend: () -> Unit,
+    onFiles: (List<android.net.Uri>) -> Unit, onDictate: (String) -> Unit, onVoiceStart: () -> Unit, onVoiceError: (String) -> Unit) {
     var tooLong by remember { mutableStateOf(false) }
     var attachmentMenu by remember { mutableStateOf(false) }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(8), onFiles)
@@ -250,8 +271,8 @@ import kotlinx.coroutines.launch
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
             Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.Bottom) {
                 Box {
-                    IconButton(onClick = { attachmentMenu = true }, enabled = attachments.size < 8 && enabled, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Outlined.Add, "添加图片或文件")
+                    IconButton(onClick = { attachmentMenu = true }, enabled = enabled, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Outlined.Add, if (canPickResource) "添加附件或项目卡片" else "添加图片或文件")
                     }
                     DropdownMenu(attachmentMenu, { attachmentMenu = false }) {
                         DropdownMenuItem(text = { Text("语音输入") }, onClick = {
@@ -261,8 +282,9 @@ import kotlinx.coroutines.launch
                                 putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "说完后可以编辑，再发送")
                             }) } catch (_: android.content.ActivityNotFoundException) { onVoiceError("手机尚未安装语音识别服务，可使用键盘的语音输入。") }
                         })
-                        if (canAttach) DropdownMenuItem(text = { Text("选择图片") }, onClick = { attachmentMenu = false; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
-                        if (canAttach) DropdownMenuItem(text = { Text("选择文件") }, onClick = { attachmentMenu = false; files.launch(arrayOf("*/*")) })
+                        if (canPickResource) DropdownMenuItem(text = { Text(if (hasResource) "更换项目卡片" else "项目卡片") }, onClick = { attachmentMenu = false; onPickResource() })
+                        if (canAttach) DropdownMenuItem(text = { Text("选择图片") }, enabled = attachments.size < 8, onClick = { attachmentMenu = false; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
+                        if (canAttach) DropdownMenuItem(text = { Text("选择文件") }, enabled = attachments.size < 8, onClick = { attachmentMenu = false; files.launch(arrayOf("*/*")) })
                     }
                 }
                 BasicTextField(text, { if (it.length <= 4000) { tooLong = false; onChange(it) } else tooLong = true },
@@ -275,7 +297,7 @@ import kotlinx.coroutines.launch
                             style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         inner()
                     })
-                FilledIconButton(onClick = onSend, enabled = (text.isNotBlank() || attachments.isNotEmpty()) && enabled && attachments.all { it.uploaded != null }, modifier = Modifier.size(48.dp)) {
+                FilledIconButton(onClick = onSend, enabled = (text.isNotBlank() || attachments.isNotEmpty() || hasResource) && (!hasResource || canPickResource) && enabled && attachments.all { it.uploaded != null }, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "发送消息", modifier = Modifier.size(21.dp))
                 }
             }
@@ -286,12 +308,28 @@ import kotlinx.coroutines.launch
     }
 }
 
-@Composable private fun MessageBubble(text: String, own: Boolean, caption: String, attachments: List<Attachment>, vm: BotViewModel, messageId: String? = null, companionVoice: Boolean = false) {
+@Composable internal fun ChatResourceCard(ref: ResourceRef, title: String, open: (ResourceRef) -> Unit) {
+    Surface(onClick = { open(ref) }, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(ref.projectId.uppercase() + if (title.isNotBlank() && title != ref.label) " · ${ref.label}" else "",
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(title.ifBlank { ref.label }, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "查看详情")
+        }
+    }
+}
+
+@Composable private fun MessageBubble(text: String, own: Boolean, caption: String, attachments: List<Attachment>, vm: BotViewModel, messageId: String? = null, companionVoice: Boolean = false,
+    resourceRef: ResourceRef? = null, resourceTitle: String = "") {
     val clipboard = LocalClipboardManager.current
     var actions by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         Column(Modifier.align(if (own) Alignment.TopEnd else Alignment.TopStart).widthIn(max = maxWidth * if (own) .86f else 1f),
             horizontalAlignment = if (own) Alignment.End else Alignment.Start) {
+            resourceRef?.let { ChatResourceCard(it, resourceTitle, vm::openResource) }
             attachments.forEach { attachment ->
                 AttachmentCard(attachment) { vm.previewAttachment(attachment) }
                 Spacer(Modifier.height(6.dp))
@@ -317,7 +355,11 @@ import kotlinx.coroutines.launch
                         if (!own && companionVoice) DropdownMenuItem(text = { Text("停止各设备伙伴语音") }, onClick = { actions = false; vm.interruptCompanionVoice() })
                         if (!own && text.isNotBlank()) DropdownMenuItem(text = { Text("手机朗读") }, onClick = { actions = false; vm.speak(text) })
                         if (messageId != null && text.isNotBlank()) DropdownMenuItem(text = { Text("存入我的资料") }, onClick = { actions = false; vm.collectMessage(messageId, own) })
-                        DropdownMenuItem(text = { Text("复制全文") }, onClick = { clipboard.setText(AnnotatedString(text.ifBlank { attachments.joinToString("\n") { it.name } })); actions = false })
+                        DropdownMenuItem(text = { Text("复制全文") }, onClick = {
+                            val content = listOf(text, resourceRef?.let { resourceTitle.ifBlank { it.label } }.orEmpty(),
+                                attachments.joinToString("\n") { it.name }).filter(String::isNotBlank).joinToString("\n")
+                            clipboard.setText(AnnotatedString(content)); actions = false
+                        })
                     }
                 }
             }

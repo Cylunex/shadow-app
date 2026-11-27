@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.MessageContextPage
+import com.shadow.bot.ResourceRef
 import kotlinx.coroutines.launch
 
 @Composable internal fun MessageContextScreen(state: ScreenState, vm: BotViewModel) {
@@ -23,11 +24,11 @@ import kotlinx.coroutines.launch
         return
     }
     MessageContextView(page, state.bot.searchQuery, state.bot.contextBusy, state.bot.offline || state.bot.syncIssue != null,
-        vm::moreMessageContext, vm::resetMessageContext)
+        vm::moreMessageContext, vm::resetMessageContext, vm::openResource)
 }
 
 @Composable internal fun MessageContextView(page: MessageContextPage, query: String, busy: Boolean, offline: Boolean,
-    onMore: (Boolean) -> Unit, onReset: () -> Unit) {
+    onMore: (Boolean) -> Unit, onReset: () -> Unit, onResource: (ResourceRef) -> Unit) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val anchorIndex = page.items.indexOfFirst { it.id == page.anchor.id && it.role == page.anchor.role }
@@ -54,6 +55,7 @@ import kotlinx.coroutines.launch
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("${if (message.role == "user") "你" else message.personaName.ifBlank { "伙伴" }} · ${time(message.at)}${if (anchor) " · 定位消息" else ""}", style = MaterialTheme.typography.labelSmall)
                             if (message.text.isNotBlank()) SearchMessageText(message.text, query)
+                            message.resourceRef?.let { ChatResourceCard(it, message.resourceTitle, onResource) }
                             message.attachments.forEach { Text("附件 · ${it.name}", style = MaterialTheme.typography.bodySmall) }
                         }
                     }

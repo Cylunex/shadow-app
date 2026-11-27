@@ -207,6 +207,7 @@ class BotRepositoryTest {
                 listOf(BrowserControl("e0", "验证码", "input", "password", true, false)))
         }
         var generation = "one"
+        var resourceGrants = emptySet<String>()
         var memoryBrowse = true
         var commitmentBrowse = false
         val commitmentPageRequests = mutableListOf<Pair<String?, String?>>()
@@ -267,6 +268,7 @@ class BotRepositoryTest {
         var rows = mutableListOf<Message>()
         val commands = mutableMapOf<String, PendingCommand>()
         var loseResponse = false
+        var sendError: ApiFailure? = null
         var loginExpired = false
         var reset = false
         var reads = 0
@@ -292,7 +294,7 @@ class BotRepositoryTest {
         override suspend fun handshake(): Handshake {
             handshakeError?.let { throw it }
             if (loginExpired) throw ApiFailure(401, "expired")
-            return Handshake(generation, listOf(BotRole("losna", "main:owner:losna", "Losna", personaId = personaId), BotRole("doll", "main:owner:doll", "Doll")), setOf("inbox", "workDetails", "artifactText", "attachments", "messageContext", "memories", "memoryActions") + (if (browserEnabled) setOf("browserHandoff") else emptySet()) + (if (commitmentBrowse) setOf("commitmentBrowse") else emptySet()) + (if (commitmentsEnabled) setOf("commitments", "commitmentDetails") else emptySet()) + (if (memoryBrowse) setOf("memoryBrowse") else emptySet()) + (if (workBrowse) setOf("workBrowse") else emptySet()) + (if (growthEnabled) setOf("growth") else emptySet()) + (if (growthSnapshots) setOf("growthSnapshots") else emptySet()), epoch)
+            return Handshake(generation, listOf(BotRole("losna", "main:owner:losna", "Losna", personaId = personaId), BotRole("doll", "main:owner:doll", "Doll")), resourceGrants + setOf("inbox", "workDetails", "artifactText", "attachments", "messageContext", "memories", "memoryActions") + (if (browserEnabled) setOf("browserHandoff") else emptySet()) + (if (commitmentBrowse) setOf("commitmentBrowse") else emptySet()) + (if (commitmentsEnabled) setOf("commitments", "commitmentDetails") else emptySet()) + (if (memoryBrowse) setOf("memoryBrowse") else emptySet()) + (if (workBrowse) setOf("workBrowse") else emptySet()) + (if (growthEnabled) setOf("growth") else emptySet()) + (if (growthSnapshots) setOf("growthSnapshots") else emptySet()), epoch)
         }
         var beforeSnapshot: () -> Unit = {}
         override suspend fun snapshot(entryId: String): Snapshot {
@@ -301,12 +303,14 @@ class BotRepositoryTest {
         }
         override suspend fun events(after: Long) = Events(generation, cursor, after < cursor, reset, false)
         override suspend fun send(message: PendingCommand, generation: String): String {
+            sendError?.let { throw it }
             check(this.generation == generation)
             if (!commands.containsKey(message.id)) {
                 if (message.action != "message" && message.expectedVersion != detail.work.version) throw ApiFailure(409, "stale version")
                 if (message.action == "work.cancel") detail = detail.copy(work = detail.work.copy(state = "cancelled", version = detail.work.version + 1), allowedActions = emptySet())
                 commands[message.id] = message
-                rows.add(Message(message.id, "user", message.text, 1, attachments = message.attachments)); cursor++
+                rows.add(Message(message.id, "user", message.text, 1, attachments = message.attachments,
+                    resourceRef = message.resource?.ref, resourceTitle = message.resource?.title.orEmpty())); cursor++
             } else check(commands[message.id] == message)
             if (loseResponse) { loseResponse = false; throw IOException("response lost after accept") }
             return message.id
@@ -314,6 +318,49 @@ class BotRepositoryTest {
         override suspend fun personas(entryId: String): PersonaSettings = error("unused")
         override suspend fun savePersona(settings: PersonaSettings) = settings
         override suspend fun memories() = emptyList<MemoryItem>()
+    }
+    @Test fun aCardOnlyDraftSurvivesRestartAndLostReceiptWithoutCrossingContactsOrCapabilities() = runBlocking<Unit> {
+        val api = Api()
+        val store = Store()
+        val card = ResourceDraft(ResourceRef.weightTrend, "近 30 天体重")
+        val other = ResourceDraft(ResourceRef("novel.book", "book_123"), "尚未发出的书")
+        store.saved = store.saved.copy(resourceDrafts = mapOf("losna" to card, "doll" to other))
+        store.saved = StateCodec.decode(StateCodec.encode(store.saved))
+        assertThrows(IllegalArgumentException::class.java) {
+            store.saved.withConnection(Session("https://other.example.com/", emptyList()))
+        }
+        val repo = BotRepository(api, store)
+        repo.refresh(); repo.select("losna")
+        assertFalse(repo.send("", resource = card))
+        assertEquals(card, store.saved.resourceDrafts["losna"])
+        api.resourceGrants = setOf("nativeResources")
+        api.loseResponse = true
+        repo.refresh()
+        assertTrue(repo.send("", resource = card) {
+            assertEquals(card, store.saved.pending.single().resource)
+            assertNull(store.saved.resourceDrafts["losna"])
+            assertTrue(api.commands.isEmpty())
+        })
+        store.saved = StateCodec.decode(StateCodec.encode(store.saved))
+        val original = store.saved.pending.single()
+        assertEquals(card, original.resource)
+        assertEquals(mapOf("doll" to other), store.saved.resourceDrafts)
+        val restored = BotRepository(api, store)
+        api.resourceGrants = emptySet()
+        restored.refresh(); restored.select("losna"); restored.retry(original.id)
+        assertEquals(original, store.saved.pending.single())
+        api.resourceGrants = setOf("nativeResources")
+        api.sendError = ApiFailure(403, "card access withdrawn")
+        restored.refresh(); restored.retry(original.id)
+        assertFalse(restored.state.value.needsLogin)
+        assertEquals("losna", restored.state.value.selected)
+        assertEquals(original, store.saved.pending.single())
+        api.sendError = null
+        restored.refresh(); restored.retry(original.id)
+        assertTrue(store.saved.pending.isEmpty())
+        assertEquals(listOf(original.id), api.commands.keys.toList())
+        val cache = requireNotNull(store.cache)
+        assertEquals(card.ref, OfflineCacheCodec.decode(OfflineCacheCodec.encode(cache)).messages.single().resourceRef)
     }
     @Test fun lostReceiptSurvivesRestartAndRetriesOriginalCommandAcrossGeneration() = runBlocking<Unit> {
         val api = Api(); val store = Store(); val repo = BotRepository(api, store)

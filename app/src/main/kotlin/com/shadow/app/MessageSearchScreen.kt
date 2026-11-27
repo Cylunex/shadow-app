@@ -56,6 +56,7 @@ internal fun highlightedMessage(text: String, query: String, style: SpanStyle): 
                     Text("${if (message.role == "user") "你" else message.personaName.ifBlank { "伙伴" }} · ${time(message.at)}",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     SearchMessageText(message.text, state.bot.searchQuery)
+                    message.resourceRef?.let { ChatResourceCard(it, message.resourceTitle, vm::openResource) }
                     if ("messageContext" in state.bot.capabilities) TextButton(onClick = { keyboard?.hide(); vm.openMessageContext(message) }, enabled = !state.bot.busy) { Text("查看前后文") }
                     HorizontalDivider()
                 }

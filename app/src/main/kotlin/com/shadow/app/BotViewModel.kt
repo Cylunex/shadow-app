@@ -15,6 +15,9 @@ import java.util.UUID
 
 sealed interface Destination {
     data object Ecosystem : Destination
+    data object ResourcePicker : Destination
+    data class Project(val id: String, val picking: Boolean = false) : Destination
+    data class Resource(val ref: ResourceRef, val origin: Destination) : Destination
     data object Library : Destination
     data object Conversations : Destination
     data object Settings : Destination
@@ -44,7 +47,8 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
     val attachmentDrafts: Map<String, List<AttachmentDraft>> = emptyMap(), val sharedUris: List<String> = emptyList(),
     val attachmentPreview: AttachmentPreviewData? = null, val attachmentLoading: Boolean = false, val speaking: Boolean = false, val devices: List<BotDevice> = emptyList(), val deviceManaged: Boolean = false, val deviceBusy: Boolean = false,
     val settingsOrigin: Destination = Destination.Ecosystem, val libraryIncomingText: String? = null, val systemShare: Boolean = false,
-    val confirmingDraftRemoval: Boolean = false)
+    val confirmingDraftRemoval: Boolean = false, val resourceDrafts: Map<String, ResourceDraft> = emptyMap(),
+    val sharedResource: ResourceDraft? = null)
 
 class BotViewModel(application: Application) : AndroidViewModel(application) {
     private val store = SecureStateStore(application)
@@ -71,6 +75,49 @@ class BotViewModel(application: Application) : AndroidViewModel(application) {
         return repo.readProjectPreview(directory, project).also {
             check(repository === repo && !mutable.value.connecting) { "助手连接已变化，请重新读取。" }
         }
+    }
+    internal suspend fun readResourceList(directory: ProjectDirectory, project: EcosystemProject, cursor: String?): ResourceListPage {
+        val repo = checkNotNull(repository) { "请先连接助手服务。" }
+        return repo.readResourceList(directory, project, cursor).also {
+            check(repository === repo && !mutable.value.connecting) { "助手连接已变化，请重新读取。" }
+        }
+    }
+    internal suspend fun readProjectActivity(directory: ProjectDirectory, project: EcosystemProject): ProjectActivity {
+        val repo = checkNotNull(repository) { "请先连接助手服务。" }
+        return repo.readProjectActivity(directory, project).also {
+            check(repository === repo && !mutable.value.connecting) { "助手连接已变化，请重新读取。" }
+        }
+    }
+    internal suspend fun readResource(directory: ProjectDirectory, ref: ResourceRef): ResourcePage {
+        val repo = checkNotNull(repository) { "请先连接助手服务。" }
+        return repo.readResource(directory, ref).also {
+            check(repository === repo && !mutable.value.connecting) { "助手连接已变化，请重新读取。" }
+        }
+    }
+    fun openResource(ref: ResourceRef) {
+        val origin = mutable.value.destination
+        if (origin !is Destination.Resource) navigate(Destination.Resource(ref, origin))
+    }
+    fun shareResource(ref: ResourceRef, title: String = "") {
+        val state = mutable.value
+        if (state.connecting || state.bot.needsLogin || !canDiscuss()) return
+        if ("nativeResources" !in state.bot.capabilities) { shareError("当前服务尚未支持项目卡片。"); return }
+        val card = ResourceDraft(ref, title.take(160))
+        val origin = (state.destination as? Destination.Resource)?.origin ?: state.destination
+        val fromChat = origin == Destination.ResourcePicker || origin is Destination.Project && origin.picking ||
+            origin in setOf(Destination.Chat, Destination.MessageContext, Destination.Search)
+        if (fromChat) {
+            val entry = state.bot.selected ?: return
+            if (saveDrafts(state.copy(resourceDrafts = state.resourceDrafts + (entry to card)))) navigate(Destination.Chat)
+        } else {
+            mutable.value = state.copy(sharedResource = card, sharedText = null, sharedUris = emptyList(), systemShare = false)
+            navigate(Destination.Conversations)
+        }
+    }
+    fun removeResourceDraft() {
+        val state = mutable.value
+        val entry = state.bot.selected ?: return
+        saveDrafts(state.copy(resourceDrafts = state.resourceDrafts - entry))
     }
     fun beginDictation() { stopSpeaking(); dictationEntry = mutable.value.bot.selected; dictationServer = mutable.value.baseUrl }
     fun speak(text: String) {
@@ -195,6 +242,7 @@ class BotViewModel(application: Application) : AndroidViewModel(application) {
         mutable.value = ScreenState(deviceManaged = session.device != null, baseUrl = session.baseUrl, loginName = session.oidc?.name,
             directGateway = session.gateway != null, destination = if (coldStart) Destination.Ecosystem else Destination.Conversations,
             sharedText = mutable.value.sharedText.takeIf { keepShare }, sharedUris = if (keepShare) mutable.value.sharedUris else emptyList(),
+            sharedResource = mutable.value.sharedResource.takeIf { keepShare }, resourceDrafts = saved.resourceDrafts,
             systemShare = keepShare && mutable.value.systemShare,
             drafts = saved.drafts, workDrafts = saved.workDrafts, commitmentDrafts = saved.commitmentDrafts,
             attachmentDrafts = saved.attachmentDrafts.mapValues { (_, drafts) -> drafts.map { if (it.uploaded != null) it else it.copy(status = "failed", error = "连接已恢复，请重试上传。") } },
@@ -346,19 +394,24 @@ class BotViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun openNotification(entry: String, sessionId: String?) {
         if (sessionId == null || attachedSession?.id != sessionId) return
-        if (mutable.value.sharedText != null || mutable.value.sharedUris.isNotEmpty()) return
+        if (mutable.value.sharedText != null || mutable.value.sharedUris.isNotEmpty() || mutable.value.sharedResource != null) return
         viewModelScope.launch {
             val repo = repository ?: return@launch
             repo.refresh(silent = true)
-            if (repository !== repo || mutable.value.sharedText != null || mutable.value.sharedUris.isNotEmpty()) return@launch
+            if (repository !== repo || mutable.value.sharedText != null || mutable.value.sharedUris.isNotEmpty() || mutable.value.sharedResource != null) return@launch
             mutable.value.bot.roles.find { it.id == entry }?.let(::open)
         }
     }
     fun open(role: BotRole) {
         if (mutable.value.connecting) return
         val shared = mutable.value.sharedText
+        val card = mutable.value.sharedResource
         val sharedUris = mutable.value.sharedUris
-        if ((shared != null || sharedUris.isNotEmpty()) && !canDiscuss()) return
+        if ((shared != null || sharedUris.isNotEmpty() || card != null) && !canDiscuss()) return
+        if (card != null) {
+            if ("nativeResources" !in mutable.value.bot.capabilities) { shareError("当前服务尚未支持项目卡片。"); return }
+            if (!saveDrafts(mutable.value.copy(resourceDrafts = mutable.value.resourceDrafts + (role.id to card), sharedResource = null))) return
+        }
         if (sharedUris.isNotEmpty() && ("attachments" !in mutable.value.bot.capabilities || mutable.value.attachmentDrafts[role.id].orEmpty().size + sharedUris.size > 8)) {
             mutable.value = mutable.value.copy(notice = "当前服务未启用附件，或此对话草稿已超过 8 个附件。")
             return
@@ -374,13 +427,13 @@ class BotViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository?.select(role.id) }
     }
     fun receiveShare(text: String) {
-        mutable.value = mutable.value.copy(sharedText = text, systemShare = true, notice = null)
+        mutable.value = mutable.value.copy(sharedText = text, sharedResource = null, systemShare = true, notice = null)
         navigate(Destination.Conversations)
     }
     fun discussInAssistant(text: String) {
         if (mutable.value.connecting || text.isBlank() || !canDiscuss()) return
         if (text.length > 4000) { shareError("每次可带入 4000 字，请缩短这条资料后再试。"); return }
-        mutable.value = mutable.value.copy(sharedText = text, sharedUris = emptyList(), systemShare = false)
+        mutable.value = mutable.value.copy(sharedText = text, sharedUris = emptyList(), sharedResource = null, systemShare = false)
         navigate(Destination.Conversations)
     }
     private fun canDiscuss(): Boolean {
@@ -415,7 +468,7 @@ class BotViewModel(application: Application) : AndroidViewModel(application) {
         navigate(Destination.Conversations)
     }
     fun shareError(message: String) { mutable.value = mutable.value.copy(notice = message) }
-    fun dismissShare() { mutable.value = mutable.value.copy(sharedText = null, sharedUris = emptyList(), systemShare = false) }
+    fun dismissShare() { mutable.value = mutable.value.copy(sharedText = null, sharedUris = emptyList(), sharedResource = null, systemShare = false) }
     fun openWork(id: String) {
         if (mutable.value.connecting) return
         mutable.value = mutable.value.copy(viewedWorkId = id, viewedArtifactId = null, workOrigin = when (mutable.value.destination) { Destination.Commitments -> Destination.Commitments; Destination.Browser -> Destination.Browser; else -> Destination.Progress })
@@ -449,7 +502,7 @@ class BotViewModel(application: Application) : AndroidViewModel(application) {
         if (destination == Destination.Library || destination == Destination.Ecosystem) dismissShare()
         detailLoad?.cancel()
         personaEditorEpoch++
-        if (destination != Destination.MessageContext) repository?.clearMessageContext()
+        if (destination != Destination.MessageContext && (destination as? Destination.Resource)?.origin != Destination.MessageContext) repository?.clearMessageContext()
         if (destination == Destination.WorkDetail) viewModelScope.launch { repository?.closeArtifact() }
         if (destination !in listOf(Destination.WorkDetail, Destination.ArtifactPreview)) viewModelScope.launch { repository?.closeWork() }
         mutable.value = mutable.value.copy(destination = destination, confirmingDraftRemoval = false, notice = null, persona = null, personaDraft = null, attachmentPreview = null, attachmentLoading = false)
@@ -560,7 +613,7 @@ class BotViewModel(application: Application) : AndroidViewModel(application) {
         return try {
             store.update { saved ->
                 check(owner.sameConnection(saved.session)) { "助手连接已变化，请重新读取。" }
-                saved.copy(drafts = next.drafts.filterValues { it.isNotEmpty() }, commitmentDrafts = next.commitmentDrafts,
+                saved.copy(drafts = next.drafts.filterValues { it.isNotEmpty() }, commitmentDrafts = next.commitmentDrafts, resourceDrafts = next.resourceDrafts,
                     workDrafts = next.workDrafts.filterValues { it.isNotEmpty() }, attachmentDrafts = next.attachmentDrafts.filterValues { it.isNotEmpty() })
             }
             mutable.value = next
@@ -584,13 +637,17 @@ class BotViewModel(application: Application) : AndroidViewModel(application) {
         val drafts = mutable.value.attachmentDrafts[id].orEmpty()
         if (drafts.any { it.uploaded == null }) return
         val attachments = drafts.mapNotNull { it.uploaded }
+        val resource = mutable.value.resourceDrafts[id]
+        val repo = repository ?: return
         mutation = viewModelScope.launch {
-            if (repository?.send(text, attachments) == true) {
+            val queued = repo.send(text, attachments, resource) afterQueued@{
+                if (repository !== repo) return@afterQueued
                 mutable.value = mutable.value.copy(
+                    resourceDrafts = if (mutable.value.resourceDrafts[id] == resource) mutable.value.resourceDrafts - id else mutable.value.resourceDrafts,
                     drafts = if (mutable.value.drafts[id] == text) mutable.value.drafts - id else mutable.value.drafts,
                     attachmentDrafts = mutable.value.attachmentDrafts + (id to mutable.value.attachmentDrafts[id].orEmpty().filter { current -> drafts.any { it.id == current.id }.not() }))
-                store.pruneDraftFiles()
             }
+            if (queued && repository === repo) store.pruneDraftFiles()
         }
     }
     fun addAttachments(uris: List<Uri>, entryId: String? = mutable.value.bot.selected) {

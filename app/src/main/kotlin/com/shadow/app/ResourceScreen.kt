@@ -1,0 +1,163 @@
+package com.shadow.app
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.shadow.bot.ResourcePage
+import com.shadow.bot.ResourcePoint
+import com.shadow.bot.ResourceRef
+import com.shadow.bot.provides
+import java.text.NumberFormat
+
+@Composable internal fun ResourceScreen(state: ScreenState, vm: BotViewModel, ref: ResourceRef, invalidateList: () -> Unit = {}) {
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val directory = state.bot.projectDirectory
+    val allowed = directory?.nativeResources == true && directory.projects.any { it.provides(ref) }
+    val online = state.bot.connected && !state.connecting && !state.bot.needsLogin && !state.bot.offline && state.bot.syncIssue == null
+    val readable = allowed && online && lifecycle.isAtLeast(Lifecycle.State.STARTED)
+    var revision by remember(ref) { mutableIntStateOf(0) }
+    val result = readDomainData(directory, ref, revision, readable) { vm.readResource(requireNotNull(directory), ref) }
+    LaunchedEffect(result.status) { if (result.status in setOf(401, 403, 404)) invalidateList() }
+    val page = result.value
+    if (page != null && readable) {
+        ResourcePageContent(page, canShare = !state.directGateway || "chat" in state.bot.capabilities,
+            onShare = { if (vm.state.value.bot.projectDirectory == directory && !vm.state.value.connecting) vm.shareResource(ref, page.title) },
+            onRefresh = { revision++ }, onCollect = { summary ->
+                if (vm.state.value.bot.projectDirectory == directory && !vm.state.value.connecting) vm.collectReference(summary)
+            })
+    } else Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(ref.label, style = MaterialTheme.typography.headlineSmall)
+        when {
+            !online -> Text(if (state.bot.needsLogin) "登录已过期，重新连接后可读取原记录。" else "连接恢复后会重新读取原记录。")
+            !allowed -> Text("当前连接未提供这项记录。")
+            result.error != null -> Text(result.error, color = MaterialTheme.colorScheme.error)
+            else -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        if (!online || !allowed || result.error != null) TextButton(onClick = { if (readable) revision++ else vm.refresh() }) { Text("重新读取") }
+    }
+}
+
+private fun ResourceRef.projectName() = when (projectId) {
+    "life" -> "Life"
+    "novel" -> "Novel"
+    "mdc" -> "MDC"
+    else -> "Foliant"
+}
+
+internal fun ResourcePage.librarySummary(): String = buildList {
+    add(title)
+    add("来源  ${ref.projectName()} · ${ref.label}摘要")
+    add("记录编号  ${ref.id}")
+    if (subtitle.isNotBlank()) add(subtitle)
+    if (fields.size > 3) add("字段摘要（前 3 项，共 ${fields.size} 项）")
+    fields.take(3).forEach { add("${it.label}  ${it.value}") }
+    if (foods.isNotEmpty()) {
+        add(if (foods.size > 3) "食物摘要（前 3 份，共 ${foods.size} 份）" else "食物摘要")
+        foods.take(3).forEach { add(listOf(it.name, it.detail).filter(String::isNotBlank).joinToString("  ")) }
+    }
+    points.lastOrNull()?.let { add("最近测量  ${it.date} · ${it.weightText()} kg（共 ${points.size} 个测量日）") }
+}.joinToString("\n")
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable internal fun ResourcePageContent(page: ResourcePage, canShare: Boolean, onShare: () -> Unit,
+    onRefresh: () -> Unit, onCollect: (String) -> Unit) {
+    val project = page.ref.projectName()
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            Text("$project · ${page.ref.label}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SelectionContainer { Text(page.title, style = MaterialTheme.typography.headlineSmall) }
+            if (page.subtitle.isNotBlank()) Text(page.subtitle, style = MaterialTheme.typography.bodyMedium)
+        }
+        item {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (canShare) Button(onClick = onShare) { Text("发送到对话") }
+                FilledTonalButton(onClick = { onCollect(page.librarySummary()) }) { Text("收藏摘要") }
+                TextButton(onClick = onRefresh) { Text("重新读取") }
+            }
+        }
+        if (page.ref == ResourceRef.weightTrend) item {
+            if (page.points.isEmpty()) Text("近 30 天暂无体重测量。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else WeightTrendChart(page.points)
+        }
+        items(page.fields) { field ->
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(field.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SelectionContainer { Text(field.value) }
+                HorizontalDivider(Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            }
+        }
+        if (page.foods.isNotEmpty()) {
+            item { Text("食物明细 · ${page.foods.size}", style = MaterialTheme.typography.titleMedium) }
+            items(page.foods) { food ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SelectionContainer { Text(food.name, style = MaterialTheme.typography.titleSmall) }
+                    if (food.detail.isNotBlank()) SelectionContainer { Text(food.detail, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+            }
+        }
+        if (page.points.isNotEmpty()) {
+            item { Text("每日测量", style = MaterialTheme.typography.titleMedium) }
+            items(page.points.asReversed(), key = { it.date.toString() }) { point ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(point.date.toString(), Modifier.weight(1f))
+                    Text("${point.weightText()} kg")
+                }
+            }
+        }
+    }
+}
+
+private fun ResourcePoint.weightText(): String = NumberFormat.getNumberInstance().apply {
+    maximumFractionDigits = 2
+    isGroupingUsed = false
+}.format(value)
+
+@Composable private fun WeightTrendChart(points: List<ResourcePoint>) {
+    val first = points.first()
+    val last = points.last()
+    val minPoint = points.minBy { it.value }
+    val maxPoint = points.maxBy { it.value }
+    val days = (last.date.toEpochDay() - first.date.toEpochDay()).toDouble()
+    val measure = MaterialTheme.colorScheme.primary
+    val grid = MaterialTheme.colorScheme.outlineVariant
+    val description = "体重趋势，${points.size} 天有测量，最低 ${minPoint.weightText()} kg，最高 ${maxPoint.weightText()} kg"
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("体重（kg）", style = MaterialTheme.typography.labelLarge)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.height(144.dp), verticalArrangement = if (minPoint.value != maxPoint.value) Arrangement.SpaceBetween else Arrangement.Center) {
+                Text(maxPoint.weightText(), style = MaterialTheme.typography.labelSmall)
+                if (minPoint.value != maxPoint.value) Text(minPoint.weightText(), style = MaterialTheme.typography.labelSmall)
+            }
+            Canvas(Modifier.weight(1f).height(144.dp).semantics { contentDescription = description }.padding(5.dp)) {
+                if (size.width <= 0f || size.height <= 0f) return@Canvas
+                for (y in listOf(0f, size.height / 2, size.height)) drawLine(grid, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                var previous: Offset? = null
+                for (point in points) {
+                    val x = if (days == 0.0) 0.5 else (point.date.toEpochDay() - first.date.toEpochDay()) / days
+                    val y = if (maxPoint.value == minPoint.value) 0.5 else (maxPoint.value - point.value) / (maxPoint.value - minPoint.value)
+                    val position = Offset(x.toFloat() * size.width, y.toFloat() * size.height)
+                    previous?.let { drawLine(measure, it, position, 2.dp.toPx(), StrokeCap.Round) }
+                    drawCircle(measure, 3.dp.toPx(), position)
+                    previous = position
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(first.date.toString(), style = MaterialTheme.typography.labelSmall)
+            if (first != last) Text(last.date.toString(), style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}

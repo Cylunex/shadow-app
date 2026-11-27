@@ -1,0 +1,72 @@
+package com.shadow.app
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.shadow.bot.EcosystemProject
+import com.shadow.bot.ProjectActivity
+import com.shadow.bot.ProjectDirectory
+
+@Composable internal fun ProjectActivityView(directory: ProjectDirectory, project: EcosystemProject, readable: Boolean,
+    read: suspend () -> ProjectActivity, onBack: () -> Unit, onRefreshConnection: () -> Unit) {
+    var revision by remember(directory, project) { mutableIntStateOf(0) }
+    val result = readDomainData(directory, project, revision, readable && directory.projectActivity, read)
+    val activity = result.value
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = onBack) { Text("返回项目目录") }
+                TextButton(onClick = { if (readable) revision++ else onRefreshConnection() },
+                    enabled = !readable || activity != null || result.error != null) { Text("重新读取") }
+            }
+            Text(project.name, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("项目对话与事项", style = MaterialTheme.typography.headlineSmall)
+        }
+        when {
+            !readable -> item { Text("连接恢复后会重新读取项目活动。") }
+            result.error != null -> item { Text(result.error, color = MaterialTheme.colorScheme.error) }
+            activity == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            activity.messages.isEmpty() && activity.works.isEmpty() -> item { Text("这个项目还没有对话或事项。") }
+            else -> {
+                item { Text("最近对话 · ${activity.messages.size}", style = MaterialTheme.typography.titleMedium) }
+                if (activity.messages.isEmpty()) item { Text("暂无此项目的对话。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                items(activity.messages) { message ->
+                    val author = if (message.role == "user") "我" else message.entryName
+                    val meta = listOf("与${message.entryName}的对话", contactTime(message.at).takeIf { message.at > 0 })
+                        .filterNotNull().joinToString(" · ")
+                    ActivityEntry(title = author, meta = meta, preview = message.text, detailLabel = "消息内容", detail = message.text)
+                }
+                item { Text("最近事项 · ${activity.works.size}", style = MaterialTheme.typography.titleMedium) }
+                if (activity.works.isEmpty()) item { Text("暂无此项目的事项。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                items(activity.works) { work ->
+                    val state = work.state.takeIf(String::isNotBlank)?.let(::workState) ?: "暂无状态"
+                    ActivityEntry(title = work.goal.ifBlank { "事项 ${work.id}" }, meta = "${work.entryName} · $state", preview = "",
+                        detailLabel = "事项结果", detail = work.result.ifBlank { "尚无结果。" })
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun ActivityEntry(title: String, meta: String, preview: String, detailLabel: String, detail: String) {
+    var expanded by remember(title, meta, preview, detail) { mutableStateOf(false) }
+    Surface(onClick = { expanded = !expanded }, shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+            if (expanded) {
+                Text(detailLabel, style = MaterialTheme.typography.labelMedium)
+                SelectionContainer { Text(detail) }
+                if (detail.length == 600 || title.length == 600) Text("项目活动每个字段最多显示 600 字。", style = MaterialTheme.typography.bodySmall)
+            } else if (preview.isNotBlank()) Text(preview, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(if (expanded) "收起" else "展开$detailLabel", style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}

@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -100,6 +101,8 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun BotScreen(state: ScreenState, vm: BotViewModel) {
+    val projectBrowser = rememberProjectBrowseMemory(state)
+    val chatListState = remember(state.baseUrl, state.bot.selected, state.bot.projectDirectory?.connectionId) { LazyListState() }
     val searchListState = rememberLazyListState()
     val workListState = rememberLazyListState()
     LaunchedEffect(state.bot.selected, state.bot.workBrowser.query, state.bot.workBrowser.status, state.bot.workBrowser.revision) { workListState.scrollToItem(0) }
@@ -107,7 +110,10 @@ class MainActivity : ComponentActivity() {
     val role = state.bot.roles.find { it.id == state.bot.selected }
     val back = {
         if (state.destination == Destination.Memories && state.bot.memoryBrowser.detail != null) vm.closeMemory()
-        else vm.navigate(when (state.destination) {
+        else vm.navigate(when (val destination = state.destination) {
+            is Destination.Resource -> destination.origin
+            is Destination.Project -> if (destination.picking) Destination.ResourcePicker else Destination.Ecosystem
+            Destination.ResourcePicker -> Destination.Chat
             Destination.Library, Destination.Conversations -> Destination.Ecosystem
             Destination.Settings -> state.settingsOrigin
             Destination.MessageContext -> Destination.Search
@@ -132,7 +138,10 @@ class MainActivity : ComponentActivity() {
                     Text(if (state.bot.syncIssue != null) "连接恢复后会自动更新" else "随时接着聊", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            } else Text(when (state.destination) {
+            } else Text(when (val destination = state.destination) {
+            is Destination.Project -> state.bot.projectDirectory?.projects?.find { it.id == destination.id }?.title?.ifBlank { destination.id } ?: "项目内容"
+            is Destination.Resource -> destination.ref.label
+            Destination.ResourcePicker -> "选择项目卡片"
             Destination.Ecosystem -> "我的生态"
             Destination.Library -> "我的资料"
             Destination.Conversations -> "我的助手"
@@ -183,11 +192,12 @@ class MainActivity : ComponentActivity() {
                     TextButton(onClick = { if (state.bot.needsLogin) vm.navigate(Destination.Settings) else vm.refresh() }) { Text(if (state.bot.needsLogin) "重连" else "刷新") }
                 }
             }
-            when (state.destination) {
-                Destination.Ecosystem -> EcosystemScreen(state, vm)
+            when (val destination = state.destination) {
+                Destination.Ecosystem, Destination.ResourcePicker, is Destination.Project -> EcosystemScreen(state, vm, projectBrowser)
+                is Destination.Resource -> ResourceScreen(state, vm, destination.ref, projectBrowser::refresh)
                 Destination.Library -> PersonalLibraryScreen(vm::discussInAssistant, state.libraryIncomingText, vm::libraryTextHandled)
                 Destination.Conversations -> Contacts(state, vm)
-                Destination.Chat -> key(state.bot.selected) { Chat(state, vm) }
+                Destination.Chat -> key(state.bot.selected) { Chat(state, vm, chatListState) }
                 Destination.Settings -> Settings(state, vm)
                 Destination.CreateRole -> CreateRole(state, vm)
                 Destination.Progress -> Progress(state.bot, vm, workListState)
