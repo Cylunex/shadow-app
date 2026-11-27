@@ -41,7 +41,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.shadow.bot.*
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -50,6 +49,7 @@ import java.util.UUID
 
 class MainActivity : ComponentActivity() {
     private val model by lazy { ViewModelProvider(this)[BotViewModel::class.java] }
+    private var pendingCollection by mutableStateOf<String?>(null)
     private fun receiveShare(incoming: Intent?) {
         if (incoming == null) return
         incoming.getStringExtra("bot-entry")?.let {
@@ -58,6 +58,13 @@ class MainActivity : ComponentActivity() {
             incoming.removeExtra("bot-session")
         }
         try {
+            if (incoming.action == ACTION_COLLECT_TEXT) {
+                val text = incoming.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+                incoming.removeExtra(Intent.EXTRA_TEXT)
+                if (!text.isNullOrBlank() && text.length <= PersonalLibraryFile.maxBody) pendingCollection = text
+                else model.shareError("请分享可收录的文字，最多 ${PersonalLibraryFile.maxBody} 字。")
+                return
+            }
             if (incoming.action in listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE, Intent.ACTION_PROCESS_TEXT)) model.dismissShare()
             @Suppress("DEPRECATION")
             val files: List<Uri> = when (incoming.action) {
@@ -73,19 +80,30 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) { model.shareError("无法接收这段文字，请分享不超过 4000 字的纯文本。") }
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); receiveShare(intent) }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("pending-library-text", pendingCollection)
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingCollection = savedInstanceState?.getString("pending-library-text")
         if (savedInstanceState == null) receiveShare(intent)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
-        setContent { BotTheme { BotApp(model) } }
+        setContent { BotTheme { BotApp(model, pendingCollection) { pendingCollection = null } } }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun BotApp(vm: BotViewModel = viewModel()) {
+@Composable private fun BotApp(vm: BotViewModel, incomingLibraryText: String?, onCollectionOpened: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
+    LaunchedEffect(incomingLibraryText, state.connecting) {
+        if (incomingLibraryText != null && !vm.state.value.connecting) {
+            vm.collectReference(incomingLibraryText)
+            onCollectionOpened()
+        }
+    }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->

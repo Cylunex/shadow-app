@@ -6,7 +6,7 @@
 
 - JDK 17，Gradle 8.13，AGP 8.13.2，Kotlin / Compose 编译插件 2.2.21，SDK 36，minSdk 29。
 - 固定现有缓存与本机其他 Android 项目已经采用的依赖组合；不在初期重建中追逐最新版本。
-- `local.properties` 仅包含本机 SDK 路径，已忽略。运行地址由设置输入，无构建期真实地址、账号和凭据。
+- `local.properties` 保存本机 SDK 路径，已忽略。助手地址在连接设置中输入。内嵌 Life 的域服务、登录回调及可选设备能力使用独立的私有构建配置。[Life 配置与验收](life-replacement.md)
 - `app` 使用系统 `org.json`；纯 JVM `bot-core` 测试使用固定版本依赖，避免把重复的平台 JSON 类打入应用。
 - 保留应用 ID `com.shadow.app`、提升源码 versionCode。0.7.0（15）已在仓库外使用原发布签名签署并完成真机首次安装，签名与上一包一致；私钥、签名参数和 APK 由工作区 operations 管理，未写入源码。0.12.0 已验证覆盖升级、原登录保留和进程重启后的会话恢复。
 

@@ -1,0 +1,3 @@
+[submodule "integrations/shadow-life"]
+	path = integrations/shadow-life
+	url = https://github.com/Cylunex/shadow-life.git

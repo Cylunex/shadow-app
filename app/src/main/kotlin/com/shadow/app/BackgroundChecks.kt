@@ -1,6 +1,7 @@
 package com.shadow.app
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -49,7 +50,7 @@ internal object BackgroundChecks {
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
         else {
             work.cancelUniqueWork(NAME)
-            context.getSystemService(NotificationManager::class.java).cancelAll()
+            context.getSystemService(NotificationManager::class.java).clearAssistantNotifications()
         }
     }
 }
@@ -74,8 +75,8 @@ class BotNotificationWorker(context: Context, parameters: WorkerParameters) : Co
             val readMarks = store.readPrivate("read-marks")?.let(::JSONObject)?.takeIf { matchesNotificationSession(it, session) }?.optJSONObject("entries") ?: JSONObject()
             val next = JSONObject()
             val manager = context.getSystemService(NotificationManager::class.java)
-            if (!sameServer) manager.cancelAll()
-            manager.createNotificationChannel(NotificationChannel("bot-updates", "伙伴消息与事项", NotificationManager.IMPORTANCE_DEFAULT))
+            if (!sameServer) manager.clearAssistantNotifications()
+            manager.createNotificationChannel(NotificationChannel(ASSISTANT_NOTIFICATION_CHANNEL, "伙伴消息与事项", NotificationManager.IMPORTANCE_DEFAULT))
             for (item in inbox.items) {
                 val old = previous.optJSONObject(item.entryId)
                 next.put(item.entryId, JSONObject().put("message", item.messageId).put("workSequence", item.workSequence))
@@ -88,7 +89,7 @@ class BotNotificationWorker(context: Context, parameters: WorkerParameters) : Co
                 val intent = Intent(context, MainActivity::class.java).putExtra("bot-entry", item.entryId).putExtra("bot-session", session.id)
                     .setAction("com.shadow.app.OPEN.${session.id}.${item.entryId}").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 val content = PendingIntent.getActivity(context, item.entryId.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                manager.notify(item.entryId.hashCode(), NotificationCompat.Builder(context, "bot-updates")
+                manager.postAssistantUpdate(item.entryId, NotificationCompat.Builder(context, ASSISTANT_NOTIFICATION_CHANNEL)
                     .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Shadow")
                     .setContentText(if (kind == "message") "伙伴有新回复，打开聊天查看。" else "事项有新进展，打开聊天查看。")
                     .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setAutoCancel(true).setOnlyAlertOnce(true).setContentIntent(content).build())
@@ -98,12 +99,28 @@ class BotNotificationWorker(context: Context, parameters: WorkerParameters) : Co
         } catch (error: kotlinx.coroutines.CancellationException) { throw error }
         catch (error: com.shadow.bot.ApiFailure) {
             if (error.status in listOf(401, 403)) {
-                if (store.read().session?.id == session.id) { store.clearCache(); context.getSystemService(NotificationManager::class.java).cancelAll() }
+                if (store.read().session?.id == session.id) { store.clearCache(); context.getSystemService(NotificationManager::class.java).clearAssistantNotifications() }
                 Result.success()
             } else Result.retry()
         }
         catch (_: Exception) { Result.retry() }
     }
+}
+
+internal const val ASSISTANT_NOTIFICATION_CHANNEL = "bot-updates"
+
+internal fun NotificationManager.clearAssistantNotifications() {
+    activeNotifications.filter { it.notification.channelId == ASSISTANT_NOTIFICATION_CHANNEL }
+        .forEach { cancel(it.tag, it.id) }
+}
+
+internal fun NotificationManager.postAssistantUpdate(entryId: String, notification: Notification) {
+    // Before Life was embedded, an assistant entry used its bare hash as its notification ID.
+    val legacyId = entryId.hashCode()
+    if (activeNotifications.any { it.tag == null && it.id == legacyId && it.notification.channelId == ASSISTANT_NOTIFICATION_CHANNEL }) {
+        cancel(null, legacyId)
+    }
+    notify("bot-entry:$entryId", 0, notification)
 }
 
 internal fun matchesNotificationSession(row: JSONObject, session: Session): Boolean =

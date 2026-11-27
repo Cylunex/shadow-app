@@ -12,13 +12,25 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        maven("https://maven.aliyun.com/repository/google")
-        maven("https://maven.aliyun.com/repository/central")
         google()
         mavenCentral()
+        maven("https://maven.aliyun.com/repository/google")
+        maven("https://maven.aliyun.com/repository/central")
     }
 }
 
 rootProject.name = "shadow-app"
 include(":app")
 include(":bot-core")
+
+val lifeSource = providers.gradleProperty("shadowLifeSource").orNull?.let { file(it) } ?: file("integrations/shadow-life")
+val lifeAndroid = lifeSource.resolve("client/android")
+require(lifeAndroid.resolve("embedded/build.gradle.kts").isFile) {
+    "缺少 Life 原生源码。请运行 git submodule update --init integrations/shadow-life，或使用 -PshadowLifeSource=/path/to/shadow-life 联调。"
+}
+includeBuild(lifeAndroid) {
+    name = "shadow-life-native"
+    dependencySubstitution {
+        substitute(module("com.shadow.life:embedded")).using(project(":embedded"))
+    }
+}

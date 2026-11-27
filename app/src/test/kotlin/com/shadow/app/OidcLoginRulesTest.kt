@@ -13,7 +13,7 @@ import java.security.MessageDigest
 import java.util.Base64
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], application = android.app.Application::class)
 class OidcLoginRulesTest {
     private fun request() = AuthorizationRequest.Builder(
         AuthorizationServiceConfiguration(Uri.parse("https://auth.example.com/authorize"), Uri.parse("https://auth.example.com/token")),

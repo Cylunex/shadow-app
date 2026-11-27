@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.shadow.bot.*
+import com.shadow.life.LifeEntry
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -64,12 +65,21 @@ class EcosystemScreenTest {
         val list = compose.onAllNodes(hasScrollToIndexAction())[0]
         list.performScrollToNode(hasText("Life"))
         compose.onNodeWithText("Life").assertIsDisplayed()
+        for ((label, target) in listOf("进入生活" to LifeEntry.Home, "快速记录" to LifeEntry.QuickRecord, "全部服务" to LifeEntry.Services)) {
+            list.performScrollToNode(hasText(label))
+            compose.onNodeWithText(label).performClick()
+            val launched = shadowOf(compose.activity).nextStartedActivity
+            val expected = target.intent(compose.activity)
+            assertEquals(expected.component, launched.component)
+            assertEquals(target.name, launched.extras?.getString("com.shadow.life.extra.ENTRY"))
+        }
         list.performScrollToNode(hasText("当前服务未提供项目目录。"))
         compose.onNodeWithText("当前服务未提供项目目录。").assertIsDisplayed()
         val connected = initial.copy(bot = initial.bot.copy(projectDirectory = ProjectDirectory("host", 0, listOf(entry))))
         compose.runOnIdle { state.value = connected }
-        list.performScrollToIndex(0)
+        list.performScrollToNode(hasText("近期记录"))
         compose.onNodeWithText("近期记录").assertIsDisplayed()
+        list.performScrollToNode(hasText("我的书架"))
         compose.onNodeWithText("我的书架").assertIsDisplayed().performClick()
         compose.runOnIdle { state.value = connected.copy(bot = connected.bot.copy(syncIssue = "网络中断")) }
         compose.onNodeWithText("返回项目目录").assertIsDisplayed()
@@ -176,6 +186,7 @@ class EcosystemScreenTest {
             bot = BotState(connected = true, capabilities = setOf("nativeResources"), projectDirectory = directory)), vm) } }
         compose.onNodeWithText("选择来源项目").assertIsDisplayed()
         compose.onNodeWithText("本机应用").assertDoesNotExist()
+        compose.onNodeWithText("进入生活").assertDoesNotExist()
         compose.onNodeWithText("查看近期餐食").performClick()
         assertEquals(Destination.Project("life", true), vm.state.value.destination)
     }
@@ -237,6 +248,22 @@ class EcosystemScreenTest {
         compose.setContent { BotTheme { EcosystemScreen(ScreenState(bot = BotState(connected = true, projectDirectory = directory)), vm) } }
         compose.onNodeWithText("Garden · 私人创作").performClick()
         assertEquals(Destination.Project("garden"), vm.state.value.destination)
+    }
+
+    @Test fun lifeDirectoryKeepsBothTheWorkspaceAndActivityOnlyGatewayAccessible() {
+        val vm = BotViewModel(compose.activity.application)
+        val life = EcosystemProject("life", "Life", "生活记录", "", "", null)
+        val directory = ProjectDirectory("host", 1, listOf(life), projectActivity = true)
+        compose.setContent { BotTheme {
+            EcosystemScreen(ScreenState(bot = BotState(connected = true, projectDirectory = directory)), vm)
+        } }
+        val list = compose.onAllNodes(hasScrollToIndexAction())[0]
+        list.performScrollToNode(hasText("进入生活工作区"))
+        compose.onNodeWithText("进入生活工作区").performClick()
+        assertEquals(LifeEntry.Home.intent(compose.activity).component, shadowOf(compose.activity).nextStartedActivity.component)
+        list.performScrollToNode(hasText("项目记录与对话"))
+        compose.onNodeWithText("项目记录与对话").performClick()
+        assertEquals(Destination.Project("life"), vm.state.value.destination)
     }
 
     @Test fun nativeActivityOpensEachPartnersContentAndFreshEmptyResultsWithdrawIt() {

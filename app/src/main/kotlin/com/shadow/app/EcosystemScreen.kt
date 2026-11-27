@@ -33,11 +33,11 @@ import com.shadow.bot.ProjectDirectory
 import com.shadow.bot.ProjectRecord
 import com.shadow.bot.ResourceRef
 import com.shadow.bot.ResourceListPage
+import com.shadow.life.LifeEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 
 internal enum class LocalShadowApp(val label: String, val purpose: String, val packageId: String) {
-    Life("Life", "饮食、健康与收支", "com.shadow.life"),
     Media("Media", "阅读、观看与收听", "com.shadow.media"),
     Link("Link", "网络与私有连接", "com.shadow.link");
 
@@ -115,6 +115,7 @@ internal class ProjectBrowseMemory {
     var query by remember(state.baseUrl, directory?.connectionId, picking) { mutableStateOf("") }
     fun open(entry: EcosystemProject) { vm.navigate(Destination.Project(entry.id, picking)) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!picking) item { LifeWorkspace() }
         if (!picking && previews.isNotEmpty()) item {
             Text("近期记录", style = MaterialTheme.typography.titleLarge)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -156,11 +157,20 @@ internal class ProjectBrowseMemory {
                         Text(listOf(entry.name, entry.title).filter(String::isNotBlank).distinct().joinToString(" · "),
                             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         if (entry.description.isNotBlank()) Text(entry.description, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (entry.preview != null) Text("查看${entry.preview}", style = MaterialTheme.typography.labelMedium)
+                        if (!picking && entry.id == "life") {
+                            Text("进入生活工作区", style = MaterialTheme.typography.labelMedium)
+                            if (canEnter(entry)) {
+                                TextButton(onClick = { open(entry) }) {
+                                    Text(if (catalog?.projectActivity == true) "项目记录与对话" else "查看项目记录")
+                                }
+                            }
+                        }
+                        else if (entry.preview != null) Text("查看${entry.preview}", style = MaterialTheme.typography.labelMedium)
                         else if (canEnter(entry)) Text("项目对话与事项", style = MaterialTheme.typography.labelMedium)
                     }
                 }
-                if (canEnter(entry)) Surface(onClick = { open(entry) }, shape = MaterialTheme.shapes.medium, content = row)
+                if (!picking && entry.id == "life") Surface(onClick = { context.startActivity(LifeEntry.Home.intent(context)) }, shape = MaterialTheme.shapes.medium, content = row)
+                else if (canEnter(entry)) Surface(onClick = { open(entry) }, shape = MaterialTheme.shapes.medium, content = row)
                 else Surface(shape = MaterialTheme.shapes.medium, content = row)
             }
         }
@@ -168,6 +178,21 @@ internal class ProjectBrowseMemory {
             item { PersonalSites(vm::shareError) }
             item { Text("本机应用", style = MaterialTheme.typography.titleLarge) }
             item { LocalApplications(context, visible, vm::shareError) }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun LifeWorkspace() {
+    val context = LocalContext.current
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Life", style = MaterialTheme.typography.titleLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { context.startActivity(LifeEntry.Home.intent(context)) }) { Text("进入生活") }
+                OutlinedButton(onClick = { context.startActivity(LifeEntry.QuickRecord.intent(context)) }) { Text("快速记录") }
+                TextButton(onClick = { context.startActivity(LifeEntry.Services.intent(context)) }) { Text("全部服务") }
+            }
         }
     }
 }

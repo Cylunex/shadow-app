@@ -3,16 +3,21 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+// Use the same settings as the native domain library, including its AppAuth callback.
+extra["lifeEmbeddedHost"] = true
+apply(from = gradle.includedBuild("shadow-life-native").projectDir.resolve("gradle/life-config.gradle"))
+
 android {
     namespace = "com.shadow.app"
     compileSdk = 36
     defaultConfig {
         applicationId = "com.shadow.app"
-        manifestPlaceholders["appAuthRedirectScheme"] = "com.shadow.app"
+        @Suppress("UNCHECKED_CAST")
+        manifestPlaceholders.putAll(project.extra["lifeManifestConfig"] as Map<String, String>)
         minSdk = 29
         targetSdk = 36
-        versionCode = 29
-        versionName = "0.19.0"
+        versionCode = 30
+        versionName = "0.20.0"
     }
     buildFeatures { compose = true }
     testOptions { unitTests.isIncludeAndroidResources = true }
@@ -23,17 +28,23 @@ android {
 }
 kotlin { jvmToolchain(17) }
 dependencies {
-    implementation("org.unifiedpush.android:connector:3.3.5")
+    implementation("com.shadow.life:embedded")
+    (project.extra["lifeSamsungAar"] as File?)?.let { implementation(files(it)) }
+    implementation("org.unifiedpush.android:connector:3.3.5") {
+        exclude(group = "com.google.crypto.tink", module = "tink")
+    }
+    // Both UnifiedPush and Life's encrypted preferences use the Android Tink distribution.
+    implementation("com.google.crypto.tink:tink-android:1.23.0")
     implementation("net.openid:appauth:0.11.1")
     implementation("androidx.work:work-runtime-ktx:2.10.5")
     implementation(project(":bot-core")) { exclude(group = "org.json", module = "json") }
-    implementation(platform("androidx.compose:compose-bom:2024.06.00"))
+    implementation(platform("androidx.compose:compose-bom:2025.10.01"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.activity:activity-compose:1.11.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.3")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.3")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("androidx.compose.ui:ui-test-junit4")
