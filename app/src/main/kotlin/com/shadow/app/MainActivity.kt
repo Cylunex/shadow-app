@@ -13,6 +13,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Add
@@ -48,7 +51,11 @@ class MainActivity : ComponentActivity() {
     private val model by lazy { ViewModelProvider(this)[BotViewModel::class.java] }
     private fun receiveShare(incoming: Intent?) {
         if (incoming == null) return
-        incoming.getStringExtra("bot-entry")?.let { model.openNotification(it); incoming.removeExtra("bot-entry") }
+        incoming.getStringExtra("bot-entry")?.let {
+            model.openNotification(it, incoming.getStringExtra("bot-session"))
+            incoming.removeExtra("bot-entry")
+            incoming.removeExtra("bot-session")
+        }
         try {
             if (incoming.action in listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE, Intent.ACTION_PROCESS_TEXT)) model.dismissShare()
             @Suppress("DEPRECATION")
@@ -101,6 +108,8 @@ class MainActivity : ComponentActivity() {
     val back = {
         if (state.destination == Destination.Memories && state.bot.memoryBrowser.detail != null) vm.closeMemory()
         else vm.navigate(when (state.destination) {
+            Destination.Library, Destination.Conversations -> Destination.Ecosystem
+            Destination.Settings -> state.settingsOrigin
             Destination.MessageContext -> Destination.Search
             Destination.WorkDetail -> state.workOrigin
             Destination.ArtifactPreview -> Destination.WorkDetail
@@ -108,9 +117,11 @@ class MainActivity : ComponentActivity() {
             else -> Destination.Conversations
         })
     }
-    BackHandler(state.destination != Destination.Conversations && state.bot.connected) { back() }
+    BackHandler(state.destination != Destination.Ecosystem) { back() }
     var menuOpen by remember(state.destination) { mutableStateOf(false) }
-    Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = {
+    Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
+        if (state.destination.isHomeTab) ShadowNavigation(state.destination, vm::navigate)
+    }, topBar = {
         TopAppBar(title = {
             if (state.destination == Destination.Chat) Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -122,7 +133,9 @@ class MainActivity : ComponentActivity() {
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else Text(when (state.destination) {
-            Destination.Conversations -> "Shadow"
+            Destination.Ecosystem -> "我的生态"
+            Destination.Library -> "我的资料"
+            Destination.Conversations -> "我的助手"
             Destination.Chat -> role?.name ?: "聊天"
             Destination.Search -> "搜索聊天记录"
             Destination.MessageContext -> "消息前后文"
@@ -138,19 +151,19 @@ class MainActivity : ComponentActivity() {
             Destination.Growth -> "成长手记"
             Destination.Persona -> "角色与人设"
         }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }, navigationIcon = {
-            if (state.destination != Destination.Conversations && state.bot.connected) IconButton(onClick = { back() }) {
+            if (!state.destination.isHomeTab) IconButton(onClick = { back() }) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
             }
         }, actions = {
-            if (state.destination == Destination.Conversations) {
+            if (state.destination.isHomeTab) {
                 IconButton(onClick = { vm.navigate(Destination.Settings) }) { Icon(Icons.Outlined.Settings, "连接设置") }
-                if ("createRole" in state.bot.capabilities) IconButton(onClick = { vm.navigate(Destination.CreateRole) }) { Icon(Icons.Outlined.Add, "添加伙伴") }
+                if (state.destination == Destination.Conversations && "createRole" in state.bot.capabilities) IconButton(onClick = { vm.navigate(Destination.CreateRole) }) { Icon(Icons.Outlined.Add, "添加伙伴") }
             } else if (state.destination == Destination.Chat) {
                 Box {
                     IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.MoreVert, "聊天选项") }
                     DropdownMenu(menuOpen, { menuOpen = false }) {
                         if ("messageHistory" in state.bot.capabilities) DropdownMenuItem(text = { Text("搜索聊天记录") }, onClick = { menuOpen = false; vm.navigate(Destination.Search) })
-                        DropdownMenuItem(text = { Text("事项与成果") }, onClick = { menuOpen = false; vm.navigate(Destination.Progress) })
+                        if (!state.directGateway || "work" in state.bot.capabilities) DropdownMenuItem(text = { Text("事项与成果") }, onClick = { menuOpen = false; vm.navigate(Destination.Progress) })
                         if ("contactArchive" in state.bot.capabilities) DropdownMenuItem(text = { Text(if (role?.archived == true) "移回聊天列表" else "归档聊天") }, onClick = { menuOpen = false; vm.archiveContact() })
                         if ("personas" in state.bot.capabilities) DropdownMenuItem(text = { Text("角色与人设") }, onClick = { menuOpen = false; vm.navigate(Destination.Persona) })
                         if ("memories" in state.bot.capabilities) DropdownMenuItem(text = { Text("共享记忆") }, onClick = { menuOpen = false; vm.navigate(Destination.Memories) })
@@ -163,7 +176,7 @@ class MainActivity : ComponentActivity() {
         }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background))
     }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()) {
-            val error = state.notice ?: state.bot.error
+            val error = state.notice ?: state.bot.error.takeUnless { state.destination == Destination.Library }
             if (error != null) Surface(color = MaterialTheme.colorScheme.errorContainer) {
                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(error, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
@@ -171,6 +184,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
             when (state.destination) {
+                Destination.Ecosystem -> EcosystemScreen(state, vm)
+                Destination.Library -> PersonalLibraryScreen(vm::discussInAssistant, state.libraryIncomingText, vm::libraryTextHandled)
                 Destination.Conversations -> Contacts(state, vm)
                 Destination.Chat -> key(state.bot.selected) { Chat(state, vm) }
                 Destination.Settings -> Settings(state, vm)
@@ -187,6 +202,19 @@ class MainActivity : ComponentActivity() {
                 Destination.Growth -> GrowthScreen(state, vm)
                 Destination.Persona -> PersonaEditor(state, vm)
             }
+        }
+    }
+}
+
+@Composable private fun ShadowNavigation(selected: Destination, navigate: (Destination) -> Unit) {
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+        listOf(
+            Triple(Destination.Ecosystem, "生态", Icons.Outlined.Home),
+            Triple(Destination.Library, "资料", Icons.AutoMirrored.Outlined.List),
+            Triple(Destination.Conversations, "助手", Icons.Outlined.Face),
+        ).forEach { (tab, name, symbol) ->
+            NavigationBarItem(selected = selected == tab, onClick = { if (selected != tab) navigate(tab) },
+                icon = { Icon(symbol, contentDescription = null) }, label = { Text(name) })
         }
     }
 }
@@ -208,16 +236,23 @@ class MainActivity : ComponentActivity() {
         notifications = granted; BackgroundChecks.configure(context, granted)
     }
     val login = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
-        vm.finishUnifiedLogin(result.resultCode == android.app.Activity.RESULT_OK)
+        vm.finishUnifiedLogin(result.resultCode == android.app.Activity.RESULT_OK, result.data?.getBooleanExtra("cleanup-incomplete", false) == true)
     }
-    var legacy by remember { mutableStateOf(false) }
-    var address by rememberSaveable(state.baseUrl) { mutableStateOf(state.baseUrl) }
-    // A launch token must never enter savedInstanceState or the persistent store.
-    var token by remember { mutableStateOf("") }
+    var direct by rememberSaveable(state.directGateway) { mutableStateOf(state.directGateway) }
+    var legacy by remember(direct) { mutableStateOf(false) }
+    var address by remember(state.baseUrl, direct) { mutableStateOf(if (direct == state.directGateway) state.baseUrl else "") }
+    var token by remember(direct) { mutableStateOf("") }
     LazyColumn(contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item { Text("连接你的 Losna", style = MaterialTheme.typography.headlineSmall) }
-        item { Text("填写服务地址，通过浏览器登录你的统一账号。完成后会自动回到伙伴。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        item { OutlinedTextField(address, { address = it }, label = { Text("服务地址") }, placeholder = { Text("https://example.com/dsh/") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
+        item { Text("连接我的助手", style = MaterialTheme.typography.headlineSmall) }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = !direct, onClick = { direct = false }, label = { Text("Losna / DSH") }, enabled = !state.connecting)
+            FilterChip(selected = direct, onClick = { direct = true }, label = { Text("助手网关") }, enabled = !state.connecting)
+        } }
+        item { Text(if (direct) "填写兼容 Shadow Product API v1 的网关地址和网关签发的访问令牌。"
+            else "填写服务地址，通过浏览器登录你的统一账号。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        item { OutlinedTextField(address, { address = it }, label = { Text(if (direct) "Product API 根地址" else "服务地址") },
+            placeholder = { Text(if (direct) "https://example.com/shadow/api/" else "https://example.com/dsh/") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
+        if (!direct) {
         state.loginName?.let { name -> item { Text("统一登录 · $name", style = MaterialTheme.typography.bodyMedium) } }
         item { Button(onClick = {
             vm.beginUnifiedLogin(address)?.let { base ->
@@ -228,12 +263,16 @@ class MainActivity : ComponentActivity() {
             Text(if (state.connecting) "正在登录…" else if (state.loginName != null) "重新登录" else "使用统一账号登录")
         } }
         item { TextButton(onClick = { legacy = !legacy }, enabled = !state.connecting) { Text(if (legacy) "收起口令连接" else "使用启动口令连接") } }
-        if (legacy) {
-        item { OutlinedTextField(token, { token = it }, label = { Text("当前启动口令") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth()) }
-        item { Button(onClick = { vm.connect(address, token); token = "" }, enabled = !state.connecting && !state.storageError && !state.bot.busy && address.isNotBlank() && token.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text(if (state.connecting) "正在连接…" else "连接") } }
         }
-        item { Text("对话、工作和记忆由现有服务端保存。手机关闭后，伙伴仍可继续处理已接收的事项。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (state.baseUrl.isNotBlank()) item {
+        if (legacy || direct) {
+            item { OutlinedTextField(token, { token = it }, label = { Text(if (direct) "网关访问令牌" else "当前启动口令") },
+                visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth()) }
+            item { Button(onClick = { vm.connect(address, token, direct); token = "" }, enabled = !state.connecting && !state.storageError && !state.bot.busy && address.isNotBlank() && token.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                Text(if (state.connecting) "正在连接…" else "连接")
+            } }
+        }
+        item { Text("聊天记录由助手服务保存。个人笔记和站点保存在这台设备上。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (state.baseUrl.isNotBlank() && (!state.directGateway || "inbox" in state.bot.capabilities || notifications)) item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("后台提醒")
@@ -246,13 +285,23 @@ class MainActivity : ComponentActivity() {
             }
         }
         if ("deviceSessions" in state.bot.capabilities) item { MobileSettings(state, vm) }
-        if (state.baseUrl.isNotBlank()) item { TextButton(onClick = vm::disconnect, enabled = !state.connecting && !state.bot.busy) { Text("断开本机连接") } }
+        if (state.baseUrl.isNotBlank()) item {
+            if (state.confirmingDraftRemoval) {
+                Column {
+                    Text("断开会清除这个助手连接的本机草稿和待上传附件。个人资料库将保留。")
+                    Row {
+                        TextButton(onClick = vm::cancelDisconnect) { Text("保留连接") }
+                        TextButton(onClick = { vm.disconnect(discardDrafts = true) }) { Text("清除草稿并断开") }
+                    }
+                }
+            } else TextButton(onClick = { vm.disconnect() }, enabled = !state.connecting && !state.bot.busy) { Text("断开本机连接") }
+        }
         if (state.bot.pending.isNotEmpty()) item { Text("待确认消息", style = MaterialTheme.typography.titleMedium) }
         items(state.bot.pending, key = { it.id }) { pending ->
             Column {
                 Text("${pending.label}：${pending.text.ifBlank { "等待服务端确认" }}", maxLines = 3)
                 Row {
-                    TextButton(onClick = { vm.retry(pending.id) }, enabled = !state.bot.busy && !state.connecting && !state.bot.needsLogin) { Text("重试") }
+                    TextButton(onClick = { vm.retry(pending.id) }, enabled = !state.bot.busy && !state.connecting && !state.bot.needsLogin && pending.supportedBy(state.bot.capabilities, state.directGateway)) { Text("重试") }
                     TextButton(onClick = { vm.removePending(pending.id) }, enabled = !state.bot.busy && !state.connecting) { Text("移除待发记录") }
                 }
             }

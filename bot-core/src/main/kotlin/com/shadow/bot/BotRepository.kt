@@ -21,11 +21,13 @@ data class BotState(
     val growth: GrowthState = GrowthState(),
     val browser: BrowserHandoffState = BrowserHandoffState(),
     val commitments: CommitmentState = CommitmentState(),
+    val projectDirectory: ProjectDirectory? = null,
 )
 
 /** Serializes user writes with snapshot/event refresh; cursors are never shared between contacts. */
 class BotRepository(private val api: ProductApi, private val store: StateStore) {
     private val mutex = Mutex()
+    private val projectConnectionId = UUID.randomUUID().toString()
     private val boundSession = store.read().session
     private fun currentSession(session: Session? = store.read().session) = session?.id == boundSession?.id &&
         (session == null && boundSession == null || session != null && boundSession != null && session.sameAccount(boundSession))
@@ -386,43 +388,61 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         } finally { if (request == contextRequest) mutable.value = mutable.value.copy(contextBusy = false) }
     }
 
+    private fun withdrawAccess(error: ApiFailure) {
+        clearBrowser(close = true)
+        clearCommitments(close = true)
+        clearGrowth(close = true)
+        clearWorks(close = true)
+        clearMemories(close = true)
+        clearMessageContext()
+        clearWorkLocked()
+        generation = null
+        memoryEpoch = -1L
+        cursor = 0
+        olderMessages = emptyList()
+        olderCursor = null
+        mutable.value = BotState(pending = mutable.value.pending, needsLogin = error.status == 401 || error.accountDenied, error = error.message)
+        store.clearCache()
+    }
     private suspend fun operation(silent: Boolean = false, block: suspend () -> Unit) = mutex.withLock {
         if (!currentSession()) return@withLock
         if (!silent) mutable.value = mutable.value.copy(busy = true, error = null)
         try { block() }
         catch (error: CancellationException) { throw error }
         catch (error: Exception) {
+            if (!currentSession()) return@withLock
+            if (error is ApiFailure && error.status in setOf(401, 403)) {
+                withdrawAccess(error)
+                return@withLock
+            }
             val message = when (error) {
                 is ApiFailure -> error.message
                 is IllegalArgumentException -> error.message ?: "输入无效。"
                 else -> "连接中断，稍后可刷新；未确认的消息保留原编号重试。"
             }
             mutable.value = mutable.value.copy(liveReply = null)
-            val expired = error is ApiFailure && error.status == 401
-            if (error is ApiFailure && error.status in setOf(401, 403)) {
-                clearBrowser()
-                clearCommitments()
-                clearGrowth()
-                clearWorks()
-                clearMemories()
-                clearMessageContext()
-                store.clearCache(); olderMessages = emptyList(); olderCursor = null
-                mutable.value = mutable.value.copy(messages = emptyList(), roles = emptyList(), works = emptyList(), searchResults = emptyList(), searchCursor = null, historyCursor = null, workDetail = null, artifactText = null)
-            } else if (error !is ApiFailure && error !is IllegalArgumentException) {
+            if (!mutable.value.needsLogin && error !is ApiFailure && error !is IllegalArgumentException) {
                 val cache = runCatching { cacheForSession() }.getOrNull()
                 if (cache != null) mutable.value = mutable.value.copy(connected = true, offline = true, cachedAt = cache.savedAt,
                     roles = if (mutable.value.roles.isEmpty()) cache.roles else mutable.value.roles,
                     messages = if (mutable.value.messages.isEmpty() && mutable.value.selected == cache.entryId) cache.messages else mutable.value.messages)
             }
-            mutable.value = if (silent && !expired) mutable.value.copy(syncIssue = "连接暂时中断，正在重试")
-                else mutable.value.copy(error = message, needsLogin = expired)
+            mutable.value = if (silent) mutable.value.copy(syncIssue = "连接暂时中断，正在重试")
+                else mutable.value.copy(error = message)
 
         } finally { if (!silent) mutable.value = mutable.value.copy(busy = false) }
     }
 
     private suspend fun refreshLocked(refreshDetails: Boolean = true) {
-        val hello = api.handshake()
+        val hello = try { api.handshake() } catch (failure: ApiFailure) {
+            if (boundSession?.gateway != null && failure.status == 403)
+                throw ApiFailure(403, failure.message ?: "网关拒绝了当前账号。", accountDenied = true)
+            throw failure
+        }
         if (!currentSession()) return
+        // Publish withdrawals immediately even if a later inbox or snapshot read fails.
+        val directory = hello.projects?.let { ProjectDirectory(hello.generation, hello.memoryEpoch, it, projectConnectionId) }
+        if (mutable.value.projectDirectory != directory) mutable.value = mutable.value.copy(projectDirectory = directory)
         if (generation != hello.generation || memoryEpoch != hello.memoryEpoch || "browserHandoff" !in hello.capabilities) clearBrowser()
         if (generation != hello.generation || memoryEpoch != hello.memoryEpoch || "commitmentDetails" !in hello.capabilities || ("commitmentBrowse" in mutable.value.capabilities) != ("commitmentBrowse" in hello.capabilities)) clearCommitments()
         val currentRole = mutable.value.roles.find { it.id == mutable.value.selected }
@@ -433,6 +453,11 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         if (generation != hello.generation || memoryEpoch != hello.memoryEpoch || "workBrowse" !in hello.capabilities) clearWorks()
         if (generation != hello.generation || memoryEpoch != hello.memoryEpoch || "memories" !in hello.capabilities ||
             ("memoryBrowse" in mutable.value.capabilities) != ("memoryBrowse" in hello.capabilities)) clearMemories()
+        if (boundSession?.gateway != null && mutable.value.capabilities != hello.capabilities) {
+            if ("workDetails" !in hello.capabilities) clearWorkLocked()
+            mutable.value = mutable.value.copy(capabilities = hello.capabilities,
+                works = if ("work" in hello.capabilities) mutable.value.works else emptyList())
+        }
         if (generation != null && generation != hello.generation) {
             clearMessageContext()
             mutable.value = mutable.value.copy(searchResults = emptyList(), searchCursor = null, searchDone = false)
@@ -484,8 +509,8 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
             val currentIds = snapshot.messages.map { it.role to it.id }.toSet()
             if (olderMessages.isNotEmpty()) olderMessages = previous.messages.filter { (it.role to it.id) !in currentIds }
             messages = olderMessages.filter { (it.role to it.id) !in currentIds } + snapshot.messages
-            works = snapshot.works.filter { it.entryId == selected }
-            runCatching { store.markRead(selected, snapshot.messages.lastOrNull()?.id.orEmpty(), snapshot.cursor) }
+            works = if (boundSession?.gateway == null || "work" in hello.capabilities) snapshot.works.filter { it.entryId == selected } else emptyList()
+            boundSession?.let { session -> runCatching { store.markRead(session, selected, snapshot.messages.lastOrNull()?.id.orEmpty(), snapshot.cursor) } }
         }
         if (!currentSession()) return
         generation = hello.generation
@@ -506,7 +531,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
                 if (old?.copy(savedAt = saved.savedAt) != saved) store.writeCache(saved)
             }
         }
-        if (selected == null) clearWorkLocked()
+        if (selected == null || "workDetails" !in hello.capabilities) clearWorkLocked()
         else if (refreshDetails) refreshWorkLocked()
     }
     suspend fun refresh(silent: Boolean = false) = operation(silent = silent && mutable.value.connected) { refreshLocked() }
@@ -541,6 +566,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         else { cursor = events.cursor; mutable.value = mutable.value.copy(syncIssue = null) }
     }
     suspend fun loadHistory() = operation(silent = true) {
+        if (boundSession?.gateway != null && "messageHistory" !in mutable.value.capabilities) return@operation
         val entry = mutable.value.selected ?: return@operation
         val before = olderCursor ?: return@operation
         mutable.value = mutable.value.copy(historyBusy = true)
@@ -576,7 +602,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
             throw error
         }
     }
-    suspend fun artifactContent(artifact: Artifact, entryId: String) = api.artifactContent(artifact, entryId)
+    suspend fun artifactContent(artifact: Artifact, entryId: String) = guardedTransfer { api.artifactContent(artifact, entryId) }
     fun clearLiveReply() { mutable.value = mutable.value.copy(liveReply = null) }
     private fun persist(pending: List<PendingCommand>, consume: PendingCommand? = null) {
         store.update { current ->
@@ -598,18 +624,25 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
     }
     suspend fun uploadAttachment(id: String, entryId: String, name: String, mediaType: String, bytes: ByteArray): Attachment {
         require("attachments" in mutable.value.capabilities && mutable.value.roles.any { it.id == entryId }) { "当前服务尚未启用附件上传。" }
-        try { return api.uploadAttachment(id, entryId, name, mediaType, bytes) }
-        catch (error: ApiFailure) {
-            if (error.status == 401) mutable.value = mutable.value.copy(needsLogin = true, error = error.message)
+        return guardedTransfer { api.uploadAttachment(id, entryId, name, mediaType, bytes) }
+    }
+    suspend fun attachmentContent(attachment: Attachment, entryId: String) = guardedTransfer { api.attachmentContent(attachment, entryId) }
+    // File transfers can run alongside the inbox. Serialize only a resulting access withdrawal.
+    private suspend fun <T> guardedTransfer(block: suspend () -> T): T {
+        check(currentSession() && !mutable.value.needsLogin) { "助手连接已变化，请重新读取。" }
+        return try {
+            block().also { check(currentSession() && !mutable.value.needsLogin) { "助手连接已变化，请重新读取。" } }
+        } catch (error: ApiFailure) {
+            if (error.status in setOf(401, 403)) mutex.withLock { if (currentSession()) withdrawAccess(error) }
             throw error
         }
     }
-    suspend fun attachmentContent(attachment: Attachment, entryId: String) = api.attachmentContent(attachment, entryId)
     suspend fun send(text: String, attachments: List<Attachment> = emptyList()): Boolean {
         var queued = false
         val entryId = mutable.value.selected
         operation {
             requireNotNull(entryId)
+            require(boundSession?.gateway == null || "chat" in mutable.value.capabilities) { "当前网关未开放消息发送。" }
             require((text.isNotBlank() || attachments.isNotEmpty()) && text.length <= 4000) { "请输入消息或选择附件，文字最多 4000 字。" }
             require(attachments.isEmpty() || "attachments" in mutable.value.capabilities) { "当前服务尚未启用附件消息。" }
             require(mutable.value.pending.size < 20) { "请先处理已有待发送消息。" }
@@ -626,10 +659,9 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
     }
     private suspend fun transmit(message: PendingCommand) {
         refreshLocked(refreshDetails = false)
+        check(currentSession() && !mutable.value.needsLogin) { "助手连接已变化，请重新读取。" }
         require(mutable.value.roles.any { it.id == message.entryId }) { "原角色已不可用，消息尚未重发。" }
-        if (message.action.startsWith("work.")) require("workDetails" in mutable.value.capabilities) { "当前服务不支持原生事项操作。" }
-        if (message.action.startsWith("commitment.")) require("commitmentDetails" in mutable.value.capabilities) { "当前服务不支持持续事项管理。" }
-        if (message.action.startsWith("memory.")) require("memoryActions" in mutable.value.capabilities) { "当前服务不支持逐条记忆操作。" }
+        require(message.supportedBy(mutable.value.capabilities, boundSession?.gateway != null)) { "当前服务未开放这项操作。" }
         api.send(message, requireNotNull(generation))
         persist(mutable.value.pending.filterNot { it.id == message.id })
         // An accepted command is not a completed answer; the subsequent snapshot is authoritative.
@@ -706,20 +738,27 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         return queued
     }
     private suspend fun <T> guardedRead(block: suspend () -> T): T = mutex.withLock {
-        try { block() } catch (error: ApiFailure) {
-            if (error.status in setOf(401, 403)) {
-                clearBrowser()
-                clearCommitments()
-                clearGrowth()
-                clearWorks()
-                clearMemories()
-                clearMessageContext()
-                store.clearCache(); olderMessages = emptyList(); olderCursor = null
-                mutable.value = mutable.value.copy(needsLogin = error.status == 401, messages = emptyList(), roles = emptyList(), works = emptyList(),
-                    searchResults = emptyList(), liveReply = null, workDetail = null, artifactText = null, error = error.message)
+        check(currentSession() && !mutable.value.needsLogin) { "助手连接已变化，请重新读取。" }
+        try { block().also { check(currentSession()) { "助手连接已变化，请重新读取。" } } } catch (error: ApiFailure) {
+            if (currentSession() && error.status in setOf(401, 403)) withdrawAccess(error)
+            throw error
+        }
+    }
+    suspend fun readProjectPreview(directory: ProjectDirectory, project: EcosystemProject): ProjectPreview {
+        fun currentDirectory() = currentSession() && !mutable.value.needsLogin && mutable.value.projectDirectory == directory
+        check(currentDirectory() && project in directory.projects && project.preview != null) { "项目连接已变化，请重新打开。" }
+        // A domain skill can take seconds. Chat and permission refresh must continue during the read.
+        val result = try {
+            api.projectPreview(project)
+        } catch (error: ApiFailure) {
+            when (error.status) {
+                401 -> mutex.withLock { if (currentDirectory()) withdrawAccess(error) }
+                403 -> if (currentDirectory()) refresh(silent = true)
             }
             throw error
         }
+        check(currentDirectory()) { "项目连接已变化，请重新读取。" }
+        return result
     }
     suspend fun memory(id: String): MemoryDetail = guardedRead { api.memory(id) }
     suspend fun submitMemory(item: MemoryItem, action: String, text: String): Boolean {

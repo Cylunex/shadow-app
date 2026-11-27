@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.shadow.bot.*
@@ -43,6 +44,40 @@ class BotScreenTest {
         }
     }
 
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi") fun personalWorkspaceOpensWithoutAnAssistantAndReturnsToTheOriginOfSettings() {
+        val vm = model()
+        compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
+        compose.onNodeWithText("我的生态").assertIsDisplayed()
+        screenshot("ecosystem-offline-320")
+        compose.onNodeWithText("资料").performClick()
+        compose.onNodeWithText("我的资料").assertIsDisplayed()
+        compose.onNodeWithContentDescription("连接设置").performClick()
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithText("我的资料").assertIsDisplayed()
+        compose.onNodeWithText("助手").performClick()
+        compose.onNodeWithText("设置连接").performClick()
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithText("我的助手").assertIsDisplayed()
+    }
+
+    @Test fun incomingTextCanBeCollectedBeforeConnectingOrChoosingAnAssistant() {
+        val vm = model()
+        compose.runOnIdle { vm.receiveShare("旅途中读到的一段文字") }
+        compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
+        compose.onNodeWithText("旅途中读到的一段文字").assertIsDisplayed()
+        compose.onNodeWithText("存入我的资料").performClick()
+        compose.onNodeWithText("我的资料").assertIsDisplayed()
+        compose.runOnIdle {
+            assertNull(vm.state.value.sharedText)
+            assertTrue(vm.state.value.bot.pending.isEmpty())
+            vm.discussInAssistant("阅读笔记\n\n带给伙伴的片段")
+        }
+        compose.onNodeWithText("阅读笔记\n\n带给伙伴的片段").assertIsDisplayed()
+        compose.onNodeWithText("存入我的资料").assertDoesNotExist()
+        compose.onNodeWithText("生态").performClick()
+        compose.runOnIdle { assertNull(vm.state.value.sharedText) }
+    }
+
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi") fun mobileDevicesRemainReadableAtNarrowWidth() {
         val vm = model()
         val device = BotDevice("synthetic", "合成的手机设备", true, true, now, now, now + 86400000, 1, "ready")
@@ -55,7 +90,7 @@ class BotScreenTest {
 
     @Test fun contactsSupportSearchRecoveryAndDrafts() {
         val vm = model()
-        compose.setContent { BotTheme { BotScreen(ScreenState(bot = bot, drafts = mapOf("creative" to "想试试一种新写法")), vm) } }
+        compose.setContent { BotTheme { BotScreen(ScreenState(destination = Destination.Conversations, bot = bot, drafts = mapOf("creative" to "想试试一种新写法")), vm) } }
         compose.onNodeWithText("草稿 · 想试试一种新写法").assertIsDisplayed()
         screenshot("contacts-393")
         compose.onNodeWithText("进行中 1").performClick()
@@ -313,7 +348,7 @@ class BotScreenTest {
     }
     @Test fun archivedContactsDoNotDisappearAndSearchResultsShowFullText() {
         val vm = model()
-        val state = mutableStateOf(ScreenState(bot = bot.copy(roles = roles.map { if (it.id == "reading") it.copy(archived = true) else it }, capabilities = bot.capabilities + "contactArchive")))
+        val state = mutableStateOf(ScreenState(destination = Destination.Conversations, bot = bot.copy(roles = roles.map { if (it.id == "reading") it.copy(archived = true) else it }, capabilities = bot.capabilities + "contactArchive")))
         compose.setContent { BotTheme { BotScreen(state.value, vm) } }
         compose.onNodeWithText("阅读伙伴").assertDoesNotExist()
         compose.onNodeWithText("已归档").performClick()
@@ -396,6 +431,31 @@ class BotScreenTest {
         compose.onNodeWithText("使用启动口令连接").performClick()
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("当前启动口令"))
         compose.onNodeWithText("当前启动口令").assertIsDisplayed()
+    }
+
+    @Test fun readOnlyGatewayWithdrawsSendAndWorkControls() {
+        val vm = model()
+        val state = ScreenState(destination = Destination.Chat, directGateway = true,
+            bot = bot.copy(selected = "assistant", capabilities = setOf("messageHistory")))
+        compose.setContent { BotTheme { BotScreen(state, vm) } }
+        compose.onNodeWithContentDescription("发送消息").assertDoesNotExist()
+        compose.onNodeWithContentDescription("聊天选项").performClick()
+        compose.onNodeWithText("搜索聊天记录").assertIsDisplayed()
+        compose.onNodeWithText("事项与成果").assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi") fun gatewayFormUsesIndependentAddressAndCredential() {
+        val vm = model()
+        compose.setContent { BotTheme { BotScreen(ScreenState(destination = Destination.Settings, baseUrl = "https://example.com/dsh/"), vm) } }
+        compose.onNodeWithText("助手网关").performClick()
+        compose.onNodeWithText("使用统一账号登录").assertDoesNotExist()
+        compose.onNodeWithText("https://example.com/dsh/").assertDoesNotExist()
+        compose.onNodeWithText("Product API 根地址").performTextInput("https://example.com/bridge/")
+        compose.onNodeWithText("网关访问令牌").performTextInput("synthetic")
+        compose.onNodeWithText("连接", useUnmergedTree = true).performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Losna / DSH").performScrollTo().performClick()
+        compose.onNodeWithText("网关访问令牌").assertDoesNotExist()
+        compose.onNodeWithText("https://example.com/dsh/").assertIsDisplayed()
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi") fun commitmentSearchShowsFullCountAndMoreWithoutClaimingLegacyWindow() {

@@ -12,6 +12,14 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class MobileLifecycleTest {
+    @Test fun readMarksAndNotificationLedgersBelongToOneConnection() {
+        val session = Session("https://example.com/api/", emptyList(), id = "current")
+        val row = JSONObject().put("server", session.baseUrl)
+        assertFalse(matchesNotificationSession(row, session))
+        assertFalse(matchesNotificationSession(row.put("session", "previous"), session))
+        assertTrue(matchesNotificationSession(row.put("session", "current"), session))
+        assertFalse(matchesNotificationSession(row, session.copy(baseUrl = "https://example.com/elsewhere/")))
+    }
     @Test fun audioIsBoundedRandomAccessAndErasedOnRelease() {
         val original = byteArrayOf(1, 2, 3, 4)
         val audio = MemoryAudio(original); val output = ByteArray(5)

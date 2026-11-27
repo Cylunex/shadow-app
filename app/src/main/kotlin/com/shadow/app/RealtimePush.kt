@@ -41,7 +41,10 @@ internal object RealtimePush {
     }
     fun reconnect(context: Context) {
         val row = state(context)
-        if (row.optString("session") != SecureStateStore(context).read().session?.id) { disable(context); return }
+        if (row.optString("session") != SecureStateStore(context).read().session?.id) {
+            if (row.optBoolean("enabled")) disable(context)
+            return
+        }
         if (!enabled(context)) return
         if (UnifiedPush.getAckDistributor(context) == null) { status(context, row.optString("instance"), "unavailable"); return }
         UnifiedPush.register(context, instance = row.getString("instance"), messageForDistributor = "Shadow 伙伴通知", vapid = row.optString("vapid").takeIf { it.isNotBlank() && it != "null" })
@@ -100,7 +103,7 @@ class PushRegistrationWorker(context: Context, parameters: WorkerParameters) : C
                 if (hello.generation != inbox.generation) return Result.retry()
                 val entries = JSONObject(); inbox.items.forEach { entries.put(it.entryId, JSONObject().put("message", it.messageId).put("workSequence", it.workSequence)) }
                 if (store.read().session?.id != session.id) return Result.success()
-                store.writePrivate("notifications", JSONObject().put("server", session.baseUrl).put("session", session.id).put("epoch", hello.memoryEpoch).put("entries", entries).toString())
+                store.writeNotificationLedger(session, hello.memoryEpoch, entries)
             }
             }
             if (store.read().session?.id != session.id || RealtimePush.state(applicationContext).optLong("revision") != row.optLong("revision")) return Result.success()

@@ -40,7 +40,17 @@ if (process.argv[3]) {
   lifeServer = createServer(async (req, res) => {
     if (req.headers.authorization !== 'Bearer synthetic-fixture') { res.writeHead(403); res.end(); return; }
     res.setHeader('content-type', 'application/json');
-    if (req.url === '/api/capabilities?include_schemas=true') { res.end(JSON.stringify({ capabilities: [] })); return; }
+    if (req.url === '/api/capabilities?include_schemas=true') {
+      res.end(JSON.stringify({ capabilities: [{ name: 'life.list_meals', description: 'Synthetic meals',
+        input_schema: { type: 'object', properties: { limit: { type: 'integer' } }, additionalProperties: false } }] }));
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/api/meals?limit=6') {
+      res.end(JSON.stringify({ items: [{ id: 'meal_fixture', occurred_on: '2026-01-01', occurred_at: null, time_zone: 'Asia/Shanghai',
+        meal_type: 'lunch', note: null, revision: 1, items: [], payments: [], source_ids: [] }],
+        next_cursor: null, as_of: '2026-01-01T12:00:00Z' }));
+      return;
+    }
     if (req.method !== 'POST' || req.url !== '/api/assets') { res.writeHead(404); res.end(); return; }
     const chunks = []; for await (const chunk of req) chunks.push(Buffer.from(chunk));
     const bytes = Buffer.concat(chunks), sha256 = createHash('sha256').update(bytes).digest('hex');

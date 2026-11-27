@@ -29,7 +29,7 @@ import kotlinx.coroutines.delay
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         HorizontalDivider()
         Text("设备与实时通知", style = MaterialTheme.typography.titleMedium)
-        if (!state.deviceManaged) Text("重新登录或用口令连接后，可启用本机设备会话。", style = MaterialTheme.typography.bodySmall)
+        if (!state.deviceManaged && !state.directGateway) Text("重新登录或用口令连接后，可启用本机设备会话。", style = MaterialTheme.typography.bodySmall)
         if ("realtimePush" in state.bot.capabilities && state.deviceManaged) {
             Row {
                 Column(Modifier.weight(1f)) {

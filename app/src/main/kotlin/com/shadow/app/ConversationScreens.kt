@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import com.shadow.bot.BotRole
+import com.shadow.bot.supportedBy
 import com.shadow.bot.Attachment
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -52,10 +53,25 @@ import kotlinx.coroutines.launch
     }.sortedByDescending { it.lastMessageAt }
     Column(Modifier.fillMaxSize()) {
         if (state.sharedText != null || state.sharedUris.isNotEmpty()) Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (state.sharedUris.isEmpty()) "选择伙伴，编辑分享内容后发送" else "选择伙伴，添加 ${state.sharedUris.size} 个附件", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                TextButton(onClick = vm::dismissShare) { Text("取消") }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                Text(if (state.sharedUris.isEmpty()) "选择伙伴，编辑分享内容后发送" else "选择伙伴，添加 ${state.sharedUris.size} 个附件", style = MaterialTheme.typography.bodyMedium)
+                state.sharedText?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Row {
+                    if (state.systemShare && state.sharedText != null && state.sharedUris.isEmpty()) {
+                        TextButton(onClick = vm::collectSharedText) { Text("存入我的资料") }
+                    }
+                    TextButton(onClick = vm::dismissShare) { Text("取消") }
+                }
             }
+        }
+        if (state.bot.roles.isEmpty() && !state.bot.connected && state.baseUrl.isBlank()) {
+            Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("连接你的助手", style = MaterialTheme.typography.headlineSmall)
+                Text("登录后即可选择伙伴，继续已有对话。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(onClick = { vm.navigate(Destination.Settings) }) { Text("设置连接") }
+            }
+            return@Column
         }
         OutlinedTextField(query, { query = it }, placeholder = { Text("搜索伙伴或最近消息") },
             leadingIcon = { Icon(Icons.Outlined.Search, null) },
@@ -154,7 +170,7 @@ import kotlinx.coroutines.launch
     Column(Modifier.fillMaxSize()) {
         if (bot.offline) Text("离线副本 · 连接后核对最新内容", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val ongoing = bot.works.count { it.isOngoing() }
-        if (ongoing > 0) Surface(onClick = { vm.navigate(Destination.Progress) }, color = MaterialTheme.colorScheme.background,
+        if (ongoing > 0 && (!state.directGateway || "work" in bot.capabilities)) Surface(onClick = { vm.navigate(Destination.Progress) }, color = MaterialTheme.colorScheme.background,
             shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
             Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -168,9 +184,9 @@ import kotlinx.coroutines.launch
             if (messages.isEmpty() && pending.isEmpty()) Column(Modifier.align(Alignment.Center).padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 BotAvatar(role?.name ?: "S", role?.id.orEmpty(), 64.dp)
-                Text(if (bot.busy) "正在读取对话…" else "和${role?.name ?: "伙伴"}聊聊", style = MaterialTheme.typography.titleLarge)
-                Text("从一句问候，或一件想做的事开始。", color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium)
+                Text(if (bot.busy) "正在读取对话…" else if (state.directGateway && "chat" !in bot.capabilities) "暂无对话记录" else "和${role?.name ?: "伙伴"}聊聊", style = MaterialTheme.typography.titleLarge)
+                if (!state.directGateway || "chat" in bot.capabilities) Text("从一句问候，或一件想做的事开始。",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
             LazyColumn(Modifier.fillMaxSize(), state = scroll, reverseLayout = true,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -184,7 +200,7 @@ import kotlinx.coroutines.launch
                     Column(horizontalAlignment = Alignment.End, modifier = Modifier.fillMaxWidth()) {
                         MessageBubble(command.text, true, "${command.label} · 等待确认", command.attachments, vm)
                         Row {
-                            TextButton(onClick = { vm.retry(command.id) }, enabled = !bot.busy && !bot.needsLogin) { Text("重试") }
+                            TextButton(onClick = { vm.retry(command.id) }, enabled = !bot.busy && !bot.needsLogin && command.supportedBy(bot.capabilities, state.directGateway)) { Text("重试") }
                             TextButton(onClick = { vm.removePending(command.id) }, enabled = !bot.busy) { Text("移除记录") }
                         }
                         Text("移除本机记录不会撤回已接收的操作。", style = MaterialTheme.typography.labelSmall,
@@ -198,10 +214,10 @@ import kotlinx.coroutines.launch
                             Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 20.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                         MessageBubble(message.text, message.role == "user",
-                            listOf(if (message.role == "user") "" else message.personaName, messageTime(message.at)).filter(String::isNotBlank).joinToString(" · "), message.attachments, vm, message.id, "companionVoice" in state.bot.capabilities)
+                            listOf(if (message.role == "user") "" else message.personaName, messageTime(message.at)).filter(String::isNotBlank).joinToString(" · "), message.attachments, vm, message.id, state.deviceManaged && "companionVoice" in state.bot.capabilities)
                     }
                 }
-                if (bot.historyCursor != null) item(key = "history-loader") {
+                if (bot.historyCursor != null && (!state.directGateway || "messageHistory" in bot.capabilities)) item(key = "history-loader") {
                     TextButton(onClick = vm::loadHistory, enabled = !bot.historyBusy && !bot.busy,
                         modifier = Modifier.fillMaxWidth()) { Text(if (bot.historyBusy) "正在读取…" else "查看更早消息") }
                 }
@@ -215,7 +231,8 @@ import kotlinx.coroutines.launch
         if (state.speaking) TextButton(onClick = vm::stopSpeaking, modifier = Modifier.fillMaxWidth()) { Text("停止朗读") }
         val attachments = state.attachmentDrafts[bot.selected].orEmpty()
         if (attachments.isNotEmpty()) AttachmentDrafts(attachments, vm)
-        Composer(text, attachments, "attachments" in bot.capabilities, !bot.busy && !bot.needsLogin && bot.selected != null,
+        if (state.directGateway && "chat" !in bot.capabilities) Text("当前网关未开放消息发送。", Modifier.padding(16.dp))
+        else Composer(text, attachments, "attachments" in bot.capabilities, !bot.busy && !bot.needsLogin && bot.selected != null,
             onChange = vm::draft, onSend = { followingLatest = true; vm.send(text) }, onFiles = { vm.addAttachments(it) }, onDictate = vm::dictate, onVoiceStart = vm::beginDictation, onVoiceError = vm::shareError)
     }
 }
@@ -299,6 +316,7 @@ import kotlinx.coroutines.launch
                         if (!own && messageId != null && companionVoice) DropdownMenuItem(text = { Text("伙伴音色 · 播放或接续") }, onClick = { actions = false; vm.companionVoice(messageId) })
                         if (!own && companionVoice) DropdownMenuItem(text = { Text("停止各设备伙伴语音") }, onClick = { actions = false; vm.interruptCompanionVoice() })
                         if (!own && text.isNotBlank()) DropdownMenuItem(text = { Text("手机朗读") }, onClick = { actions = false; vm.speak(text) })
+                        if (messageId != null && text.isNotBlank()) DropdownMenuItem(text = { Text("存入我的资料") }, onClick = { actions = false; vm.collectMessage(messageId, own) })
                         DropdownMenuItem(text = { Text("复制全文") }, onClick = { clipboard.setText(AnnotatedString(text.ifBlank { attachments.joinToString("\n") { it.name } })); actions = false })
                     }
                 }

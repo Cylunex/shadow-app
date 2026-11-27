@@ -39,7 +39,7 @@ class OidcLoginActivity : Activity() {
             try {
                 val base = HttpProductApi.normalizeBase(requireNotNull(intent.getStringExtra("base")))
                 val current = store.read()
-                require(current.pending.isEmpty() || current.session?.baseUrl == base) { "请先处理原服务的待发记录。" }
+                require(current.pending.isEmpty() || current.session?.let { it.baseUrl == base && it.gateway == null } == true) { "请先处理原服务的待发记录。" }
                 val config = NativeLoginConfig.parse(base, HttpProductApi.from(Session(base, emptyList())).nativeLoginConfig())
                 AuthorizationServiceConfiguration.fetchFromIssuer(Uri.parse(config.issuer), { discovery, error ->
                     if (isFinishing || isDestroyed) return@fetchFromIssuer
@@ -102,21 +102,21 @@ class OidcLoginActivity : Activity() {
                         val api = HttpProductApi.from(provisional, BearerTokens { requireNotNull(auth.accessToken) })
                         val identity = api.nativeIdentity()
                         check(identity.getString("issuer") == provisional.oidc!!.issuer && identity.getString("client_id") == expected.clientId && identity.getString("sub").isNotBlank())
-                        val session = enrollMobile(api, provisional.copy(oidc = requireNotNull(provisional.oidc).copy(subject = identity.getString("sub"), name = identity.optString("name", "本人"))))
+                        val verified = provisional.copy(oidc = requireNotNull(provisional.oidc).copy(subject = identity.getString("sub"), name = identity.optString("name", "本人")))
+                        store.read().withConnection(verified)
+                        val session = enrollMobile(api, verified)
                         var keepData = false
                         check(store.readPrivate("oidc-login")?.let(::JSONObject)?.optString("id") == attemptId)
                         store.update { current ->
                             check((current.session?.id ?: "") == attempt.optString("previous", "")) { "连接已变更，请重新登录。" }
                             keepData = current.session?.canKeepData(session) == true
-                            require(current.pending.isEmpty() || keepData) { "请使用原账号登录并处理待发记录后，再切换账号。" }
-                            if (keepData) current.copy(session = session) else SavedState(session = session)
+                            current.withConnection(session)
                         }
-                        if (!keepData) {
-                            store.clearCache(); store.writePrivate("notifications", "{}"); store.writePrivate("read-marks", "{}")
-                            java.io.File(cacheDir, "shared-results").deleteRecursively()
-                        }
-                        store.pruneDraftFiles(); cancelAttempt()
-                        setResult(RESULT_OK); finish()
+                        setResult(RESULT_OK)
+                        val cleaned = runCatching { store.cleanConnectionFiles(cacheDir, changedAccount = !keepData) }.getOrDefault(false)
+                        if (!cleaned) setResult(RESULT_OK, Intent().putExtra("cleanup-incomplete", true))
+                        cancelAttempt()
+                        finish()
                     } catch (error: CancellationException) { throw error }
                     catch (error: Exception) { failed(when {
                         error is ApiFailure && error.status == 403 -> "此账号未获准访问当前伙伴，请使用已绑定的本人账号。"

@@ -15,8 +15,9 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class ApiFailure(val status: Int, message: String) : IOException(message)
+class ApiFailure(val status: Int, message: String, val accountDenied: Boolean = false) : IOException(message)
 interface ProductApi {
+    suspend fun projectPreview(project: EcosystemProject): ProjectPreview = throw ApiFailure(404, "当前服务尚未开放项目预览。")
     suspend fun enrollDevice(name: String): DeviceGrant = throw ApiFailure(503, "设备会话尚未启用。")
     suspend fun devices(): List<BotDevice> = throw ApiFailure(503, "设备会话尚未启用。")
     suspend fun revokeDevice(device: BotDevice) { throw ApiFailure(503, "设备会话尚未启用。") }
@@ -59,8 +60,10 @@ interface ProductApi {
 
 fun interface BearerTokens { suspend fun token(): String }
 
-class HttpProductApi private constructor(private val base: HttpUrl, cookies: List<String>, private val bearer: BearerTokens? = null) : ProductApi {
+class HttpProductApi private constructor(private val base: HttpUrl, cookies: List<String>, private val bearer: BearerTokens? = null,
+    private val gateway: GatewayAccess? = null) : ProductApi {
     private val connectionId = java.util.UUID.randomUUID().toString()
+    private val apiRoot = if (gateway != null) base else requireNotNull(base.resolve("losna/agent/api/"))
     private val jar = object : CookieJar {
         val values = cookies.mapNotNull { Cookie.parse(base, it) }.toMutableList()
         override fun loadForRequest(url: HttpUrl): List<Cookie> = synchronized(values) {
@@ -78,13 +81,14 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         .addInterceptor { chain ->
             val request = chain.request()
             if (bearer == null) chain.proceed(request) else {
-                require(request.url.scheme == base.scheme && request.url.host == base.host && request.url.port == base.port && request.url.encodedPath.startsWith(endpoint("").encodedPath))
+                require(request.url.scheme == apiRoot.scheme && request.url.host == apiRoot.host && request.url.port == apiRoot.port &&
+                    request.url.encodedPath.startsWith(apiRoot.encodedPath)) { "请求超出当前服务范围。" }
                 val token = kotlinx.coroutines.runBlocking { bearer.token() }
                 chain.proceed(request.newBuilder().header("Authorization", "Bearer $token").removeHeader("Cookie").build())
             }
         }
         .retryOnConnectionFailure(false).connectTimeout(15, TimeUnit.SECONDS).callTimeout(30, TimeUnit.SECONDS).build()
-    private fun endpoint(path: String) = base.resolve("losna/agent/api/$path")!!
+    private fun endpoint(path: String) = requireNotNull(apiRoot.resolve(path))
     private suspend fun request(path: String, body: JSONObject? = null, timeout: Long = 30): JSONObject = withContext(Dispatchers.IO) {
         val builder = Request.Builder().url(endpoint(path)).header("Accept", "application/json")
         if (body != null) builder.header("X-Losna-Request", "1").post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -103,8 +107,12 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
                 413 -> if (path == "speech") "这段回复较长，请使用手机朗读。" else "消息过长，请缩短后发送。"
                 else -> "服务暂时不可用（${response.code}）。"
             })
-            if (response.body?.contentType()?.subtype != "json") throw IOException("地址未返回 Bot 数据，请检查 DSH 地址与代理前缀。")
-            JSONObject(response.body!!.string())
+            if (response.body?.contentType()?.subtype != "json") throw IOException("地址未返回助手数据，请检查服务地址与路径。")
+            val jsonBody = requireNotNull(response.body)
+            if (path.startsWith("project-preview/")) require(!jsonBody.source().request(64 * 1024L + 1)) {
+                "项目数据超出预览范围。"
+            }
+            JSONObject(jsonBody.string())
         }
     }
     override suspend fun enrollDevice(name: String): DeviceGrant = request("auth/devices", JSONObject().put("name", name)).let { DeviceGrant(it.getString("id"), it.getString("token"), it.getLong("expiresAt")) }
@@ -174,13 +182,27 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
             row.string("generation").takeIf(String::isNotEmpty), if (row.has("epoch")) row.getLong("epoch") else null,
             row.string("revision").takeIf(String::isNotEmpty), row.optBoolean("unchanged"))
     }
-    override suspend fun handshake(): Handshake {
-        val row = request("handshake")
+    override suspend fun projectPreview(project: EcosystemProject): ProjectPreview {
+        requireNotNull(project.preview) { "项目未提供数据预览。" }
+        return parseProjectPreview(project, request("project-preview/${project.id}"))
+    }
+    override suspend fun handshake(): Handshake = parseHandshake(request("handshake"))
+    private fun gatewayAccount(row: JSONObject): String? {
+        if (row.isNull("accountId")) return null
+        val account = row.get("accountId")
+        if (account !is String || account.isBlank() || account.length > 256) throw ApiFailure(403, "网关账号标识无效，请重新连接。")
+        return account
+    }
+    private fun parseHandshake(row: JSONObject): Handshake {
         require(row.getInt("protocolVersion") == 1) { "服务协议不兼容，请更新客户端。" }
+        if (gateway?.accountId != null && gateway.accountId != gatewayAccount(row)) throw ApiFailure(403, "网关账号已变化，请重新连接。")
         val capabilities = row.getJSONObject("capabilities")
+        val enabled = capabilities.keys().asSequence().filter { capabilities.optBoolean(it) }.toMutableSet()
+        if (gateway != null && "work" !in enabled) enabled.removeAll(setOf("workDetails", "workBrowse", "artifactText", "artifactDownload"))
+        if (gateway != null && "memories" !in enabled) enabled.removeAll(setOf("memoryActions", "memoryBrowse"))
         return Handshake(row.getString("generation"), row.getJSONArray("conversations").objects().map {
             BotRole(it.getString("entryId"), it.getString("id"), it.getString("name"), it.string("personaId"), archived = it.optBoolean("archived"), contactVersion = it.optLong("contactVersion"))
-        }, capabilities.keys().asSequence().filter { capabilities.optBoolean(it) }.toSet(), row.optLong("memoryEpoch"))
+        }, enabled, row.optLong("memoryEpoch"), parseProjects(row.optJSONArray("projects")))
     }
     override suspend fun snapshot(entryId: String): Snapshot {
         val row = request("snapshot?entryId=${encode(entryId)}")
@@ -285,7 +307,16 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
     }
     private fun parsePersona(row: JSONObject) = PersonaSettings(row.getString("entryId"), row.getInt("revision"), row.getString("active"), row.getBoolean("contactEnabled"),
         row.getJSONArray("cards").objects().map { PersonaCard(it.getString("id"), it.getString("name"), it.optString("displayName", row.string("baseName")), it.getString("instructions"), it.optBoolean("inheritIdentity", true)) })
-    fun session() = Session(base.toString(), synchronized(jar.values) { jar.values.map(Cookie::toString) }, id = connectionId)
+    fun session(): Session {
+        check(gateway == null && bearer == null)
+        return Session(base.toString(), synchronized(jar.values) { jar.values.map(Cookie::toString) }, id = connectionId)
+    }
+    suspend fun verifyGateway(): Session {
+        val access = requireNotNull(gateway)
+        val row = request("handshake")
+        parseHandshake(row)
+        return Session(base.toString(), emptyList(), id = connectionId, gateway = access.copy(accountId = gatewayAccount(row)))
+    }
     override suspend fun uploadAttachment(id: String, entryId: String, name: String, mediaType: String, bytes: ByteArray): Attachment = withContext(Dispatchers.IO) {
         require(bytes.isNotEmpty() && bytes.size <= 20 * 1024 * 1024) { "单个附件不能超过 20 MiB。" }
         val url = endpoint("attachments").newBuilder().addQueryParameter("id", id).addQueryParameter("entryId", entryId).addQueryParameter("name", name).build()
@@ -308,6 +339,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         }
     }
     suspend fun login(token: String) = withContext(Dispatchers.IO) {
+        check(gateway == null && bearer == null)
         require(token.isNotBlank()) { "请输入当前 DSH 启动口令。" }
         val url = base.newBuilder().addQueryParameter("token", token.trim()).build()
         client.newCall(Request.Builder().url(url).build()).execute().use { response ->
@@ -317,17 +349,25 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
     }
     companion object {
         fun normalizeBase(value: String): String {
-            val url = value.trim().toHttpUrl()
-            require(url.isHttps && url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null) { "请填写不含口令或参数的 HTTPS DSH 地址。" }
+            val url = runCatching { value.trim().toHttpUrl() }.getOrNull()
+            require(url != null && url.isHttps && url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null) { "请填写不含凭据或参数的 HTTPS 服务地址。" }
             return url.newBuilder().encodedPath(url.encodedPath.trimEnd('/') + "/").build().toString()
         }
         fun from(session: Session, bearer: BearerTokens? = null): HttpProductApi {
+            return clientFor(session, normalizeBase(session.baseUrl).toHttpUrl(), bearer)
+        }
+        private fun clientFor(session: Session, base: HttpUrl, bearer: BearerTokens?): HttpProductApi {
+            session.gateway?.let { access ->
+                require(bearer == null)
+                return HttpProductApi(base, emptyList(), BearerTokens { access.token }, access)
+            }
             val effective = session.device?.let { device -> BearerTokens { device.token } } ?: bearer
             require(session.oidc == null || effective != null) { "统一登录需要有效的令牌提供方。" }
-            return HttpProductApi(normalizeBase(session.baseUrl).toHttpUrl(), if (effective != null) emptyList() else session.cookies, effective)
+            return HttpProductApi(base, if (effective != null) emptyList() else session.cookies, effective)
         }
         // Only synthetic loopback test fixtures bypass the production HTTPS requirement.
         internal fun fixture(base: HttpUrl, bearer: BearerTokens? = null) = HttpProductApi(base, emptyList(), bearer)
+        internal fun fixture(session: Session) = clientFor(session, session.baseUrl.toHttpUrl(), null)
         private fun encode(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
         private fun sha256(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     }

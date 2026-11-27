@@ -22,6 +22,26 @@ class BotRepositoryTest {
         "已读完第一篇", false, "user_input", "等待下一篇材料", null, "work-one", setOf("commitment.resume", "commitment.cancel"))
     private fun commitmentPage() = CommitmentPage("losna", "one", 0, "revision-one", listOf(commitment()), false)
 
+    @Test fun gatewayReadOnlyChatCannotQueueOrRetryAndDeniedAccessWithdrawsRemoteData() = runBlocking {
+        val api = Api()
+        val store = Store()
+        val pending = PendingCommand("existing-id", "losna", "retry", 1)
+        store.saved = SavedState(Session("https://example.com/api/", emptyList(), gateway = GatewayAccess("synthetic")),
+            pending = listOf(pending), drafts = mapOf("losna" to "draft"))
+        val repo = BotRepository(api, store)
+        repo.refresh()
+        repo.select("losna")
+        assertFalse(repo.send("new message"))
+        repo.retry(pending.id)
+        assertTrue(api.commands.isEmpty())
+        assertNotNull(store.cache)
+        api.handshakeError = ApiFailure(403, "access denied")
+        repo.refresh(silent = true)
+        assertEquals(BotState(pending = listOf(pending), needsLogin = true, error = "access denied"), repo.state.value)
+        assertNull(store.cache)
+        assertEquals("draft", store.saved.drafts["losna"])
+    }
+
     @Test fun commitmentSnapshotsPreserveUnchangedAndWithdrawOnAuthorityChanges() = runBlocking {
         val api = Api(); val repo = BotRepository(api, Store()); repo.refresh(); repo.select("losna"); repo.beginCommitments()
         val page = commitmentPage(); api.commitmentPages.add(page); repo.loadCommitments()

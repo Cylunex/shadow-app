@@ -28,7 +28,7 @@ data class MemoryPage(val generation: String, val epoch: Long, val query: String
 data class MemoryBrowserState(val active: Boolean = false, val query: String = "", val kind: String = "",
     val items: List<MemoryItem> = emptyList(), val next: String? = null, val revision: String? = null,
     val detail: MemoryDetail? = null, val loading: Boolean = false, val loaded: Boolean = false, val error: String? = null)
-data class Handshake(val generation: String, val roles: List<BotRole>, val capabilities: Set<String>, val memoryEpoch: Long = 0)
+data class Handshake(val generation: String, val roles: List<BotRole>, val capabilities: Set<String>, val memoryEpoch: Long = 0, val projects: List<EcosystemProject>? = null)
 data class Snapshot(val generation: String, val conversationId: String, val messages: List<Message>, val works: List<Work>, val cursor: Long, val historyCursor: String? = null, val memoryEpoch: Long = 0)
 data class MessagePage(val generation: String, val entryId: String, val epoch: Long, val query: String, val items: List<Message>, val next: String?)
 data class MessageRef(val id: String, val role: String)
@@ -52,6 +52,12 @@ data class PendingCommand(val id: String, val entryId: String, val text: String,
     val label: String get() = when (action) { "work.resume" -> "继续事项"; "work.cancel" -> "取消事项"; "memory.correct" -> "更正记忆"; "memory.quiet" -> "以后少提"; "memory.forget" -> "遗忘记忆"; else -> if (action.startsWith("commitment.")) commitmentActionLabel(action) else "消息" }
 }
 data class InboxItem(val entryId: String, val text: String, val at: Long, val activeWorks: Int, val messageId: String = "", val messageRole: String = "", val workSequence: Long = 0)
+fun PendingCommand.supportedBy(capabilities: Set<String>, directGateway: Boolean): Boolean = when {
+    action == "message" -> (!directGateway || "chat" in capabilities) && (attachments.isEmpty() || "attachments" in capabilities)
+    action.startsWith("work.") -> (!directGateway || "work" in capabilities) && "workDetails" in capabilities
+    action.startsWith("commitment.") -> "commitmentDetails" in capabilities
+    else -> "memoryActions" in capabilities
+}
 data class Inbox(val generation: String, val items: List<InboxItem>)
 data class PlanStep(val content: String, val status: String)
 data class WorkRun(val id: String, val state: String, val startedAt: Long, val finishedAt: Long, val result: String, val truncated: Boolean)
@@ -62,10 +68,29 @@ data class ArtifactText(val id: String, val workId: String, val name: String, va
 data class PersonaCard(val id: String, val name: String, val displayName: String, val instructions: String, val inheritIdentity: Boolean)
 data class PersonaSettings(val entryId: String, val revision: Int, val active: String, val contactEnabled: Boolean, val cards: List<PersonaCard>)
 data class OidcSession(val issuer: String, val subject: String, val clientId: String, val name: String, val authState: String)
-data class Session(val baseUrl: String, val cookies: List<String>, val oidc: OidcSession? = null, val id: String = "", val device: DeviceGrant? = null)
-fun Session.sameAccount(other: Session): Boolean = baseUrl == other.baseUrl &&
-    (oidc == null && other.oidc == null || oidc != null && other.oidc != null && oidc.issuer == other.oidc.issuer && oidc.subject == other.oidc.subject)
-fun Session.canKeepData(other: Session): Boolean = sameAccount(other) || baseUrl == other.baseUrl && oidc == null && other.oidc != null
+data class GatewayAccess(val token: String, val accountId: String? = null) {
+    init {
+        require(token.length in 1..8192 && token.all { it.code in 33..126 }) { "请输入有效的网关访问令牌。" }
+        require(accountId == null || accountId.isNotBlank() && accountId.length <= 256) { "网关账号标识无效。" }
+    }
+    override fun toString() = "GatewayAccess(…)"
+}
+data class Session(val baseUrl: String, val cookies: List<String>, val oidc: OidcSession? = null, val id: String = "", val device: DeviceGrant? = null,
+    val gateway: GatewayAccess? = null) {
+    init { require(gateway == null || cookies.isEmpty() && oidc == null && device == null) }
+}
+fun Session.sameAccount(other: Session): Boolean {
+    if (baseUrl != other.baseUrl) return false
+    if (gateway != null || other.gateway != null) {
+        if (gateway == null || other.gateway == null) return false
+        if (gateway.accountId != null || other.gateway.accountId != null) return gateway.accountId == other.gateway.accountId
+        return gateway.token == other.gateway.token
+    }
+    return oidc == null && other.oidc == null || oidc != null && other.oidc != null && oidc.issuer == other.oidc.issuer && oidc.subject == other.oidc.subject
+}
+fun Session.canKeepData(other: Session): Boolean = sameAccount(other) ||
+    baseUrl == other.baseUrl && gateway == null && oidc == null && other.oidc != null
+fun Session.sameConnection(other: Session?): Boolean = other != null && id == other.id && sameAccount(other)
 data class AttachmentDraft(val id: String, val uri: String = "", val name: String = "正在读取附件…", val status: String = "queued",
     val error: String? = null, val uploaded: Attachment? = null, val mediaType: String = "application/octet-stream", val localReady: Boolean = false)
 data class SavedState(val session: Session? = null, val pending: List<PendingCommand> = emptyList(),
@@ -75,10 +100,24 @@ interface StateStore {
     fun read(): SavedState
     fun write(state: SavedState)
     fun update(change: (SavedState) -> SavedState): SavedState = change(read()).also(::write)
-    fun markRead(entryId: String, messageId: String, sequence: Long) {}
+    fun markRead(session: Session, entryId: String, messageId: String, sequence: Long) {}
     fun readCache(): OfflineCache? = null
     fun writeCache(cache: OfflineCache) {}
     fun clearCache() {}
+}
+
+val SavedState.hasAssistantDrafts: Boolean
+    get() = drafts.values.any(String::isNotBlank) || workDrafts.values.any(String::isNotBlank) ||
+        commitmentDrafts.values.any(String::isNotBlank) || attachmentDrafts.values.any { it.isNotEmpty() }
+
+/** Keep retry IDs and drafts bound to the identity that created them. */
+fun SavedState.withConnection(next: Session): SavedState {
+    if (session?.canKeepData(next) == true) return copy(session = next)
+    require(pending.isEmpty()) { "请先用原账号处理待发记录，再切换连接。" }
+    require(!hasAssistantDrafts) {
+        "原连接还有草稿。请先保存或清空草稿，再切换连接。"
+    }
+    return SavedState(session = next)
 }
 
 internal fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
@@ -86,8 +125,9 @@ internal fun JSONObject.string(key: String) = if (isNull(key)) "" else optString
 
 object StateCodec {
     fun encode(state: SavedState): String = JSONObject().apply {
-        put("version", 7)
+        put("version", 8)
         state.session?.let { session -> put("session", JSONObject().put("baseUrl", session.baseUrl).put("cookies", JSONArray(session.cookies)).put("id", session.id).apply {
+            session.gateway?.let { put("gateway", JSONObject().put("token", it.token).put("accountId", it.accountId)) }
             session.device?.let { put("device", JSONObject().put("id", it.id).put("token", it.token).put("expiresAt", it.expiresAt)) }
             session.oidc?.let { put("oidc", JSONObject().put("issuer", it.issuer).put("subject", it.subject).put("clientId", it.clientId).put("name", it.name).put("authState", it.authState)) }
         }) }
@@ -101,12 +141,13 @@ object StateCodec {
     }.toString()
     fun decode(raw: String): SavedState {
         val json = JSONObject(raw)
-        require(json.getInt("version") in 1..7) { "本地资料版本不受支持" }
+        require(json.getInt("version") in 1..8) { "本地资料版本不受支持" }
         val session = json.optJSONObject("session")?.let { row ->
             val cookies = row.getJSONArray("cookies")
             Session(row.getString("baseUrl"), (0 until cookies.length()).map(cookies::getString), row.optJSONObject("oidc")?.let {
                 OidcSession(it.getString("issuer"), it.getString("subject"), it.getString("clientId"), it.getString("name"), it.getString("authState"))
-            }, row.optString("id", ""), row.optJSONObject("device")?.let { DeviceGrant(it.getString("id"), it.getString("token"), it.getLong("expiresAt")) })
+            }, row.optString("id", ""), row.optJSONObject("device")?.let { DeviceGrant(it.getString("id"), it.getString("token"), it.getLong("expiresAt")) },
+                row.optJSONObject("gateway")?.let { GatewayAccess(it.getString("token"), it.string("accountId").ifEmpty { null }) })
         }
         return SavedState(session, json.getJSONArray("pending").objects().map {
             PendingCommand(it.getString("id"), it.getString("entryId"), it.getString("text"), it.getLong("createdAt"), it.optString("action", "message"),

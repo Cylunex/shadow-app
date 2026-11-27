@@ -1,0 +1,83 @@
+package com.shadow.app
+
+import android.app.Application
+import android.net.Uri
+import java.io.File
+import java.util.UUID
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w320dp-h670dp-mdpi", application = Application::class)
+class PersonalLibraryScreenTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private var disk: String? = null
+    private var draft: String? = null
+    private fun model() = PersonalLibraryViewModel(compose.activity.application,
+        PersonalLibraryStore({ disk }, { disk = it }), { draft }, { draft = it })
+
+    private fun awaitState(condition: () -> Boolean) {
+        compose.waitUntil(5000) {
+            compose.waitForIdle()
+            condition()
+        }
+    }
+
+    @Test fun offlineCaptureRestoresEditorAndOnlyHandsOffTheSelectedNote() {
+        var model = model()
+        val active = mutableStateOf(model)
+        val share = mutableStateOf<String?>("分享进来的原文")
+        var handoff: String? = null
+        compose.setContent { BotTheme { PersonalLibraryContent(active.value, { handoff = it }, share.value) { share.value = null } } }
+        awaitState { share.value == null && draft?.contains("分享进来的原文") == true }
+        compose.onNodeWithText("正文").assertExists()
+        compose.onNodeWithText("标题").performTextInput("摘录")
+        awaitState { draft?.contains("摘录") == true }
+        compose.runOnIdle { model = model(); active.value = model }
+        awaitState { model.ready || model.notice != null }
+        assertTrue(model.notice, model.ready)
+        compose.onNodeWithText("摘录").assertExists()
+        compose.onNodeWithText("保存笔记").performClick()
+        awaitState { model.editor == null && model.notes.size == 1 && draft.isNullOrEmpty() }
+        compose.onNodeWithText("搜索标题或正文").performTextInput("不匹配")
+        compose.onNodeWithText("没有找到匹配的笔记。").assertExists()
+        compose.onNodeWithText("搜索标题或正文").performTextClearance()
+        assertNull(handoff)
+        compose.onNodeWithContentDescription("摘录的操作").performClick()
+        compose.onNodeWithText("加入助手草稿").performClick()
+        assertEquals("摘录\n\n分享进来的原文", handoff)
+        compose.onNodeWithContentDescription("摘录的操作").performClick()
+        compose.onNodeWithText("移除笔记").performClick()
+        compose.onNodeWithText("取消").performClick()
+        assertEquals(1, model.notes.size)
+        compose.onNodeWithContentDescription("摘录的操作").performClick()
+        compose.onNodeWithText("移除笔记").performClick()
+        compose.onNodeWithText("移除").performClick()
+        awaitState { model.notes.isEmpty() }
+    }
+
+    @Test fun filePickerResultDuringScreenRestoreIsMergedAndExported() {
+        val item = PersonalNote(UUID.randomUUID().toString(), "拾取资料", "离线导入")
+        val input = File(compose.activity.cacheDir, "library-import.json")
+        input.writeText(PersonalLibraryFile.encode(listOf(item)))
+        val output = File(compose.activity.cacheDir, "library-export.json")
+        val vm = model()
+        compose.setContent { BotTheme { PersonalLibraryContent(vm, {}, null, {}) } }
+        compose.runOnIdle {
+            vm.load()
+            vm.importFile(Uri.fromFile(input))
+            vm.exportFile(Uri.fromFile(output))
+        }
+        awaitState { !vm.busy && output.exists() }
+        assertEquals(listOf(item), vm.notes)
+        assertEquals(listOf(item), PersonalLibraryFile.decode(output.readText()))
+    }
+}

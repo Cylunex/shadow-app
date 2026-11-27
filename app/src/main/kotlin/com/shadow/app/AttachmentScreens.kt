@@ -98,7 +98,7 @@ internal fun attachmentSize(bytes: Long) = if (bytes < 1024 * 1024) "${(bytes + 
         Text("${attachmentSize(preview.attachment.bytes)} · ${preview.attachment.mediaType}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
             bitmap?.let { Image(it, preview.attachment.name, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth) }
-                ?: Text(if (preview.attachment.mediaType.startsWith("image/")) "图片暂无法预览，可以保存原件查看。" else "原件已上传到 Life，可保存后使用相应应用打开。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    ?: Text(if (preview.attachment.mediaType.startsWith("image/")) "图片暂无法预览，可以保存原件查看。" else "可保存原件，使用相应应用打开。", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Button(onClick = { saving = preview; save.launch(preview.attachment.name) }, modifier = Modifier.fillMaxWidth()) { Text("保存原件") }
     }

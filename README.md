@@ -1,8 +1,10 @@
 # Shadow
 
-连接 Losna / DSH 的个人 Bot，陪你聊天、记住共同经历，也一起把事情做好。
+Shadow 是个人生态的 Android 入口。打开应用即可访问常用服务、整理自己的资料，再把选定的内容带给助手。当前助手默认连接 Losna / DSH。
 
-首页展示伙伴、最近消息和在办事项，进入联系人即可聊天。支持添加伙伴、编辑人格卡、检索历史事项、查看计划、继续或取消执行、阅读文本成果和共享记忆，支持历史检索、草稿恢复、联系人归档、共享记忆检索与分类、来源与修改、成果保存和分享、系统语音，以及可选后台提醒。支持图片和文件附件，复用 Life 通用原件上传；也可从 Android 分享文字、图片或文件到聊天草稿。已有 Losna / doll 身份继续沿用，服务端统一承接对话、工作与记忆。
+- **生态**可以打开已安装的 Life、Media、Link，以及自己收藏的网站。连接支持项目目录的服务后，可以查看项目，并从已授权的生活、投资、阅读和影视项目读取近期记录。
+- **资料**保存本机加密笔记和站点，支持检索、编辑、JSON 导入与导出。系统分享的文字、选中的项目记录和聊天消息都能收进资料库。尚未连接助手时也可以使用。
+- **助手**沿用已有伙伴、人格、聊天、记忆与事项。选中资料后可指定伙伴，编辑草稿并发送。既有的附件、语音、设备会话与通知按连接能力提供。
 
 ## 开发
 
@@ -12,10 +14,11 @@ Android Kotlin / Compose；JDK 17、Android SDK 36。`app` 提供原生界面和
 ./gradlew :bot-core:test :app:testDebugUnitTest :app:compileDebugKotlin :app:lintDebug
 ```
 
-在连接设置中填写 DSH 根地址（含代理前缀）和当前启动口令。实际地址、凭据、签名资料不写入仓库。
+现有助手使用连接设置中的 Losna / DSH 模式。兼容 Shadow Product API v1 的独立网关可以使用自己的 HTTPS 接口根地址和网关令牌。实际地址、凭据和签名资料由使用者自行配置。
 
 ## 文档
 
+- [个人生态、资料归属与助手网关接入](docs/personal-workspace.md)
 - [设备会话、实时通知与伙伴音色](docs/bot-mobile-sessions-push-voice.md)
 - [Bot / Agent 当前缺口核对](docs/bot-agent-current-audit.md)
 - [浏览器接手与持续事项检索](docs/bot-browser-handoff.md)

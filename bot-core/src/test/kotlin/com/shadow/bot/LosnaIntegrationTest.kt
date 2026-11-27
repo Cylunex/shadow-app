@@ -286,6 +286,8 @@ class LosnaIntegrationTest {
             assertNotNull(address)
             val api = HttpProductApi.fixture(address.toHttpUrl())
             val hello = api.handshake(); assertTrue("attachments" in hello.capabilities)
+            val life = requireNotNull(hello.projects).single { it.id == "life" }
+            assertEquals(listOf(ProjectRecord("午餐", "2026-01-01 · 午餐")), api.projectPreview(life).items)
             val document = "synthetic attachment original".toByteArray()
             val id = UUID.randomUUID().toString()
             val first = api.uploadAttachment(id, "losna", "原始资料.pdf", "application/pdf", document)

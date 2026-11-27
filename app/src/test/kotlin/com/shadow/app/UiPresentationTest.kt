@@ -7,6 +7,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UiPresentationTest {
+    @Test fun sitesOpenOnlyWhenTheWholeNoteIsAWebAddress() {
+        assertEquals("example.com", personalSiteAddress(" https://example.com/shelf?q=book ")?.host)
+        assertEquals(8070, personalSiteAddress("http://example.com:8070/")?.port)
+        for (value in listOf("一段带 https://example.com 的笔记", "javascript:alert(1)", "intent://open", "https://name:secret@example.com",
+            "//example.com", "https://", "https://example.com:99999/", "https://example.com\nhttps://example.org")) {
+            assertNull(personalSiteAddress(value))
+        }
+    }
     private val zone = ZoneId.of("Asia/Shanghai")
     private fun at(value: String) = Instant.parse(value).toEpochMilli()
 
