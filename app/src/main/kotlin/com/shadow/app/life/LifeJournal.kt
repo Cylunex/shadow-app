@@ -8,7 +8,7 @@ import java.time.ZoneId
 import java.util.Locale
 import java.util.UUID
 
-internal data class JournalFood(val name: String, val quantity: String?, val unit: String?)
+internal data class JournalFood(val name: String, val quantity: String?, val unit: String?, val nutrients: List<Pair<String, String>> = emptyList())
 internal data class JournalMeal(
     val id: String, val mealType: String, val foods: List<JournalFood>, val note: String?, val snapshot: MealSnapshot? = null,
 )
@@ -99,7 +99,8 @@ internal suspend fun readJournalMeals(date: LocalDate, get: suspend (String) -> 
             val items = row.getJSONArray("items")
             meals[id] = JournalMeal(id, row.getString("meal_type"), List(items.length()) { position ->
                 val food = items.getJSONObject(position)
-                JournalFood(food.getString("name"), food.nullableText("quantity"), food.nullableText("unit"))
+                JournalFood(food.getString("name"), food.nullableText("quantity"), food.nullableText("unit"),
+                    nutrientFields.mapNotNull { (key, label) -> food.nullableText(key)?.let { label to it } })
             }, row.nullableText("note"), runCatching { MealSnapshot.from(row) }.getOrNull())
         }
         cursor = page.nullableText("next_cursor")

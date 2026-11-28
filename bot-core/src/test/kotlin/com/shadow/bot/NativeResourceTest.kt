@@ -67,6 +67,35 @@ class NativeResourceTest {
         }
     }
 
+    @Test fun standaloneVisitKeepsItsOwnSourceAndCannotBeTreatedAsATripChild() {
+        val scope = "a".repeat(64)
+        val visit = ResourceRef("life.standalone_visit","visit_personal",scope)
+        assertEquals(visit,parseResourceRef(visit.wireJson(),scope))
+        assertNull(parseResourceRef(visit.wireJson(),null))
+        assertNull(parseResourceRef(visit.wireJson().put("parentId","trip_other"),scope))
+        assertNull(parseResourceRef(visit.wireJson().put("kind","life.visit"),scope))
+    }
+
+    @Test fun lifeRecordsPreserveTheirExactParentAndAccountInDraftsAndRetries() {
+        val scope = "a".repeat(64)
+        val ref = ResourceRef("life.reservation", "booking_synthetic", scope, "trip_synthetic")
+        val card = ResourceDraft(ref, "预订")
+        val command = PendingCommand("cmd_synthetic", "losna", "", 1, resource = card)
+        val state = SavedState(resourceDrafts = mapOf("losna" to card), pending = listOf(command))
+        assertTrue(ref.isLifeRecordCard)
+        assertEquals(ref, parseResourceRef(ref.wireJson(), scope))
+        assertEquals(state, StateCodec.decode(StateCodec.encode(state)))
+        val capabilities = setOf("chat", "nativeResources", "lifeSource", "lifeRecordCards")
+        assertTrue(command.supportedBy(capabilities, true))
+        for (removed in capabilities) assertFalse(command.supportedBy(capabilities - removed, true))
+        assertFalse(command.copy(resource = card.copy(ref = ref.copy(lifeSourceScope = null))).supportedBy(capabilities, true))
+        assertNull(parseResourceRef(ref.wireJson()))
+        assertNull(parseResourceRef(ref.wireJson().apply { remove("parentId") }, scope))
+        assertNull(parseResourceRef(ref.wireJson().put("parentId", ref.id), scope))
+        assertNull(parseResourceRef(ref.wireJson().put("kind", "life.project"), scope))
+        assertNull(parseResourceRef(ref.wireJson().put("id", "../record"), scope))
+    }
+
     @Test fun aBoundCardRequiresTheSameSourceInTheDetailResponse() {
         val ref = ResourceRef.weightTrend.copy(lifeSourceScope = "a".repeat(64))
         val data = page(ref).put("points", JSONArray())

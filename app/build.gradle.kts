@@ -16,8 +16,8 @@ android {
         manifestPlaceholders.putAll(project.extra["lifeManifestConfig"] as Map<String, String>)
         minSdk = 29
         targetSdk = 36
-        versionCode = 31
-        versionName = "0.21.0"
+        versionCode = 32
+        versionName = "0.22.0"
     }
     buildFeatures { compose = true }
     testOptions { unitTests.isIncludeAndroidResources = true }

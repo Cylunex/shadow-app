@@ -20,13 +20,18 @@ internal data class DayRecordTarget(val domain: String, val kind: String, val id
                 "purchase" -> "/api/life/records/$id?sections=purchase"
                 else -> null
             }
-            "health" -> if (kind in healthKinds) "/api/health/records/$id" else null
+            "health" -> if (kind in healthKinds || kind == "weight_sample") "/api/health/records/$id" else null
             "travel" -> when (kind) {
                 "trip" -> "/api/travel/trips/$id"
-                "visit", "reservation", "trip_segment" -> parentId?.let { "/api/travel/trips/$it" }
+                "visit" -> parentId?.let { "/api/travel/trips/$it" } ?: "/api/travel/visits/$id"
+                "reservation", "trip_segment" -> parentId?.let { "/api/travel/trips/$it" }
                 else -> null
             }
-            "library" -> if (kind == "activity_capture") "/api/life/activities/$id" else null
+            "library" -> when (kind) {
+                "activity_capture" -> "/api/life/activities/$id"
+                "library_item" -> "/api/library/items/$id"
+                else -> null
+            }
             "items" -> when (kind) {
                 "owned_item" -> "/api/life/owned-items?id=$id&limit=1"
                 "owned_item_event" -> parentId?.let { "/api/life/owned-items?id=$it&limit=1" }
@@ -42,11 +47,35 @@ internal data class DayRecordTarget(val domain: String, val kind: String, val id
     }
 }
 
+internal fun dayRecordForCard(kind: String, id: String, parent: String?): DayRecordTarget {
+    if (kind == "standalone_visit") {
+        require(parent == null)
+        return DayRecordTarget("travel", "visit", id, null).also { require(it.path != null) }
+    }
+    val domain = when (kind) {
+        "meal" -> "meals"
+        "money_entry", "purchase" -> "money"
+        in healthKinds -> "health"
+        "trip", "visit", "reservation", "trip_segment" -> "travel"
+        "activity_capture", "library_item" -> "library"
+        "owned_item", "owned_item_event" -> "items"
+        "project", "action_completion" -> "plans"
+        else -> error("不支持的生活记录。")
+    }
+    return DayRecordTarget(domain, kind, id, parent).also { require(it.path != null) }
+}
+
+internal data class RefundSource(val id: String, val currency: String)
 internal data class DayRecordDetail(
     val title: String, val fields: List<Pair<String, String>>, val mealDate: LocalDate? = null,
+    val links: List<Pair<String, DayRecordTarget>> = emptyList(), val refundable: RefundSource? = null, val timeZone: String? = null,
 )
 
-private fun JSONObject.field(key: String): String? = if (isNull(key)) null else getString(key).takeIf(String::isNotBlank)
+private fun JSONObject.field(key: String): String? = when (val value = opt(key)) {
+    is String -> value.takeIf(String::isNotBlank)
+    is Number, is Boolean -> value.toString()
+    else -> null
+}
 private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)
 private fun JSONObject.requireRow(key: String, id: String?) = getJSONArray(key).objects().singleOrNull { it.field("id") == id }
     ?: error("当前账号已无法查看这条记录。")
@@ -76,6 +105,10 @@ private fun JSONObject.numberWithUnit(value: String, unit: String): String? {
 internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
     check(path != null)
     val fields = mutableListOf<Pair<String, String>>()
+    val links = mutableListOf<Pair<String, DayRecordTarget>>()
+    var refundable: RefundSource? = null
+    var timeZone: String? = null
+    fun link(label: String, next: DayRecordTarget) { if (next.path != null && next != this) links += label to next }
     fun add(label: String, value: String?) { if (value != null) fields.add(label to value) }
     fun append(row: JSONObject, vararg columns: Pair<String, String>) {
         for ((label, field) in columns) add(label, row.field(field))
@@ -104,6 +137,9 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
             check(entry.getString("record_id") == recordId && id in setOf(recordId, entry.getString("id")))
             add("金额", lifeMoneyText(entry.getString("amount"), entry.getString("currency"), entry.getInt("source_scale")))
             add("类型", lifeRecordLabel(entry.field("entry_type")))
+            if (json.optString("state") == "confirmed" && entry.field("entry_type") == "expense") {
+                refundable = RefundSource(entry.getString("id"), entry.getString("currency"))
+            }
             append(entry, "交易日期" to "occurred_on", "分类" to "category", "支付方式" to "payment_method", "备注" to "note")
             add("交易时间", timeOf(entry.field("occurred_at"), entry.zone()))
             entry.field("counterparty") ?: "收支详情"
@@ -130,13 +166,26 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
                 else -> "健康详情"
             }
         }
-        "travel" -> {
+        "travel" -> if (kind == "visit" && parentId == null) {
+            check(json.getString("id") == id && json.has("trip_id") && json.isNull("trip_id")) { "到访记录已变更。" }
+            append(json, "到访日期" to "occurred_on", "时区" to "time_zone", "纬度" to "latitude", "经度" to "longitude", "备注" to "note")
+            add("到访时间", timeOf(json.field("occurred_at"), json.zone()))
+            json.getString("place_name")
+        } else {
             val trip = json.getJSONObject("trip")
             check(trip.getString("id") == (if (kind == "trip") id else parentId))
             if (kind == "trip") {
                 append(trip, "开始日期" to "starts_on", "结束日期" to "ends_on", "时区" to "time_zone", "备注" to "note")
-                json.getJSONArray("visits").objects().forEach { add("到访", listOfNotNull(it.field("occurred_on"), it.field("place_name")).joinToString(" · ")) }
-                json.getJSONArray("reservations").objects().forEach { add("预订", it.field("title")) }
+                timeZone = trip.field("time_zone")
+                json.getJSONArray("visits").objects().forEach {
+                    link(listOfNotNull(it.field("occurred_on"), it.field("place_name")).joinToString(" · "), DayRecordTarget("travel", "visit", it.getString("id"), id))
+                }
+                json.getJSONArray("reservations").objects().forEach {
+                    link("预订 · " + it.getString("title"), DayRecordTarget("travel", "reservation", it.getString("id"), id))
+                }
+                json.optJSONArray("segments")?.objects()?.forEach {
+                    link(listOfNotNull(it.field("origin"), it.field("destination")).joinToString(" → "), DayRecordTarget("travel", "trip_segment", it.getString("id"), id))
+                }
                 trip.getString("title")
             } else {
                 val array = when (kind) { "visit" -> "visits"; "reservation" -> "reservations"; else -> "segments" }
@@ -157,7 +206,9 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
             if (kind == "owned_item") {
                 add("持有状态", lifeRecordLabel(item.field("ownership_state")))
                 append(item, "位置" to "location", "开始持有" to "started_on", "退货截止" to "return_by", "保修截止" to "warranty_ends_on")
-                item.getJSONArray("events").objects().forEach { add(it.getString("occurred_on"), lifeRecordLabel(it.field("event_kind"))) }
+                item.getJSONArray("events").objects().forEach {
+                    link(it.getString("occurred_on") + " · " + lifeRecordLabel(it.field("event_kind")), DayRecordTarget("items", "owned_item_event", it.getString("id"), id))
+                }
                 item.getString("name")
             } else {
                 val event = item.requireRow("events", id)
@@ -173,7 +224,9 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
             add("状态", lifeRecordLabel(project.field("state")))
             for ((label, section) in listOf("里程碑" to "milestones", "行动" to "actions")) {
                 for (item in project.getJSONArray(section).objects()) {
-                    add(label, listOfNotNull(item.getString("title"), lifeRecordLabel(item.field("state")), item.field("due_on")).joinToString(" · "))
+                    val caption = listOfNotNull(item.getString("title"), lifeRecordLabel(item.field("state")), item.field("due_on")).joinToString(" · ")
+                    if (section == "actions") link(caption, DayRecordTarget("plans", "action_completion", item.getString("id"), id))
+                    else add(label, caption)
                 }
             }
             project.getString("title")
@@ -197,5 +250,8 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
             json.getString("title")
         }
     }
-    return DayRecordDetail(title, fields)
+    if (domain == "money") json.optJSONArray("related_records")?.objects()?.forEach {
+        link(it.getString("title"), DayRecordTarget(it.getString("domain"), it.getString("kind"), it.getString("id"), null))
+    }
+    return DayRecordDetail(title, fields, links = links, refundable = refundable, timeZone = timeZone)
 }

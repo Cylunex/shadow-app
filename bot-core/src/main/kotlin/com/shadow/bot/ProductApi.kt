@@ -223,7 +223,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
 
     override suspend fun resource(ref: ResourceRef): ResourcePage =
         parseResourcePage(ref, request("resource?kind=${encode(ref.kind)}&id=${encode(ref.id)}" +
-            ref.lifeSourceScope?.let { "&lifeSourceScope=$it" }.orEmpty()))
+            ref.lifeSourceScope?.let { "&lifeSourceScope=$it" }.orEmpty() + ref.parentId?.let { "&parentId=${encode(it)}" }.orEmpty()))
 
     override suspend fun projectPreview(project: EcosystemProject): ProjectPreview {
         requireNotNull(project.preview) { "项目未提供数据预览。" }

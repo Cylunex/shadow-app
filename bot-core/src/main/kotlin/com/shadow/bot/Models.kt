@@ -20,7 +20,7 @@ data class ResourceDraft(val ref: ResourceRef, val title: String = "") {
     init { require(title.length <= 160) }
 }
 
-internal fun ResourceRef.wireJson() = JSONObject().put("kind", kind).put("id", id)
+internal fun ResourceRef.wireJson() = JSONObject().put("kind", kind).put("id", id).put("parentId", parentId)
 data class Work(val id: String, val entryId: String, val goal: String, val state: String, val result: String, val nextStep: String, val version: Long = 0, val paused: Boolean = false, val match: String = "")
 data class WorkPage(val generation: String, val epoch: Long, val entryId: String, val query: String, val status: String,
     val revision: String, val items: List<Work>, val next: String?, val total: Int, val unchanged: Boolean = false)
@@ -63,7 +63,8 @@ data class PendingCommand(val id: String, val entryId: String, val text: String,
 data class InboxItem(val entryId: String, val text: String, val at: Long, val activeWorks: Int, val messageId: String = "", val messageRole: String = "", val workSequence: Long = 0)
 fun PendingCommand.supportedBy(capabilities: Set<String>, directGateway: Boolean): Boolean = when {
     action == "message" -> (!directGateway || "chat" in capabilities) && (attachments.isEmpty() || "attachments" in capabilities) &&
-        (resource == null || "nativeResources" in capabilities && (resource.ref.lifeSourceScope == null || "lifeSource" in capabilities))
+        (resource == null || "nativeResources" in capabilities && (resource.ref.lifeSourceScope == null || "lifeSource" in capabilities) &&
+            (!resource.ref.isLifeRecordCard || resource.ref.lifeSourceScope != null && "lifeRecordCards" in capabilities))
     action.startsWith("work.") -> (!directGateway || "work" in capabilities) && "workDetails" in capabilities
     action.startsWith("commitment.") -> "commitmentDetails" in capabilities
     else -> "memoryActions" in capabilities

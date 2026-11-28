@@ -1,0 +1,256 @@
+package com.shadow.app.life
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.shadow.app.BotTheme
+import com.shadow.life.ProductSession
+import com.shadow.life.ShadowApp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.UUID
+
+@Composable internal fun DailyEntryButton(
+    form: DailyEntry, owner: ProductSession, parent: String? = null, currency: String? = null,
+    zone: String? = null, open: ((Intent) -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    TextButton(onClick = {
+        val route = LifeDailyEntryActivity.intent(context, owner, form, parent, currency, zone)
+        if (open == null) context.startActivity(route) else open(route)
+    }) { Text(form.label) }
+}
+
+class LifeDailyEntryActivity : ComponentActivity() {
+    companion object {
+        internal fun intent(context: Context, owner: ProductSession, form: DailyEntry, parent: String? = null,
+                            currency: String? = null, zone: String? = null, date: LocalDate? = null): Intent {
+            form.checkOrigin(parent, currency)
+            return Intent(context, LifeDailyEntryActivity::class.java)
+                .putExtra("owner", owner.accountId).putExtra("subject", owner.subjectId).putExtra("generation", owner.generation)
+                .putExtra("form", form.name).putExtra("parent", parent).putExtra("currency", currency)
+                .putExtra("zone", zone).putExtra("date", date?.toString())
+        }
+    }
+
+    private val draft by viewModels<JournalCommandDraft>()
+    private var visibility by mutableIntStateOf(0)
+    override fun onResume() { super.onResume(); visibility++ }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        enableEdgeToEdge()
+        val app = application as ShadowApp
+        val store = AndroidLifeJournalStore(app)
+        val form = DailyEntry.entries.find { it.name == intent.getStringExtra("form") }
+        val parent = intent.getStringExtra("parent")
+        val currency = intent.getStringExtra("currency")
+        if (form == null || runCatching { form.checkOrigin(parent, currency) }.isFailure) { finish(); return }
+        setContent { BotTheme {
+            val launchChild = rememberLifeChildLauncher(this@LifeDailyEntryActivity)
+            var owner by remember(visibility) { mutableStateOf<ProductSession?>(null) }
+            var error by remember(visibility) { mutableStateOf<String?>(null) }
+            val draftState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+            LaunchedEffect(visibility) {
+                try {
+                    val session = withContext(Dispatchers.IO) { app.sessions.active() }
+                    check(session != null && session.accountId == intent.getStringExtra("owner") &&
+                        session.subjectId == intent.getStringExtra("subject") && session.generation == intent.getLongExtra("generation", -1)) {
+                        "生活账号已切换，请从当前账号重新打开。"
+                    }
+                    draft.observe(session, store)
+                    owner = session
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (failure: Exception) { error = failure.message ?: "无法读取本机账号。" }
+            }
+            Scaffold(topBar = { TopAppBar(title = { Text(form.label) }, navigationIcon = {
+                IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
+            }) }) { padding ->
+                Box(Modifier.fillMaxSize().padding(padding)) {
+                    val active = owner
+                    when {
+                        error != null -> JournalError(requireNotNull(error)) { visibility++ }
+                        active == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        else -> draftState.SaveableStateProvider(active.generation) {
+                            DailyForm(form, active, parent, currency, intent.getStringExtra("zone"), intent.getStringExtra("date"),
+                                draft, store, onBack = ::finish, open = { target ->
+                                    launchChild(LifeDayDetailActivity.intent(this@LifeDailyEntryActivity, active, target))
+                                })
+                        }
+                    }
+                }
+            }
+        } }
+    }
+}
+
+@Composable private fun DailyForm(
+    form: DailyEntry, owner: ProductSession, parent: String?, currency: String?, originZone: String?, originDate: String?,
+    draft: JournalCommandDraft, store: AndroidLifeJournalStore, onBack: () -> Unit, open: (DayRecordTarget) -> Unit,
+) {
+    var zone by rememberSaveable { mutableStateOf(originZone ?: ZoneId.systemDefault().id) }
+    val initialDate = remember(originZone, originDate) { originDate ?: LocalDate.now(originZone?.let(ZoneId::of) ?: ZoneId.systemDefault()).toString() }
+    var date by rememberSaveable { mutableStateOf(initialDate) }
+    var end by rememberSaveable { mutableStateOf(initialDate) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var note by rememberSaveable { mutableStateOf("") }
+    var lines by rememberSaveable { mutableStateOf("") }
+    var amount by rememberSaveable { mutableStateOf("") }
+    var choice by rememberSaveable { mutableStateOf("offline_purchase") }
+    var minutes by rememberSaveable { mutableStateOf("") }
+    var url by rememberSaveable { mutableStateOf("") }
+    var metric by rememberSaveable { mutableStateOf("heart_rate") }
+    var unit by rememberSaveable { mutableStateOf("") }
+    var distance by rememberSaveable { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val receipt = draft.receipt
+    var destination by remember(receipt) { mutableStateOf<DayRecordTarget?>(null) }
+    LaunchedEffect(receipt, owner) {
+        if (receipt?.status == JournalStatus.COMMITTED) {
+            try {
+                destination = store.committedTarget(owner, receipt.commandId)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { error = "暂时无法读取原记录回执，可返回分类列表查看。" }
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        when {
+            draft.checking -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            draft.observationError -> item { JournalError("无法读取本机提交记录。") { draft.observe(owner, store, force = true) } }
+            receipt != null -> item {
+                Text(receipt.message)
+                when {
+                    receipt.canCorrect || receipt.conflict -> TextButton(onClick = {
+                        draft.draftId = journalCommandId(UUID.randomUUID().toString())
+                        draft.observe(owner, store)
+                        error = null
+                    }) { Text("调整后重新登记") }
+                    receipt.status != JournalStatus.COMMITTED -> TextButton(enabled = !busy, onClick = {
+                        scope.launch {
+                            busy = true
+                            try { store.retry(owner, receipt.commandId) }
+                            catch (cancel: CancellationException) { throw cancel }
+                            catch (_: Exception) { error = "暂时无法同步，请重试。" }
+                            finally { busy = false }
+                        }
+                    }) { Text("重新同步") }
+                }
+                destination?.let { target -> Button(onClick = { open(target) }) { Text("查看已保存记录") } }
+                TextButton(onClick = onBack) { Text("返回") }
+            }
+            else -> {
+                if (form == DailyEntry.Trip) item { Text("起止日期", style = MaterialTheme.typography.labelLarge) }
+                if (form != DailyEntry.Library) item { JournalDateSelector(LocalDate.parse(date), { selected ->
+                    if (form == DailyEntry.Trip && LocalDate.parse(end) < selected) end = selected.toString()
+                    date = selected.toString()
+                }, step = false) }
+                if (form == DailyEntry.Trip) item {
+                    Text("结束日期")
+                    JournalDateSelector(LocalDate.parse(end), { end = it.toString() }, step = false)
+                    DailyField("旅程时区", zone, { zone = it })
+                }
+                if (form !in setOf(DailyEntry.Refund, DailyEntry.Measurement)) item {
+                    DailyField(when (form) {
+                        DailyEntry.Purchase -> "商户（选填）"
+                        DailyEntry.Workout -> "训练名称"
+                        DailyEntry.Trip -> "旅程名称"
+                        DailyEntry.Library -> "资料标题"
+                        else -> "到访地点"
+                    }, name, { name = it })
+                }
+                if (form == DailyEntry.Purchase) {
+                    item {
+                        var expanded by remember { mutableStateOf(false) }
+                        Box {
+                            OutlinedButton(onClick = { expanded = true }) { Text("购买场景 · " + purchaseScenes.getValue(choice)) }
+                            DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                                purchaseScenes.forEach { (key, label) ->
+                                    DropdownMenuItem(text = { Text(label) }, onClick = { choice = key; expanded = false })
+                                }
+                            }
+                        }
+                    }
+                    item { DailyField("商品名称，每行一种", lines, { lines = it }, multiline = true) }
+                }
+                if (form == DailyEntry.Purchase || form == DailyEntry.Refund) item {
+                    DailyField(if (form == DailyEntry.Refund) "到账退款金额（$currency）" else "实付金额（人民币，选填）",
+                        amount, { amount = it }, KeyboardType.Decimal)
+                }
+                if (form == DailyEntry.Measurement) {
+                    item {
+                        var expanded by remember { mutableStateOf(false) }
+                        Box {
+                            val current = healthMeasures.getValue(metric)
+                            OutlinedButton(onClick = { expanded = true }) { Text("指标 · " + current.first) }
+                            DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                                healthMeasures.forEach { (key, value) ->
+                                    DropdownMenuItem(text = { Text(value.first) }, onClick = { metric = key; expanded = false })
+                                }
+                            }
+                        }
+                    }
+                    if (metric == "custom") {
+                        item { DailyField("指标名称", name, { name = it }) }
+                        item { DailyField("单位", unit, { unit = it }) }
+                    }
+                    item {
+                        DailyField(if (metric == "custom") "测量值" else "测量值（" + healthMeasures.getValue(metric).second + "）",
+                            amount, { amount = it }, KeyboardType.Decimal)
+                    }
+                }
+                if (form == DailyEntry.Library) item { DailyField("网页链接（选填）", url, { url = it }, KeyboardType.Uri) }
+                if (form == DailyEntry.Workout) {
+                    item { DailyField("训练时长（分钟，选填）", minutes, { minutes = it }, KeyboardType.Number) }
+                    item { DailyField("距离（公里，选填）", distance, { distance = it }, KeyboardType.Decimal) }
+                } else item { DailyField(if (form == DailyEntry.Library) "正文" else "备注（选填）", note, { note = it }, multiline = true) }
+                item {
+                    Button(enabled = !busy, onClick = {
+                        val input = DailyEntryInput(LocalDate.parse(date), zone, name, note, amount, lines, choice, minutes, distance, LocalDate.parse(end), metric, unit, url)
+                        busy = true
+                        scope.launch {
+                            try { store.enqueue(owner, draft.draftId, input.command(form, parent, currency)); error = null }
+                            catch (cancel: CancellationException) { throw cancel }
+                            catch (invalid: IllegalArgumentException) { error = invalid.message }
+                            catch (_: Exception) { error = "未能保存到本机，请重试。" }
+                            finally { busy = false }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("保存记录") }
+                }
+            }
+        }
+        error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+    }
+}
+
+@Composable private fun DailyField(
+    label: String, value: String, change: (String) -> Unit, keyboard: KeyboardType = KeyboardType.Text, multiline: Boolean = false,
+) {
+    OutlinedTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) },
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard), singleLine = !multiline)
+}

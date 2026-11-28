@@ -16,8 +16,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.lifecycle.SavedStateHandle
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.SavedStateHandleSaveableApi
 import androidx.lifecycle.viewmodel.compose.saveable
 import androidx.compose.ui.Modifier
@@ -29,8 +27,6 @@ import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -38,50 +34,22 @@ import java.time.ZoneId
 import java.util.UUID
 
 @OptIn(SavedStateHandleSaveableApi::class)
-internal class MoneyEntryDraft(saved: SavedStateHandle) : ViewModel() {
-    var draftId by saved.saveable { mutableStateOf(journalCommandId(UUID.randomUUID().toString())) }
+internal class MoneyEntryDraft(saved: SavedStateHandle) : JournalCommandDraft(saved) {
     var type by saved.saveable { mutableStateOf("expense") }
-    var dateText by saved.saveable { mutableStateOf(LocalDate.now().toString()) }
+    var dateText by saved.saveable { mutableStateOf(saved.get<String>("defaultDate") ?: LocalDate.now().toString()) }
     var amount by saved.saveable { mutableStateOf("") }
     var currency by saved.saveable { mutableStateOf("CNY") }
     var counterparty by saved.saveable { mutableStateOf("") }
     var category by saved.saveable { mutableStateOf("") }
     var note by saved.saveable { mutableStateOf("") }
-    var receipt by mutableStateOf<JournalSubmission?>(null)
-        private set
-    var checking by mutableStateOf(true)
-        private set
-    var observationError by mutableStateOf(false)
-        private set
-    private var query: Job? = null
-    private var observedId: String? = null
-
-    fun observe(owner: ProductSession, store: AndroidLifeJournalStore, force: Boolean = false) {
-        if (!force && query?.isActive == true && observedId == draftId) return
-        query?.cancel()
-        val id = draftId
-        if (observedId != id) receipt = null
-        observedId = id
-        checking = receipt == null
-        observationError = false
-        query = viewModelScope.launch {
-            store.submission(owner, id).catch {
-                observationError = true
-                checking = false
-            }.collect {
-                receipt = it
-                checking = false
-            }
-        }
-    }
 
 }
 
 class LifeMoneyEntryActivity : ComponentActivity() {
     companion object {
-        internal fun intent(context: Context, owner: ProductSession): Intent =
+        internal fun intent(context: Context, owner: ProductSession, date: LocalDate? = null): Intent =
             Intent(context, LifeMoneyEntryActivity::class.java).putExtra("owner", owner.accountId)
-                .putExtra("subject", owner.subjectId).putExtra("generation", owner.generation)
+                .putExtra("subject", owner.subjectId).putExtra("generation", owner.generation).putExtra("defaultDate", date?.toString())
     }
 
     private val draft by viewModels<MoneyEntryDraft>()
@@ -96,6 +64,7 @@ class LifeMoneyEntryActivity : ComponentActivity() {
         val app = application as ShadowApp
         val store = AndroidLifeJournalStore(app)
         setContent { BotTheme {
+            val child = rememberLifeChildLauncher(this@LifeMoneyEntryActivity)
             var owner by remember(revision) { mutableStateOf<ProductSession?>(null) }
             var error by remember(revision) { mutableStateOf<String?>(null) }
             LaunchedEffect(revision) {
@@ -120,7 +89,9 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                     when {
                         error != null -> JournalError(requireNotNull(error)) { revision++ }
                         session == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                        else -> MoneyEntryEditor(session, store, draft, onDone = ::finish)
+                        else -> MoneyEntryEditor(session, store, draft, onDone = ::finish, open = {
+                            child(LifeDayDetailActivity.intent(this@LifeMoneyEntryActivity, session, it))
+                        })
                     }
                 }
             }
@@ -128,7 +99,7 @@ class LifeMoneyEntryActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun MoneyEntryEditor(owner: ProductSession, store: AndroidLifeJournalStore, draft: MoneyEntryDraft, onDone: () -> Unit) {
+@Composable private fun MoneyEntryEditor(owner: ProductSession, store: AndroidLifeJournalStore, draft: MoneyEntryDraft, onDone: () -> Unit, open: (DayRecordTarget) -> Unit) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
@@ -156,6 +127,15 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                         finally { busy = false }
                     }
                 }) { Text("重新同步") }
+                if (status.status == JournalStatus.COMMITTED) FilledTonalButton(enabled = !busy, onClick = {
+                    scope.launch {
+                        busy = true
+                        try { open(requireNotNull(store.committedTarget(owner, status.commandId))) }
+                        catch (cancel: CancellationException) { throw cancel }
+                        catch (_: Exception) { error = "无法读取这次提交的原记录。" }
+                        finally { busy = false }
+                    }
+                }) { Text("查看已保存记录") }
                 Button(onClick = onDone) { Text("返回账本") }
             }
             else -> {

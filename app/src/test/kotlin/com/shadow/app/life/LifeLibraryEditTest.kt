@@ -1,0 +1,145 @@
+package com.shadow.app.life
+
+import android.os.Looper
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import com.shadow.app.TestLifeEncryptedPreferences
+import com.shadow.app.TestLifeMasterKeys
+import com.shadow.life.ShadowApp
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketException
+import java.time.Duration
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
+    shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+class LifeLibraryEditTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    private val app get() = RuntimeEnvironment.getApplication() as ShadowApp
+    private val id = "library_reading"
+    private fun data() = JSONObject("""{"item":{"id":"library_reading","state":"active","current_revision":2,"title":"旅行路线"},
+        "revisions":[{"item_id":"library_reading","revision":2,"text":"从古城出发","url":"https://example.com/trip","tags":["地图"]}],
+        "sources":[],"annotations":[],"reading_state":null}""")
+
+    @Test fun revisionKeepsTagsAndOriginalsAndNotesAndProgressReferToAnExactRevision() {
+        val article = LifeLibraryLink(id, 2).resolve(data())
+        val revision = LibraryEdit(LibraryAction.Revise, 2, title = "旅行路线", text = "到达西门", url = "https://example.com/trip")
+        val command = revision.command(id, article)
+        assertEquals("library.revise", command.capability)
+        assertEquals(2, command.input.getInt("expected_revision"))
+        assertEquals("地图", command.input.getJSONArray("tags").getString(0))
+        assertEquals("https://example.com/trip", command.input.getString("url"))
+        assertFalse(command.input.has("source_id"))
+        assertFalse(command.input.has("category"))
+        assertThrows(IllegalArgumentException::class.java) { revision.copy(revision = 3).command(id,article) }
+        assertThrows(IllegalArgumentException::class.java) { revision.copy(url = "file:///tmp/x").command(id,article) }
+        val progress = LibraryEdit(LibraryAction.Position,2,0,3).command(id,article).input
+        assertEquals(3.0 / 5, progress.getDouble("progress"), 0.0)
+        assertEquals("active", progress.getString("state"))
+        assertEquals("text_offset", progress.getJSONObject("locator").getString("kind"))
+        val note = LibraryEdit(LibraryAction.Note,2,0,3,note = "带地图").command(id,article).input
+        assertEquals(2, note.getJSONObject("anchor").getInt("item_revision"))
+        assertEquals(3, note.getJSONObject("anchor").getInt("end"))
+        assertThrows(IllegalArgumentException::class.java) { LibraryEdit(LibraryAction.Note,2,4,6,note = "超界").command(id, article) }
+        assertThrows(IllegalStateException::class.java) { LifeLibraryLink(id,1).resolve(data()) }
+        val foreign = data().put("reading_state",progress.put("item_id","library_other"))
+        assertThrows(IllegalStateException::class.java) { LifeLibraryLink(id,null).resolve(foreign) }
+        val text = "中".repeat(899) + "😀\n" + "尾".repeat(1200)
+        val chunks = libraryParts(text)
+        assertEquals(text,chunks.joinToString("") { it.text })
+        assertTrue(chunks.all { !Character.isLowSurrogate(it.text.first()) && !Character.isHighSurrogate(it.text.last()) &&
+            text.substring(it.offset,it.offset + it.text.length) == it.text })
+    }
+
+    private fun waitText(text: String) {
+        val limit = System.nanoTime() + 9_000_000_000L
+        do {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+            if (compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()) return
+            Thread.sleep(10)
+        } while (System.nanoTime() < limit)
+        fail("找不到 $text " + compose.onRoot().printToString())
+    }
+
+    @Test fun savesANativeNoteOnceAndReadsTheRealAnnotationAfterRecreation() {
+        val noted = AtomicBoolean(false)
+        ServerSocket(0,8,InetAddress.getByName("127.0.0.1")).use { server ->
+            val owner = testLifeSession(app,"library_reader").copy(apiBase = "http://127.0.0.1:${server.localPort}")
+            app.sessions.save(owner)
+            val thread = thread(isDaemon = true) {
+                while (!server.isClosed) try {
+                    server.accept().use { socket ->
+                        val reader = socket.getInputStream().bufferedReader()
+                        val path = reader.readLine()?.split(" ")?.getOrNull(1) ?: return@use
+                        while (!reader.readLine().isNullOrEmpty()) Unit
+                        val json = when(path) {
+                            "/api/capabilities" -> JSONObject().put("subject_id",owner.subjectId)
+                                .put("capabilities",JSONArray().put(JSONObject().put("name","library.annotate")))
+                            "/api/library/items/$id" -> data().apply {
+                                if (noted.get()) getJSONArray("annotations").put(JSONObject().put("id","annotation_reading")
+                                    .put("item_id",id).put("note","带地图").put("anchor",JSONObject().put("item_revision",2)))
+                            }
+                            else -> null
+                        }
+                        val bytes = json?.toString()?.toByteArray() ?: ByteArray(0)
+                        socket.getOutputStream().apply {
+                            write("HTTP/1.1 ${if (json == null) "404 Not Found" else "200 OK"}\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                            write(bytes); flush()
+                        }
+                    }
+                } catch (e: SocketException) { if (!server.isClosed) throw e }
+            }
+            val store = AndroidLifeJournalStore(app)
+            runBlocking { store.submissions(owner).first() }
+            ActivityScenario.launch<LifeReferenceActivity>(LifeReferenceActivity.forAccount(app,id,owner.accountId,owner.subjectId)).use { scenario ->
+                waitText("写笔记")
+                compose.onNodeWithText("修订资料").assertDoesNotExist()
+                compose.onNodeWithText("写笔记").performClick()
+                compose.onNodeWithText("笔记内容").performTextInput("带地图")
+                scenario.recreate()
+                waitText("带地图")
+                compose.onNodeWithText("保存").performClick()
+                waitText("按原请求重试")
+                scenario.recreate()
+                waitText("按原请求重试")
+                val row = runBlocking { app.database.commands().command(store.submissions(owner).first().single().commandId)!! }
+                val input = JSONObject(app.queue.commandBody(row)).getJSONObject("input")
+                assertEquals(id, input.getString("item_id"))
+                assertEquals("带地图", input.getString("note"))
+                assertEquals(owner.subjectId, row.subjectId)
+                noted.set(true)
+                val receipt = JSONObject().put("command_id",row.commandId).put("capability","library.annotate")
+                    .put("status","committed").put("actual_values",JSONObject().put("item_id",id).put("library_annotation_id","annotation_reading"))
+                    .put("resources",JSONArray().put(JSONObject().put("type","library_annotation").put("id","annotation_reading").put("revision",1)))
+                runBlocking { app.queue.commit(row,receipt.toString()) }
+                waitText("重新读取资料")
+                compose.onNodeWithText("重新读取资料").performClick()
+                waitText("旅行路线")
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("带地图"))
+                compose.onNodeWithText("带地图").assertIsDisplayed()
+                testLifeSession(app,"other_reader")
+                scenario.recreate()
+                waitText("生活账号已切换，请从当前账号重新打开资料。")
+                compose.onNodeWithText("带地图").assertDoesNotExist()
+            }
+            server.close()
+            thread.join(1000)
+        }
+    }
+}

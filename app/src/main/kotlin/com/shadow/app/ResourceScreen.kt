@@ -49,10 +49,11 @@ import java.text.NumberFormat
     var openError by remember(directory, ref) { mutableStateOf<String?>(null) }
     val route = state.destination as? Destination.Resource
     val direct = ref.lifeSourceScope != null && route?.origin in setOf(Destination.Chat, Destination.Search, Destination.MessageContext)
-    var attempted by rememberSaveable(ref.kind, ref.id, ref.lifeSourceScope, directory?.connectionId) { mutableStateOf(false) }
+    var attempted by rememberSaveable(ref.kind, ref.id, ref.parentId, ref.lifeSourceScope, directory?.connectionId) { mutableStateOf(false) }
     val launchLife = rememberLifeIntentLauncher(vm, state, direct)
     if (page != null && readable) {
-        val supportsLife = ref.projectId == "life" && "lifeSource" in state.bot.capabilities
+        val supportsLife = ref.projectId == "life" && "lifeSource" in state.bot.capabilities &&
+            (!ref.isLifeRecordCard || "lifeRecordCards" in state.bot.capabilities)
         val openLife: () -> Unit = {
             if (!opening) jobs.launch {
                 opening = true
@@ -98,6 +99,13 @@ import java.text.NumberFormat
 internal fun ResourcePage.workspaceIntent(context: Context, owner: ProductSession): Intent {
     require(ref.lifeSourceScope != null && ref.lifeSourceScope == owner.cardScope())
     if (ref.isWeightTrend) return LifeWorkspaceActivity.weightIntent(context, owner)
+    if (ref.kind == "life.library_item")
+        return com.shadow.app.life.LifeReferenceActivity.forAccount(context, ref.id, owner.accountId, owner.subjectId)
+    if (ref.isLifeRecordCard) {
+        val kind = ref.kind.removePrefix("life.")
+        val target = com.shadow.app.life.dayRecordForCard(kind, ref.id, ref.parentId)
+        return com.shadow.app.life.LifeDayDetailActivity.intent(context, owner, target)
+    }
     require(ref.kind == "life.meal")
     val date = LocalDate.parse(fields.single { it.label == "日期" }.value)
     return LifeWorkspaceActivity.mealIntent(context, date, ref.id, owner)
@@ -139,7 +147,7 @@ internal fun ResourcePage.librarySummary(): String = buildList {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 reader?.invoke()
                 if (onOpenLife != null) FilledTonalButton(onClick = onOpenLife, enabled = !openingLife) {
-                    Text(if (page.ref.isWeightTrend) "打开生活体重趋势" else "打开生活里的这餐")
+                    Text(when { page.ref.isWeightTrend -> "打开生活体重趋势"; page.ref.kind == "life.meal" -> "打开生活里的这餐"; else -> "打开生活记录" })
                 }
                 if (canShare) Button(onClick = onShare) { Text("发送到对话") }
                 FilledTonalButton(onClick = { onCollect(page.librarySummary()) }) { Text("收藏摘要") }

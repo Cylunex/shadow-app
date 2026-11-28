@@ -160,9 +160,10 @@ class LifeInboxActivity : ComponentActivity() {
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent { BotTheme {
+            val launchChild = rememberLifeChildLauncher(this@LifeInboxActivity)
             InboxContent(inbox, onExit = ::finish, onRefresh = ::openInbox,
                 onLogin = { startActivity(Intent(this, LifeWorkspaceActivity::class.java)) },
-                onLibrary = { id, owner -> startActivity(LifeReferenceActivity.forAccount(this, id, owner)) })
+                onLibrary = { id, owner -> launchChild(LifeReferenceActivity.forAccount(this, id, owner)) })
         } }
     }
     override fun onNewIntent(intent: Intent) {

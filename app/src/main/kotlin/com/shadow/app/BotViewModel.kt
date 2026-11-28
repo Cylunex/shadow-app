@@ -151,7 +151,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 require(ticket.gateway != null && data?.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION) == ticket.gateway)
                 ResourceRef(requireNotNull(data?.getStringExtra(LifeWorkspaceActivity.CARD_KIND)),
                     requireNotNull(data?.getStringExtra(LifeWorkspaceActivity.CARD_ID)),
-                    requireNotNull(data?.getStringExtra(LifeWorkspaceActivity.CARD_SCOPE)))
+                    requireNotNull(data?.getStringExtra(LifeWorkspaceActivity.CARD_SCOPE)), data.getStringExtra(LifeWorkspaceActivity.CARD_PARENT))
             }
         }
         if (result.isFailure) {
@@ -198,6 +198,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 val returnEpoch = navigationEpoch
                 val owner = matchedLifeOwner(directory)
                 check(owner.cardScope() == card.lifeSourceScope)
+                check(!card.isLifeRecordCard || "lifeRecordCards" in state.value.bot.capabilities)
                 val page = readResource(directory, card)
                 withContext(Dispatchers.IO) { getApplication<com.shadow.life.ShadowApp>().checkLifeAccount(owner) }
                 check(activeGatewayId == ticket.gateway && navigationEpoch == returnEpoch && ticket.accepts(state.value, ticket.back))

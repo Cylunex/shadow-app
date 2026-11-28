@@ -9,11 +9,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,13 +38,19 @@ internal data class LifeLibraryLink(val id: String, val revision: Long?) {
 }
 
 internal data class LifeOriginal(val id: String, val mime: String, val bytes: Long, val digest: String)
-internal data class LifeArticle(val title: String, val revision: Long, val text: String?, val url: String?, val originals: List<LifeOriginal>)
+internal data class LifeArticle(
+    val title: String, val revision: Long, val text: String?, val url: String?, val originals: List<LifeOriginal>,
+    val tags: List<String>?, val notes: List<LibraryNote>, val reading: LibraryPosition?,
+)
+
+internal class LibraryRevisionChanged(val latest: Long, expected: Long) :
+    IllegalStateException("这条引用指向修订 $expected，资料已更新到修订 $latest。")
 
 internal fun LifeLibraryLink.resolve(data: JSONObject): LifeArticle {
     val item = data.getJSONObject("item")
     check(item.getString("id") == id && item.getString("state") == "active") { "这条资料已无法读取。" }
     val current = item.getLong("current_revision")
-    check(revision == null || current == revision) { "这条引用指向修订 $revision，资料已更新到修订 $current。" }
+    if (revision != null && current != revision) throw LibraryRevisionChanged(current, revision)
     val revisions = data.getJSONArray("revisions")
     val snapshot = (0 until revisions.length()).map(revisions::getJSONObject)
         .firstOrNull { it.getString("item_id") == id && it.getLong("revision") == current }
@@ -56,7 +61,14 @@ internal fun LifeLibraryLink.resolve(data: JSONObject): LifeArticle {
         LifeOriginal(asset.getString("id"), asset.getString("media_type"), asset.getLong("byte_size"), asset.getString("sha256"))
     }.distinctBy { it.id }
     fun field(key: String) = if (snapshot.isNull(key)) null else snapshot.getString(key).takeIf(String::isNotBlank)
-    return LifeArticle(item.getString("title"), current, field("text"), field("url"), assets)
+    val tags = snapshot.optJSONArray("tags")?.let { values -> (0 until values.length()).map(values::getString) }
+    val notes = data.optJSONArray("annotations")?.let { rows -> (0 until rows.length()).map(rows::getJSONObject) }.orEmpty().map { row ->
+        check(row.getString("item_id") == id) { "批注与资料不一致。" }
+        val anchor = row.optJSONObject("anchor")
+        LibraryNote(row.getString("id"), row.getString("note"), anchor?.optLong("item_revision")?.takeIf { it > 0 })
+    }
+    val reading = data.optJSONObject("reading_state")?.let { LibraryPosition.read(id, it) }
+    return LifeArticle(item.getString("title"), current, field("text"), field("url"), assets, tags, notes, reading)
 }
 
 class LifeReferenceActivity : ComponentActivity() {
@@ -72,6 +84,7 @@ class LifeReferenceActivity : ComponentActivity() {
         }
     }
 
+    private val editor by viewModels<LifeLibraryEditor>()
     private var generation by mutableIntStateOf(0)
     override fun onResume() {
         super.onResume()
@@ -86,6 +99,11 @@ class LifeReferenceActivity : ComponentActivity() {
         val expectedAccount = intent.getStringExtra(EXPECTED_ACCOUNT)
         val app = application as ShadowApp
         setContent { BotTheme {
+            var readLatest by rememberSaveable { mutableStateOf(false) }
+            var openedAccount by rememberSaveable { mutableStateOf(expectedAccount) }
+            var openedSubject by rememberSaveable { mutableStateOf(intent.getStringExtra("subject")) }
+            val requested = if (readLatest) link?.copy(revision = null) else link
+            var newerRevision by remember(generation) { mutableStateOf(false) }
             var article by remember(generation) { mutableStateOf<LifeArticle?>(null) }
             var session by remember(generation) { mutableStateOf<ProductSession?>(null) }
             var error by remember(generation) { mutableStateOf<String?>(null) }
@@ -114,15 +132,18 @@ class LifeReferenceActivity : ComponentActivity() {
                 exportId = null
             }
             LaunchedEffect(generation) {
-                if (link == null) { error = "资料引用格式无效。"; return@LaunchedEffect }
+                if (requested == null) { error = "资料引用格式无效。"; return@LaunchedEffect }
                 try {
                     val owner = withContext(Dispatchers.IO) { app.sessions.active() }
                     if (owner == null) { login = true; return@LaunchedEffect }
-                    check((expectedAccount == null || owner.accountId == expectedAccount) &&
-                        (intent.getStringExtra("subject")?.let { owner.subjectId == it } ?: true)) { "生活账号已切换，请从当前账号重新打开资料。" }
-                    article = readLifeApi(app, owner, "/api/library/items/${link.id}") { link.resolve(it.readLifeJson()) }
+                    check((openedAccount == null || owner.accountId == openedAccount) &&
+                        (openedSubject == null || owner.subjectId == openedSubject)) { "生活账号已切换，请从当前账号重新打开资料。" }
+                    openedAccount = owner.accountId
+                    openedSubject = owner.subjectId
+                    article = readLifeApi(app, owner, "/api/library/items/${requested.id}") { requested.resolve(it.readLifeJson()) }
                     session = owner
                 } catch (cancelled: CancellationException) { throw cancelled }
+                catch (e: LibraryRevisionChanged) { error = e.message; newerRevision = true }
                 catch (e: IllegalStateException) { error = e.message ?: "无法读取生活资料。" }
                 catch (_: Exception) { error = "无法读取生活资料，请重新打开。" }
             }
@@ -142,6 +163,9 @@ class LifeReferenceActivity : ComponentActivity() {
                             }
                         }, onBack = { openOriginal = null })
                     }
+                } else if (article != null && owner != null && link != null) {
+                    LifeLibraryPage(this@LifeReferenceActivity, owner, link.id, requireNotNull(article), editor,
+                        openOriginal = { openOriginal = it }, refresh = { generation++ })
                 } else LazyColumn(Modifier.safeDrawingPadding().fillMaxSize(), contentPadding = PaddingValues(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item { TextButton(onClick = { finish() }) { Text("返回") } }
@@ -155,20 +179,11 @@ class LifeReferenceActivity : ComponentActivity() {
                         }
                         error != null -> item {
                             Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
-                            if (link != null) TextButton(onClick = { generation++ }) { Text("重新读取") }
+                            if (newerRevision) Button(onClick = { readLatest = true; generation++ }) { Text("打开最新修订") }
+                            else if (link != null) TextButton(onClick = { generation++ }) { Text("重新读取") }
                         }
                         article == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                        else -> article?.let { value ->
-                            item { Text(value.title, style = MaterialTheme.typography.headlineMedium) }
-                            item { Text("修订 ${value.revision}", style = MaterialTheme.typography.labelMedium) }
-                            value.text?.let { item { SelectionContainer { Text(it) } } }
-                            value.url?.let { item { SelectionContainer { Text(it) } } }
-                            items(value.originals, key = { it.id }) { asset ->
-                                OutlinedButton(onClick = { openOriginal = asset.id }) {
-                                    Text("查看原件 · ${asset.mime} · ${(asset.bytes + 1023) / 1024} KB")
-                                }
-                            }
-                        }
+
                     }
                 }
             }

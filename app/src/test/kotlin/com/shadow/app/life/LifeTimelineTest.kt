@@ -65,7 +65,11 @@ class LifeTimelineTest {
         val response = JSONObject().put("meal_id", target.id).put("state", "active").put("occurred_on", "2026-11-20")
         assertEquals(date.minusDays(1), target.readDetail(response).mealDate)
         assertThrows(IllegalStateException::class.java) { target.readDetail(response.put("meal_id", "meal_other_id")) }
-        assertNull(DayRecordTarget("travel", "visit", "visit_abcdefgh", null).path)
+        val standalone = DayRecordTarget("travel", "visit", "visit_abcdefgh", null)
+        assertEquals("/api/travel/visits/visit_abcdefgh", standalone.path)
+        val visit = JSONObject().put("id", "visit_abcdefgh").put("trip_id", JSONObject.NULL).put("place_name", "图书馆")
+        assertEquals("图书馆", standalone.readDetail(visit).title)
+        assertThrows(IllegalStateException::class.java) { standalone.readDetail(visit.put("trip_id", "trip_abcdefgh")) }
         assertNull(DayRecordTarget("health", "measurement", "../record", null).path)
     }
 

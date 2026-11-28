@@ -30,6 +30,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".life.LifeMealItemsActivity" android:exported="false" />
+        <activity android:name=".life.LifeManagedActivity" android:exported="false" />
+        <activity android:name=".life.LifeTripExportActivity" android:exported="false" />
+        <activity android:name=".life.LifeReservationActivity" android:exported="false" />
+        <activity android:name=".life.LifeMoneyCorrectionActivity" android:exported="false" />
+        <activity android:name=".life.LifeDailyEntryActivity" android:exported="false" />
         <activity android:name=".life.LifeMealEditActivity" android:exported="false" />
         <activity android:name=".life.LifeMoneyEntryActivity" android:exported="false" />
         <activity android:name=".life.LifeCollectionsActivity" android:exported="false" />

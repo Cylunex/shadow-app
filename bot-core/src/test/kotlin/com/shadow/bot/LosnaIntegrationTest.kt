@@ -328,6 +328,29 @@ class LosnaIntegrationTest {
             assertTrue(history.items.any { it.id == cardId && it.resourceRef == bound })
             val nearby = api.messageContext("losna", MessageRef(reply.id, "assistant"), history.epoch)
             assertEquals(detail, api.resource(requireNotNull(nearby.items.single { it.id == reply.id }.resourceRef)))
+            assertTrue("lifeRecordCards" in hello.capabilities)
+            val event = ResourceRef("life.owned_item_event", "event_fixture", scope, "owned_fixture")
+            val eventPage = api.resource(event)
+            assertTrue(eventPage.fields.any { it.value == "已更换快门" })
+            assertTrue(eventPage.fields.any { it.value == "相机" })
+            try { api.resource(event.copy(parentId = "owned_another")); fail("different item must not read the event") }
+            catch (error: ApiFailure) { assertEquals(404, error.status) }
+            val eventCommand = card.copy(id = UUID.randomUUID().toString(), resource = ResourceDraft(event, "旧标题"))
+            val eventId = api.send(eventCommand, hello.generation)
+            assertEquals(eventId, api.send(eventCommand, hello.generation))
+            var eventMessages = api.snapshot("losna").messages
+            repeat(150) {
+                if (eventMessages.none { it.role == "assistant" && it.resourceRef == event }) {
+                    delay(100)
+                    eventMessages = api.snapshot("losna").messages
+                }
+            }
+            val eventReply = eventMessages.single { it.role == "assistant" && it.resourceRef == event }
+            assertEquals(eventPage.title, eventMessages.single { it.id == eventId }.resourceTitle)
+            val eventHistory = api.history("losna", query = eventPage.title)
+            assertTrue(eventHistory.items.any { it.id == eventId && it.resourceRef == event })
+            val eventContext = api.messageContext("losna", MessageRef(eventReply.id, "assistant"), eventHistory.epoch)
+            assertEquals(eventPage, api.resource(requireNotNull(eventContext.items.single { it.id == eventReply.id }.resourceRef)))
             val document = "synthetic attachment original".toByteArray()
             val id = UUID.randomUUID().toString()
             val first = api.uploadAttachment(id, "losna", "原始资料.pdf", "application/pdf", document)

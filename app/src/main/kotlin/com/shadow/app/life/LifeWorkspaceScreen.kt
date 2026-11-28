@@ -26,6 +26,11 @@ internal enum class LifeWorkspacePage(val title: String) {
     Today("生活"), Meals("饮食记录"), Weight("体重趋势"), QuickRecord("快速记录")
 }
 
+internal enum class LifeQuickAction(val title: String) {
+    Money("记收支"), Purchase("记购买"), Refund("选支出记退款"), Workout("记训练"),
+    Trip("新建旅程"), Visit("记录到访"), Measurement("记健康指标"), Library("收存资料"), Item("新建物品"), Project("新建项目")
+}
+
 internal enum class JournalForm(val title: String) { Meal("记一餐"), Weight("记体重") }
 
 @Composable
@@ -43,6 +48,10 @@ internal fun LifeWorkspaceScreen(
     onInbox: (() -> Unit)? = null,
     onCollections: (() -> Unit)? = null,
     initialSubjectId: String? = null,
+    onSearch: (() -> Unit)? = null,
+    onQuick: ((LifeQuickAction) -> Unit)? = null,
+    onOpenSubmission: ((String) -> Unit)? = null,
+    onWeightSample: ((JournalWeight) -> Unit)? = null,
     model: LifeJournalViewModel = viewModel(),
 ) {
     val state by model.state.collectAsStateWithLifecycle()
@@ -55,7 +64,7 @@ internal fun LifeWorkspaceScreen(
         onDispose { lifecycle.removeObserver(observer) }
     }
     LifeWorkspaceContent(initialPage, state, onExit, onLogin, onLogout, model::selectDate,
-        model::refresh, model::saveMeal, model::saveWeight, { model.retrySync(it) }, onDiscuss, onDevices, initialDate, initialMealId, initialAccountId, onTimeline, onInbox, onCollections, initialSubjectId)
+        model::refresh, model::saveMeal, model::saveWeight, { model.retrySync(it) }, onDiscuss, onDevices, initialDate, initialMealId, initialAccountId, onTimeline, onInbox, onCollections, initialSubjectId, onSearch, onQuick, onOpenSubmission, onWeightSample)
 }
 
 @Composable
@@ -79,6 +88,10 @@ internal fun LifeWorkspaceContent(
     onInbox: (() -> Unit)? = null,
     onCollections: (() -> Unit)? = null,
     initialSubjectId: String? = null,
+    onSearch: (() -> Unit)? = null,
+    onQuick: ((LifeQuickAction) -> Unit)? = null,
+    onOpenSubmission: ((String) -> Unit)? = null,
+    onWeightSample: ((JournalWeight) -> Unit)? = null,
 ) {
     // An incoming record belongs to the first account that opens it. Signing in to another
     // account later must never replay that link against the new account's records.
@@ -221,7 +234,7 @@ internal fun LifeWorkspaceContent(
                             state.formError?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
                             if (state.submissions.isEmpty()) item { Text("还没有从这里提交的记录。") }
                             state.submissions.forEach { submission ->
-                                item(key = submission.commandId) { SubmissionRow(submission, onRetry) }
+                                item(key = submission.commandId) { SubmissionRow(submission, onRetry, onOpenSubmission) }
                             }
                         } else if (selectedMeal != null) {
                             val meal = state.meals.find { it.id == selectedMeal }
@@ -234,7 +247,10 @@ internal fun LifeWorkspaceContent(
                                     val edit = if (before != null && state.subjectId != null && state.sessionGeneration != null) ({
                                         context.startActivity(LifeMealEditActivity.intent(context, state.accountId, state.subjectId, state.sessionGeneration, before))
                                     }) else null
-                                    mealDetail(meal, state.date, onDiscuss, edit)
+                                    val manage = if (state.subjectId != null && state.sessionGeneration != null) ({
+                                        context.startActivity(LifeMealItemsActivity.intent(context, state.accountId, state.subjectId, state.sessionGeneration, state.date, meal.id))
+                                    }) else null
+                                    mealDetail(meal, state.date, onDiscuss, edit, manage)
                                 }
                             }
                         } else {
@@ -249,7 +265,9 @@ internal fun LifeWorkspaceContent(
                                             onWeight = { page = LifeWorkspacePage.Weight })
                                     }
                                     item { RecordActions { form = it } }
+                                    if (onQuick != null) item { TextButton(onClick = { page = LifeWorkspacePage.QuickRecord }) { Text("更多记录方式") } }
                                     if (onTimeline != null) item { OutlinedButton(onClick = { onTimeline(state.date) }) { Text("全天记录") } }
+                                    if (onSearch != null) item { TextButton(onClick = onSearch) { Text("搜索生活记录") } }
                                     if (onCollections != null) item { OutlinedButton(onClick = onCollections) { Text("浏览全部记录") } }
                                     mealList(state, onRefresh, onMeal = { mealId = it })
                                 }
@@ -260,11 +278,15 @@ internal fun LifeWorkspaceContent(
                                 }
                                 LifeWorkspacePage.Weight -> {
                                     item { JournalDateSelector(state.date, onDate) }
-                                    weightHistory(state, onRefresh, onRecord = { form = JournalForm.Weight }, onDiscuss)
+                                    weightHistory(state, onRefresh, onRecord = { form = JournalForm.Weight }, onDiscuss, onWeightSample)
                                 }
                                 LifeWorkspacePage.QuickRecord -> {
                                     item { JournalDateSelector(state.date, onDate) }
                                     item { RecordActions { form = it } }
+                                    if (onQuick != null) items(LifeQuickAction.entries.size) { index ->
+                                        val action = LifeQuickAction.entries[index]
+                                        OutlinedButton(onClick = { onQuick(action) }, modifier = Modifier.fillMaxWidth()) { Text(action.title) }
+                                    }
                                 }
                             }
                         }
@@ -275,13 +297,13 @@ internal fun LifeWorkspaceContent(
     }
 }
 
-@Composable private fun SubmissionRow(submission: JournalSubmission, onRetry: (String) -> Unit) {
+@Composable private fun SubmissionRow(submission: JournalSubmission, onRetry: (String) -> Unit, onOpen: ((String) -> Unit)?) {
     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(submission.message)
             if (submission.status != JournalStatus.COMMITTED) {
                 TextButton(onClick = { onRetry(submission.commandId) }) { Text("重新同步") }
-            }
+            } else if (onOpen != null) TextButton(onClick = { onOpen(submission.commandId) }) { Text("查看原记录") }
         }
     }
 }

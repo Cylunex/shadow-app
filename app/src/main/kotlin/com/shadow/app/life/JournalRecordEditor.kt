@@ -1,6 +1,9 @@
 package com.shadow.app.life
 
 import androidx.compose.foundation.layout.*
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -45,6 +48,18 @@ import java.util.UUID
     }
     val foods = foodText.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
     val hasInput = if (form == JournalForm.Meal) foods.isNotEmpty() else kg.isNotBlank()
+    val context = LocalContext.current
+    val host = androidx.activity.compose.LocalActivity.current as? androidx.activity.ComponentActivity
+    val gateway = host?.intent?.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION)?.takeIf { host.callingActivity?.packageName == host.packageName }
+    val advanced = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val data = result.data
+            if (gateway != null && data?.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION) == gateway) {
+                host?.setResult(android.app.Activity.RESULT_OK, data)
+                host?.finish()
+            } else complete()
+        }
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize().imePadding(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
@@ -55,6 +70,16 @@ import java.util.UUID
             JournalDateSelector(state.date, onDate = { if (editable) { edit(); onDate(it) } }, step = false)
         }
         if (form == JournalForm.Meal) {
+            if (state.accountId != null && state.subjectId != null && state.sessionGeneration != null) item {
+                OutlinedButton(enabled = editable, onClick = {
+                    val request = LifeMealItemsActivity.intent(context, state.accountId, state.subjectId, state.sessionGeneration, state.date)
+                        .putExtra("initialType", mealType).putExtra("initialNote", note.trim()).putStringArrayListExtra("names", ArrayList(foods))
+                        .putExtra("command", commandId)
+                    if (gateway != null) request.putExtra(LifeWorkspaceActivity.GATEWAY_SESSION, gateway)
+                        .putExtra(LifeWorkspaceActivity.RECORD_CARDS, host?.intent?.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false) == true)
+                    advanced.launch(request)
+                }) { Text("逐项填写份量、营养与付款") }
+            }
             item {
                 Text("餐别", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -93,7 +93,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun LifeTimelineScreen(onExit: () -> Unit, onLogin: () -> Unit, initialDate: LocalDate? = null) {
+@Composable internal fun LifeTimelineScreen(onExit: () -> Unit, onLogin: () -> Unit, initialDate: LocalDate? = null, open: ((android.content.Intent) -> Unit)? = null) {
     val context = LocalContext.current
     val app = context.applicationContext as ShadowApp
     var owner by remember { mutableStateOf<ProductSession?>(null) }
@@ -142,7 +142,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                             event.libraryId != null -> LifeReferenceActivity.forAccount(context, event.libraryId, session.accountId, session.subjectId)
                             else -> null
                         }
-                        intent?.let(context::startActivity)
+                        intent?.let { if (open != null) open(it) else context.startActivity(it) }
                     }) { cursor ->
                         val zone = ZoneId.systemDefault()
                         val json = readLifeApi(app, session, dayPath(date, zone, cursor)) { it.readLifeJson() }

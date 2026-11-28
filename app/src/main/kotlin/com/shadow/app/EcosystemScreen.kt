@@ -117,6 +117,9 @@ internal class ProjectBrowseMemory {
     fun open(entry: EcosystemProject) { vm.navigate(Destination.Project(entry.id, picking)) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!picking) item { LifeWorkspace(launchLife) }
+        if (picking && readable && native && "lifeRecordCards" in bot.capabilities) item {
+            OutlinedButton(onClick = { launchLife(LifeWorkspacePage.Today) }) { Text("从生活记录选择卡片") }
+        }
         if (!picking && previews.isNotEmpty()) item {
             Text("近期记录", style = MaterialTheme.typography.titleLarge)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

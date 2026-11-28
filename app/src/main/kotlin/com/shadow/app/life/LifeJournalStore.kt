@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -79,6 +80,21 @@ internal class AndroidLifeJournalStore(private val application: Application) : L
                 }
             }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
+    suspend fun committedTarget(owner: ProductSession, id: String): DayRecordTarget? = withContext(Dispatchers.IO) {
+        app.checkLifeAccount(owner)
+        val row = app.database.commands().command(id) ?: return@withContext null
+        if (row.state != "committed" || row.accountId != owner.accountId || row.subjectId != owner.subjectId) return@withContext null
+        val receipt = JSONObject(app.queue.receiptBody(row))
+        if (receipt.optString("protocol") != "shadow.execution-result" || receipt.optString("status") != "committed" ||
+            receipt.optString("command_id") != id || receipt.has("capability") && receipt.optString("capability") != row.capability) return@withContext null
+        val input = JSONObject(app.queue.commandBody(row)).getJSONObject("input")
+        val daily = DailyEntry.entries.find { it.capability == row.capability }
+        val target = if (daily != null) daily.receiptTarget(receipt, id, input.optString("trip_id").takeIf(String::isNotBlank))
+            else journalRecordFromReceipt(row.capability, receipt, input)
+        app.checkLifeAccount(owner)
+        target
+    }
+
     override suspend fun retry(session: ProductSession, id: String) = withContext(Dispatchers.IO) {
         app.checkLifeAccount(session)
         val dao = app.database.commands()
@@ -108,14 +124,61 @@ internal class AndroidLifeJournalStore(private val application: Application) : L
     }
 }
 
+private fun journalRecordFromReceipt(capability: String, receipt: JSONObject, input: JSONObject): DayRecordTarget? {
+    val (type, kind) = when (capability) {
+        "money.record_entry", "money.record_foreign_entry", "money.correct_entry" -> "money_entry" to "money_entry"
+        "life.record_meal", "life.correct_meal", "life.correct_intake", "life.add_intake", "life.add_meal_payment",
+        "life.link_meal_consumption", "life.attach_meal_source" -> "meal" to "meal"
+        "life.save_owned_item" -> "owned_item" to "owned_item"
+        "life.record_owned_item_event" -> "owned_item_event" to "owned_item_event"
+        "life.save_project" -> "life_project" to "project"
+        "life.save_action_item" -> "action_item" to "action_completion"
+        "library.revise", "library.annotate", "library.set_reading_state" -> "library_item" to "library_item"
+        "travel.add_reservation", "travel.correct_reservation" -> "reservation" to "reservation"
+        else -> return null
+    }
+    val resources = receipt.optJSONArray("resources") ?: return null
+    val values = receipt.optJSONObject("actual_values")
+    fun original(key: String) = (values?.optString(key)?.takeIf(String::isNotBlank) ?: input.optString(key)).takeIf(String::isNotBlank)
+    val id = (0 until resources.length()).mapNotNull(resources::optJSONObject)
+        .singleOrNull { it.optString("type") == type }?.optString("id") ?: when (kind) {
+            "library_item" -> original("item_id")
+            "meal" -> original("meal_id")
+            else -> null
+        } ?: return null
+    val parent = when (kind) {
+        "owned_item_event" -> original("owned_item_id")
+        "action_completion" -> original("project_id")
+        "reservation" -> original("trip_id")
+        else -> null
+    }
+    return runCatching { dayRecordForCard(kind, id, parent) }.getOrNull()
+}
+
 private val submissionTime = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
 internal fun journalSubmission(id: String, capability: String, state: String, created: Long, reason: String): JournalSubmission {
     val kind = when (capability) {
         "life.record_meal" -> "餐食"
         "life.correct_meal" -> "餐食更正"
-        "health.record_measurement" -> "体重"
+        "health.record_measurement" -> "健康测量"
         "money.record_entry", "money.record_foreign_entry" -> "收支"
+        "library.capture" -> "资料"
+        "life.record_purchase" -> "购买"
+        "money.record_refund" -> "退款"
+        "health.record_workout" -> "训练"
+        "travel.create_trip" -> "旅程"
+        "travel.add_reservation", "travel.correct_reservation" -> "预订"
+        "money.correct_entry" -> "收支更正"
+        "library.revise" -> "资料修订"
+        "library.annotate" -> "资料批注"
+        "library.set_reading_state" -> "阅读位置"
+        "travel.record_visit" -> "到访"
+        "life.save_owned_item", "life.record_owned_item_event" -> "物品"
+        "life.save_project", "life.save_action_item" -> "项目"
+        "life.correct_intake", "life.add_intake" -> "餐食内容"
+        "life.add_meal_payment", "life.link_meal_consumption" -> "餐食付款"
+        "life.attach_meal_source" -> "餐食来源"
         else -> "记录"
     }
     val status = when (state) {

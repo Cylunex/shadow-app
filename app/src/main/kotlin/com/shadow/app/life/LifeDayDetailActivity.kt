@@ -28,6 +28,8 @@ class LifeDayDetailActivity : ComponentActivity() {
     companion object {
         internal fun intent(context: Context, owner: ProductSession, target: DayRecordTarget): Intent {
             require(target.path != null)
+            if (target.kind == "library_item")
+                return LifeReferenceActivity.forAccount(context, target.id, owner.accountId, owner.subjectId)
             return Intent(context, LifeDayDetailActivity::class.java)
                 .putExtra("owner", owner.accountId).putExtra("subject", owner.subjectId).putExtra("generation", owner.generation)
                 .putExtra("domain", target.domain).putExtra("kind", target.kind).putExtra("id", target.id)
@@ -47,8 +49,11 @@ class LifeDayDetailActivity : ComponentActivity() {
         val target = DayRecordTarget(intent.getStringExtra("domain").orEmpty(), intent.getStringExtra("kind").orEmpty(),
             intent.getStringExtra("id").orEmpty(), intent.getStringExtra("parent"))
         setContent { BotTheme {
+            val launchChild = rememberLifeChildLauncher(this@LifeDayDetailActivity)
             var attempt by remember { mutableIntStateOf(0) }
             var detail by remember(visibility, attempt) { mutableStateOf<DayRecordDetail?>(null) }
+            var selectedTarget by remember(visibility, attempt) { mutableStateOf(target) }
+            var owner by remember(visibility, attempt) { mutableStateOf<ProductSession?>(null) }
             var error by remember(visibility, attempt) { mutableStateOf<String?>(null) }
             LaunchedEffect(visibility, attempt) {
                 try {
@@ -58,10 +63,45 @@ class LifeDayDetailActivity : ComponentActivity() {
                         session.subjectId == intent.getStringExtra("subject") && session.generation == intent.getLongExtra("generation", -1)) {
                         "生活账号已切换，请从当前账号重新打开记录。"
                     }
-                    val value = readLifeApi(app, session, path) { target.readDetail(it.readLifeJson()) }
-                    if (value.mealDate == null) detail = value
+                    val record = readLifeApi(app, session, path) { it.readLifeJson() }
+                    val canonical = if (target.kind == "weight_sample") {
+                        val kind = record.getString("kind")
+                        check(kind == "measurement" || kind == "observation") { "这次测量的来源已变化。" }
+                        target.copy(kind = kind)
+                    } else target
+                    var value = canonical.readDetail(record)
+                    selectedTarget = canonical
+                    if (target.kind == "purchase") {
+                        val recordId = record.getString("record_id")
+                        val payment = try {
+                            val money = DayRecordTarget("money", "money_entry", recordId, null)
+                            readLifeApi(app, session, requireNotNull(money.path)) { money.readDetail(it.readLifeJson()) }
+                        } catch (cancel: CancellationException) { throw cancel }
+                        catch (_: Exception) { null }
+                        if (payment != null) {
+                            val money = DayRecordTarget("money", "money_entry", recordId, null)
+                            value = value.copy(links = listOf("查看关联收支" to money) + value.links,
+                                fields = value.fields + payment.fields.filter { it.first == "金额" }.map { "实际支付" to it.second })
+                        }
+                        withContext(Dispatchers.IO) { app.checkLifeAccount(session) }
+                    }
+                    owner = session
+                    val mealDate = value.mealDate
+                    val refund = value.refundable.takeIf { intent.getBooleanExtra("selectExpense", false) }
+                    val route = when {
+                        mealDate != null -> LifeWorkspaceActivity.mealIntent(this@LifeDayDetailActivity, mealDate, target.id, session)
+                        refund != null -> LifeDailyEntryActivity.intent(this@LifeDayDetailActivity, session, DailyEntry.Refund, refund.id, refund.currency,
+                            date = intent.getStringExtra("refundDate")?.let(java.time.LocalDate::parse))
+                        else -> null
+                    }
+                    if (route == null) detail = value
                     else {
-                        startActivity(LifeWorkspaceActivity.mealIntent(this@LifeDayDetailActivity, value.mealDate, target.id, session))
+                        if (callingActivity?.packageName == packageName) {
+                            route.addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT)
+                            route.putExtra(LifeWorkspaceActivity.GATEWAY_SESSION, intent.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION))
+                            route.putExtra(LifeWorkspaceActivity.RECORD_CARDS, intent.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false))
+                        }
+                        startActivity(route)
                         finish()
                     }
                 } catch (failed: Exception) {
@@ -80,6 +120,39 @@ class LifeDayDetailActivity : ComponentActivity() {
                     if (error == null && detail == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     detail?.let { record ->
                         item { Text(record.title, style = MaterialTheme.typography.headlineSmall) }
+                        val session = owner
+                        if (session != null) {
+                            selectedTarget.cardRef()?.let { ref -> item { LifeRecordDiscussion(this@LifeDayDetailActivity, session, ref) } }
+                            if (target.kind == "owned_item" || target.kind == "project") item {
+                                val section = if (target.domain == "items") LifeCollection.Items else LifeCollection.Plans
+                                OutlinedButton(onClick = {
+                                    launchChild(LifeManagedActivity.intent(this@LifeDayDetailActivity, session, section, target.id))
+                                }) { Text(if (section == LifeCollection.Items) "管理物品" else "管理项目") }
+                            }
+                            if (target.kind == "money_entry") item {
+                                OutlinedButton(onClick = { launchChild(LifeMoneyCorrectionActivity.intent(this@LifeDayDetailActivity, session, target.id)) }) {
+                                    Text("更正收支")
+                                }
+                            }
+                            if (record.refundable != null) item {
+                                DailyEntryButton(DailyEntry.Refund, session, record.refundable.id, record.refundable.currency, open = launchChild)
+                            }
+                            if (target.kind == "trip") item {
+                                Column {
+                                    DailyEntryButton(DailyEntry.Visit, session, target.id, zone = record.timeZone, open = launchChild)
+                                    TextButton(onClick = { launchChild(LifeReservationActivity.intent(this@LifeDayDetailActivity, session, target.id)) }) { Text("添加预订") }
+                                    TextButton(onClick = { startActivity(LifeTripExportActivity.intent(this@LifeDayDetailActivity, session, target.id)) }) { Text("导出行程") }
+                                }
+                            }
+                            if (target.kind == "reservation" && target.parentId != null) item {
+                                OutlinedButton(onClick = { launchChild(LifeReservationActivity.intent(this@LifeDayDetailActivity, session, target.parentId, target.id)) }) {
+                                    Text("管理这笔预订")
+                                }
+                            }
+                            items(record.links) { (label, next) ->
+                                TextButton(onClick = { launchChild(LifeDayDetailActivity.intent(this@LifeDayDetailActivity, session, next)) }) { Text(label) }
+                            }
+                        }
                         items(record.fields) { (label, value) ->
                             Column {
                                 Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

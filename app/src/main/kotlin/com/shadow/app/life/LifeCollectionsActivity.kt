@@ -34,8 +34,8 @@ import kotlinx.coroutines.withContext
 
 class LifeCollectionsActivity : ComponentActivity() {
     companion object {
-        internal fun intent(context: Context, account: String, subject: String) =
-            Intent(context, LifeCollectionsActivity::class.java).putExtra("account", account).putExtra("subject", subject)
+        internal fun intent(context: Context, account: String, subject: String, initial: LifeCollection? = null, selectExpense: Boolean = false, date: java.time.LocalDate? = null) =
+            Intent(context, LifeCollectionsActivity::class.java).putExtra("account", account).putExtra("subject", subject).putExtra("section", initial?.name).putExtra("selectExpense", selectExpense).putExtra("refundDate", date?.toString())
     }
 
     private var resumed by mutableIntStateOf(0)
@@ -47,9 +47,11 @@ class LifeCollectionsActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         val app = application as ShadowApp
+        val selectExpense = intent.getBooleanExtra("selectExpense", false)
         setContent { BotTheme {
+            val launchChild = rememberLifeChildLauncher(this@LifeCollectionsActivity)
             val pages = rememberSaveableStateHolder()
-            var domain by rememberSaveable { mutableStateOf<LifeCollection?>(null) }
+            var domain by rememberSaveable { mutableStateOf(LifeCollection.entries.find { it.name == intent.getStringExtra("section") }) }
             var owner by remember(resumed) { mutableStateOf<ProductSession?>(null) }
             var failure by remember(resumed) { mutableStateOf<String?>(null) }
             LaunchedEffect(resumed) {
@@ -60,9 +62,9 @@ class LifeCollectionsActivity : ComponentActivity() {
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { failure = "无法读取本机生活账号，请重试。" }
             }
-            val back = { if (domain == null) finish() else domain = null }
+            val back = { if (domain == null || selectExpense) finish() else domain = null }
             BackHandler(onBack = back)
-            Scaffold(topBar = { TopAppBar(title = { Text(domain?.title ?: "浏览生活记录") }, navigationIcon = {
+            Scaffold(topBar = { TopAppBar(title = { Text(if (selectExpense) "选择原支出" else domain?.title ?: "浏览生活记录") }, navigationIcon = {
                 IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
             }) }) { padding ->
                 val active = owner
@@ -78,15 +80,34 @@ class LifeCollectionsActivity : ComponentActivity() {
                             }
                         }
                         else -> pages.SaveableStateProvider(active.accountId + "/" + section.name) {
-                            CollectionList(section, onAdd = if (section == LifeCollection.Money) ({
-                                startActivity(LifeMoneyEntryActivity.intent(this@LifeCollectionsActivity, active))
-                            }) else null, load = { query, cursor ->
-                                readLifeApi(app, active, section.path(query, cursor)) { section.page(it.readLifeJson(), query) }
+                            CollectionList(section, actions = {
+                                when {
+                                    selectExpense -> Unit
+                                    section == LifeCollection.Money -> {
+                                        TextButton(onClick = { launchChild(LifeMoneyEntryActivity.intent(this@LifeCollectionsActivity, active)) }) { Text("记收支") }
+                                        DailyEntryButton(DailyEntry.Purchase, active, open = launchChild)
+                                    }
+                                    section == LifeCollection.Items || section == LifeCollection.Plans -> TextButton(onClick = {
+                                        launchChild(LifeManagedActivity.intent(this@LifeCollectionsActivity, active, section))
+                                    }) { Text(if (section == LifeCollection.Items) "新建物品" else "新建项目") }
+                                    section == LifeCollection.Health -> {
+                                        DailyEntryButton(DailyEntry.Measurement, active, open = launchChild)
+                                        DailyEntryButton(DailyEntry.Workout, active, open = launchChild)
+                                    }
+                                    section == LifeCollection.Library -> DailyEntryButton(DailyEntry.Library, active, open = launchChild)
+                                    section == LifeCollection.Travel -> {
+                                        DailyEntryButton(DailyEntry.Trip, active, open = launchChild)
+                                        DailyEntryButton(DailyEntry.Visit, active, open = launchChild)
+                                    }
+                                    else -> Unit
+                                }
+                            }, load = { query, cursor ->
+                                readLifeApi(app, active, section.path(query, cursor, expensesOnly = selectExpense)) { section.page(it.readLifeJson(), query) }
                             }) { row ->
                                 val target = row.target
                                 val route = if (row.library) LifeReferenceActivity.forAccount(this@LifeCollectionsActivity, row.id, active.accountId, active.subjectId)
-                                    else target?.let { LifeDayDetailActivity.intent(this@LifeCollectionsActivity, active, it) }
-                                route?.let(::startActivity)
+                                    else target?.let { LifeDayDetailActivity.intent(this@LifeCollectionsActivity, active, it).putExtra("selectExpense", selectExpense).putExtra("refundDate", intent.getStringExtra("refundDate")) }
+                                route?.let(launchChild)
                             }
                         }
                     }
@@ -97,19 +118,23 @@ class LifeCollectionsActivity : ComponentActivity() {
 }
 
 @Composable
-internal fun CollectionList(section: LifeCollection, onAdd: (() -> Unit)? = null, load: suspend (String, String?) -> CollectionPage, open: (CollectionRow) -> Unit) {
+internal fun CollectionList(section: LifeCollection, actions: (@Composable () -> Unit)? = null, load: suspend (String, String?) -> CollectionPage, open: (CollectionRow) -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var revision by remember { mutableIntStateOf(0) }
     val search: () -> Unit = { query = text.trim(); revision++ }
     Column(Modifier.fillMaxSize()) {
-        if (onAdd != null) TextButton(onClick = onAdd, modifier = Modifier.padding(horizontal = 12.dp)) { Text("记收支") }
+        if (actions != null) Row(Modifier.padding(horizontal = 12.dp)) { actions() }
         OutlinedTextField(value = text, onValueChange = { text = it.take(200) },
-            label = { Text(if (section == LifeCollection.Plans) "筛选最近项目" else "搜索${section.title}") },
+            label = { Text(when (section) { LifeCollection.Plans -> "筛选最近项目"; LifeCollection.Search -> "搜索生活记录"; else -> "搜索${section.title}" }) },
             singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             trailingIcon = { TextButton(onClick = search) { Text("查找") } },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { search() }))
+        if (section == LifeCollection.Search && query.isBlank()) {
+            Text("输入关键词查找餐食、收支、健康、行程或资料。", Modifier.padding(16.dp))
+            return@Column
+        }
         key(query, revision) {
             var depth by rememberSaveable { mutableIntStateOf(1) }
             var rows by remember { mutableStateOf(emptyList<CollectionRow>()) }
@@ -138,7 +163,7 @@ internal fun CollectionList(section: LifeCollection, onAdd: (() -> Unit)? = null
                     }
                     check(loaded.next == null || loaded.next != cursor && loaded.next !in visited) { "分页未能继续，请刷新记录。" }
                     cursor?.let { visited.add(it); depth++ }
-                    rows = (rows + batch).distinctBy { it.id }
+                    rows = (rows + batch).distinctBy { it.key }
                     next = loaded.next
                     limited = loaded.limited
                 } catch (cancel: CancellationException) { throw cancel }
@@ -149,7 +174,7 @@ internal fun CollectionList(section: LifeCollection, onAdd: (() -> Unit)? = null
                 } finally { busy = false }
             }
             LazyColumn(state = rememberLazyListState(), contentPadding = PaddingValues(12.dp)) {
-                items(rows, key = { it.id }) { row ->
+                items(rows, key = { it.key }) { row ->
                     val modifier = if (row.library || row.target != null) Modifier.clickable { open(row) } else Modifier
                     ListItem(headlineContent = { Text(row.title) },
                         supportingContent = row.subtitle.takeIf(String::isNotEmpty)?.let { { Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis) } },

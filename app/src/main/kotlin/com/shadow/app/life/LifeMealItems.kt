@@ -1,0 +1,152 @@
+package com.shadow.app.life
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.ZoneId
+
+internal val nutrientFields = linkedMapOf("amount_g" to "净重（克）", "energy_kcal" to "能量（千卡）",
+    "protein_g" to "蛋白质（克）", "carb_g" to "碳水化合物（克）", "fat_g" to "脂肪（克）",
+    "fiber_g" to "膳食纤维（克）", "sodium_mg" to "钠（毫克）", "calcium_mg" to "钙（毫克）", "iron_mg" to "铁（毫克）",
+    "consumed_fraction" to "实际食用比例（0～1）")
+internal val mealPaymentMethods = linkedMapOf("" to "未填写", "alipay" to "支付宝", "wechat" to "微信", "bank_card" to "银行卡",
+    "cash" to "现金", "bank_transfer" to "转账", "jd_pay" to "京东支付", "jd_baitiao" to "京东白条",
+    "huabei" to "花呗", "gift_card" to "礼品卡", "mixed" to "组合支付", "other" to "其他")
+internal fun JSONObject.mealText(key: String): String? = if (isNull(key)) null else getString(key).trim().takeIf(String::isNotEmpty)
+internal fun JSONArray.mealRows(): List<JSONObject> = List(length(), ::getJSONObject)
+private val idPattern = Regex("[a-z][a-z0-9_]{7,127}")
+internal fun mealIdValue(id: String) = id.also { require(idPattern.matches(it)) { "餐食来源编号无效。" } }
+
+internal data class MealItemData(val id: String, val revision: Int, val input: String)
+internal data class MealSource(val label: String, val imageId: String?)
+internal data class MealPayment(val recordId: String, val label: String)
+internal data class MealDetails(val meal: MealSnapshot, val items: List<MealItemData>, val payments: List<MealPayment>, val sources: List<MealSource>) {
+    companion object {
+        fun read(expected: String, json: JSONObject): MealDetails {
+            check(json.getString("state") == "active" && json.getString("meal_id") == expected) { "该餐食已不可用。" }
+            val meal = MealSnapshot.from(json, "meal_id")
+            val items = json.getJSONArray("items").mealRows().map { row ->
+                check(row.getString("meal_id") == expected)
+                val fields = JSONObject()
+                for (key in listOf("name","food_ref_id","free_text","quantity","unit","weight_basis","provenance","grouping_origin","estimate","evidence_note") + nutrientFields.keys) {
+                    if (!row.isNull(key)) fields.put(key, row.get(key))
+                }
+                MealItemData(mealIdValue(row.getString("id")), row.getInt("revision"), fields.toString())
+            }
+            val payments = json.optJSONArray("payments")?.mealRows().orEmpty().map { p ->
+                val method = mealPaymentMethods[p.mealText("payment_method")]
+                MealPayment(mealIdValue(p.getString("record_id")), listOfNotNull(p.mealText("occurred_on"),
+                    lifeMoneyText(p.getString("amount"), p.getString("currency"), p.optInt("source_scale", -1)), method, p.mealText("note")).joinToString(" · "))
+            }
+            val linked = json.optJSONArray("related_records")?.mealRows().orEmpty().filter {
+                it.optString("domain") == "money" && it.optString("kind") == "money_entry"
+            }.map { MealPayment(mealIdValue(it.getString("id")), listOfNotNull(it.mealText("title"), it.mealText("supporting")).joinToString(" · ")) }
+            val sources = json.optJSONArray("sources")?.mealRows().orEmpty().map { s ->
+                val role = when (s.mealText("role")) { "meal_photo" -> "餐照"; "order_screenshot" -> "订单截图"; else -> "关联凭据" }
+                val image = s.mealText("asset_version_id")?.takeIf { s.mealText("kind") == "image" && idPattern.matches(it) }
+                MealSource(listOfNotNull(role, s.mealText("captured_on"), s.mealText("original_text")).joinToString(" · "), image)
+            }
+            return MealDetails(meal, items, (payments + linked).distinctBy { it.recordId }, sources)
+        }
+    }
+}
+
+internal fun mealFoodInput(draft: JSONObject): JSONObject {
+    val result = JSONObject()
+    val name = draft.mealText("name")
+    require(name != null && name.length <= 200) { "请填写菜品名称，最多 200 字。" }
+    result.put("name", name)
+    val quantity = draft.mealText("quantity")
+    val unit = draft.mealText("unit")
+    require((quantity == null) == (unit == null) && unit.orEmpty().length <= 32) { "份量和单位须一起填写，单位最多 32 字。" }
+    if (unit != null) result.put("unit", unit)
+    for (field in listOf("quantity") + nutrientFields.keys) {
+        val raw = draft.mealText(field) ?: continue
+        val label = nutrientFields[field] ?: "份量"
+        require(raw.matches(Regex("[0-9]{1,18}(?:\\.[0-9]{1,6})?"))) { "$label 须为非负数，最多六位小数。" }
+        val value = raw.toBigDecimal()
+        if (field == "quantity" || field == "amount_g") require(value.signum() > 0) { "$label 须大于零。" }
+        if (field == "consumed_fraction") require(value <= java.math.BigDecimal.ONE) { "实际食用比例应在 0 到 1 之间。" }
+        result.put(field, value.stripTrailingZeros().toPlainString())
+    }
+    for (key in listOf("food_ref_id", "free_text", "weight_basis", "provenance", "grouping_origin", "evidence_note")) {
+        draft.mealText(key)?.let { result.put(key, it) }
+    }
+    val estimate = draft.optBoolean("estimate", false)
+    result.put("estimate", estimate)
+    val evidence = result.mealText("evidence_note")
+    require(evidence.orEmpty().length <= 500 && (!estimate || evidence != null)) { "估算数据需要填写依据，最多 500 字。" }
+    val basis = result.mealText("weight_basis")
+    require(basis == null || result.has("amount_g") && evidence != null && (basis != "payment_derived" || estimate)) { "有称重依据的菜品需保留净重和依据；按付款推算的重量需标为估算。" }
+    return result
+}
+
+internal enum class MealAction { Create, AddFood, EditFood, Payment, LinkPayment, Photo }
+
+internal fun mealItemsCommand(mode: MealAction, draft: JSONObject): JournalCommand {
+    val date = LocalDate.parse(draft.getString("date")).toString()
+    val zone = ZoneId.of(draft.getString("zone")).id
+    val meal = if (mode == MealAction.Create) null else mealIdValue(draft.getString("meal"))
+    val revision = draft.optInt("revision")
+    fun base() = JSONObject().put("meal_id", meal).put("expected_meal_revision", revision.also { require(it > 0) })
+    fun payment(): JSONObject {
+        val parsed = LifeMoneyInput(LocalDate.parse(draft.getString("paymentDate")), "expense", draft.optString("amount"), "CNY").command(ZoneId.of(zone)).input
+        val value = JSONObject().put("amount", parsed.getString("amount")).put("currency", "CNY")
+            .put("occurred_on", parsed.getString("occurred_on")).put("time_zone", zone)
+        draft.mealText("method")?.let { require(it in mealPaymentMethods); value.put("payment_method", it) }
+        return value
+    }
+    fun original(): JSONObject {
+        val asset = draft.mealText("asset")
+        require(asset != null) { "请选择资料中的图片原件。" }
+        return JSONObject().put("kind", "image").put("asset_version_id", mealIdValue(asset))
+            .put("captured_on", LocalDate.parse(draft.getString("photoDate")).toString())
+    }
+    fun expense() = JSONObject().put("record_id", mealIdValue(draft.getString("recordId")))
+        .put("expected_record_revision", draft.getInt("recordRevision").also { require(it > 0) })
+    return when (mode) {
+        MealAction.Create -> {
+            val foods = draft.getJSONArray("foods").mealRows().map(::mealFoodInput)
+            require(foods.size in 1..100) { "每餐请填写 1 到 100 种菜品。" }
+            val type = draft.getString("type")
+            require(type in setOf("breakfast", "lunch", "dinner", "snack", "other"))
+            val input = JSONObject().put("occurred_on", date).put("time_zone", zone).put("meal_type", type).put("items", JSONArray(foods))
+            draft.mealText("note")?.let { require(it.length <= 2000) { "备注最多 2000 字。" }; input.put("note", it) }
+            when (draft.optString("paymentMode")) { "new" -> input.put("payment", payment()); "existing" -> input.put("existing_consumption", expense()) }
+            if (draft.mealText("asset") != null) input.put("source", original())
+            JournalCommand("life.record_meal", input)
+        }
+        MealAction.AddFood -> JournalCommand("life.add_intake", base().put("item", mealFoodInput(draft.getJSONArray("foods").getJSONObject(0))).put("reason", "在 Shadow 补记这餐的菜品"))
+        MealAction.EditFood -> {
+            val input = JSONObject().put("item_id", mealIdValue(draft.getString("itemId"))).put("expected_revision", draft.getInt("itemRevision"))
+                .put("reason", "在 Shadow 更正这道菜的实际摄入")
+            val edited = draft.getJSONArray("foods").getJSONObject(0)
+            val before = JSONObject(draft.getString("originalFood"))
+            if (draft.optBoolean("fractionOnly")) {
+                val fraction = edited.mealText("consumed_fraction") ?: throw IllegalArgumentException("请填写食用比例。")
+                val validated = mealFoodInput(JSONObject().put("name", "比例").put("consumed_fraction", fraction))
+                require(before.mealText("consumed_fraction")?.toBigDecimalOrNull() != validated.getString("consumed_fraction").toBigDecimal()) { "食用比例没有变化。" }
+                input.put("consumed_fraction", validated.getString("consumed_fraction"))
+            } else {
+                val item = mealFoodInput(edited)
+                val old = runCatching { mealFoodInput(before) }.getOrNull()
+                if (old != null && listOf("name", "food_ref_id", "unit", "quantity", "amount_g").all { old.mealText(it) == item.mealText(it) }) {
+                    // The API retains a missing calcium/iron value when the original serving is unchanged.
+                    for (key in listOf("calcium_mg", "iron_mg")) {
+                        require(!old.has(key) || item.has(key)) { "当前份量已有${nutrientFields[key]}，请保留或填写更正值。" }
+                    }
+                }
+                require(old == null || item.toString() != old.toString()) { "菜品内容没有变化。" }
+                input.put("item", item)
+            }
+            JournalCommand("life.correct_intake", input)
+        }
+        MealAction.Payment -> JournalCommand("life.add_meal_payment", base().put("payment", payment()))
+        MealAction.LinkPayment -> {
+            val selected = expense()
+            JournalCommand("life.link_meal_consumption", JSONObject().put("meal_id", meal)
+                .put("consumption_record_id", selected.getString("record_id")).put("expected_record_revision", selected.getInt("expected_record_revision")).put("evidence", "user_confirmed"))
+        }
+        MealAction.Photo -> JournalCommand("life.attach_meal_source", base().put("source", original()).put("role", "meal_photo"))
+    }
+}

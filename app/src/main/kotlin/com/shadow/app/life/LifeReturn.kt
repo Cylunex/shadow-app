@@ -48,8 +48,8 @@ private fun Destination.hasChatOrigin(): Boolean = when (this) {
     else -> false
 }
 
-private fun ResourceRef.encodeRef() = Bundle().apply { putString("kind", kind); putString("id", id); putString("scope", lifeSourceScope) }
-private fun Bundle.ref() = ResourceRef(requireNotNull(getString("kind")), requireNotNull(getString("id")), getString("scope"))
+private fun ResourceRef.encodeRef() = Bundle().apply { putString("kind", kind); putString("id", id); putString("scope", lifeSourceScope); putString("parent", parentId) }
+private fun Bundle.ref() = ResourceRef(requireNotNull(getString("kind")), requireNotNull(getString("id")), getString("scope"), getString("parent"))
 private fun Destination.encodeRoute(): Bundle = Bundle().also { out ->
     val name = when (this) {
         Destination.Chat -> "chat"

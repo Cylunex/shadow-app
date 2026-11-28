@@ -51,12 +51,22 @@ if (process.argv[3]) {
     }
     if (req.url === '/api/capabilities?include_schemas=true') {
       const properties = {
+        'life.owned_items': { id: { type: 'string' }, limit: { type: 'integer' } },
         'life.list_meals': { limit: { type: 'integer' }, cursor: { type: 'string' } },
         'life.get_record': { id: { type: 'string' }, sections: { type: 'array', items: { type: 'string' } } },
         'health.trend': { metric_key: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, limit: { type: 'integer' } },
       };
       res.end(JSON.stringify({ capabilities: Object.entries(properties).map(([name, properties]) => ({ name, description: name,
         input_schema: { type: 'object', properties, additionalProperties: false } })) }));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/life/owned-items' && url.searchParams.get('limit') === '1') {
+      const stamp = '2026-11-24T00:00:00Z';
+      const item = { id: 'owned_fixture', name: '相机', ownership_state: 'owned', location: null, location_path: null,
+        started_on: null, warranty_ends_on: null, return_by: null, purchase_item_id: null, revision: 2, created_at: stamp,
+        updated_at: stamp, purchase: null, documents: [], events: [{id:'event_fixture',event_kind:'repair',
+          occurred_on:'2026-11-24',note:'已更换快门',revision:1,created_at:stamp,document_library_item_id:null,document_library_revision:null}] };
+      res.end(JSON.stringify({items:url.searchParams.get('id') === item.id ? [item] : [], as_of:stamp}));
       return;
     }
     if (req.method === 'GET' && url.pathname === '/api/meals') {

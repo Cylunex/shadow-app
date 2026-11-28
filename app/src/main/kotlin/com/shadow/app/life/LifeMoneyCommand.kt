@@ -15,6 +15,16 @@ internal fun lifeMoneyText(raw: String, currency: String, sourceScale: Int? = nu
     return number.setScale(scale).toPlainString() + " " + currency
 }
 
+internal fun lifePositiveAmount(amount: String, currency: String): java.math.BigDecimal {
+    val raw = amount.trim()
+    require(Regex("[0-9]{1,18}(?:\\.[0-9]{1,6})?").matches(raw)) { "金额最多 18 位整数和 6 位小数。" }
+    val value = raw.toBigDecimal()
+    require(value.signum() > 0) { "金额须大于零。" }
+    val cny = currency == "CNY"
+    require(!cny || value.scale() <= 2) { "人民币金额最多 2 位小数。" }
+    return if (cny) value.setScale(2) else value
+}
+
 internal data class LifeMoneyInput(
     val date: LocalDate, val type: String, val amount: String, val currency: String,
     val counterparty: String = "", val category: String = "", val note: String = "",
@@ -25,15 +35,11 @@ internal data class LifeMoneyInput(
         require(Regex("[A-Z]{3}").matches(code) && runCatching { Currency.getInstance(code) }.isSuccess) {
             "请填写有效的三位币种代码，例如 CNY、USD 或 JPY。"
         }
-        val raw = amount.trim()
-        require(Regex("[0-9]{1,18}(?:\\.[0-9]{1,6})?").matches(raw)) { "金额最多 18 位整数和 6 位小数。" }
-        val value = raw.toBigDecimal()
-        require(value.signum() > 0) { "金额须大于零。" }
+        val value = lifePositiveAmount(amount, code)
         val cny = code == "CNY"
-        require(!cny || value.scale() <= 2) { "人民币金额最多 2 位小数。" }
         val input = JSONObject().put("occurred_on", date.toString()).put("time_zone", zone.id)
             .put("entry_type", type).put("currency", code)
-            .put("amount", (if (cny) value.setScale(2) else value).toPlainString())
+            .put("amount", value.toPlainString())
         if (!cny) input.put("source_scale", value.scale())
         fun optional(key: String, text: String, limit: Int, name: String) {
             val trimmed = text.trim()

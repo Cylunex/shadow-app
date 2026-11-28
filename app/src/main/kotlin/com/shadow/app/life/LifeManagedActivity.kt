@@ -1,0 +1,223 @@
+package com.shadow.app.life
+
+import android.app.DatePickerDialog
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.shadow.app.BotTheme
+import com.shadow.life.ProductSession
+import org.json.JSONObject
+import java.time.LocalDate
+
+class LifeManagedActivity : ComponentActivity() {
+    companion object {
+        internal fun intent(context: Context, owner: ProductSession, collection: LifeCollection, id: String? = null): Intent {
+            require(collection == LifeCollection.Items || collection == LifeCollection.Plans)
+            id?.let(collection::managedPath)
+            return Intent(context, LifeManagedActivity::class.java).putExtra("owner", owner.accountId)
+                .putExtra("subject", owner.subjectId).putExtra("generation", owner.generation)
+                .putExtra("collection", collection.name).putExtra("record", id)
+        }
+    }
+    private val model by viewModels<LifeManagedModel>()
+    override fun onResume() { super.onResume(); model.foreground() }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        setContent { BotTheme {
+            val launchChild = rememberLifeChildLauncher(this@LifeManagedActivity)
+            ManagedScreen(model, ::finish) {
+                val session = model.owner ?: return@ManagedScreen
+                val collection = model.collection ?: return@ManagedScreen
+                val id = model.recordId ?: return@ManagedScreen
+                val kind = if (collection == LifeCollection.Items) "owned_item" else "project"
+                launchChild(LifeDayDetailActivity.intent(this@LifeManagedActivity, session, DayRecordTarget(collection.domain,kind,id,null)))
+            }
+        } }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun ManagedScreen(model: LifeManagedModel, exit: () -> Unit, detail: () -> Unit) {
+    val edit = model.mode
+    val item = model.collection == LifeCollection.Items
+    val title = when {
+        model.owner == null -> if (item) "我的物品" else "生活项目"
+        edit == ManagedEdit.Item && model.recordId == null -> "新建物品"
+        edit == ManagedEdit.Project && model.recordId == null -> "新建项目"
+        edit != null -> edit.label
+        item -> "管理物品"
+        else -> "管理项目"
+    }
+    val back: () -> Unit = {
+        if (edit != null && model.recordId != null && model.owner != null) model.leaveEditor() else exit()
+    }
+    BackHandler(onBack = back)
+    Scaffold(topBar = { TopAppBar(title = { Text(title) }, navigationIcon = {
+        IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
+    }) }) { padding ->
+        key(edit, model.recordId) { LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(), contentPadding = PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (model.owner == null) {
+                item { val error = model.error
+                    if (error == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else JournalError(error, model::foreground) }
+            } else if (edit != null) {
+                val receipt = model.receipt
+                if (!model.ready || model.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                model.error?.let { e -> item {
+                    if (receipt != null || !model.ready) JournalError(e, model::retry)
+                    else Text(e, color = MaterialTheme.colorScheme.error)
+                } }
+                if (receipt != null) {
+                    item { Text(receipt.message, style = MaterialTheme.typography.titleMedium) }
+                    if (receipt.status != JournalStatus.COMMITTED) item {
+                        TextButton(onClick = model::retry, enabled = !model.busy) { Text("重新同步") }
+                    }
+                    if (receipt.conflict || receipt.canCorrect) item {
+                        Button(onClick = model::revise, enabled = !model.busy) {
+                            Text(if (receipt.conflict) "载入新版并重新编辑" else "修改后重新提交")
+                        }
+                    }
+                } else if (model.ready) {
+                    managedForm(edit, model.fields, model.busy, model::field, model::save)
+                }
+            } else {
+                if (model.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                model.error?.let { e -> item { JournalError(e, model::refresh) } }
+                model.message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary) } }
+                model.row?.let { source ->
+                    item { Text(source.getString(if (item) "name" else "title"), style = MaterialTheme.typography.headlineSmall) }
+                    item { OutlinedButton(onClick = detail) { Text("查看详情") } }
+                    if (item) managedItem(source, model::begin, model.busy) else managedProject(source, model::begin, model.busy)
+                }
+            }
+        } }
+    }
+}
+
+private fun LazyListScope.managedItem(row: JSONObject, begin: (ManagedEdit, JSONObject?) -> Unit, busy: Boolean) {
+    item {
+        Text(listOfNotNull(itemStates[row.getString("ownership_state")], row.managedText("location").ifBlank { null }).joinToString(" · "))
+        row.optJSONObject("purchase")?.managedText("raw_name")?.takeIf { it.isNotBlank() }?.let { Text("购入记录 · $it") }
+        TextButton(onClick = { begin(ManagedEdit.Item, null) }, enabled = !busy) { Text("编辑物品资料") }
+    }
+    item { Button(onClick = { begin(ManagedEdit.Event,null) }, enabled = !busy) { Text("记录事件") } }
+    val events = row.children("events")
+    if (events.isNotEmpty()) item { Text("物品经历", style = MaterialTheme.typography.titleMedium) }
+    items(events, key = { it.getString("id") }) { event ->
+        Column {
+            Text("${event.getString("occurred_on")} · ${managedEvents[event.getString("event_kind")] ?: event.getString("event_kind")}")
+            Text(event.getString("note"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+private fun LazyListScope.managedProject(row: JSONObject, begin: (ManagedEdit, JSONObject?) -> Unit, busy: Boolean) {
+    item {
+        Text(row.getString("goal"))
+        Text(listOf(projectStates[row.getString("state")],row.managedText("starts_on"),row.managedText("ends_on"))
+            .filterNotNull().filter(String::isNotBlank).joinToString(" · "),color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = { begin(ManagedEdit.Project,null) },enabled = !busy) { Text("编辑项目资料") }
+    }
+    for ((group, edit, states) in listOf(Triple("milestones",ManagedEdit.Milestone,milestoneStates),Triple("actions",ManagedEdit.Action,actionStates))) {
+        val children = row.children(group)
+        item {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("${edit.label} · ${children.count { it.getString("state") == "completed" }}/${children.size}",
+                    Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = { begin(edit, null) },enabled = !busy) { Text("新增${edit.label}") }
+            }
+        }
+        items(children, key = { group + it.getString("id") }) { entry ->
+            Surface(onClick = { begin(edit,entry) }, enabled = !busy, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(entry.getString("title"), style = MaterialTheme.typography.titleSmall)
+                    Text(listOfNotNull(states[entry.getString("state")],entry.managedText("due_on").ifBlank { null }).joinToString(" · "),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+private fun LazyListScope.managedForm(edit: ManagedEdit, fields: Map<String,String>, busy: Boolean,
+    change: (String,String) -> Unit, save: () -> Unit) {
+    fun textField(key: String, label: String, max: Int, multiline: Boolean = false) {
+        item(key) { OutlinedTextField(fields[key].orEmpty(), { if (it.length <= max) change(key,it) }, Modifier.fillMaxWidth(),
+            label = { Text(label) }, singleLine = !multiline, minLines = if (multiline) 2 else 1, enabled = !busy) }
+    }
+    fun dateField(key: String, label: String) {
+        item(key) { ManagedDate(fields[key].orEmpty(),label,!busy) { change(key,it) } }
+    }
+    fun choices(key: String, label: String, options: Map<String,String>) {
+        item(key) { ManagedChoices(label,options,fields[key],!busy) { change(key,it) } }
+    }
+    when (edit) {
+        ManagedEdit.Item -> {
+            textField("name","物品名称",200)
+            textField("location","存放位置",200)
+            textField("path","分层位置（每行一层）",410,true)
+            dateField("started_on","购入或开始日期")
+            dateField("return_by","可退至")
+            dateField("warranty_ends_on","保修至")
+        }
+        ManagedEdit.Event -> {
+            choices("event_kind","事件",managedEvents)
+            dateField("occurred_on","发生日期")
+            textField("note","事件说明",2000,true)
+        }
+        ManagedEdit.Project -> {
+            textField("title","项目名称",200)
+            textField("goal","项目目标",2000,true)
+            choices("state","项目状态",projectStates)
+            dateField("starts_on","开始日期")
+            dateField("ends_on","结束日期")
+        }
+        ManagedEdit.Milestone, ManagedEdit.Action -> {
+            textField("title","${edit.label}名称",200)
+            choices("state","状态",if (edit == ManagedEdit.Action) actionStates else milestoneStates)
+            dateField("due_on","截止日期")
+            if (edit == ManagedEdit.Action) textField("time","当地时间（HH:mm，可选）",5)
+        }
+    }
+    item { Button(onClick = save, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("保存") } }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun ManagedChoices(label: String, options: Map<String,String>, value: String?, enabled: Boolean, change: (String) -> Unit) {
+    Text(label, style = MaterialTheme.typography.labelMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for ((code,name) in options) FilterChip(selected = code == value,onClick = { change(code) },enabled = enabled,label = { Text(name) })
+    }
+}
+
+@Composable private fun ManagedDate(value: String, label: String, enabled: Boolean, change: (String) -> Unit) {
+    val context = LocalContext.current
+    OutlinedTextField(value,{ if (it.length <= 10) change(it) },Modifier.fillMaxWidth(),enabled = enabled,singleLine = true,
+        label = { Text(label) },placeholder = { Text("YYYY-MM-DD") },trailingIcon = {
+            IconButton(enabled = enabled,onClick = {
+                val initial = runCatching { LocalDate.parse(value) }.getOrDefault(LocalDate.now())
+                DatePickerDialog(context,{ _, year, month, day -> change(LocalDate.of(year, month+1,day).toString()) },
+                    initial.year,initial.monthValue-1,initial.dayOfMonth).show()
+            }) { Icon(Icons.Outlined.DateRange,"选择$label") }
+        })
+}

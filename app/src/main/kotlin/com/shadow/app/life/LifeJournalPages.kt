@@ -1,6 +1,7 @@
 package com.shadow.app.life
 
 import android.app.DatePickerDialog
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -120,7 +121,7 @@ internal fun LazyListScope.mealList(state: LifeJournalState, onRefresh: () -> Un
 }
 
 internal fun LazyListScope.mealDetail(meal: JournalMeal, date: LocalDate, onDiscuss: ((ResourceRef, String) -> Unit)?,
-    onEdit: (() -> Unit)? = null) {
+    onEdit: (() -> Unit)? = null, onManage: (() -> Unit)? = null) {
     val label = mealLabels[meal.mealType] ?: "餐食"
     item {
         Text(date.format(calendarDate), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -132,6 +133,7 @@ internal fun LazyListScope.mealDetail(meal: JournalMeal, date: LocalDate, onDisc
             SelectionContainer { Text(food.name, style = MaterialTheme.typography.titleMedium) }
             val portion = listOfNotNull(food.quantity, food.unit).joinToString(" ")
             if (portion.isNotBlank()) Text(portion, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            food.nutrients.forEach { (label, value) -> Text("$label · $value", style = MaterialTheme.typography.bodyMedium) }
             HorizontalDivider()
         }
     }
@@ -143,11 +145,13 @@ internal fun LazyListScope.mealDetail(meal: JournalMeal, date: LocalDate, onDisc
         Button(onClick = { onDiscuss(ref, "${date} ${label}") }) { Text("发送到对话") }
     }
     if (onEdit != null) item { OutlinedButton(onClick = onEdit) { Text("更正餐别或备注") } }
+    if (onManage != null) item { OutlinedButton(onClick = onManage) { Text("菜品、营养与付款") } }
 }
 
 internal fun LazyListScope.weightHistory(
     state: LifeJournalState, onRefresh: () -> Unit, onRecord: () -> Unit,
     onDiscuss: ((ResourceRef, String) -> Unit)?,
+    onSample: ((JournalWeight) -> Unit)? = null,
 ) {
     item { Text("${state.date.minusDays(29)} 至 ${state.date}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
     item { FilledTonalButton(onClick = onRecord) { Text("记体重") } }
@@ -172,7 +176,8 @@ internal fun LazyListScope.weightHistory(
             item { TextButton(onClick = onRefresh, enabled = !state.loading) { Text("刷新测量") } }
             if (state.measurements.isNotEmpty()) item { Text("测量明细", style = MaterialTheme.typography.titleMedium) }
             items(state.measurements.asReversed(), key = { it.id }) { sample ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                val selectable = if (onSample == null) Modifier else Modifier.clickable { onSample(sample) }
+                Row(selectable.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(sample.timeLabel(ZoneId.systemDefault()), Modifier.weight(1f))
                     Text("${sample.kilograms.weightText()} kg")
                 }

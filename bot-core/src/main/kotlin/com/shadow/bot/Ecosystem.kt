@@ -81,10 +81,24 @@ private val libraryId = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 private val tradeId = Regex("[1-9][0-9]{0,15}")
 
 private val sourceDigest = Regex("[a-f0-9]{64}")
-data class ResourceRef(val kind: String, val id: String, val lifeSourceScope: String? = null) {
+private val lifeRecordLabels = mapOf(
+    "money_entry" to "收支记录", "purchase" to "购买记录", "measurement" to "健康测量", "observation" to "健康观测",
+    "daily_wellbeing" to "身心记录", "sleep_session" to "睡眠记录", "workout_session" to "训练记录",
+    "daily_activity" to "每日活动", "habit_log" to "习惯记录", "trip" to "行程", "visit" to "到访记录",
+    "standalone_visit" to "独立到访",
+    "reservation" to "预订", "trip_segment" to "行程路段", "owned_item" to "物品", "owned_item_event" to "物品记录",
+    "project" to "生活项目", "action_completion" to "项目行动", "library_item" to "生活资料", "activity_capture" to "采集记录",
+).mapKeys { "life.${it.key}" }
+private val parentedLifeRecords = setOf("life.visit", "life.reservation", "life.trip_segment", "life.owned_item_event", "life.action_completion")
+
+data class ResourceRef(val kind: String, val id: String, val lifeSourceScope: String? = null, val parentId: String? = null) {
     init {
         require(lifeSourceScope == null || kind.startsWith("life.") && sourceDigest.matches(lifeSourceScope)) { "生活卡片来源无效。" }
+        require(if (kind in parentedLifeRecords) parentId != null && mealId.matches(parentId) && parentId != id else parentId == null) {
+            "记录所属对象无效。"
+        }
         require(when (kind) {
+            in lifeRecordLabels -> mealId.matches(id)
             "life.meal" -> mealId.matches(id)
             "life.weightTrend" -> id == "30d"
             "novel.book", "mdc.work" -> libraryId.matches(id)
@@ -92,9 +106,10 @@ data class ResourceRef(val kind: String, val id: String, val lifeSourceScope: St
             else -> false
         }) { "资源引用无效。" }
     }
+    val isLifeRecordCard get() = kind in lifeRecordLabels
     val isWeightTrend get() = kind == "life.weightTrend"
     val projectId get() = kind.substringBefore('.')
-    val label get() = when (kind) {
+    val label get() = lifeRecordLabels[kind] ?: when (kind) {
         "life.meal" -> "餐食记录"
         "life.weightTrend" -> "体重趋势"
         "novel.book" -> "书架藏书"
@@ -105,11 +120,12 @@ data class ResourceRef(val kind: String, val id: String, val lifeSourceScope: St
 }
 
 fun parseResourceRef(row: JSONObject?, scope: Any? = null): ResourceRef? {
-    if (row == null || row.length() != 2) return null
+    if (row == null || row.length() != (if (row.has("parentId")) 3 else 2)) return null
     val kind = row.opt("kind") as? String ?: return null
     val id = row.opt("id") as? String ?: return null
     if (scope != null && scope !is String) return null
-    return try { ResourceRef(kind, id, scope as? String) } catch (_: IllegalArgumentException) { null }
+    val parentId = if (row.has("parentId")) row.opt("parentId") as? String ?: return null else null
+    return try { ResourceRef(kind, id, scope as? String, parentId).takeUnless { it.isLifeRecordCard && scope == null } } catch (_: IllegalArgumentException) { null }
 }
 
 data class ResourceField(val label: String, val value: String)

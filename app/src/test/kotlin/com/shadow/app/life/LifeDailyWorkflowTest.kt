@@ -1,0 +1,102 @@
+package com.shadow.app.life
+
+import android.app.Application
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import com.shadow.app.Destination
+import com.shadow.app.ScreenState
+import com.shadow.app.workspaceIntent
+import com.shadow.bot.BotState
+import com.shadow.bot.ResourcePage
+import com.shadow.bot.ResourceRef
+import com.shadow.life.ProductSession
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class LifeDailyWorkflowTest {
+    @get:Rule val compose = createComposeRule()
+    private val date = LocalDate.parse("2026-11-26")
+    private val owner = ProductSession("mobile", "subject_fixture", "https://life.example.com", "{}",
+        issuer = "https://identity.example.com", environmentId = "test")
+
+    @Test fun searchOpensTheSelectedFactAcrossDomainsAndAvoidsBlankRequests() {
+        var opened: CollectionRow? = null
+        val queries = mutableListOf<String>()
+        val result = JSONObject().put("items", JSONArray()
+            .put(JSONObject().put("domain", "travel").put("kind", "reservation").put("id", "reservation_late")
+                .put("record_id", "trip_weekend").put("title", "回程车票"))
+            .put(JSONObject().put("domain", "library").put("kind", "library_item").put("id", "library_ticket")
+                .put("title", "纸质票根")))
+        compose.setContent { MaterialTheme { CollectionList(LifeCollection.Search, load = { q, _ ->
+            queries += q
+            LifeCollection.Search.page(result, q)
+        }) { opened = it } } }
+        assertTrue(queries.isEmpty())
+        compose.onNodeWithText("搜索生活记录").performTextInput("票")
+        compose.onNodeWithText("查找").performClick()
+        compose.onNodeWithText("回程车票").performClick()
+        assertEquals(listOf("票"), queries)
+        assertEquals(DayRecordTarget("travel", "reservation", "reservation_late", "trip_weekend"), opened?.target)
+        compose.onNodeWithText("纸质票根").performClick()
+        assertEquals("library_ticket", opened?.id)
+        assertEquals(true, opened?.library)
+    }
+
+    @Test fun nestedCardKeepsItsParentWhenReturningToTheOriginalConversation() {
+        val scope = requireNotNull(owner.cardScope())
+        val target = DayRecordTarget("travel", "visit", "visit_market", "trip_weekend")
+        val card = requireNotNull(target.cardRef()).copy(lifeSourceScope = scope)
+        val state = ScreenState(bot = BotState(selected = "contact"), destination = Destination.Resource(card, Destination.Chat))
+        val ticket = LifeReturn.launch(state, "gateway_1", true).copy(card = card, returned = true)
+        val back = requireNotNull(LifeReturn.read(ticket.bundle()))
+        assertEquals(ticket, back)
+        val result = lifeCardResult(card, scope, "gateway_1")
+        assertEquals(target.parentId, result.getStringExtra(LifeWorkspaceActivity.CARD_PARENT))
+        val context = RuntimeEnvironment.getApplication()
+        val page = ResourcePage(card, "菜市", "", fields = emptyList())
+        val opened = page.workspaceIntent(context, owner)
+        assertEquals(LifeDayDetailActivity::class.java.name, opened.component?.className)
+        assertEquals(target.id, opened.getStringExtra("id"))
+        assertEquals(target.parentId, opened.getStringExtra("parent"))
+        assertThrows(IllegalArgumentException::class.java) { page.workspaceIntent(context, owner.copy(subjectId = "different")) }
+        assertEquals("life.standalone_visit", DayRecordTarget("travel", "visit", "visit_market", null).cardRef()?.kind)
+        assertNull(DayRecordTarget("money", "money_entry", "money_coffee", "record_coffee").cardRef()?.parentId)
+    }
+
+    @Test fun preciseRefundsAndReceiptsStayBoundToTheOriginalEntryOrTrip() {
+        val refund = DailyEntryInput(date, "Asia/Shanghai", amount = "12.3250")
+        assertEquals("12.3250", refund.command(DailyEntry.Refund, "money_expense", "USD").input.getString("amount"))
+        assertEquals("CNH", refund.command(DailyEntry.Refund, "money_expense", "CNH").input.getString("currency"))
+        assertThrows(IllegalArgumentException::class.java) { refund.command(DailyEntry.Refund, "trip_others", "USD") }
+        assertThrows(IllegalArgumentException::class.java) { refund.command(DailyEntry.Refund, "money_expense", "CNY") }
+        val receipt = JSONObject().put("protocol", "shadow.execution-result").put("command_id", "submitted")
+            .put("status", "committed").put("resources", JSONArray().put(JSONObject().put("type", "visit").put("id", "visit_result")))
+        val target = DailyEntry.Visit.receiptTarget(receipt, "submitted", "trip_first")
+        assertEquals("/api/travel/trips/trip_first", target?.path)
+        assertNull(DailyEntry.Visit.receiptTarget(receipt, "other", "trip_first"))
+        assertEquals("/api/travel/visits/visit_result", DailyEntry.Visit.receiptTarget(receipt, "submitted", null)?.path)
+    }
+
+    @Test fun aPurchaseNeedsNoPaymentAndTripDatesStayInTheChosenTimeZone() {
+        val purchase = DailyEntryInput(date, "Asia/Shanghai", name = "市场", lines = "豆腐\n牛奶").command(DailyEntry.Purchase, null, null)
+        assertEquals(2, purchase.input.getJSONArray("items").length())
+        assertFalse(purchase.input.has("payment"))
+        val trip = DailyEntryInput(date, "Europe/Paris", name = "周末", end = date.plusDays(2))
+        assertEquals("Europe/Paris", trip.command(DailyEntry.Trip, null, null).input.getString("time_zone"))
+        assertThrows(IllegalArgumentException::class.java) { trip.copy(end = date.minusDays(1)).command(DailyEntry.Trip, null, null) }
+        val library = DailyEntryInput(date, "UTC", name = "正文", note = "第一行\n第二行")
+        assertEquals("第一行\n第二行", library.command(DailyEntry.Library, null, null).input.getString("text"))
+        assertThrows(IllegalArgumentException::class.java) { library.copy(url = "file:///private/data").command(DailyEntry.Library, null, null) }
+    }
+}

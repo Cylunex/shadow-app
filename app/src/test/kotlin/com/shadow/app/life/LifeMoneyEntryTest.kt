@@ -9,6 +9,8 @@ import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -59,6 +61,23 @@ class LifeMoneyEntryTest {
             assertEquals(JournalStatus.QUEUED, saved.status)
             val row = runBlocking { app.database.commands().command(saved.commandId)!! }
             assertTrue(app.queue.commandBody(row).contains("money.record_foreign_entry"))
+            val receipt = JSONObject().put("protocol", "shadow.execution-result").put("status", "committed")
+                .put("command_id", row.commandId).put("capability", row.capability).put("execution_id", "execution_income")
+                .put("resources", JSONArray().put(JSONObject().put("type", "money_entry").put("id", "money_income_usd")))
+            runBlocking { app.queue.commit(row, receipt.toString()) }
+            awaitText("查看已保存记录")
+            compose.onNodeWithText("查看已保存记录").performClick()
+            compose.waitUntil(10000) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+                var ready = false
+                scenario.onActivity { ready = shadowOf(it).peekNextStartedActivity() != null }
+                ready
+            }
+            scenario.onActivity {
+                val record = requireNotNull(shadowOf(it).nextStartedActivity)
+                assertEquals("money_income_usd", record.getStringExtra("id"))
+                assertEquals(owner.subjectId, record.getStringExtra("subject"))
+            }
             val other = testLifeSession(app, "second")
             scenario.recreate()
             awaitText("生活账号已切换，请从当前账本重新打开。")

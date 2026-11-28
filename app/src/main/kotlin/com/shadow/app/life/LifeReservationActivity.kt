@@ -1,0 +1,136 @@
+package com.shadow.app.life
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.shadow.app.BotTheme
+import com.shadow.life.ProductSession
+import org.json.JSONObject
+import java.time.LocalDate
+
+class LifeReservationActivity : ComponentActivity() {
+    companion object {
+        internal fun intent(context: Context, owner: ProductSession, tripId: String, reservationId: String? = null) =
+            Intent(context,LifeReservationActivity::class.java).putExtra("owner",owner.accountId).putExtra("subject",owner.subjectId)
+                .putExtra("generation",owner.generation).putExtra("trip",mealIdValue(tripId)).putExtra("reservation",reservationId?.let(::mealIdValue))
+    }
+    private val model by viewModels<ReservationModel>()
+    override fun onResume() { super.onResume(); model.resume() }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        enableEdgeToEdge()
+        setContent { BotTheme {
+            val launchChild = rememberLifeChildLauncher(this@LifeReservationActivity)
+            val current = model.record
+            val account = model.owner
+            Scaffold(topBar = { TopAppBar(title = { Text(if (current?.row == null) "新增预订" else "预订登记") }, navigationIcon = {
+                IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
+            }) }) { padding ->
+                LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(), contentPadding = PaddingValues(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val receipt = model.receipt
+                    val error = model.error
+                    if (account == null || !model.ready || current == null) {
+                        item { if (error != null) JournalError(error,model::resume) else LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    } else {
+                        item { Text(current.tripTitle,style = MaterialTheme.typography.titleLarge); Text("旅程时区 · ${current.zone.id}") }
+                        if (receipt != null) item {
+                            Text(receipt.message)
+                            when {
+                                receipt.conflict || receipt.canCorrect -> OutlinedButton(onClick = model::reloadForEdit) { Text("读取最新版本并重新编辑") }
+                                receipt.status == JournalStatus.COMMITTED && !model.verified -> TextButton(onClick = model::verifyCommitted) { Text("读取已保存预订") }
+                                receipt.status != JournalStatus.COMMITTED -> TextButton(enabled = !model.busy,onClick = model::retry) { Text("按原记录重试") }
+                            }
+                        }
+                        val row = current.row
+                        if ((model.draft == null || model.verified) && row != null) {
+                            item {
+                                Text(row.getString("title"),style = MaterialTheme.typography.headlineSmall)
+                                Text(listOfNotNull(reservationKinds[row.mealText("reservation_type")],reservationStates[row.mealText("state")],
+                                    if (row.optString("visibility") == "private") "仅自己可见" else "同行可见").joinToString(" · "))
+                            }
+                            for ((key,label) in mapOf("starts_at" to "开始","ends_at" to "结束")) row.mealText(key)?.let {
+                                item { Text("$label · ${current.localStamp(it)}") }
+                            }
+                            for ((key,label) in reservationFields) row.mealText(key)?.let { item { Text("$label · $it") } }
+                            row.mealText("fare_entry_id")?.let { fare -> item {
+                                OutlinedButton(onClick = { launchChild(LifeDayDetailActivity.intent(this@LifeReservationActivity,account,DayRecordTarget("money","money_entry",fare,null))) }) {
+                                    Text("查看关联票价付款")
+                                }
+                            } }
+                            if (row.mealText("source_id") != null) item { Text("已关联原始凭据") }
+                            item {
+                                if (current.canEdit) {
+                                    FilledTonalButton(onClick = { model.edit(false) }) { Text("修改预订") }
+                                    if (row.optString("state") != "cancelled") TextButton(onClick = { model.edit(true) }) { Text("登记取消") }
+                                }
+                                val ref = DayRecordTarget("travel","reservation",row.getString("id"),current.tripId).cardRef()
+                                if (ref != null) LifeRecordDiscussion(this@LifeReservationActivity,account,ref)
+                            }
+                        } else if (row == null && !current.canEdit) {
+                            item { Text("你在这个旅程中只有查看权限。") }
+                        } else if (receipt == null) {
+                            val form = model.draft
+                            if (form != null) {
+                                val active = !model.busy
+                                item { ReservationChoice("预订类型",reservationKinds,form.optString("reservation_type"),active) { model.change("reservation_type",it) } }
+                                item { ReservationText("预订名称",form,"title",active) { model.change("title",it) } }
+                                item { ReservationChoice("状态",reservationStates,form.optString("state"),active) { model.change("state",it) } }
+                                item { ReservationChoice("可见范围",mapOf("private" to "仅自己可见","shared" to "同行可见"),form.optString("visibility"),active) { model.change("visibility",it) } }
+                                for ((key,label) in mapOf("starts_at" to "开始时间","ends_at" to "结束时间")) item {
+                                    OutlinedTextField(form.optString(key),{model.change(key,it)},Modifier.fillMaxWidth(),enabled=active,singleLine=true,
+                                        label={Text(label)},placeholder={Text("年-月-日 时:分")})
+                                }
+                                for ((key,label) in reservationFields) item { ReservationText(label,form,key,active) { model.change(key,it) } }
+                                if (row == null) {
+                                    item { Row { Checkbox(form.optBoolean("hasFare"),{model.change("hasFare",it)},enabled=active);Text("同时记录已实际支付的票价") } }
+                                    if (form.optBoolean("hasFare")) {
+                                        item { ReservationText("实付金额（元）",form,"fare",active,true) { model.change("fare",it) } }
+                                        item {
+                                            Text("实际付款日期")
+                                            JournalDateSelector(LocalDate.parse(form.getString("fareDate")),{model.change("fareDate",it.toString())},step=false)
+                                        }
+                                    }
+                                }
+                                if (form.optString("state") == "cancelled") item { Text("这次更改只更新旅程中的预订状态。") }
+                                item { Button(onClick = model::save,enabled = active) { Text(if (row == null) "保存预订" else "保存更改") } }
+                            }
+                        }
+                        if (error != null) item { Text(error,color=MaterialTheme.colorScheme.error) }
+                    }
+                }
+            }
+        } }
+    }
+}
+@Composable private fun ReservationChoice(label: String, choices: Map<String,String>, selected: String, active: Boolean, choose:(String)->Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = {expanded=true},enabled=active) { Text("$label · ${choices[selected] ?: selected}") }
+        DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) {
+            choices.forEach { (code,text) -> DropdownMenuItem(text={Text(text)},onClick={choose(code);expanded=false}) }
+        }
+    }
+}
+@Composable private fun ReservationText(label:String,form:JSONObject,key:String,active:Boolean,money:Boolean=false,change:(String)->Unit) {
+    OutlinedTextField(form.optString(key),change,Modifier.fillMaxWidth(),enabled=active,singleLine=true,label={Text(label)},
+        keyboardOptions = KeyboardOptions(keyboardType = if (money) KeyboardType.Decimal else KeyboardType.Text))
+}

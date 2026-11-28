@@ -1,6 +1,21 @@
 package com.shadow.app.life
 
+import android.app.Activity
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.produceState
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Text
+import com.shadow.bot.ResourceRef
+import com.shadow.app.SecureStateStore
+import com.shadow.app.authenticatedApi
+import com.shadow.life.ShadowApp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import android.content.Intent
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
@@ -36,7 +51,74 @@ internal fun rememberLifeIntentLauncher(vm: BotViewModel, state: ScreenState, di
             "lifeSource" in bot.capabilities && bot.projectDirectory?.nativeResources == true &&
             (!state.directGateway || "chat" in bot.capabilities)) {
             intent.putExtra(LifeWorkspaceActivity.GATEWAY_SESSION, vm.activeGatewayId)
+            intent.putExtra(LifeWorkspaceActivity.RECORD_CARDS, "lifeRecordCards" in bot.capabilities)
         }
         if (launch != null) launch(intent, direct) else context.startActivity(intent)
     }
+}
+
+/** A child may return a reference only along the in-app navigation that selected it. */
+@Composable
+internal fun rememberLifeChildLauncher(host: ComponentActivity): (Intent) -> Unit {
+    val gateway = host.intent.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION)
+        ?.takeIf { host.callingActivity?.packageName == host.packageName }
+    val child = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && gateway != null &&
+            data?.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION) == gateway) {
+            host.setResult(Activity.RESULT_OK, data)
+            host.finish()
+        }
+    }
+    return { intent ->
+        if (gateway == null) host.startActivity(intent)
+        else child.launch(intent.putExtra(LifeWorkspaceActivity.GATEWAY_SESSION, gateway)
+            .putExtra(LifeWorkspaceActivity.RECORD_CARDS, host.intent.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false)))
+    }
+}
+
+internal fun lifeCardResult(ref: ResourceRef, scope: String, gateway: String): Intent =
+    Intent().putExtra(LifeWorkspaceActivity.CARD_KIND, ref.kind).putExtra(LifeWorkspaceActivity.CARD_ID, ref.id)
+        .putExtra(LifeWorkspaceActivity.CARD_SCOPE, scope).putExtra(LifeWorkspaceActivity.CARD_PARENT, ref.parentId)
+        .putExtra(LifeWorkspaceActivity.GATEWAY_SESSION, gateway)
+
+internal suspend fun verifiedLifeCardScope(host: ComponentActivity, owner: ProductSession, gateway: String): String? =
+    withContext(Dispatchers.IO) {
+        val app = host.application as ShadowApp
+        val store = SecureStateStore(host)
+        val session = store.read().session?.takeIf { it.id == gateway } ?: return@withContext null
+        val source = authenticatedApi(host, store, session).lifeSource()
+        app.checkLifeAccount(owner)
+        source.takeIf { it == owner.cardScope() && store.read().session?.id == gateway }
+    }
+
+@Composable
+internal fun LifeRecordDiscussion(
+    host: ComponentActivity, owner: ProductSession, ref: ResourceRef,
+) {
+    val gateway = host.intent.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION) ?: return
+    if (!host.intent.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false) || host.callingActivity?.packageName != host.packageName) return
+    val verified by produceState<String?>(null, owner, gateway, ref) {
+        value = try { verifiedLifeCardScope(host, owner, gateway) }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { null }
+    }
+    verified?.let { scope ->
+        FilledTonalButton(onClick = {
+            host.setResult(Activity.RESULT_OK, lifeCardResult(ref, scope, gateway))
+            host.finish()
+        }) { Text("发送到对话") }
+    }
+}
+
+internal fun DayRecordTarget.cardRef(): ResourceRef? {
+    if (path == null) return null
+    val parent = when (kind) {
+        "visit", "reservation", "trip_segment", "owned_item_event", "action_completion" -> parentId
+        else -> null
+    }
+    val type = if (kind == "visit" && parent == null) "standalone_visit" else kind
+    return runCatching { ResourceRef("life.$type", id, parentId = parent) }.getOrNull()
 }

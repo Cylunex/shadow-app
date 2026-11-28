@@ -1,0 +1,307 @@
+package com.shadow.app.life
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.shadow.app.BotTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.time.LocalDate
+
+class LifeMealItemsActivity : ComponentActivity() {
+    companion object {
+        internal fun intent(context: Context, account: String, subject: String, generation: Long, day: LocalDate, mealId: String? = null) =
+            Intent(context, LifeMealItemsActivity::class.java).putExtra("owner", account).putExtra("subject", subject)
+                .putExtra("generation", generation).putExtra("day", day.toString()).putExtra("mealId", mealId)
+    }
+    private val model by viewModels<MealItemsModel>()
+    override fun onResume() { super.onResume(); model.resume() }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        enableEdgeToEdge()
+        setContent { BotTheme {
+            val openChild = rememberLifeChildLauncher(this@LifeMealItemsActivity)
+            val receipt = model.receipt
+            LaunchedEffect(receipt) {
+                if (receipt != null && receipt.status != JournalStatus.FAILED) setResult(Activity.RESULT_OK)
+            }
+            val back = { if (model.visible && model.mealId != null && model.mode != null) model.returnToMeal() else finish() }
+            BackHandler(onBack = back)
+            Scaffold(topBar = { TopAppBar(title = { Text(when (model.mode) {
+                MealAction.Create -> "逐项记一餐"; MealAction.AddFood -> "添加菜品"; MealAction.EditFood -> "更正菜品"
+                MealAction.Payment -> "补记实际付款"; MealAction.LinkPayment -> "关联已有支出"; MealAction.Photo -> "添加餐照"
+                null -> "菜品与付款"
+            }) }, navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } }) }) { padding ->
+                Box(Modifier.fillMaxSize().padding(padding)) {
+                    when {
+                        !model.ready || !model.visible -> model.message?.let { JournalError(it, model::resume) }
+                            ?: LinearProgressIndicator(Modifier.fillMaxWidth())
+                        receipt != null -> Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(receipt.message, style = MaterialTheme.typography.titleMedium)
+                            if (receipt.conflict || receipt.canCorrect) OutlinedButton(onClick = model::revise) {
+                                Text(if (model.mealId == null) "修改后重新提交" else "重新读取这餐")
+                            } else if (receipt.status != JournalStatus.COMMITTED) TextButton(onClick = model::retry, enabled = !model.busy) { Text("按原记录重试") }
+                            model.message?.let { Text(it) }
+                            if (model.createdMealId != null) OutlinedButton(onClick = {
+                                model.createdMealIntent(this@LifeMealItemsActivity)?.let(openChild)
+                            }) { Text("打开这餐") }
+                            Button(onClick = back) { Text(if (model.mealId == null) "完成" else "返回这餐") }
+                        }
+                        model.mode != null -> key(model.mode) { MealItemsEditor(model) }
+                        else -> model.details?.let { MealItemsList(it, model::begin, model::preview) { payment ->
+                            model.paymentIntent(this@LifeMealItemsActivity, payment)?.let(openChild)
+                        } }
+                    }
+                }
+            }
+        } }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun MealItemsList(data: MealDetails, begin: (MealAction, MealItemData?) -> Unit,
+    preview: suspend (String) -> android.graphics.Bitmap, openPayment: (MealPayment) -> Unit) {
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    selected?.let { id ->
+        var bitmap by remember(id) { mutableStateOf<android.graphics.Bitmap?>(null) }
+        var failure by remember(id) { mutableStateOf<String?>(null) }
+        LaunchedEffect(id) {
+            try { bitmap = preview(id) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (error: Exception) { failure = (error as? IllegalStateException)?.message ?: "暂时无法读取餐照。" }
+        }
+        AlertDialog(onDismissRequest = { selected = null }, confirmButton = { TextButton(onClick = { selected = null }) { Text("关闭") } },
+            title = { Text("餐照") }, text = {
+                val image = bitmap
+                if (image != null) Image(image.asImageBitmap(), "餐照原件", Modifier.fillMaxWidth())
+                else if (failure != null) Text(requireNotNull(failure)) else LinearProgressIndicator(Modifier.fillMaxWidth())
+            })
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            Text("${data.meal.date} · ${mealLabels[data.meal.type] ?: data.meal.type}", style = MaterialTheme.typography.titleLarge)
+            data.meal.note?.let { Text(it) }
+        }
+        item { FilledTonalButton(onClick = { begin(MealAction.AddFood, null) }) { Text("添加菜品") } }
+        items(data.items, key = { it.id }) { item ->
+            val values = remember(item) { JSONObject(item.input) }
+            Column {
+                Text(values.getString("name"), style = MaterialTheme.typography.titleMedium)
+                values.mealText("quantity")?.let { Text(it + " " + values.optString("unit")) }
+                nutrientFields.forEach { (key, label) -> values.mealText(key)?.let { Text("$label · $it") } }
+                values.mealText("evidence_note")?.let { Text("依据 · $it") }
+                TextButton(onClick = { begin(MealAction.EditFood, item) }) { Text("更正这道菜") }
+                HorizontalDivider()
+            }
+        }
+        item { Text("付款记录", style = MaterialTheme.typography.titleLarge) }
+        items(data.payments, key = { it.recordId }) { payment -> TextButton(onClick = { openPayment(payment) }) { Text(payment.label) } }
+        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { begin(MealAction.LinkPayment, null) }) { Text("关联已有支出") }
+            OutlinedButton(onClick = { begin(MealAction.Payment, null) }) { Text("补记实际付款") }
+        } }
+        item { Text("餐照与凭据", style = MaterialTheme.typography.titleLarge) }
+        items(data.sources) { source ->
+            Column {
+                Text(source.label)
+                source.imageId?.let { id -> TextButton(onClick = { selected = id }) { Text("查看图片") } }
+            }
+        }
+        item { OutlinedButton(onClick = { begin(MealAction.Photo, null) }) { Text("从资料选择餐照") } }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun MealItemsEditor(model: MealItemsModel) {
+    var picker by rememberSaveable { mutableStateOf<String?>(null) }
+    val mode = model.mode ?: return
+    val draft = model.draft
+    val editable = !model.busy
+    val openPicker = picker
+    if (openPicker != null) {
+        BackHandler { picker = null }
+        MealSourcePicker(model, openPicker == "photo") { picker = null }
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (mode == MealAction.Create) {
+            item {
+                JournalDateSelector(LocalDate.parse(draft.getString("date")), { next ->
+                    val previous = draft.getString("date")
+                    if (draft.getString("paymentDate") == previous) model.change("paymentDate", next.toString())
+                    if (draft.getString("photoDate") == previous) model.change("photoDate", next.toString())
+                    model.change("date", next.toString())
+                }, step = false)
+                MealChoiceRow(mealLabels, draft.getString("type"), editable) { model.change("type", it) }
+                MealField("餐食备注", draft, "note", editable) { model.change("note", it) }
+            }
+        }
+        if (mode == MealAction.Create || mode == MealAction.AddFood || mode == MealAction.EditFood) {
+            if (mode == MealAction.EditFood) item {
+                Row { Checkbox(draft.optBoolean("fractionOnly"), { model.change("fractionOnly", it) }, enabled = editable); Text("只更正实际食用比例") }
+            }
+            val foods = draft.getJSONArray("foods")
+            items(foods.length()) { index ->
+                val row = foods.getJSONObject(index)
+                var expanded by rememberSaveable { mutableStateOf(mode != MealAction.Create) }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (draft.optBoolean("fractionOnly")) {
+                        MealField(nutrientFields.getValue("consumed_fraction"), row, "consumed_fraction", editable, true) { model.changeFood(index, "consumed_fraction", it) }
+                    } else {
+                        MealField("菜品名称", row, "name", editable) { model.changeFood(index, "name", it) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.weight(1f)) { MealField("份量", row, "quantity", editable, true) { model.changeFood(index, "quantity", it) } }
+                            Box(Modifier.weight(1f)) { MealField("单位", row, "unit", editable) { model.changeFood(index, "unit", it) } }
+                        }
+                        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起营养字段" else "填写营养和食用比例") }
+                        if (expanded) {
+                            nutrientFields.forEach { (key, label) ->
+                                MealField(label, row, key, editable, true) { model.changeFood(index, key, it) }
+                            }
+                            Row { Checkbox(row.optBoolean("estimate"), { model.changeFood(index, "estimate", it) }, enabled = editable); Text("使用估算数据") }
+                            MealField("营养或估算依据", row, "evidence_note", editable) { model.changeFood(index, "evidence_note", it) }
+                        }
+                        if (mode == MealAction.Create && foods.length() > 1) TextButton(onClick = { model.removeDraftFood(index) }, enabled = editable) { Text("移除此行") }
+                    }
+                    HorizontalDivider()
+                }
+            }
+            if (mode == MealAction.Create) item { OutlinedButton(onClick = model::addFood, enabled = editable) { Text("再加一道菜") } }
+        }
+        if (mode == MealAction.Create) item {
+            Text("本餐付款", style = MaterialTheme.typography.titleMedium)
+            MealChoiceRow(mapOf("none" to "不记录", "existing" to "关联已有支出", "new" to "新增实付"), draft.optString("paymentMode", "none"), editable) { model.change("paymentMode", it) }
+        }
+        if (mode == MealAction.Payment || mode == MealAction.Create && draft.optString("paymentMode") == "new") item {
+            MealField("实付金额（元）", draft, "amount", editable, true) { model.change("amount", it) }
+            Text("付款日期")
+            JournalDateSelector(LocalDate.parse(draft.getString("paymentDate")), { model.change("paymentDate", it.toString()) }, step = false)
+            Text("付款方式")
+            var methods by remember { mutableStateOf(false) }
+            Box {
+                OutlinedButton(onClick = { methods = true }, enabled = editable) { Text(mealPaymentMethods[draft.optString("method")] ?: "未填写") }
+                DropdownMenu(expanded = methods, onDismissRequest = { methods = false }) {
+                    mealPaymentMethods.forEach { (code, label) -> DropdownMenuItem(text = { Text(label) }, onClick = { model.change("method", code); methods = false }) }
+                }
+            }
+        }
+        if (mode == MealAction.LinkPayment || mode == MealAction.Create && draft.optString("paymentMode") == "existing") item {
+            draft.mealText("recordLabel")?.let { Text(it) }
+            OutlinedButton(onClick = { picker = "ledger" }, enabled = editable) { Text("从账本选择实付记录") }
+        }
+        if (mode == MealAction.Photo || mode == MealAction.Create) item {
+            draft.mealText("assetLabel")?.let { label ->
+                Text("餐照 · $label")
+                Text("照片日期")
+                JournalDateSelector(LocalDate.parse(draft.getString("photoDate")), { model.change("photoDate", it.toString()) }, step = false)
+                TextButton(onClick = model::clearImage, enabled = editable) { Text("移除所选照片") }
+            }
+            OutlinedButton(onClick = { picker = "photo" }, enabled = editable) { Text("从资料选择餐照") }
+        }
+        model.message?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
+        item { Button(onClick = model::submit, enabled = editable, modifier = Modifier.fillMaxWidth()) {
+            Text(if (!editable) "正在保存…" else when (mode) {
+                MealAction.Create -> "保存这餐"; MealAction.Payment -> "保存实付"; MealAction.LinkPayment -> "关联所选支出"
+                MealAction.Photo -> "关联所选餐照"; else -> "保存菜品"
+            })
+        } }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun MealChoiceRow(choices: Map<String,String>, selected: String, editable: Boolean, onSelect: (String) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        choices.forEach { (code, label) -> FilterChip(selected == code, { onSelect(code) }, label = { Text(label) }, enabled = editable) }
+    }
+}
+@Composable private fun MealField(label: String, row: JSONObject, key: String, editable: Boolean, number: Boolean = false, change: (String) -> Unit) {
+    OutlinedTextField(value = row.optString(key), onValueChange = change, modifier = Modifier.fillMaxWidth(),
+        enabled = editable, label = { Text(label) }, singleLine = key !in setOf("note", "evidence_note"),
+        keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Decimal else KeyboardType.Text))
+}
+
+@Composable private fun MealSourcePicker(model: MealItemsModel, photo: Boolean, close: () -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var revision by remember { mutableIntStateOf(0) }
+    var cursor by remember { mutableStateOf<String?>(null) }
+    var next by remember { mutableStateOf<String?>(null) }
+    var rows by remember { mutableStateOf(emptyList<CollectionRow>()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var originals by remember { mutableStateOf<Pair<CollectionRow,List<LifeOriginal>>?>(null) }
+    val used = remember { mutableSetOf<String>() }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(revision) {
+        loading = true; error = null
+        try {
+            val page = model.choices(photo, query, cursor)
+            check(page.next == null || page.next != cursor && page.next !in used) { "分页未能继续，请重新搜索。" }
+            rows = ((if (cursor == null) emptyList() else rows) + page.rows).distinctBy { it.id }
+            cursor?.let(used::add)
+            next = page.next
+        } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { error = "未能读取，请重新搜索。" }
+        loading = false
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            TextButton(onClick = close) { Text("返回编辑") }
+            OutlinedTextField(text, { text = it }, label = { Text(if (photo) "搜索资料" else "搜索支出") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            TextButton(onClick = { query = text.trim(); cursor = null; used.clear(); rows = emptyList(); next = null; originals = null; revision++ }, enabled = !loading) { Text("搜索") }
+        }
+        if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+        originals?.let { (row, files) ->
+            item { Text(row.title) }
+            items(files, key = { "image-" + it.id }) { file -> OutlinedButton(onClick = { model.chooseImage(row, file); close() }) {
+                Text("${file.mime} · ${file.bytes} 字节 · ${file.digest.take(8)}")
+            } }
+        }
+        if (!loading && rows.isEmpty()) item { Text(if (photo) "本页没有可选资料。" else "本页没有支出记录。") }
+        items(rows, key = { it.id }) { row ->
+            TextButton(enabled = !loading, onClick = {
+                loading = true
+                scope.launch {
+                    try {
+                        if (photo) {
+                            val candidates = model.images(row)
+                            when (candidates.size) {
+                                0 -> { originals = null; error = "这条资料没有图片原件。" }
+                                1 -> { model.chooseImage(row, candidates.single()); close() }
+                                else -> { originals = row to candidates; error = null }
+                            }
+                        } else { model.selectPayment(row); close() }
+                    } catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { error = "当前账号无法读取此记录。" }
+                    finally { loading = false }
+                }
+            }) { Column { Text(row.title); Text(row.subtitle, style = MaterialTheme.typography.bodySmall) } }
+        }
+        next?.let { token -> item { OutlinedButton(onClick = { cursor = token; revision++ }, enabled = !loading) { Text("加载更多") } } }
+    }
+}
