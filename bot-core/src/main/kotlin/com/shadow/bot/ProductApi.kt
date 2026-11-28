@@ -17,6 +17,11 @@ import java.util.concurrent.TimeUnit
 
 class ApiFailure(val status: Int, message: String, val accountDenied: Boolean = false) : IOException(message)
 interface ProductApi {
+    suspend fun novelContents(book: ResourceRef, version: String?, offset: Int): NovelContents =
+        throw ApiFailure(404, "当前服务尚未提供小说阅读。")
+    suspend fun novelText(book: ResourceRef, version: String, chapter: String, part: Int, hash: String?): NovelText =
+        throw ApiFailure(404, "当前服务尚未提供小说阅读。")
+    suspend fun lifeSource(): String = throw ApiFailure(404, "当前服务未提供生活数据来源。")
     suspend fun projectActivity(directory: ProjectDirectory, project: EcosystemProject): ProjectActivity =
         throw ApiFailure(404, "当前服务尚未开放项目活动。")
     suspend fun resourceList(project: EcosystemProject, cursor: String?): ResourceListPage = throw ApiFailure(404, "当前服务尚未开放记录列表。")
@@ -190,6 +195,23 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
             row.string("generation").takeIf(String::isNotEmpty), if (row.has("epoch")) row.getLong("epoch") else null,
             row.string("revision").takeIf(String::isNotEmpty), row.optBoolean("unchanged"))
     }
+    override suspend fun novelContents(book: ResourceRef, version: String?, offset: Int): NovelContents {
+        require(book.kind == "novel.book" && offset >= 0 && (version == null || novelIdPattern.matches(version)) && (offset == 0 || version != null))
+        val path = "novel/contents?work=${encode(book.id)}&offset=$offset" + version?.let { "&version=${encode(it)}" }.orEmpty()
+        return parseNovelContents(book, version, offset, request(path))
+    }
+    override suspend fun novelText(book: ResourceRef, version: String, chapter: String, part: Int, hash: String?): NovelText {
+        require(book.kind == "novel.book" && novelIdPattern.matches(version) && novelIdPattern.matches(chapter) && part >= 0 &&
+            (hash == null || hash.matches(Regex("[a-f0-9]{64}"))) && (part == 0 || hash != null))
+        val path = "novel/chapter?work=${encode(book.id)}&version=${encode(version)}&chapter=${encode(chapter)}&part=$part" +
+            hash?.let { "&hash=$it" }.orEmpty()
+        return parseNovelText(book, version, chapter, part, hash, request(path))
+    }
+
+    override suspend fun lifeSource(): String = request("project-source/life").getString("scope").also {
+        require(it.matches(Regex("[0-9a-f]{64}"))) { "生活数据来源无效。" }
+    }
+
     override suspend fun projectActivity(directory: ProjectDirectory, project: EcosystemProject): ProjectActivity =
         parseProjectActivity(directory, project, request("project-activity?projectId=${encode(project.id)}"))
 
@@ -200,7 +222,8 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
     }
 
     override suspend fun resource(ref: ResourceRef): ResourcePage =
-        parseResourcePage(ref, request("resource?kind=${encode(ref.kind)}&id=${encode(ref.id)}"))
+        parseResourcePage(ref, request("resource?kind=${encode(ref.kind)}&id=${encode(ref.id)}" +
+            ref.lifeSourceScope?.let { "&lifeSourceScope=$it" }.orEmpty()))
 
     override suspend fun projectPreview(project: EcosystemProject): ProjectPreview {
         requireNotNull(project.preview) { "项目未提供数据预览。" }
@@ -234,7 +257,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         LiveReplyState(row.getString("generation"), row.getString("entryId"), row.optJSONObject("reply")?.let { LiveReply(it.getString("id"), it.getString("text")) })
     }
     private fun parseMessage(it: JSONObject) = Message(it.getString("id"), it.getString("role"), it.string("text"), it.optLong("at"), it.string("personaName"), it.string("state"),
-        (it.optJSONArray("attachments") ?: JSONArray()).objects().map(::parseAttachment), parseResourceRef(it.optJSONObject("resourceRef")), it.string("resourceTitle").take(160))
+        (it.optJSONArray("attachments") ?: JSONArray()).objects().map(::parseAttachment), parseResourceRef(it.optJSONObject("resourceRef"), it.opt("lifeSourceScope")), it.string("resourceTitle").take(160))
     override suspend fun history(entryId: String, before: String?, query: String): MessagePage {
         val row = request("history?entryId=${encode(entryId)}&query=${encode(query)}" + (before?.let { "&before=${encode(it)}" } ?: ""))
         return MessagePage(row.getString("generation"), row.getString("entryId"), row.getLong("epoch"), row.getString("query"),
@@ -274,7 +297,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         message.commitmentId?.let { body.put("commitmentId", it).put("expectedVersion", message.expectedVersion) }
         message.memoryId?.let { body.put("memoryId", it).put("expectedVersion", message.expectedVersion) }
         if (message.attachments.isNotEmpty()) body.put("attachmentIds", JSONArray(message.attachments.map { it.id }))
-        message.resource?.let { body.put("resourceRef", it.ref.wireJson()) }
+        message.resource?.let { body.put("resourceRef", it.ref.wireJson()).put("lifeSourceScope", it.ref.lifeSourceScope) }
         val result = request("commands", body)
         check(result.optBoolean("accepted")) { "消息尚未被接收。" }
         return result.getString("sourceId")

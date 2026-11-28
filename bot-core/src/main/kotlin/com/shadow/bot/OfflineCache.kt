@@ -12,7 +12,7 @@ object OfflineCacheCodec {
             .put("preview", it.preview).put("lastMessageAt", it.lastMessageAt).put("activeWorks", it.activeWorks).put("archived", it.archived).put("contactVersion", it.contactVersion) }))
         put("messages", JSONArray(cache.messages.takeLast(200).map { JSONObject().put("id", it.id).put("role", it.role).put("text", it.text)
             .put("at", it.at).put("personaName", it.personaName).put("state", it.state).put("resourceRef", it.resourceRef?.wireJson())
-            .put("resourceTitle", it.resourceTitle).put("attachments", JSONArray(it.attachments.map(::attachmentJson))) }))
+            .put("lifeSourceScope", it.resourceRef?.lifeSourceScope).put("resourceTitle", it.resourceTitle).put("attachments", JSONArray(it.attachments.map(::attachmentJson))) }))
     }.toString()
     fun decode(raw: String): OfflineCache = JSONObject(raw).let { row ->
         OfflineCache(row.getString("server"), row.getLong("epoch"), row.getLong("savedAt"), row.getJSONArray("roles").objects().map {
@@ -20,7 +20,7 @@ object OfflineCacheCodec {
                 activeWorks = it.optInt("activeWorks"), archived = it.optBoolean("archived"), contactVersion = it.optLong("contactVersion"))
         }, row.string("entryId").takeIf(String::isNotEmpty), row.getJSONArray("messages").objects().map {
             Message(it.getString("id"), it.getString("role"), it.string("text"), it.getLong("at"), it.string("personaName"), it.string("state"),
-                it.getJSONArray("attachments").objects().map(::parseAttachment), parseResourceRef(it.optJSONObject("resourceRef")), it.string("resourceTitle").take(160))
+                it.getJSONArray("attachments").objects().map(::parseAttachment), parseResourceRef(it.optJSONObject("resourceRef"), it.opt("lifeSourceScope")), it.string("resourceTitle").take(160))
         }, row.optString("sessionId", ""))
     }
 }

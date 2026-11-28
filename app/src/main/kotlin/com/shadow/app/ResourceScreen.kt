@@ -20,6 +20,17 @@ import com.shadow.bot.ResourcePage
 import com.shadow.bot.ResourcePoint
 import com.shadow.bot.ResourceRef
 import com.shadow.bot.provides
+import androidx.compose.ui.platform.LocalContext
+import com.shadow.app.life.LifeWorkspaceActivity
+import com.shadow.app.life.cardScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.shadow.app.life.rememberLifeIntentLauncher
+import com.shadow.life.ProductSession
+import android.content.Context
+import android.content.Intent
+import java.time.LocalDate
 import java.text.NumberFormat
 
 @Composable internal fun ResourceScreen(state: ScreenState, vm: BotViewModel, ref: ResourceRef, invalidateList: () -> Unit = {}) {
@@ -32,9 +43,43 @@ import java.text.NumberFormat
     val result = readDomainData(directory, ref, revision, readable) { vm.readResource(requireNotNull(directory), ref) }
     LaunchedEffect(result.status) { if (result.status in setOf(401, 403, 404)) invalidateList() }
     val page = result.value
+    val context = LocalContext.current
+    val jobs = rememberCoroutineScope()
+    var opening by remember(directory, ref) { mutableStateOf(false) }
+    var openError by remember(directory, ref) { mutableStateOf<String?>(null) }
+    val route = state.destination as? Destination.Resource
+    val direct = ref.lifeSourceScope != null && route?.origin in setOf(Destination.Chat, Destination.Search, Destination.MessageContext)
+    var attempted by rememberSaveable(ref.kind, ref.id, ref.lifeSourceScope, directory?.connectionId) { mutableStateOf(false) }
+    val launchLife = rememberLifeIntentLauncher(vm, state, direct)
     if (page != null && readable) {
+        val supportsLife = ref.projectId == "life" && "lifeSource" in state.bot.capabilities
+        val openLife: () -> Unit = {
+            if (!opening) jobs.launch {
+                opening = true
+                openError = null
+                try {
+                    val origin = requireNotNull(directory)
+                    val owner = vm.matchedLifeOwner(origin)
+                    val scope = requireNotNull(owner.cardScope())
+                    check(ref.lifeSourceScope == null || ref.lifeSourceScope == scope)
+                    val verified = if (page.ref.lifeSourceScope == scope) page
+                        else vm.readResource(origin, ref.copy(lifeSourceScope = scope))
+                    if (vm.state.value.destination == state.destination && lifecycle.isAtLeast(Lifecycle.State.STARTED)) {
+                        launchLife(verified.workspaceIntent(context, owner))
+                    }
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { openError = "无法在当前生活账号打开原记录，请检查登录账号与数据来源后重试。" }
+                finally { opening = false }
+            }
+        }
+        LaunchedEffect(direct, supportsLife) {
+            if (direct && supportsLife && !attempted) { attempted = true; openLife() }
+        }
         ResourcePageContent(page, canShare = !state.directGateway || "chat" in state.bot.capabilities,
             onShare = { if (vm.state.value.bot.projectDirectory == directory && !vm.state.value.connecting) vm.shareResource(ref, page.title) },
+            reader = if (ref.kind == "novel.book" && "novelReader" in state.bot.capabilities) ({ NovelReaderEntry(state, vm, ref) }) else null,
+            onOpenLife = openLife.takeIf { supportsLife },
+            openingLife = opening, openError = openError,
             onRefresh = { revision++ }, onCollect = { summary ->
                 if (vm.state.value.bot.projectDirectory == directory && !vm.state.value.connecting) vm.collectReference(summary)
             })
@@ -48,6 +93,14 @@ import java.text.NumberFormat
         }
         if (!online || !allowed || result.error != null) TextButton(onClick = { if (readable) revision++ else vm.refresh() }) { Text("重新读取") }
     }
+}
+
+internal fun ResourcePage.workspaceIntent(context: Context, owner: ProductSession): Intent {
+    require(ref.lifeSourceScope != null && ref.lifeSourceScope == owner.cardScope())
+    if (ref.isWeightTrend) return LifeWorkspaceActivity.weightIntent(context, owner)
+    require(ref.kind == "life.meal")
+    val date = LocalDate.parse(fields.single { it.label == "日期" }.value)
+    return LifeWorkspaceActivity.mealIntent(context, date, ref.id, owner)
 }
 
 private fun ResourceRef.projectName() = when (projectId) {
@@ -73,7 +126,8 @@ internal fun ResourcePage.librarySummary(): String = buildList {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun ResourcePageContent(page: ResourcePage, canShare: Boolean, onShare: () -> Unit,
-    onRefresh: () -> Unit, onCollect: (String) -> Unit) {
+    onRefresh: () -> Unit, onCollect: (String) -> Unit, onOpenLife: (() -> Unit)? = null,
+    openingLife: Boolean = false, openError: String? = null, reader: (@Composable () -> Unit)? = null) {
     val project = page.ref.projectName()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
@@ -83,12 +137,17 @@ internal fun ResourcePage.librarySummary(): String = buildList {
         }
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                reader?.invoke()
+                if (onOpenLife != null) FilledTonalButton(onClick = onOpenLife, enabled = !openingLife) {
+                    Text(if (page.ref.isWeightTrend) "打开生活体重趋势" else "打开生活里的这餐")
+                }
                 if (canShare) Button(onClick = onShare) { Text("发送到对话") }
                 FilledTonalButton(onClick = { onCollect(page.librarySummary()) }) { Text("收藏摘要") }
                 TextButton(onClick = onRefresh) { Text("重新读取") }
             }
         }
-        if (page.ref == ResourceRef.weightTrend) item {
+        if (openError != null) item { Text(openError, color = MaterialTheme.colorScheme.error) }
+        if (page.ref.isWeightTrend) item {
             if (page.points.isEmpty()) Text("近 30 天暂无体重测量。", color = MaterialTheme.colorScheme.onSurfaceVariant)
             else WeightTrendChart(page.points)
         }
@@ -125,7 +184,7 @@ private fun ResourcePoint.weightText(): String = NumberFormat.getNumberInstance(
     isGroupingUsed = false
 }.format(value)
 
-@Composable private fun WeightTrendChart(points: List<ResourcePoint>) {
+@Composable internal fun WeightTrendChart(points: List<ResourcePoint>) {
     val first = points.first()
     val last = points.last()
     val minPoint = points.minBy { it.value }

@@ -1,0 +1,4 @@
+<resources>
+    <string name="life_screen_capture_name">生活记录采集</string>
+    <string name="life_screen_capture_description">按你启用的规则读取选定应用的可见内容或截屏，将记录保存到当前生活账号。在系统无障碍设置中可随时关闭。</string>
+</resources>

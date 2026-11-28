@@ -322,7 +322,7 @@ class BotRepositoryTest {
     @Test fun aCardOnlyDraftSurvivesRestartAndLostReceiptWithoutCrossingContactsOrCapabilities() = runBlocking<Unit> {
         val api = Api()
         val store = Store()
-        val card = ResourceDraft(ResourceRef.weightTrend, "近 30 天体重")
+        val card = ResourceDraft(ResourceRef.weightTrend.copy(lifeSourceScope = "b".repeat(64)), "近 30 天体重")
         val other = ResourceDraft(ResourceRef("novel.book", "book_123"), "尚未发出的书")
         store.saved = store.saved.copy(resourceDrafts = mapOf("losna" to card, "doll" to other))
         store.saved = StateCodec.decode(StateCodec.encode(store.saved))
@@ -333,7 +333,7 @@ class BotRepositoryTest {
         repo.refresh(); repo.select("losna")
         assertFalse(repo.send("", resource = card))
         assertEquals(card, store.saved.resourceDrafts["losna"])
-        api.resourceGrants = setOf("nativeResources")
+        api.resourceGrants = setOf("nativeResources", "lifeSource")
         api.loseResponse = true
         repo.refresh()
         assertTrue(repo.send("", resource = card) {
@@ -346,10 +346,10 @@ class BotRepositoryTest {
         assertEquals(card, original.resource)
         assertEquals(mapOf("doll" to other), store.saved.resourceDrafts)
         val restored = BotRepository(api, store)
-        api.resourceGrants = emptySet()
+        api.resourceGrants = setOf("nativeResources")
         restored.refresh(); restored.select("losna"); restored.retry(original.id)
         assertEquals(original, store.saved.pending.single())
-        api.resourceGrants = setOf("nativeResources")
+        api.resourceGrants = setOf("nativeResources", "lifeSource")
         api.sendError = ApiFailure(403, "card access withdrawn")
         restored.refresh(); restored.retry(original.id)
         assertFalse(restored.state.value.needsLogin)

@@ -1,0 +1,170 @@
+package com.shadow.app.life
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.shadow.app.BotTheme
+import com.shadow.life.ProductSession
+import com.shadow.life.ShadowApp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+class LifeCollectionsActivity : ComponentActivity() {
+    companion object {
+        internal fun intent(context: Context, account: String, subject: String) =
+            Intent(context, LifeCollectionsActivity::class.java).putExtra("account", account).putExtra("subject", subject)
+    }
+
+    private var resumed by mutableIntStateOf(0)
+    override fun onResume() { super.onResume(); resumed++ }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        enableEdgeToEdge()
+        val app = application as ShadowApp
+        setContent { BotTheme {
+            val pages = rememberSaveableStateHolder()
+            var domain by rememberSaveable { mutableStateOf<LifeCollection?>(null) }
+            var owner by remember(resumed) { mutableStateOf<ProductSession?>(null) }
+            var failure by remember(resumed) { mutableStateOf<String?>(null) }
+            LaunchedEffect(resumed) {
+                try {
+                    owner = withContext(Dispatchers.IO) { app.sessions.active() }?.takeIf { it.accountId == intent.getStringExtra("account") &&
+                        it.subjectId == intent.getStringExtra("subject") }
+                    if (owner == null) failure = "生活账号已切换，请从当前账号重新打开记录。"
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { failure = "无法读取本机生活账号，请重试。" }
+            }
+            val back = { if (domain == null) finish() else domain = null }
+            BackHandler(onBack = back)
+            Scaffold(topBar = { TopAppBar(title = { Text(domain?.title ?: "浏览生活记录") }, navigationIcon = {
+                IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
+            }) }) { padding ->
+                val active = owner
+                val section = domain
+                Box(Modifier.padding(padding)) {
+                    when {
+                        failure != null -> JournalError(requireNotNull(failure)) { resumed++ }
+                        active == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        section == null -> LazyColumn {
+                            items(LifeCollection.entries.toList()) { item ->
+                                ListItem(headlineContent = { Text(item.title) }, supportingContent = { Text(item.description) },
+                                    modifier = Modifier.fillMaxWidth().clickable { domain = item })
+                            }
+                        }
+                        else -> pages.SaveableStateProvider(active.accountId + "/" + section.name) {
+                            CollectionList(section, onAdd = if (section == LifeCollection.Money) ({
+                                startActivity(LifeMoneyEntryActivity.intent(this@LifeCollectionsActivity, active))
+                            }) else null, load = { query, cursor ->
+                                readLifeApi(app, active, section.path(query, cursor)) { section.page(it.readLifeJson(), query) }
+                            }) { row ->
+                                val target = row.target
+                                val route = if (row.library) LifeReferenceActivity.forAccount(this@LifeCollectionsActivity, row.id, active.accountId, active.subjectId)
+                                    else target?.let { LifeDayDetailActivity.intent(this@LifeCollectionsActivity, active, it) }
+                                route?.let(::startActivity)
+                            }
+                        }
+                    }
+                }
+            }
+        } }
+    }
+}
+
+@Composable
+internal fun CollectionList(section: LifeCollection, onAdd: (() -> Unit)? = null, load: suspend (String, String?) -> CollectionPage, open: (CollectionRow) -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var revision by remember { mutableIntStateOf(0) }
+    val search: () -> Unit = { query = text.trim(); revision++ }
+    Column(Modifier.fillMaxSize()) {
+        if (onAdd != null) TextButton(onClick = onAdd, modifier = Modifier.padding(horizontal = 12.dp)) { Text("记收支") }
+        OutlinedTextField(value = text, onValueChange = { text = it.take(200) },
+            label = { Text(if (section == LifeCollection.Plans) "筛选最近项目" else "搜索${section.title}") },
+            singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            trailingIcon = { TextButton(onClick = search) { Text("查找") } },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { search() }))
+        key(query, revision) {
+            var depth by rememberSaveable { mutableIntStateOf(1) }
+            var rows by remember { mutableStateOf(emptyList<CollectionRow>()) }
+            var cursor by remember { mutableStateOf<String?>(null) }
+            var next by remember { mutableStateOf<String?>(null) }
+            val visited = remember { mutableSetOf<String>() }
+            var busy by remember { mutableStateOf(true) }
+            var limited by remember { mutableStateOf(false) }
+            var error by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(cursor) {
+                busy = true
+                error = null
+                try {
+                    var loaded = load(query, cursor)
+                    val batch = loaded.rows.toMutableList()
+                    if (cursor == null) {
+                        var count = 1
+                        while (count < depth && loaded.next != null) {
+                            val after = requireNotNull(loaded.next)
+                            check(visited.add(after)) { "分页未能继续，请刷新记录。" }
+                            loaded = load(query, after)
+                            batch.addAll(loaded.rows)
+                            count++
+                        }
+                        depth = count
+                    }
+                    check(loaded.next == null || loaded.next != cursor && loaded.next !in visited) { "分页未能继续，请刷新记录。" }
+                    cursor?.let { visited.add(it); depth++ }
+                    rows = (rows + batch).distinctBy { it.id }
+                    next = loaded.next
+                    limited = loaded.limited
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (problem: Exception) {
+                    if (cursor == null) visited.clear()
+                    rows = emptyList()
+                    error = (problem as? IllegalStateException)?.message ?: "未能读取记录，请重试。"
+                } finally { busy = false }
+            }
+            LazyColumn(state = rememberLazyListState(), contentPadding = PaddingValues(12.dp)) {
+                items(rows, key = { it.id }) { row ->
+                    val modifier = if (row.library || row.target != null) Modifier.clickable { open(row) } else Modifier
+                    ListItem(headlineContent = { Text(row.title) },
+                        supportingContent = row.subtitle.takeIf(String::isNotEmpty)?.let { { Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis) } },
+                        modifier = modifier.fillMaxWidth())
+                }
+                item {
+                    when {
+                        busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        error != null -> JournalError(requireNotNull(error)) { revision++ }
+                        next != null -> TextButton(onClick = { cursor = next }) { Text("更多记录") }
+                        limited -> Text(if (section == LifeCollection.Plans) "服务仅提供最近 50 个项目。" else "仅显示本次查询的前 100 项，可缩小搜索范围。")
+                        rows.isEmpty() -> Text(if (query.isBlank()) "还没有${section.title}记录。" else "没有找到符合条件的记录。", Modifier.padding(12.dp))
+                    }
+                }
+            }
+        }
+    }
+}

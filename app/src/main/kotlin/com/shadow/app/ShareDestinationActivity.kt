@@ -15,7 +15,13 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
+internal const val EXTRA_LIFE_SHARE_BATCH = "com.shadow.app.extra.LIFE_SHARE_BATCH"
 internal const val ACTION_COLLECT_TEXT = "com.shadow.app.action.COLLECT_TEXT"
+
+internal fun isLifeShareLink(text: String): Boolean {
+    val uri = runCatching { java.net.URI(text) }.getOrNull() ?: return false
+    return uri.scheme?.lowercase() in setOf("http", "https") && !uri.host.isNullOrBlank()
+}
 
 class ShareDestinationActivity : Activity() {
     private var dialog: AlertDialog? = null
@@ -63,7 +69,7 @@ class ShareDestinationActivity : Activity() {
         }
         val lifeText = share.text.orEmpty().trim()
         val lifeLimit = when {
-            (lifeText.startsWith("https://") || lifeText.startsWith("http://")) && lifeText.length > 2000 ->
+            isLifeShareLink(lifeText) && lifeText.length > 2000 ->
                 "Life 收录的链接最多可含 2000 字。"
             lifeText.length > 100_000 -> "Life 每篇文字最多可含 100000 字。"
             else -> null
@@ -105,7 +111,8 @@ internal enum class ShareTarget { LIFE, ASSISTANT, LIBRARY }
 internal data class ReceivedShare(val text: String?, val uris: List<Uri>, val type: String) {
     fun intentFor(activity: Activity, target: ShareTarget): Intent {
         val outgoing = when (target) {
-            ShareTarget.LIFE -> Intent(activity, com.shadow.life.MainActivity::class.java)
+            ShareTarget.LIFE -> Intent(activity, LifeShareActivity::class.java)
+                .putExtra(EXTRA_LIFE_SHARE_BATCH, java.util.UUID.randomUUID().toString().replace("-", ""))
             else -> Intent(activity, MainActivity::class.java)
         }
         outgoing.action = when {

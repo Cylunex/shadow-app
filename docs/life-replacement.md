@@ -1,12 +1,22 @@
 # 用 Shadow 替代 Life Android
 
-替换成功的判断是，用户只打开 Shadow，就能继续查自己的记录、完成原有操作，锁屏后仍能收到通知和同步设备，换助手后还能打开原来的记录。本表以独立 Life Android 2.1.72（94）为功能基线，对应源码 `dad9c279399b7fbdf5c10b7738ad5e1c0e60d99e`。它记录原生实现的范围和切换验收条件。真机验收结果需要随实际发布单独记录。[Life 客户端说明](https://github.com/Cylunex/shadow-life/blob/dad9c279399b7fbdf5c10b7738ad5e1c0e60d99e/client/README.md)
+替换成功的判断是，用户只打开 Shadow，就能继续查自己的记录、完成原有操作，锁屏后仍能收到通知和同步设备，换助手后还能打开原来的记录。本表以独立 Life Android 2.1.72（94）为功能基线，对应源码 `8cc7ea09af7919ef9c0a75d864c397ecd109b0c1`。它记录原生实现的范围和切换验收条件。真机验收结果需要随实际发布单独记录。[Life 客户端说明](https://github.com/Cylunex/shadow-life/blob/8cc7ea09af7919ef9c0a75d864c397ecd109b0c1/client/README.md)
 
 ## 日常使用范围
 
-Shadow 0.20 将 Life 的 Android 源码作为 Gradle 复合构建引入。两个客户端编译相同的 Compose 页面、数据层、设备服务和资源。在「生态」选「进入生活」回到今日，「快速记录」打开录入面板，「全部服务」打开搜索和分类目录。尚未登录时，入口先打开 Life 自己的登录页，登录成功后继续到所选位置。系统分享可以选择 Life 收存、助手，或将纯文字带入 Shadow 本机资料。
+Shadow 0.21 的页面、表单、导航及 Android 系统入口由 Shadow 实现。手机使用 Life 的 OIDC 身份，通过领域 API 读取记录，沿用加密的离线队列、命令回执和已验证的设备协议。Gradle 模块 `life-runtime` 显式列出后台与设备代码。独立 Life 的导航、首页、主题、训练资源和编辑器留在独立客户端。
 
-保留 Life 原有的七个模块入口、原生编辑器和数据访问逻辑。Shadow 的项目入口与对话卡片应能进入同一个工作区，从摘要继续到原始记录、来源和相关操作。以下各行都应在同一个 Life 账号下对照旧 App 验收。[原版导航图](https://github.com/Cylunex/shadow-life/blob/dad9c279399b7fbdf5c10b7738ad5e1c0e60d99e/client/android/app/src/main/java/com/shadow/life/LifeNavigation.kt)
+| 现在可以从 Shadow 做什么 | 下一步完成同一条工作流所需的能力 |
+| --- | --- |
+| 在生活首页切换日期，查看全天记录并打开可定位的来源。跨日期的六个列表支持账本、健康、行程、资料、物品和项目。账本等接口可服务端搜索、翻页，项目可筛选最近 50 项。 | 跨模块全文检索、自定义首页、完整复盘和计划日历。 |
+| 记录饮食、体重、人民币和外币收支，按命令 ID 追踪入队和回执。餐食按 ID 打开，可更正餐别和备注并核对修订；原菜品、关联付款和记录时区沿用原值。多次体重读数保留在测量列表。 | 接着补份量和营养编辑、照片、关联支付，再做退款、售后与批量导入。 |
+| 查看体重、训练与睡眠等已有记录，打开行程和预订、购买、项目和物品。厨房库存、训练计划等高级工作流见下表。 | 逐域补训练执行、健康档案、旅程地图与离线导出、项目和物品维护。 |
+| 从系统分享收存资料、打开指定修订、查看图片和 PDF、校验后导出原文件。生活菜单连接设备、采集与提醒收件箱。 | 补采集规则、录音整理、来源到原账的双向操作，以及老包专属数据的实际交接。 |
+| 从已核对账号的生活页把午餐或近 30 天体重加入助手草稿，从聊天详情回到同一餐或趋势。 | 随各领域的原生编辑器增加记录类型、修订和可执行动作。 |
+
+### 完整替换标准
+
+以下是独立 Life 的完整对照表。表中仍待实现或待真机验证的项目应保留在交接清单。[原版导航图](https://github.com/Cylunex/shadow-life/blob/8cc7ea09af7919ef9c0a75d864c397ecd109b0c1/client/android/app/src/main/java/com/shadow/life/LifeNavigation.kt)
 
 | 用户要做的事 | 需要保留的原生行为 | 切换验收样例 |
 | --- | --- | --- |
@@ -23,7 +33,7 @@ Shadow 0.20 将 Life 的 Android 源码作为 Gradle 复合构建引入。两个
 
 ### 导航和资源核对
 
-下列名称对应基线中的全部 33 个 `composable` 注册项，均省略末尾的 `Route`。共享详情路由还接收领域、对象 ID 或页签等参数。页面内操作、弹层和清单驱动的入口也要随原生代码带入。[路由定义与注册](https://github.com/Cylunex/shadow-life/blob/dad9c279399b7fbdf5c10b7738ad5e1c0e60d99e/client/android/app/src/main/java/com/shadow/life/LifeNavigation.kt)
+下列名称对应基线中的全部 33 个 `composable` 注册项，均省略末尾的 `Route`。共享详情路由还接收领域、对象 ID 或页签等参数。迁移按用户动作验收，每条路由的编辑操作、弹层、清单入口和后台行为都要单独核实。[路由定义与注册](https://github.com/Cylunex/shadow-life/blob/8cc7ea09af7919ef9c0a75d864c397ecd109b0c1/client/android/app/src/main/java/com/shadow/life/LifeNavigation.kt)
 
 | 范围 | 原生路由 |
 | --- | --- |
@@ -34,13 +44,11 @@ Shadow 0.20 将 Life 的 Android 源码作为 Gradle 复合构建引入。两个
 | 消费和售后 | MoneyModule、ForeignMoney、ReturnCases、PriceBook、MerchantRecords、ConsumptionStats |
 | 旅程和跨领域记录 | TravelModule、PersonalRecords、IntervalEvents |
 
-原版还从清单生成十组入口，依次涵盖路线与训练复盘、资料筛选、旅行小记与票据、售后与消费来源、收纳位置、体检项目对照、不适发作、精选录音、线下时间线、门店食品库。集成时要同时打入共享清单 `personal-records.json` 和原版训练资源 `home-workout.json`。验收时应逐组打开至少一个表单，并浏览一个带动作明细的居家训练计划。[共享清单](https://github.com/Cylunex/shadow-life/blob/dad9c279399b7fbdf5c10b7738ad5e1c0e60d99e/client/features/personal-records.json) · [训练资源](https://github.com/Cylunex/shadow-life/blob/dad9c279399b7fbdf5c10b7738ad5e1c0e60d99e/client/android/app/src/main/assets/home-workout.json)
+原版还从清单生成十组入口，依次涵盖路线与训练复盘、资料筛选、旅行小记与票据、售后与消费来源、收纳位置、体检项目对照、不适发作、精选录音、线下时间线、门店食品库。迁移时以共享清单 `personal-records.json` 和原版训练数据 `home-workout.json` 核对项目和动作。验收时应逐组打开至少一个表单，并浏览一个带动作明细的居家训练计划。[共享清单](https://github.com/Cylunex/shadow-life/blob/8cc7ea09af7919ef9c0a75d864c397ecd109b0c1/client/features/personal-records.json) · [训练资源](https://github.com/Cylunex/shadow-life/blob/8cc7ea09af7919ef9c0a75d864c397ecd109b0c1/client/android/app/src/main/assets/home-workout.json)
 
 ## 卡片与助手
 
-0.20 的餐食卡用记录 ID 定位那一餐，体重趋势卡对应打开时的近 30 天。点卡片后，Shadow 通过当前助手连接重新读取原生只读详情。完整 Life 工作区使用自己的账号访问记录和编辑器。[项目卡片协议](native-project-cards.md)
-
-后续逐项把聊天引用接到需要编辑的业务页面。先确认助手引用与 Life 会话对应同一数据来源，再按业务 ID、可选修订或时间范围定位。用更新、删除、撤权和离线样本分别验收。每次增加卡片类型，都要从项目入口和历史聊天打开同一对象，再返回原位置。
+餐食卡保存具体餐食 ID，趋势卡表示打开当天往前 30 天。Shadow 与助手通过 Life 的认证签发者、环境与业务账号核对来源，通过后显示「发送到对话」。历史消息重新打开时，网关与 Life 使用当前授权回读，并回显同一来源。双方缺少来源能力时，独立的生活工作区仍可读写。点聊天里的已绑定餐食和趋势卡可直接进入生活页，返回回到原对话或搜索结果。其他入口的「打开生活里的这餐」用原餐的日期与 ID 定位。没有可用账号时页面说明如何重新登录。[项目卡片协议](native-project-cards.md)
 
 当前使用 DSH，后续可接自研、Codex、Claude 或 Gemini。助手通过受支持的领域 skill 和 CLI/API 生成引用或执行获授权的动作。页面归属、账号范围和业务 ID 由 Shadow 与 Life 维护。替换助手时保留聊天里的引用、Life 的授权与写入回执。原版应用对外声明的 HTTPS `/app` 入口只证明工作区可启动，具体页面的定位仍需逐项映射与验证。[超级 App 路线](super-app-roadmap.md)
 
@@ -54,7 +62,7 @@ Shadow 0.20 将 Life 的 Android 源码作为 Gradle 复合构建引入。两个
 
 ### 旧客户端与新客户端的交接
 
-独立 Life 使用 `com.shadow.life`，Shadow 使用 `com.shadow.app`。Android 按包隔离存储、系统授权、后台任务和系统入口。先用下表登记旧 App 的本机状态，保留旧安装直至目标数据回读和本机专属项交接完成。[原版 Manifest](https://github.com/Cylunex/shadow-life/blob/dad9c279399b7fbdf5c10b7738ad5e1c0e60d99e/client/android/app/src/main/AndroidManifest.xml) · [登录与账号绑定](https://github.com/Cylunex/shadow-life/blob/dad9c279399b7fbdf5c10b7738ad5e1c0e60d99e/client/android/app/src/main/java/com/shadow/life/OidcSessions.kt)
+独立 Life 使用 `com.shadow.life`，Shadow 使用 `com.shadow.app`。Android 按包隔离存储、系统授权、后台任务和系统入口。先用下表登记旧 App 的本机状态，保留旧安装直至目标数据回读和本机专属项交接完成。升级同包 Shadow 0.20 时继续沿用其账号与加密队列；体成分档案在新宿主按业务账号保存。此前整机共用的人体档案需要本人在设备页填写。未填写时仍保留实际体重和秤提供的原始读数。[原版 Manifest](https://github.com/Cylunex/shadow-life/blob/8cc7ea09af7919ef9c0a75d864c397ecd109b0c1/client/android/app/src/main/AndroidManifest.xml) · [登录与账号绑定](https://github.com/Cylunex/shadow-life/blob/8cc7ea09af7919ef9c0a75d864c397ecd109b0c1/client/android/app/src/main/java/com/shadow/life/OidcSessions.kt)
 
 | 状态 | 实际切换办法和检查项 |
 | --- | --- |
@@ -67,11 +75,11 @@ Shadow 0.20 将 Life 的 Android 源码作为 Gradle 复合构建引入。两个
 
 ## 真机切换验收
 
-宿主的 Robolectric 测试已在合并资源下启动真实 Life Activity，验证首次登录界面、测试会话的快速记录和服务中心、单一桌面和分享入口、Life 系统入口、录音通知目标以及两份原生资源。测试用本地首选项替代 JVM 缺少的 AndroidKeyStore，并将测试会话的请求限制在回环地址。下列检查需要用户实际的身份、数据、设备或系统授予的权限。[宿主集成测试](../app/src/test/kotlin/com/shadow/app/EmbeddedLifeNavigationTest.kt)
+宿主测试直接运行 Shadow 的 Compose 界面，覆盖同日多餐、指定账号、系统分享、通知目标、加密队列、资料修订及原件校验。真实 Life 本地 API 和独立测试数据库用于核对业务写入、回执、精度和按 ID 开启详情。以下验证依赖实际设备、账号或权限。[生活界面与数据测试](../app/src/test/kotlin/com/shadow/app/life/) · [系统入口测试](../app/src/test/kotlin/com/shadow/app/LifeSystemIntegrationTest.kt)
 
 1. **原生入口。** 在新安装和两个 App 并装的设备上，从 Shadow 项目页、聊天卡片、桌面、通知、快捷磁贴和系统分享进入。分享覆盖纯文字、链接、单图、多附件和带临时读取授权的文件。验证返回位置、冷启动、旋转或进程重建。采集中的常驻通知必须能回到采集页面。
 2. **离线与账号。** 在断网测试中创建一条支持离线的记录并附文件，恢复网络、重启应用、切换账号后核对请求号、上传状态、服务端回执和唯一业务结果。再打开已有餐食、资料、物品和体重样本核对同一身份的历史。
-3. **健康与秤。** 仅在构建已启用且设备支持时检验 Health Connect。Samsung Health 需要对应 SDK、服务方登记及兼容真机。分别测试授权、一次手动同步、一次后台同步与权限撤销。若使用小米体脂秤 2 或 S400，分别实测启动扫描、接收完整读数、停止扫描、重连及上传回读。S400 另核对绑定参数。缺少硬件或发行配置的项应列为待验收。[Health Connect 来源实现](https://github.com/Cylunex/shadow-life/blob/dad9c279399b7fbdf5c10b7738ad5e1c0e60d99e/client/android/app/src/main/java/com/shadow/life/HealthConnectSync.kt)
+3. **健康与秤。** 仅在构建已启用且设备支持时检验 Health Connect。Samsung Health 需要对应 SDK、服务方登记及兼容真机。分别测试授权、一次手动同步、一次后台同步与权限撤销。若使用小米体脂秤 2 或 S400，分别实测启动扫描、接收完整读数、停止扫描、重连及上传回读。S400 另核对绑定参数。缺少硬件或发行配置的项应列为待验收。[Health Connect 来源实现](https://github.com/Cylunex/shadow-life/blob/8cc7ea09af7919ef9c0a75d864c397ecd109b0c1/client/android/app/src/main/java/com/shadow/life/HealthConnectSync.kt)
 4. **系统采集。** 在已授权设备上分别测试录音和定位的开始、锁屏、停止、中断恢复，验证采集记录和来源。快捷设置截屏、订单／支付采集需在用户已开启的规则内检验。确认撤销权限后界面可恢复，后台状态与通知一致。
 5. **业务与助手。** 按上表逐领域走完读取、创建、编辑、回读和返回。医疗资料、退款等使用测试记录。用同一张历史卡片分别验证已登录、已登出、源记录更新与目标不存在时的行为。独立核实助手的写入回执以及原生页显示的最终数据。
 6. **交接。** 保存两个客户端的版本、账号所属环境、测试设备系统版本、待传数量、核验的记录和未完成项。确认所有在用本机能力和独有数据已有去向后，再决定停用独立 Life。需要回切时先停新包采集，再启用旧包、核对上次回执及来源，继续使用同一业务账号。

@@ -1,0 +1,230 @@
+package com.shadow.app.life
+
+import android.content.Intent
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import com.shadow.app.BotTheme
+import com.shadow.life.ProductSession
+import com.shadow.life.ShadowApp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
+
+internal data class LifeInboxState(
+    val session: ProductSession? = null, val items: List<LifeNotice> = emptyList(), val next: String? = null,
+    val busy: Boolean = true, val error: String? = null, val signedOut: Boolean = false, val wrongOwner: Boolean = false,
+)
+
+internal class LifeInboxController(private val store: LifeNoticeStore, private val scope: CoroutineScope) {
+    var state by mutableStateOf(LifeInboxState())
+        private set
+    private var expected: String? = null
+    private var expectedSubject: String? = null
+    private var job: Job? = null
+    private var retryAction: (() -> Unit)? = null
+    private val usedCursors = mutableSetOf<String>()
+
+    fun open(accountId: String?, subjectId: String? = null) {
+        clear()
+        expected = accountId
+        expectedSubject = subjectId
+        val owner = try { store.active() } catch (_: Exception) {
+            state = LifeInboxState(busy = false, error = "无法读取本机的生活账号。")
+            retryAction = { open(accountId, subjectId) }
+            return
+        }
+        if (owner == null) { state = LifeInboxState(busy = false, signedOut = true); return }
+        if ((accountId != null && owner.accountId != accountId) || (subjectId != null && owner.subjectId != subjectId)) {
+            changed()
+            return
+        }
+        state = LifeInboxState(session = owner)
+        fetch(owner, null)
+    }
+
+    fun clear() {
+        job?.cancel()
+        retryAction = null
+        usedCursors.clear()
+        state = LifeInboxState()
+    }
+
+    private fun changed() {
+        clear()
+        state = LifeInboxState(busy = false, wrongOwner = true, error = "这条提醒来自不同的生活账号，请返回后切换账号。")
+    }
+
+    private fun current(owner: ProductSession): Boolean {
+        if (!state.session.matchesInboxOwner(owner)) return false
+        if (runCatching { store.active().matchesInboxOwner(owner) }.getOrDefault(false)) return true
+        changed()
+        return false
+    }
+
+    fun more() {
+        val owner = state.session ?: return
+        val cursor = state.next ?: return
+        if (!state.busy && current(owner)) fetch(owner, cursor)
+    }
+
+    private fun fetch(owner: ProductSession, cursor: String?) {
+        state = state.copy(busy = true, error = null)
+        retryAction = null
+        job = scope.launch {
+            try {
+                val result = store.page(owner, cursor)
+                if (!current(owner)) return@launch
+                if (cursor != null) usedCursors += cursor
+                val items = if (cursor == null) result.items else state.items + result.items
+                state = state.copy(items = items.distinctBy { it.id }, next = result.next?.takeUnless { it in usedCursors }, busy = false)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (current(owner)) {
+                    state = state.copy(busy = false, error = (e as? IllegalStateException)?.message ?: "暂时无法读取提醒。")
+                    retryAction = { if (current(owner)) fetch(owner, cursor) }
+                }
+            }
+        }
+    }
+
+    fun retry() { if (!state.busy) retryAction?.invoke() }
+
+    fun markRead(id: String) {
+        val owner = state.session ?: return
+        val notice = state.items.find { it.id == id } ?: return
+        if (state.busy || notice.isRead || notice.receipt == ReadReceipt.Waiting || !current(owner)) return
+        retryAction = null
+        state = state.copy(busy = true, error = null)
+        job = scope.launch {
+            try {
+                val command = store.markRead(owner, id)
+                if (current(owner)) state = state.copy(busy = false, items = state.items.map {
+                    if (it.id == id) it.copy(receipt = ReadReceipt.Waiting, commandId = command) else it
+                })
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (current(owner)) {
+                    state = state.copy(busy = false, error = "未能保存已读状态，请重试。")
+                    retryAction = { markRead(id) }
+                }
+            }
+        }
+    }
+
+    suspend fun observeRead(owner: ProductSession, id: String, command: String) {
+        store.observe(owner, command).catch { if (current(owner)) {
+            state = state.copy(error = "暂时无法读取同步状态。")
+            retryAction = { open(expected, expectedSubject) }
+        } }.collect { value ->
+            if (current(owner)) state = state.copy(items = state.items.map { row ->
+                if (row.id != id || row.commandId != command) row else when (value) {
+                    "committed" -> row.copy(isRead = true, receipt = null, commandId = null)
+                    "failed", "blocked" -> row.copy(receipt = ReadReceipt.Failed)
+                    null -> row.copy(receipt = null, commandId = null)
+                    else -> row
+                }
+            })
+        }
+    }
+
+    fun openLibrary(notice: LifeNotice, open: (String, String) -> Unit) {
+        val owner = state.session ?: return
+        if (current(owner)) state.items.firstOrNull { it.id == notice.id }?.libraryId?.let { open(it, owner.accountId) }
+    }
+}
+
+class LifeInboxActivity : ComponentActivity() {
+    companion object {
+        const val OWNER = "com.shadow.life.NOTIFICATION_ACCOUNT"
+        const val SUBJECT = "com.shadow.life.NOTIFICATION_SUBJECT"
+    }
+    private val inbox by lazy { LifeInboxController(AndroidLifeNoticeStore(application as ShadowApp), lifecycleScope) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        setContent { BotTheme {
+            InboxContent(inbox, onExit = ::finish, onRefresh = ::openInbox,
+                onLogin = { startActivity(Intent(this, LifeWorkspaceActivity::class.java)) },
+                onLibrary = { id, owner -> startActivity(LifeReferenceActivity.forAccount(this, id, owner)) })
+        } }
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) openInbox()
+    }
+    private fun openInbox() = inbox.open(intent.getStringExtra(OWNER), intent.getStringExtra(SUBJECT))
+    override fun onResume() { super.onResume(); openInbox() }
+    override fun onPause() { inbox.clear(); super.onPause() }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun InboxContent(inbox: LifeInboxController, onExit: () -> Unit,
+    onRefresh: () -> Unit, onLogin: () -> Unit, onLibrary: (String, String) -> Unit) {
+    val state = inbox.state
+    Scaffold(topBar = { TopAppBar(title = { Text("提醒收件箱") }, navigationIcon = {
+        IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
+    }, actions = {
+        if (state.session != null) TextButton(onClick = onRefresh, enabled = !state.busy) { Text("刷新") }
+    }) }) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (state.signedOut) item {
+                Text("登录生活账号后即可查看提醒。")
+                Button(onClick = onLogin) { Text("打开生活工作区") }
+            }
+            state.error?.let { message -> item {
+                if (state.wrongOwner) Text(message, color = MaterialTheme.colorScheme.error)
+                else JournalError(message, inbox::retry)
+            } }
+            if (state.session != null && !state.busy && state.error == null && state.items.isEmpty()) item { Text("还没有生活提醒。") }
+            items(state.items, key = { it.id }) { item ->
+                val owner = state.session
+                if (owner != null && item.commandId != null && item.receipt == ReadReceipt.Waiting) {
+                    LaunchedEffect(owner.accountId, owner.generation, item.commandId) { inbox.observeRead(owner, item.id, item.commandId) }
+                }
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val readStatus = when {
+                            item.isRead -> "已读"
+                            item.receipt == ReadReceipt.Waiting -> "已保存在本机，等待同步"
+                            item.receipt == ReadReceipt.Failed -> "已读状态同步失败"
+                            else -> "未读"
+                        }
+                        Text("${item.scheduled} · $readStatus", style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(item.title, style = MaterialTheme.typography.titleMedium)
+                        if (item.body.isNotBlank()) Text(item.body)
+                        if (item.libraryId != null) TextButton(onClick = { inbox.openLibrary(item, onLibrary) }) { Text("查看资料") }
+                        if (!item.isRead && item.receipt != ReadReceipt.Waiting) {
+                            TextButton(onClick = { inbox.markRead(item.id) }, enabled = !state.busy) {
+                                Text(if (item.receipt == ReadReceipt.Failed) "重新同步" else "标为已读")
+                            }
+                        }
+                    }
+                }
+            }
+            if (state.next != null && state.error == null) item {
+                OutlinedButton(onClick = inbox::more, enabled = !state.busy) { Text("更多提醒") }
+            }
+        }
+    }
+}

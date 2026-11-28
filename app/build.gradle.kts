@@ -16,8 +16,8 @@ android {
         manifestPlaceholders.putAll(project.extra["lifeManifestConfig"] as Map<String, String>)
         minSdk = 29
         targetSdk = 36
-        versionCode = 30
-        versionName = "0.20.0"
+        versionCode = 31
+        versionName = "0.21.0"
     }
     buildFeatures { compose = true }
     testOptions { unitTests.isIncludeAndroidResources = true }
@@ -28,7 +28,8 @@ android {
 }
 kotlin { jvmToolchain(17) }
 dependencies {
-    implementation("com.shadow.life:embedded")
+    implementation(project(":life-runtime"))
+    implementation("androidx.health.connect:connect-client:1.1.0")
     (project.extra["lifeSamsungAar"] as File?)?.let { implementation(files(it)) }
     implementation("org.unifiedpush.android:connector:3.3.5") {
         exclude(group = "com.google.crypto.tink", module = "tink")

@@ -20,6 +20,12 @@ import org.robolectric.shadows.ShadowAlertDialog
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class ShareDestinationActivityTest {
+    @Test fun sharedPageWithCommentaryIsStoredAsANote() {
+        assertTrue(isLifeShareLink("https://example.com/生活?q=1"))
+        assertFalse(isLifeShareLink("https://example.com/article\n这段文字也要保存。"))
+        assertFalse(isLifeShareLink("https://"))
+    }
+
     private fun open(intent: Intent) = Robolectric.buildActivity(ShareDestinationActivity::class.java, intent).setup()
     private fun dialog(): AlertDialog = ShadowAlertDialog.getLatestAlertDialog()
     private fun choice(label: String): Button {
@@ -61,7 +67,7 @@ class ShareDestinationActivityTest {
         val second = open(incoming).get()
         choice("收录到 Life").performClick()
         val outgoing = shadowOf(second).nextStartedActivity
-        assertEquals("com.shadow.life.MainActivity", outgoing.component?.className)
+        assertEquals(LifeShareActivity::class.java.name, outgoing.component?.className)
         assertEquals(second.packageName, outgoing.component?.packageName)
         assertEquals(Intent.ACTION_SEND, outgoing.action)
         assertEquals(text, outgoing.getStringExtra(Intent.EXTRA_TEXT))
@@ -84,7 +90,7 @@ class ShareDestinationActivityTest {
         val activity = open(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "文")).get()
         for (target in listOf(ShareTarget.LIFE, ShareTarget.ASSISTANT)) {
             val outgoing = share.intentFor(activity, target)
-            val expected = if (target == ShareTarget.LIFE) "com.shadow.life.MainActivity" else MainActivity::class.java.name
+            val expected = if (target == ShareTarget.LIFE) LifeShareActivity::class.java.name else MainActivity::class.java.name
             assertEquals(expected, outgoing.component?.className)
             assertEquals(Intent.ACTION_SEND_MULTIPLE, outgoing.action)
             assertEquals("image/*", outgoing.type)
@@ -92,7 +98,11 @@ class ShareDestinationActivityTest {
             assertEquals(listOf(first, second), outgoing.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM))
             assertEquals(listOf(first, second), (0 until outgoing.clipData!!.itemCount).map { outgoing.clipData!!.getItemAt(it).uri })
             assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, outgoing.flags)
-            assertEquals(setOf(Intent.EXTRA_TEXT, Intent.EXTRA_STREAM), outgoing.extras!!.keySet())
+            val keys = setOf(Intent.EXTRA_TEXT, Intent.EXTRA_STREAM)
+            if (target == ShareTarget.LIFE) {
+                assertTrue(outgoing.getStringExtra(EXTRA_LIFE_SHARE_BATCH).orEmpty().matches(Regex("[a-f0-9]{32}")))
+                assertEquals(keys + EXTRA_LIFE_SHARE_BATCH, outgoing.extras!!.keySet())
+            } else assertEquals(keys, outgoing.extras!!.keySet())
         }
         incoming.removeExtra(Intent.EXTRA_STREAM)
         incoming.clipData = ClipData.newRawUri("photos", first)

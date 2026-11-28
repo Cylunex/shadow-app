@@ -2,13 +2,14 @@
 
 Shadow 是个人生态的 Android 入口。打开应用即可访问常用服务、整理自己的资料，再把选定的内容带给助手。当前助手默认连接 Losna / DSH。
 
-- **生态**首页的「进入生活」打开完整的原生 Life，沿用原来的今日、时间线、各模块及编辑器。「快速记录」直接打开记录面板，「全部服务」可以查找功能。Life 使用自己的账号和数据接口。首页的近期记录还能进入餐食、体重趋势、书架、片库和成交详情。
+- **生活**从「生态 → 进入生活」打开。按天看饮食、体重和全天记录，或从「浏览全部记录」查账本、健康、行程、资料、物品和项目。可以记一餐、更正餐别和备注、记体重，也可以在账本里记收支。生活账号直接连接 Life，离开助手也能使用。
 - **资料**保存本机加密笔记和站点，支持检索、编辑、JSON 导入与导出。系统分享的文字、选中的项目记录和聊天消息都能收进资料库。尚未连接助手时也可以使用。
+- **阅读**从书架或聊天里的藏书进入章节目录和正文，按版本翻页、切换章节。连接能力决定可用的书库。
 - **助手**支持收发项目卡片。你和伙伴可以围绕同一顿午餐、一本书或一张体重趋势图讨论，从聊天记录点回原页。附件、语音、设备会话与通知按连接能力提供。
 
 ## 开发
 
-Android Kotlin / Compose，JDK 17、Android SDK 36。`app` 提供原生界面和本地加密存储，`bot-core` 提供协议与同步逻辑。Life 作为固定版本的源码子模块参与 Gradle 构建。将 `ANDROID_HOME` 指向本机 SDK，供两个构建共同使用。
+Android Kotlin / Compose，JDK 17、Android SDK 36。`app` 提供原生界面和本地加密存储，`bot-core` 提供协议与同步逻辑。生活界面和导航在 Shadow 内实现。`life-runtime` 从固定版本的 Life 子模块编译账号、队列、同步和设备服务。将 `ANDROID_HOME` 指向本机 SDK，供两个构建共同使用。
 
 ```sh
 git submodule update --init integrations/shadow-life
@@ -19,7 +20,7 @@ git submodule update --init integrations/shadow-life
 
 ## 文档
 
-- [完整 Life 工作区、数据承接与真机验收](docs/life-replacement.md)
+- [Life 原生重做进度、数据承接与真机验收](docs/life-replacement.md)
 - [超级 App 各项目范围与实施顺序](docs/super-app-roadmap.md)
 - [原生项目页面与对话卡片](docs/native-project-cards.md)
 - [个人生态、资料归属与助手网关接入](docs/personal-workspace.md)

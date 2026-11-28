@@ -1,0 +1,143 @@
+package com.shadow.app.life
+
+import android.app.Application
+import androidx.room.withTransaction
+import com.shadow.life.ProductSession
+import com.shadow.life.ShadowApp
+import com.shadow.life.SyncScheduler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+internal interface LifeJournalStore {
+    fun active(): ProductSession?
+    suspend fun meals(session: ProductSession, date: LocalDate): List<JournalMeal>
+    suspend fun weights(session: ProductSession, date: LocalDate): WeightHistory
+    suspend fun enqueue(session: ProductSession, id: String, command: JournalCommand)
+    fun submissions(session: ProductSession): Flow<List<JournalSubmission>>
+    suspend fun retry(session: ProductSession, id: String)
+}
+
+internal class AndroidLifeJournalStore(private val application: Application) : LifeJournalStore {
+    private val app get() = application as ShadowApp
+    override fun active() = app.sessions.active()
+
+    override suspend fun meals(session: ProductSession, date: LocalDate) = readJournalMeals(date) { path ->
+        readLifeApi(app, session, path) { it.readLifeJson() }
+    }
+
+    override suspend fun weights(session: ProductSession, date: LocalDate) = readJournalWeights(date) { path ->
+        readLifeApi(app, session, path) { it.readLifeJson() }
+    }
+
+    override suspend fun enqueue(session: ProductSession, id: String, command: JournalCommand) = withContext(Dispatchers.IO) {
+        app.checkLifeAccount(session)
+        val body = command.envelope(id).toString()
+        val inserted = app.queue.enqueueCommand(session, id, command.capability, body)
+        if (inserted == -1L) {
+            val previous = app.database.commands().command(id)
+            check(previous != null && previous.accountId == session.accountId && previous.subjectId == session.subjectId &&
+                app.queue.commandBody(previous) == body) { "这份表单已经提交，请新建一条记录。" }
+        }
+        // The row is durable even if WorkManager is temporarily unavailable. A manual retry or
+        // the runtime's startup recovery schedules this same id again.
+        runCatching { SyncScheduler.schedule(app, session.accountId) }
+        Unit
+    }
+
+    override fun submissions(session: ProductSession): Flow<List<JournalSubmission>> =
+        app.database.invalidationTracker.createFlow("pending_commands").map {
+            val result = mutableListOf<JournalSubmission>()
+            app.database.query(JOURNAL_STATUS_SQL, arrayOf(session.accountId, session.subjectId)).use { rows ->
+                while (rows.moveToNext()) {
+                    result += journalSubmission(rows.getString(0), rows.getString(1), rows.getString(2), rows.getLong(3), rows.getString(4))
+                }
+            }
+            result
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    fun submission(session: ProductSession, id: String): Flow<JournalSubmission?> =
+        app.database.invalidationTracker.createFlow("pending_commands")
+            .onStart { emit(emptySet()) }
+            .map {
+                app.checkLifeAccount(session)
+                app.database.query(
+                    "SELECT commandId, capability, state, createdAt, failureReason FROM pending_commands " +
+                        "WHERE commandId=? AND accountId=? AND subjectId=?",
+                    arrayOf(id, session.accountId, session.subjectId),
+                ).use { row ->
+                    if (row.moveToFirst()) journalSubmission(row.getString(0), row.getString(1), row.getString(2), row.getLong(3), row.getString(4))
+                    else null
+                }
+            }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    override suspend fun retry(session: ProductSession, id: String) = withContext(Dispatchers.IO) {
+        app.checkLifeAccount(session)
+        val dao = app.database.commands()
+        app.database.withTransaction {
+            val row = dao.command(id)
+            check(row != null && row.accountId == session.accountId && row.subjectId == session.subjectId &&
+                row.commandId.startsWith("cmd_shadow_journal_")) { "找不到本账号的这次记录。" }
+            if (row.state == "failed" || row.state == "blocked") {
+                // Unknown asks the worker to reconcile the original receipt before replaying.
+                dao.setCommandState(id, "unknown")
+            }
+        }
+        SyncScheduler.schedule(app, session.accountId)
+    }
+
+    companion object {
+        // Pending and failed submissions remain accessible. Only successful history is bounded.
+        private const val JOURNAL_STATUS_SQL = """
+            WITH journal AS (
+                SELECT commandId, capability, state, createdAt, failureReason FROM pending_commands
+                WHERE accountId = ? AND subjectId = ? AND commandId GLOB 'cmd_shadow_journal_*'
+            )
+            SELECT * FROM journal WHERE state != 'committed'
+            UNION ALL SELECT * FROM (SELECT * FROM journal WHERE state = 'committed' ORDER BY createdAt DESC, commandId DESC LIMIT 10)
+            ORDER BY createdAt DESC, commandId DESC
+        """
+    }
+}
+
+private val submissionTime = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+
+internal fun journalSubmission(id: String, capability: String, state: String, created: Long, reason: String): JournalSubmission {
+    val kind = when (capability) {
+        "life.record_meal" -> "餐食"
+        "life.correct_meal" -> "餐食更正"
+        "health.record_measurement" -> "体重"
+        "money.record_entry", "money.record_foreign_entry" -> "收支"
+        else -> "记录"
+    }
+    val status = when (state) {
+        "committed" -> JournalStatus.COMMITTED
+        "pending", "uploading", "unknown" -> JournalStatus.QUEUED
+        else -> JournalStatus.FAILED
+    }
+    val detail = when (state) {
+        "committed" -> "已保存到 Life"
+        "pending" -> "已保存在本机，等待同步"
+        "uploading", "unknown" -> "等待服务确认"
+        else -> when (reason) {
+            "permission" -> "当前账号无写入权限"
+            "conflict" -> "记录与服务端状态冲突"
+            "key_unavailable" -> "本机密钥暂不可用"
+            "unverified", "service_unavailable" -> "服务端结果尚未确认，可按原记录重试"
+            "validation" -> "服务拒绝了记录内容，可修改后提交"
+            "too_large" -> "服务拒绝了过大的记录，可缩短后提交"
+            else -> "同步未完成，可重试"
+        }
+    }
+    val at = Instant.ofEpochMilli(created).atZone(ZoneId.systemDefault()).format(submissionTime)
+    return JournalSubmission(id, status, "$at · $kind · $detail", state == "blocked" && reason in setOf("validation", "too_large"),
+        conflict = state == "blocked" && reason == "conflict")
+}

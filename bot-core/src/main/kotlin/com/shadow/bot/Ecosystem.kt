@@ -80,8 +80,10 @@ private val mealId = Regex("[a-z][a-z0-9_]{7,127}")
 private val libraryId = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 private val tradeId = Regex("[1-9][0-9]{0,15}")
 
-data class ResourceRef(val kind: String, val id: String) {
+private val sourceDigest = Regex("[a-f0-9]{64}")
+data class ResourceRef(val kind: String, val id: String, val lifeSourceScope: String? = null) {
     init {
+        require(lifeSourceScope == null || kind.startsWith("life.") && sourceDigest.matches(lifeSourceScope)) { "生活卡片来源无效。" }
         require(when (kind) {
             "life.meal" -> mealId.matches(id)
             "life.weightTrend" -> id == "30d"
@@ -90,6 +92,7 @@ data class ResourceRef(val kind: String, val id: String) {
             else -> false
         }) { "资源引用无效。" }
     }
+    val isWeightTrend get() = kind == "life.weightTrend"
     val projectId get() = kind.substringBefore('.')
     val label get() = when (kind) {
         "life.meal" -> "餐食记录"
@@ -101,11 +104,12 @@ data class ResourceRef(val kind: String, val id: String) {
     companion object { val weightTrend = ResourceRef("life.weightTrend", "30d") }
 }
 
-fun parseResourceRef(row: JSONObject?): ResourceRef? {
+fun parseResourceRef(row: JSONObject?, scope: Any? = null): ResourceRef? {
     if (row == null || row.length() != 2) return null
     val kind = row.opt("kind") as? String ?: return null
     val id = row.opt("id") as? String ?: return null
-    return try { ResourceRef(kind, id) } catch (_: IllegalArgumentException) { null }
+    if (scope != null && scope !is String) return null
+    return try { ResourceRef(kind, id, scope as? String) } catch (_: IllegalArgumentException) { null }
 }
 
 data class ResourceField(val label: String, val value: String)
@@ -115,10 +119,10 @@ data class ResourcePage(val ref: ResourceRef, val title: String, val subtitle: S
     val fields: List<ResourceField>, val points: List<ResourcePoint> = emptyList(), val foods: List<ResourceFood> = emptyList())
 
 fun EcosystemProject.provides(ref: ResourceRef) =
-    id == ref.projectId && (if (ref == ResourceRef.weightTrend) weightTrend else preview != null)
+    id == ref.projectId && (if (ref.isWeightTrend) weightTrend else preview != null)
 
 internal fun parseResourcePage(ref: ResourceRef, row: JSONObject): ResourcePage {
-    require(parseResourceRef(row.optJSONObject("ref")) == ref) { "返回的记录与引用不一致。" }
+    require(parseResourceRef(row.optJSONObject("ref"), row.opt("lifeSourceScope")) == ref) { "返回的记录与引用不一致。" }
     val title = requireNotNull(row.label("title")) { "记录缺少标题。" }
     val subtitle = if (row.isNull("subtitle")) "" else (row.opt("subtitle") as? String)?.trim()
     require(subtitle != null && subtitle.length <= 240) { "记录副标题无效。" }
@@ -129,7 +133,7 @@ internal fun parseResourcePage(ref: ResourceRef, row: JSONObject): ResourcePage 
             requireNotNull(it.label("value", 600)) { "记录字段缺少内容。" })
     }
     val series = if (row.has("points")) row.getJSONArray("points") else JSONArray()
-    require(series.length() <= 30 && (series.length() == 0 || ref == ResourceRef.weightTrend)) { "趋势数据格式无效。" }
+    require(series.length() <= 30 && (series.length() == 0 || ref.isWeightTrend)) { "趋势数据格式无效。" }
     var previous: LocalDate? = null
     val points = series.objects().map {
         val stamp = requireNotNull(it.label("date", 10)) { "测量日期缺失。" }

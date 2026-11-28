@@ -1,0 +1,216 @@
+package com.shadow.app.life
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.SavedStateHandleSaveableApi
+import androidx.lifecycle.viewmodel.compose.saveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.shadow.app.BotTheme
+import com.shadow.life.ProductSession
+import com.shadow.life.ShadowApp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.UUID
+
+@OptIn(SavedStateHandleSaveableApi::class)
+internal class MoneyEntryDraft(saved: SavedStateHandle) : ViewModel() {
+    var draftId by saved.saveable { mutableStateOf(journalCommandId(UUID.randomUUID().toString())) }
+    var type by saved.saveable { mutableStateOf("expense") }
+    var dateText by saved.saveable { mutableStateOf(LocalDate.now().toString()) }
+    var amount by saved.saveable { mutableStateOf("") }
+    var currency by saved.saveable { mutableStateOf("CNY") }
+    var counterparty by saved.saveable { mutableStateOf("") }
+    var category by saved.saveable { mutableStateOf("") }
+    var note by saved.saveable { mutableStateOf("") }
+    var receipt by mutableStateOf<JournalSubmission?>(null)
+        private set
+    var checking by mutableStateOf(true)
+        private set
+    var observationError by mutableStateOf(false)
+        private set
+    private var query: Job? = null
+    private var observedId: String? = null
+
+    fun observe(owner: ProductSession, store: AndroidLifeJournalStore, force: Boolean = false) {
+        if (!force && query?.isActive == true && observedId == draftId) return
+        query?.cancel()
+        val id = draftId
+        if (observedId != id) receipt = null
+        observedId = id
+        checking = receipt == null
+        observationError = false
+        query = viewModelScope.launch {
+            store.submission(owner, id).catch {
+                observationError = true
+                checking = false
+            }.collect {
+                receipt = it
+                checking = false
+            }
+        }
+    }
+
+}
+
+class LifeMoneyEntryActivity : ComponentActivity() {
+    companion object {
+        internal fun intent(context: Context, owner: ProductSession): Intent =
+            Intent(context, LifeMoneyEntryActivity::class.java).putExtra("owner", owner.accountId)
+                .putExtra("subject", owner.subjectId).putExtra("generation", owner.generation)
+    }
+
+    private val draft by viewModels<MoneyEntryDraft>()
+    private var revision by mutableIntStateOf(0)
+    override fun onResume() { super.onResume(); revision++ }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        enableEdgeToEdge()
+        val app = application as ShadowApp
+        val store = AndroidLifeJournalStore(app)
+        setContent { BotTheme {
+            var owner by remember(revision) { mutableStateOf<ProductSession?>(null) }
+            var error by remember(revision) { mutableStateOf<String?>(null) }
+            LaunchedEffect(revision) {
+                try {
+                    val session = withContext(Dispatchers.IO) { store.active() }
+                    check(session != null && session.accountId == intent.getStringExtra("owner") &&
+                        session.subjectId == intent.getStringExtra("subject") && session.generation == intent.getLongExtra("generation", -1)) {
+                        "生活账号已切换，请从当前账本重新打开。"
+                    }
+                    draft.observe(session, store)
+                    owner = session
+                } catch (failure: Exception) {
+                    if (failure is CancellationException) throw failure
+                    error = (failure as? IllegalStateException)?.message ?: "无法读取生活账号。"
+                }
+            }
+            Scaffold(topBar = { TopAppBar(title = { Text("记收支") }, navigationIcon = {
+                IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
+            }) }) { padding ->
+                Box(Modifier.fillMaxSize().padding(padding)) {
+                    val session = owner
+                    when {
+                        error != null -> JournalError(requireNotNull(error)) { revision++ }
+                        session == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        else -> MoneyEntryEditor(session, store, draft, onDone = ::finish)
+                    }
+                }
+            }
+        } }
+    }
+}
+
+@Composable private fun MoneyEntryEditor(owner: ProductSession, store: AndroidLifeJournalStore, draft: MoneyEntryDraft, onDone: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val status = draft.receipt
+        when {
+            draft.checking -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            draft.observationError -> item { JournalError("无法读取本机同步状态。") { draft.observe(owner, store, force = true) } }
+            status != null -> item {
+                Text(status.message, style = MaterialTheme.typography.titleMedium)
+                if (status.canCorrect) TextButton(enabled = !busy, onClick = {
+                    submitted = false
+                    error = null
+                    draft.draftId = journalCommandId(UUID.randomUUID().toString())
+                    draft.observe(owner, store)
+                }) { Text("修改收支") }
+                if (status.status != JournalStatus.COMMITTED) TextButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        try { store.retry(owner, draft.draftId); error = null }
+                        catch (cancel: CancellationException) { throw cancel }
+                        catch (_: Exception) { error = "暂时无法重新同步，请重试。" }
+                        finally { busy = false }
+                    }
+                }) { Text("重新同步") }
+                Button(onClick = onDone) { Text("返回账本") }
+            }
+            else -> {
+                val enabled = !busy && !submitted
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        for ((code, label) in listOf("expense" to "支出", "income" to "收入")) {
+                            FilterChip(selected = draft.type == code, onClick = { draft.type = code }, enabled = enabled, label = { Text(label) })
+                        }
+                    }
+                }
+                item {
+                    Text("交易日期", style = MaterialTheme.typography.labelLarge)
+                    JournalDateSelector(LocalDate.parse(draft.dateText), { if (enabled) draft.dateText = it.toString() }, step = false)
+                }
+                item {
+                    OutlinedTextField(draft.amount, { draft.amount = it }, Modifier.fillMaxWidth(), enabled = enabled,
+                        singleLine = true, label = { Text("金额") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                }
+                item {
+                    OutlinedTextField(draft.currency, { draft.currency = it }, Modifier.fillMaxWidth(), enabled = enabled,
+                        singleLine = true, label = { Text("原币币种") }, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters))
+                }
+                item {
+                    OutlinedTextField(draft.counterparty, { draft.counterparty = it }, Modifier.fillMaxWidth(), enabled = enabled,
+                        singleLine = true, label = { Text("交易对方（选填）") })
+                }
+                item {
+                    OutlinedTextField(draft.category, { draft.category = it }, Modifier.fillMaxWidth(), enabled = enabled,
+                        singleLine = true, label = { Text("分类（选填）") })
+                }
+                item {
+                    OutlinedTextField(draft.note, { draft.note = it }, Modifier.fillMaxWidth(), enabled = enabled, label = { Text("备注（选填）") })
+                }
+                item {
+                    Button(onClick = {
+                        busy = true
+                        error = null
+                        val input = LifeMoneyInput(LocalDate.parse(draft.dateText), draft.type, draft.amount, draft.currency, draft.counterparty, draft.category, draft.note)
+                        scope.launch {
+                            try {
+                                val command = input.command(ZoneId.systemDefault())
+                                store.enqueue(owner, draft.draftId, command)
+                                submitted = true
+                            } catch (cancel: CancellationException) { throw cancel }
+                            catch (invalid: IllegalArgumentException) { error = invalid.message ?: "请核对交易信息。" }
+                            catch (_: Exception) { error = "未能保存到本机，请重试。" }
+                            finally { busy = false }
+                        }
+                    }, enabled = enabled && draft.amount.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                        Text(if (busy || submitted) "正在保存…" else "保存收支")
+                    }
+                }
+            }
+        }
+        error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
+    }
+}

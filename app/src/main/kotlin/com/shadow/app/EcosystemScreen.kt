@@ -33,7 +33,7 @@ import com.shadow.bot.ProjectDirectory
 import com.shadow.bot.ProjectRecord
 import com.shadow.bot.ResourceRef
 import com.shadow.bot.ResourceListPage
-import com.shadow.life.LifeEntry
+import com.shadow.app.life.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 
@@ -110,12 +110,13 @@ internal class ProjectBrowseMemory {
         return
     }
     val context = LocalContext.current
+    val launchLife = rememberLifeLauncher(vm, state)
     val previews = directory?.projects.orEmpty().filter(::hasContent)
     val entries = if (picking) previews else directory?.projects.orEmpty()
     var query by remember(state.baseUrl, directory?.connectionId, picking) { mutableStateOf("") }
     fun open(entry: EcosystemProject) { vm.navigate(Destination.Project(entry.id, picking)) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (!picking) item { LifeWorkspace() }
+        if (!picking) item { LifeWorkspace(launchLife) }
         if (!picking && previews.isNotEmpty()) item {
             Text("近期记录", style = MaterialTheme.typography.titleLarge)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -169,7 +170,7 @@ internal class ProjectBrowseMemory {
                         else if (canEnter(entry)) Text("项目对话与事项", style = MaterialTheme.typography.labelMedium)
                     }
                 }
-                if (!picking && entry.id == "life") Surface(onClick = { context.startActivity(LifeEntry.Home.intent(context)) }, shape = MaterialTheme.shapes.medium, content = row)
+                if (!picking && entry.id == "life") Surface(onClick = { launchLife(LifeWorkspacePage.Today) }, shape = MaterialTheme.shapes.medium, content = row)
                 else if (canEnter(entry)) Surface(onClick = { open(entry) }, shape = MaterialTheme.shapes.medium, content = row)
                 else Surface(shape = MaterialTheme.shapes.medium, content = row)
             }
@@ -183,15 +184,14 @@ internal class ProjectBrowseMemory {
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun LifeWorkspace() {
-    val context = LocalContext.current
+@Composable private fun LifeWorkspace(launchLife: (LifeWorkspacePage) -> Unit) {
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Life", style = MaterialTheme.typography.titleLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { context.startActivity(LifeEntry.Home.intent(context)) }) { Text("进入生活") }
-                OutlinedButton(onClick = { context.startActivity(LifeEntry.QuickRecord.intent(context)) }) { Text("快速记录") }
-                TextButton(onClick = { context.startActivity(LifeEntry.Services.intent(context)) }) { Text("全部服务") }
+                Button(onClick = { launchLife(LifeWorkspacePage.Today) }) { Text("进入生活") }
+                OutlinedButton(onClick = { launchLife(LifeWorkspacePage.QuickRecord) }) { Text("快速记录") }
+                TextButton(onClick = { launchLife(LifeWorkspacePage.Weight) }) { Text("体重趋势") }
             }
         }
     }

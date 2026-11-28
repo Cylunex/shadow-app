@@ -12,6 +12,11 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher" android:label="@string/app_name"
         android:theme="@style/Theme.Shadow" android:usesCleartextTraffic="false">
+        <meta-data android:name="com.shadow.life.ACCOUNT_SCALE_PROFILES" android:value="true" />
+        <meta-data android:name="com.shadow.life.DEVICE_ACTIVITY" android:value="com.shadow.app.life.DeviceSettingsActivity" />
+        <meta-data android:name="com.shadow.life.INBOX_ACTIVITY" android:value="com.shadow.app.life.LifeInboxActivity" />
+        <activity android:name=".life.LifeInboxActivity" android:exported="false" />
+        <meta-data android:name="com.shadow.life.WORKSPACE_ACTIVITY" android:value="com.shadow.app.life.LifeWorkspaceActivity" />
         <service android:name=".BotPushService" android:exported="false">
             <intent-filter><action android:name="org.unifiedpush.android.connector.PUSH_EVENT" /></intent-filter>
         </service>
@@ -25,6 +30,36 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".life.LifeMealEditActivity" android:exported="false" />
+        <activity android:name=".life.LifeMoneyEntryActivity" android:exported="false" />
+        <activity android:name=".life.LifeCollectionsActivity" android:exported="false" />
+        <activity android:name=".life.LifeDayDetailActivity" android:exported="false" />
+        <activity android:name=".life.DeviceSettingsActivity" android:exported="false" />
+        <activity android:name=".life.LifeWorkspaceActivity" android:exported="false" />
+        <!-- Existing device notifications remember this component name across upgrades. -->
+        <activity-alias android:name="com.shadow.life.MainActivity" android:targetActivity=".life.LifeWorkspaceActivity" android:exported="false" />
+        <activity android:name=".LifeShareActivity" android:exported="false" />
+        <activity android:name=".life.LifeReferenceActivity" android:exported="true" android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="shadow" android:host="life" android:pathPrefix="/library/" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".life.HealthDataUsageActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity-alias android:name=".life.HealthPermissionUsage" android:targetActivity=".life.HealthDataUsageActivity"
+            android:exported="true" android:permission="android.permission.START_VIEW_PERMISSION_USAGE">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+                <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+            </intent-filter>
+        </activity-alias>
         <activity android:name=".LifeSystemEntry" android:exported="true">
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />

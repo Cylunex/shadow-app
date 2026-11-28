@@ -67,6 +67,18 @@ class NativeResourceTest {
         }
     }
 
+    @Test fun aBoundCardRequiresTheSameSourceInTheDetailResponse() {
+        val ref = ResourceRef.weightTrend.copy(lifeSourceScope = "a".repeat(64))
+        val data = page(ref).put("points", JSONArray())
+        assertThrows(IllegalArgumentException::class.java) { parseResourcePage(ref, data) }
+        data.put("lifeSourceScope", "b".repeat(64))
+        assertThrows(IllegalArgumentException::class.java) { parseResourcePage(ref, data) }
+        data.put("lifeSourceScope", ref.lifeSourceScope)
+        assertEquals(ref, parseResourcePage(ref, data).ref)
+        assertNull(parseResourceRef(ref.wireJson(), "invalid"))
+        assertNull(parseResourceRef(ResourceRef("novel.book", "book_123").wireJson(), ref.lifeSourceScope))
+    }
+
     @Test fun optionalResourceReadIsDiscardedAfterItsConnectionWithdrawsSupport() = runBlocking<Unit> {
         MockWebServer().use { server ->
             val started = CompletableDeferred<Unit>()

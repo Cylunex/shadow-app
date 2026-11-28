@@ -63,7 +63,7 @@ data class PendingCommand(val id: String, val entryId: String, val text: String,
 data class InboxItem(val entryId: String, val text: String, val at: Long, val activeWorks: Int, val messageId: String = "", val messageRole: String = "", val workSequence: Long = 0)
 fun PendingCommand.supportedBy(capabilities: Set<String>, directGateway: Boolean): Boolean = when {
     action == "message" -> (!directGateway || "chat" in capabilities) && (attachments.isEmpty() || "attachments" in capabilities) &&
-        (resource == null || "nativeResources" in capabilities)
+        (resource == null || "nativeResources" in capabilities && (resource.ref.lifeSourceScope == null || "lifeSource" in capabilities))
     action.startsWith("work.") -> (!directGateway || "work" in capabilities) && "workDetails" in capabilities
     action.startsWith("commitment.") -> "commitmentDetails" in capabilities
     else -> "memoryActions" in capabilities
@@ -135,8 +135,8 @@ internal fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { ge
 internal fun JSONObject.string(key: String) = if (isNull(key)) "" else optString(key)
 
 object StateCodec {
-    private fun resourceJson(card: ResourceDraft) = JSONObject().put("ref", card.ref.wireJson()).put("title", card.title)
-    private fun readCard(row: JSONObject) = ResourceDraft(requireNotNull(parseResourceRef(row.getJSONObject("ref"))) { "卡片资料格式无效。" }, row.getString("title"))
+    private fun resourceJson(card: ResourceDraft) = JSONObject().put("ref", card.ref.wireJson()).put("title", card.title).put("lifeSourceScope", card.ref.lifeSourceScope)
+    private fun readCard(row: JSONObject) = ResourceDraft(requireNotNull(parseResourceRef(row.getJSONObject("ref"), row.opt("lifeSourceScope"))) { "卡片资料格式无效。" }, row.getString("title"))
     fun encode(state: SavedState): String = JSONObject().apply {
         put("version", 9)
         state.session?.let { session -> put("session", JSONObject().put("baseUrl", session.baseUrl).put("cookies", JSONArray(session.cookies)).put("id", session.id).apply {

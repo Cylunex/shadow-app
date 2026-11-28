@@ -1,0 +1,64 @@
+package com.shadow.app.life
+
+import android.net.Uri
+import org.json.JSONObject
+
+internal enum class LifeCollection(val title: String, val domain: String, val description: String) {
+    Money("账本与购买", "money", "收支、退款与购买记录"),
+    Health("健康与训练", "health", "测量、睡眠、活动与训练"),
+    Travel("行程", "travel", "旅程、预订与实际到访"),
+    Library("生活资料", "library", "文字、图片与原文件"),
+    Items("我的物品", "items", "位置、保修与持有记录"),
+    Plans("生活项目", "plans", "目标、里程碑与行动");
+
+    fun path(query: String, cursor: String?): String {
+        val base = when (this) {
+            Items -> "/api/life/owned-items?limit=100"
+            Plans -> "/api/life/projects?limit=50"
+            else -> "/api/$domain?limit=50"
+        }
+        return base + (if (query.isNotBlank() && this != Plans) "&q=${Uri.encode(query)}" else "") +
+            (cursor?.let { "&cursor=${Uri.encode(it)}" } ?: "")
+    }
+}
+
+internal data class CollectionRow(
+    val id: String, val title: String, val subtitle: String, val target: DayRecordTarget?, val library: Boolean,
+)
+internal data class CollectionPage(val rows: List<CollectionRow>, val next: String?, val limited: Boolean)
+private fun JSONObject.stringOrNull(key: String) = if (isNull(key)) null else getString(key).trim().takeIf(String::isNotEmpty)
+
+internal fun LifeCollection.page(data: JSONObject, query: String): CollectionPage {
+    val items = data.getJSONArray("items")
+    val rows = (0 until items.length()).mapNotNull { i ->
+        val item = items.getJSONObject(i)
+        val sourceTitle = item.getString(if (this == LifeCollection.Items) "name" else "title")
+        val id = item.getString("id")
+        val kind = when (this) {
+            LifeCollection.Items -> "owned_item"
+            LifeCollection.Plans -> "project"
+            else -> item.getString("kind")
+        }
+        val title = if (this == LifeCollection.Health && kind in setOf("measurement", "observation")) {
+            lifeRecordLabel(sourceTitle) ?: sourceTitle
+        } else sourceTitle
+        val target = DayRecordTarget(domain, kind, id, item.stringOrNull("record_id"))
+        val preview = item.optJSONObject("library_preview")
+        val details = when (this) {
+            LifeCollection.Items -> listOf(item.stringOrNull("location"), item.stringOrNull("warranty_ends_on")?.let { "保修至 $it" })
+            LifeCollection.Plans -> listOf(item.stringOrNull("goal"), item.stringOrNull("ends_on"))
+            else -> listOf(item.stringOrNull("happened_on"), item.stringOrNull("supporting"),
+                when (item.stringOrNull("entry_type")) { "expense" -> "支出"; "income" -> "收入"; "refund" -> "退款"; else -> null },
+                item.stringOrNull("amount")?.let { amount ->
+                    item.stringOrNull("currency")?.let { currency -> lifeMoneyText(amount, currency, item.optInt("source_scale", -1)) }
+                },
+                preview?.stringOrNull("excerpt"))
+        }.filterNotNull().distinct().joinToString(" · ")
+        if (this == LifeCollection.Plans && !title.contains(query, true) && !details.contains(query, true)) return@mapNotNull null
+        CollectionRow(id, title, details, target.takeIf { it.path != null },
+            this == LifeCollection.Library && kind == "library_item" && id.matches(Regex("library_[a-zA-Z0-9_-]{1,120}")))
+    }
+    val next = data.stringOrNull("next_cursor")
+    require(next == null || next.length <= 1000)
+    return CollectionPage(rows, next, data.optBoolean("truncated") || this == LifeCollection.Plans && items.length() == 50)
+}

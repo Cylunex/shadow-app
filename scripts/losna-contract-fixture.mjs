@@ -44,6 +44,11 @@ if (process.argv[3]) {
     if (req.headers.authorization !== 'Bearer synthetic-fixture') { res.writeHead(403); res.end(); return; }
     res.setHeader('content-type', 'application/json');
     const url = new URL(req.url, 'http://localhost');
+    if (req.method === 'GET' && url.pathname === '/api/source') {
+      const account = ['shadow-life-source-v1', 'https://id.example.com/oidc', 'journal-fixture', 'subject_fixture'];
+      res.end(JSON.stringify({ scope: createHash('sha256').update(JSON.stringify(account)).digest('hex') }));
+      return;
+    }
     if (req.url === '/api/capabilities?include_schemas=true') {
       const properties = {
         'life.list_meals': { limit: { type: 'integer' }, cursor: { type: 'string' } },
@@ -82,6 +87,7 @@ if (process.argv[3]) {
   await writeFile(file, JSON.stringify({ api: `http://127.0.0.1:${lifeServer.address().port}`, token: 'synthetic-fixture', mediaRoots: [join(root, 'media')] }));
   config.life = { command: join(resolve(process.argv[3]), 'skills/life-operator/scripts/life'), args: ['--config', file] };
   life = new LifeClient(config.life);
+  await life.connect();
 }
 const store = new Store(join(root, 'state.sqlite'));
 const runtime = new Runtime({ store, memory: new Memory(store), config,

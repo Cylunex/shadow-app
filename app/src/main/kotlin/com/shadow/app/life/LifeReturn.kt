@@ -1,0 +1,75 @@
+package com.shadow.app.life
+
+import android.os.Bundle
+import com.shadow.app.Destination
+import com.shadow.app.ScreenState
+import com.shadow.bot.MessageRef
+import com.shadow.bot.ResourceRef
+
+/** Navigation identifiers only. The result never stores readable record data or account credentials. */
+internal data class LifeReturn(
+    val gateway: String?, val entry: String?, val from: Destination, val back: Destination,
+    val query: String?, val anchor: MessageRef?, val returned: Boolean = false, val card: ResourceRef? = null
+) {
+    val requiresEntry get() = from.hasChatOrigin()
+
+    fun accepts(state: ScreenState, destination: Destination): Boolean =
+        state.destination == destination && (entry == null || state.bot.selected == entry)
+
+    fun bundle() = Bundle().apply {
+        putString("gateway", gateway); putString("entry", entry)
+        putBundle("from", from.encodeRoute()); putBundle("back", back.encodeRoute())
+        putString("query", query); putString("anchorId", anchor?.id); putString("anchorRole", anchor?.role)
+        putBoolean("returned", returned); putBundle("card", card?.encodeRef())
+    }
+    companion object {
+        fun launch(state: ScreenState, gateway: String?, direct: Boolean): LifeReturn {
+            val from = state.destination
+            val origin = (from as? Destination.Resource)?.origin ?: from
+            val thread = from.hasChatOrigin()
+            return LifeReturn(gateway, state.bot.selected.takeIf { thread }, from, if (direct) origin else from,
+                state.bot.searchQuery.takeIf { origin in setOf(Destination.Search, Destination.MessageContext) },
+                state.bot.messageContext?.anchor.takeIf { origin == Destination.MessageContext })
+        }
+        fun read(input: Bundle?): LifeReturn? = runCatching {
+            val data = requireNotNull(input)
+            val anchor = data.getString("anchorId")?.let { MessageRef(it, requireNotNull(data.getString("anchorRole"))) }
+            LifeReturn(data.getString("gateway"), data.getString("entry"), requireNotNull(data.getBundle("from")).route(),
+                requireNotNull(data.getBundle("back")).route(), data.getString("query"), anchor, data.getBoolean("returned"),
+                data.getBundle("card")?.ref())
+        }.getOrNull()
+    }
+}
+
+private fun Destination.hasChatOrigin(): Boolean = when (this) {
+    Destination.Chat, Destination.Search, Destination.MessageContext, Destination.ResourcePicker -> true
+    is Destination.Project -> picking
+    is Destination.Resource -> origin.hasChatOrigin()
+    else -> false
+}
+
+private fun ResourceRef.encodeRef() = Bundle().apply { putString("kind", kind); putString("id", id); putString("scope", lifeSourceScope) }
+private fun Bundle.ref() = ResourceRef(requireNotNull(getString("kind")), requireNotNull(getString("id")), getString("scope"))
+private fun Destination.encodeRoute(): Bundle = Bundle().also { out ->
+    val name = when (this) {
+        Destination.Chat -> "chat"
+        Destination.Search -> "search"
+        Destination.MessageContext -> "context"
+        Destination.ResourcePicker -> "picker"
+        is Destination.Project -> { out.putString("id", id); out.putBoolean("picking", picking); "project" }
+        is Destination.Resource -> { out.putBundle("ref", ref.encodeRef()); out.putBundle("origin", origin.encodeRoute()); "resource" }
+        else -> "ecosystem"
+    }
+    out.putString("name", name)
+}
+
+private fun Bundle.route(): Destination = when (getString("name")) {
+    "chat" -> Destination.Chat
+    "search" -> Destination.Search
+    "context" -> Destination.MessageContext
+    "picker" -> Destination.ResourcePicker
+    "project" -> Destination.Project(requireNotNull(getString("id")), getBoolean("picking"))
+    "resource" -> Destination.Resource(requireNotNull(getBundle("ref")).ref(), requireNotNull(getBundle("origin")).route())
+    "ecosystem" -> Destination.Ecosystem
+    else -> error("无法恢复原入口。")
+}

@@ -1,0 +1,81 @@
+package com.shadow.app.life
+
+import android.app.Application
+import android.os.Looper
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import com.shadow.life.ProductSession
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class JournalViewModelTest {
+    @Test fun rereadsDateAfterFastCommitAndClearsPreviousOwnerBeforeLoadingNewAccount() {
+        val day = LocalDate.parse("2026-01-27")
+        val store = DirectCommitStore()
+        val vm = LifeJournalViewModel(RuntimeEnvironment.getApplication(), store, SavedStateHandle(mapOf("life-day" to day.toString())))
+        try {
+            store.ownerRead = CountDownLatch(1)
+            vm.onForeground()
+            try { assertTrue(vm.state.value.verifyingOwner) } finally { store.ownerRead.countDown() }
+            until { !vm.state.value.loading }
+            assertEquals(day, vm.state.value.date)
+            assertEquals("first", vm.state.value.accountId)
+            vm.saveWeight("65", UUID.randomUUID().toString())
+            until { vm.state.value.weights.isNotEmpty() }
+            assertEquals(65.0, vm.state.value.weights.single().kilograms, 0.0)
+            assertEquals(JournalStatus.COMMITTED, vm.state.value.submission?.status)
+            store.owner = store.owner.copy(accountId = "second", subjectId = "other", generation = 2)
+            store.ownerRead = CountDownLatch(1)
+            vm.onForeground()
+            try { assertTrue(vm.state.value.verifyingOwner) } finally { store.ownerRead.countDown() }
+            until { vm.state.value.accountId == "second" && !vm.state.value.loading }
+            assertTrue(vm.state.value.weights.isEmpty())
+            assertTrue(vm.state.value.submissions.isEmpty())
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    private fun until(ready: () -> Boolean) {
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (!ready() && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.yield()
+        }
+        assertTrue("Journal did not finish updating", ready())
+    }
+
+    private class DirectCommitStore : LifeJournalStore {
+        @Volatile var owner = ProductSession("first", "self", "https://life.example.com", "{}")
+        private val receipts = MutableStateFlow<List<JournalSubmission>>(emptyList())
+        @Volatile var ownerRead = CountDownLatch(0)
+        override fun active(): ProductSession {
+            check(ownerRead.await(5, TimeUnit.SECONDS))
+            return owner
+        }
+        override suspend fun meals(session: ProductSession, date: LocalDate) = emptyList<JournalMeal>()
+        override suspend fun weights(session: ProductSession, date: LocalDate): WeightHistory {
+            val points = if (session.accountId == "first" && receipts.value.isNotEmpty())
+                listOf(JournalWeight("sample_01", date, 65.0)) else emptyList()
+            return WeightHistory(points, points, false, 0)
+        }
+        override suspend fun enqueue(session: ProductSession, id: String, command: JournalCommand) {
+            receipts.value = listOf(JournalSubmission(id, JournalStatus.COMMITTED, "已保存"))
+        }
+        override fun submissions(session: ProductSession) = if (session.accountId == "first") receipts else MutableStateFlow(emptyList())
+        override suspend fun retry(session: ProductSession, id: String) = Unit
+    }
+}

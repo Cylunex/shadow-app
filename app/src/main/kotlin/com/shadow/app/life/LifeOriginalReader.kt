@@ -1,0 +1,180 @@
+package com.shadow.app.life
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import java.io.RandomAccessFile
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import com.shadow.life.ProductSession
+import com.shadow.life.ShadowApp
+import java.io.Closeable
+import java.io.File
+import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+/** Keep the seekable PDF descriptor private. An interrupted process leaves no named original on disk. */
+private class OriginalFile(context: android.content.Context) : Closeable {
+    val contents: RandomAccessFile
+    init {
+        val path = File.createTempFile("original-", ".part", context.cacheDir)
+        try {
+            contents = RandomAccessFile(path, "rw")
+        } finally {
+            path.delete()
+        }
+    }
+    fun rewind() = contents.seek(0)
+    override fun close() = contents.close()
+}
+
+private suspend fun loadOriginal(app: ShadowApp, owner: ProductSession, asset: LifeOriginal, file: OriginalFile) {
+    require(asset.bytes in 0..128L * 1024 * 1024) { "原件超过 128 MB。" }
+    val job = currentCoroutineContext()
+    readLifeApi(app, owner, "/api/assets/${Uri.encode(asset.id)}") { input ->
+        val sha = MessageDigest.getInstance("SHA-256")
+        var total = 0L
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            job.ensureActive()
+            val size = input.read(buffer)
+            if (size < 0) break
+            total += size
+            check(total <= asset.bytes) { "原件长度与资料记录不符。" }
+            sha.update(buffer, 0, size)
+            file.contents.write(buffer, 0, size)
+        }
+        val digest = sha.digest().joinToString("") { "%02x".format(it) }
+        check(total == asset.bytes && digest.equals(asset.digest, ignoreCase = true)) { "原件校验失败，请重新读取。" }
+        file.rewind()
+    }
+}
+
+internal suspend fun exportLifeOriginal(app: ShadowApp, owner: ProductSession, asset: LifeOriginal, destination: Uri) {
+    withContext(Dispatchers.IO) {
+        // Verify the complete original before opening the user-selected document for writing.
+        OriginalFile(app).use { file ->
+            loadOriginal(app, owner, asset, file)
+            app.checkLifeAccount(owner)
+            app.contentResolver.openOutputStream(destination, "wt")?.use { output ->
+                val buffer = ByteArray(64 * 1024)
+                var copied = 0L
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val n = file.contents.read(buffer)
+                    if (n < 0) break
+                    app.checkLifeAccount(owner)
+                    output.write(buffer, 0, n)
+                    copied += n
+                }
+                check(copied == asset.bytes) { "原件写入不完整。" }
+            } ?: error("无法写入所选文件。")
+        }
+    }
+}
+
+private data class OriginalPage(val bitmap: Bitmap, val pages: Int)
+private fun renderOriginal(file: OriginalFile, mime: String, page: Int): OriginalPage {
+    file.rewind()
+    if (mime == "application/pdf") {
+        return PdfRenderer(ParcelFileDescriptor.dup(file.contents.fd)).use { pdf ->
+            check(pdf.pageCount > 0) { "PDF 没有可显示的页面。" }
+            pdf.openPage(page.coerceIn(0, pdf.pageCount - 1)).use { sheet ->
+                val scale = 1600f / maxOf(sheet.width, sheet.height)
+                val bitmap = Bitmap.createBitmap(maxOf(1, (sheet.width * scale).toInt()),
+                    maxOf(1, (sheet.height * scale).toInt()), Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(Color.WHITE)
+                sheet.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                OriginalPage(bitmap, pdf.pageCount)
+            }
+        }
+    }
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFileDescriptor(file.contents.fd, null, bounds)
+    check(bounds.outWidth > 0 && bounds.outHeight > 0) { "无法预览这张图片。" }
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2048) sample *= 2
+    file.rewind()
+    val image = BitmapFactory.decodeFileDescriptor(file.contents.fd, null, BitmapFactory.Options().apply { inSampleSize = sample })
+    return OriginalPage(image ?: error("无法预览这张图片。"), 1)
+}
+
+@Composable internal fun LifeOriginalReader(app: ShadowApp, owner: ProductSession, asset: LifeOriginal,
+    onExport: () -> Unit, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    var page by rememberSaveable(asset.id) { mutableIntStateOf(0) }
+    var output by remember(asset) { mutableStateOf<OriginalPage?>(null) }
+    var error by remember(asset) { mutableStateOf<String?>(null) }
+    var attempt by remember(asset) { mutableIntStateOf(0) }
+    val canPreview = asset.mime == "application/pdf" || asset.mime.startsWith("image/")
+    LaunchedEffect(asset, owner.accountId, attempt) {
+        if (!canPreview) return@LaunchedEffect
+        error = null
+        try {
+            OriginalFile(app).use { file ->
+                loadOriginal(app, owner, asset, file)
+                snapshotFlow { page }.collect { number ->
+                    app.checkLifeAccount(owner)
+                    output = withContext(Dispatchers.IO) { renderOriginal(file, asset.mime, number) }
+                }
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (e: Exception) { error = (e as? IllegalStateException)?.message ?: "无法预览原件，可尝试保存。" }
+    }
+    Column(Modifier.safeDrawingPadding().padding(16.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = onBack) { Text("返回资料") }
+            OutlinedButton(onClick = onExport) { Text("保存原件") }
+        }
+        Text("${asset.mime} · ${(asset.bytes + 1023) / 1024} KB")
+        val current = output
+        when {
+            error != null -> { Text(error.orEmpty()); TextButton(onClick = { attempt++ }) { Text("重试") } }
+            !canPreview -> Text("可保存原件后使用对应应用打开。")
+            current == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            else -> {
+                var zoom by remember(asset.id, page) { mutableFloatStateOf(1f) }
+                var offset by remember(asset.id, page) { mutableStateOf(Offset.Zero) }
+                var viewport by remember { mutableStateOf(IntSize.Zero) }
+                val gesture = rememberTransformableState { factor, move, _ ->
+                    zoom = (zoom * factor).coerceIn(1f, 5f)
+                    val maxX = viewport.width * (zoom - 1f) / 2
+                    val maxY = viewport.height * (zoom - 1f) / 2
+                    offset = Offset((offset.x + move.x).coerceIn(-maxX, maxX), (offset.y + move.y).coerceIn(-maxY, maxY))
+                }
+                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().onSizeChanged { viewport = it }.transformable(gesture)) {
+                    Image(current.bitmap.asImageBitmap(), "原件第 ${page + 1} 页", Modifier.fillMaxSize().graphicsLayer {
+                        scaleX = zoom; scaleY = zoom
+                        translationX = offset.x; translationY = offset.y
+                    })
+                }
+                if (current.pages > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { page-- }, enabled = page > 0) { Text("上一页") }
+                    Text("${page + 1} / ${current.pages}")
+                    TextButton(onClick = { page++ }, enabled = page + 1 < current.pages) { Text("下一页") }
+                }
+            }
+        }
+    }
+}

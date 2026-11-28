@@ -16,7 +16,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.shadow.bot.*
-import com.shadow.life.LifeEntry
+import com.shadow.app.life.LifeWorkspaceActivity
+import com.shadow.app.life.LifeWorkspacePage
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -65,13 +66,13 @@ class EcosystemScreenTest {
         val list = compose.onAllNodes(hasScrollToIndexAction())[0]
         list.performScrollToNode(hasText("Life"))
         compose.onNodeWithText("Life").assertIsDisplayed()
-        for ((label, target) in listOf("进入生活" to LifeEntry.Home, "快速记录" to LifeEntry.QuickRecord, "全部服务" to LifeEntry.Services)) {
+        for ((label, target) in listOf("进入生活" to LifeWorkspacePage.Today, "快速记录" to LifeWorkspacePage.QuickRecord, "体重趋势" to LifeWorkspacePage.Weight)) {
             list.performScrollToNode(hasText(label))
             compose.onNodeWithText(label).performClick()
             val launched = shadowOf(compose.activity).nextStartedActivity
-            val expected = target.intent(compose.activity)
+            val expected = LifeWorkspaceActivity.intent(compose.activity, target)
             assertEquals(expected.component, launched.component)
-            assertEquals(target.name, launched.extras?.getString("com.shadow.life.extra.ENTRY"))
+            assertEquals(target.name, launched.extras?.getString(LifeWorkspaceActivity.PAGE))
         }
         list.performScrollToNode(hasText("当前服务未提供项目目录。"))
         compose.onNodeWithText("当前服务未提供项目目录。").assertIsDisplayed()
@@ -260,7 +261,7 @@ class EcosystemScreenTest {
         val list = compose.onAllNodes(hasScrollToIndexAction())[0]
         list.performScrollToNode(hasText("进入生活工作区"))
         compose.onNodeWithText("进入生活工作区").performClick()
-        assertEquals(LifeEntry.Home.intent(compose.activity).component, shadowOf(compose.activity).nextStartedActivity.component)
+        assertEquals(LifeWorkspaceActivity.intent(compose.activity, LifeWorkspacePage.Today).component, shadowOf(compose.activity).nextStartedActivity.component)
         list.performScrollToNode(hasText("项目记录与对话"))
         compose.onNodeWithText("项目记录与对话").performClick()
         assertEquals(Destination.Project("life"), vm.state.value.destination)

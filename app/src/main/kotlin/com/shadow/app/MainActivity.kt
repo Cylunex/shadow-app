@@ -1,6 +1,8 @@
 package com.shadow.app
 
 import android.content.Intent
+import androidx.activity.result.contract.ActivityResultContracts
+import com.shadow.app.life.LocalLifeLaunch
 import android.os.Bundle
 import android.net.Uri
 import androidx.lifecycle.ViewModelProvider
@@ -49,6 +51,15 @@ import java.util.UUID
 
 class MainActivity : ComponentActivity() {
     private val model by lazy { ViewModelProvider(this)[BotViewModel::class.java] }
+    private val lifeLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        model.finishLife(result.resultCode == RESULT_OK, result.data)
+    }
+    internal fun openLife(intent: Intent, direct: Boolean) {
+        if (model.beginLife(direct)) {
+            try { lifeLauncher.launch(intent) }
+            catch (_: RuntimeException) { model.cancelLifeLaunch() }
+        }
+    }
     private var pendingCollection by mutableStateOf<String?>(null)
     private fun receiveShare(incoming: Intent?) {
         if (incoming == null) return
@@ -91,7 +102,9 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
-        setContent { BotTheme { BotApp(model, pendingCollection) { pendingCollection = null } } }
+        setContent {
+            CompositionLocalProvider(LocalLifeLaunch provides ::openLife) { BotTheme { BotApp(model, pendingCollection) { pendingCollection = null } } }
+        }
     }
 }
 

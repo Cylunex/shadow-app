@@ -648,6 +648,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
             require(boundSession?.gateway == null || "chat" in mutable.value.capabilities) { "当前网关未开放消息发送。" }
             require((text.isNotBlank() || attachments.isNotEmpty() || resource != null) && text.length <= 4000) { "请填写消息或添加内容，文字最多 4000 字。" }
             require(resource == null || "nativeResources" in mutable.value.capabilities) { "当前助手服务尚未支持项目卡片。" }
+            require(resource?.ref?.lifeSourceScope == null || "lifeSource" in mutable.value.capabilities) { "当前助手服务无法核对这张生活卡片的来源。" }
             require(attachments.isEmpty() || "attachments" in mutable.value.capabilities) { "当前服务尚未启用附件消息。" }
             require(mutable.value.pending.size < 20) { "请先处理已有待发送消息。" }
             val message = PendingCommand(UUID.randomUUID().toString(), entryId, text.trim(), System.currentTimeMillis(), attachments = attachments, resource = resource)
@@ -771,8 +772,25 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         return readFromDirectory(directory) { api.resourceList(project, cursor) }
     }
 
+    private suspend fun <T> readNovel(directory: ProjectDirectory, book: ResourceRef, read: suspend () -> T): T {
+        fun allowed() = "novelReader" in mutable.value.capabilities && directory.nativeResources &&
+            book.kind == "novel.book" && directory.projects.any { it.provides(book) }
+        check(allowed()) { "当前连接未开放小说阅读。" }
+        return readFromDirectory(directory, read).also { check(allowed()) { "小说阅读授权已变化。" } }
+    }
+    suspend fun novelContents(directory: ProjectDirectory, book: ResourceRef, version: String?, offset: Int) =
+        readNovel(directory, book) { api.novelContents(book, version, offset) }
+    suspend fun novelText(directory: ProjectDirectory, book: ResourceRef, version: String, chapter: String, part: Int, hash: String?) =
+        readNovel(directory, book) { api.novelText(book, version, chapter, part, hash) }
+
+    suspend fun readLifeSource(directory: ProjectDirectory): String {
+        check("lifeSource" in mutable.value.capabilities && directory.nativeResources)
+        return readFromDirectory(directory) { api.lifeSource() }
+    }
+
     suspend fun readResource(directory: ProjectDirectory, ref: ResourceRef): ResourcePage {
         check(directory.nativeResources && directory.projects.any { it.provides(ref) }) { "当前服务未提供这项记录。" }
+        check(ref.lifeSourceScope == null || "lifeSource" in mutable.value.capabilities) { "当前连接无法核对这张生活卡片的来源。" }
         return readFromDirectory(directory) { api.resource(ref) }
     }
 

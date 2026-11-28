@@ -299,26 +299,33 @@ class LosnaIntegrationTest {
             val row = ProjectRecord("合成米饭", "2026-01-01 · 午餐", meal)
             assertEquals(listOf(row), api.projectPreview(life).items)
             assertEquals(listOf(row), api.resourceList(life, null).items)
-            val detail = api.resource(meal)
+            assertTrue("lifeSource" in hello.capabilities)
+            val scope = api.lifeSource()
+            assertEquals("46482f2e5c3c8378c06838c8c375ee17c4e52c9b17e92129949bcbeefc61c995", scope)
+            val bound = meal.copy(lifeSourceScope = scope)
+            val detail = api.resource(bound)
+            assertEquals(detail.copy(ref = meal), api.resource(meal))
+            try { api.resource(meal.copy(lifeSourceScope = "a".repeat(64))); fail("different Life account") }
+            catch (error: ApiFailure) { assertTrue(error.status in setOf(403, 404)) }
             assertTrue(detail.fields.any { it.value == "午休时吃的合成午餐" })
             assertEquals("合成米饭", detail.foods.single().name)
             assertTrue(detail.foods.single().detail.contains("210 kcal"))
             val trend = api.resource(ResourceRef.weightTrend)
             assertEquals(listOf(63.0, 62.5), trend.points.map { it.value })
-            val card = PendingCommand(UUID.randomUUID().toString(), "losna", "", 1, resource = ResourceDraft(meal, "本地标题"))
+            val card = PendingCommand(UUID.randomUUID().toString(), "losna", "", 1, resource = ResourceDraft(bound, "本地标题"))
             val cardId = api.send(card, hello.generation)
             assertEquals(cardId, api.send(card, hello.generation))
             var cardMessages = api.snapshot("losna").messages
             repeat(90) {
-                if (cardMessages.none { it.role == "assistant" && it.resourceRef == meal }) {
+                if (cardMessages.none { it.role == "assistant" && it.resourceRef == bound }) {
                     delay(100)
                     cardMessages = api.snapshot("losna").messages
                 }
             }
             assertEquals(detail.title, cardMessages.single { it.id == cardId }.resourceTitle)
-            val reply = cardMessages.single { it.role == "assistant" && it.resourceRef == meal }
+            val reply = cardMessages.single { it.role == "assistant" && it.resourceRef == bound }
             val history = api.history("losna", query = detail.title)
-            assertTrue(history.items.any { it.id == cardId && it.resourceRef == meal })
+            assertTrue(history.items.any { it.id == cardId && it.resourceRef == bound })
             val nearby = api.messageContext("losna", MessageRef(reply.id, "assistant"), history.epoch)
             assertEquals(detail, api.resource(requireNotNull(nearby.items.single { it.id == reply.id }.resourceRef)))
             val document = "synthetic attachment original".toByteArray()

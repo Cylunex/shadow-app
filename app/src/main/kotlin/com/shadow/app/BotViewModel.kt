@@ -1,14 +1,22 @@
 package com.shadow.app
 
 import android.app.Application
+import android.os.Bundle
+import android.content.Intent
+import androidx.lifecycle.SavedStateHandle
+import com.shadow.app.life.LifeReturn
+import com.shadow.app.life.LifeWorkspaceActivity
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.shadow.bot.*
+import com.shadow.app.life.cardScope
+import com.shadow.app.life.checkLifeAccount
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.util.UUID
@@ -50,7 +58,12 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
     val confirmingDraftRemoval: Boolean = false, val resourceDrafts: Map<String, ResourceDraft> = emptyMap(),
     val sharedResource: ResourceDraft? = null)
 
-class BotViewModel(application: Application) : AndroidViewModel(application) {
+class BotViewModel(application: Application, private val savedNavigation: SavedStateHandle = SavedStateHandle()) : AndroidViewModel(application) {
+    private val lifeResultKey = "life.workspace.return"
+    private var restoringLife = savedNavigation.contains(lifeResultKey)
+    private var lifeJob: Job? = null
+    private var navigationEpoch = 0L
+
     private val store = SecureStateStore(application)
     private val mutable = MutableStateFlow(ScreenState())
     val state = mutable.asStateFlow()
@@ -70,6 +83,15 @@ class BotViewModel(application: Application) : AndroidViewModel(application) {
     private var spokenText: String? = null
     private var dictationEntry: String? = null
     private var dictationServer: String? = null
+    internal suspend fun novelContents(directory: ProjectDirectory, book: ResourceRef, version: String?, offset: Int): com.shadow.bot.NovelContents {
+        val repo = checkNotNull(repository)
+        return repo.novelContents(directory, book, version, offset).also { check(repo === repository && !mutable.value.connecting) }
+    }
+    internal suspend fun novelText(directory: ProjectDirectory, book: ResourceRef, version: String, chapter: String, part: Int, hash: String?): com.shadow.bot.NovelText {
+        val repo = checkNotNull(repository)
+        return repo.novelText(directory, book, version, chapter, part, hash).also { check(repo === repository && !mutable.value.connecting) }
+    }
+
     internal suspend fun readProjectPreview(directory: ProjectDirectory, project: EcosystemProject): ProjectPreview {
         val repo = checkNotNull(repository) { "请先连接助手服务。" }
         return repo.readProjectPreview(directory, project).also {
@@ -94,6 +116,107 @@ class BotViewModel(application: Application) : AndroidViewModel(application) {
             check(repository === repo && !mutable.value.connecting) { "助手连接已变化，请重新读取。" }
         }
     }
+    internal val activeGatewayId get() = attachedSession?.id
+
+    internal suspend fun matchedLifeOwner(directory: ProjectDirectory): com.shadow.life.ProductSession {
+        val repo = checkNotNull(repository)
+        val app = getApplication<com.shadow.life.ShadowApp>()
+        val owner = withContext(Dispatchers.IO) { app.sessions.active() } ?: error("请先登录生活账号。")
+        val scope = repo.readLifeSource(directory)
+        check(scope == owner.cardScope()) { "助手和生活工作区使用了不同的数据来源。" }
+        withContext(Dispatchers.IO) { app.checkLifeAccount(owner) }
+        check(repository === repo && state.value.bot.projectDirectory == directory && !state.value.connecting)
+        return owner
+    }
+
+    internal fun beginLife(direct: Boolean): Boolean {
+        if (LifeReturn.read(savedNavigation[lifeResultKey]) != null) return false
+        val ticket = LifeReturn.launch(state.value, activeGatewayId, direct)
+        if (ticket.requiresEntry && ticket.entry == null) { shareError("请先重新打开原聊天。"); return false }
+        savedNavigation[lifeResultKey] = ticket.bundle()
+        restoringLife = false
+        return true
+    }
+
+    internal fun cancelLifeLaunch() {
+        savedNavigation.remove<Bundle>(lifeResultKey)
+        shareError("无法打开生活工作区，请重新打开。")
+    }
+
+    internal fun finishLife(hasCard: Boolean, data: Intent?) {
+        val ticket = LifeReturn.read(savedNavigation[lifeResultKey])
+        if (ticket == null) { if (hasCard) shareError("无法恢复原会话，请从生活页重新选择资料卡。"); return }
+        val result = runCatching {
+            if (!hasCard) null else {
+                require(ticket.gateway != null && data?.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION) == ticket.gateway)
+                ResourceRef(requireNotNull(data?.getStringExtra(LifeWorkspaceActivity.CARD_KIND)),
+                    requireNotNull(data?.getStringExtra(LifeWorkspaceActivity.CARD_ID)),
+                    requireNotNull(data?.getStringExtra(LifeWorkspaceActivity.CARD_SCOPE)))
+            }
+        }
+        if (result.isFailure) {
+            savedNavigation.remove<Bundle>(lifeResultKey)
+            shareError("生活资料来源已变化，请重新打开。")
+            return
+        }
+        val returned = ticket.copy(returned = true, card = result.getOrNull())
+        savedNavigation[lifeResultKey] = returned.bundle()
+        consumeLife(returned)
+    }
+
+    private fun consumeLife(ticket: LifeReturn) {
+        if (!ticket.returned || lifeJob?.isActive == true) return
+        val restored = restoringLife
+        val startingEpoch = navigationEpoch
+        lifeJob = viewModelScope.launch {
+            try {
+                check(activeGatewayId == ticket.gateway)
+                if (restored) check(startingEpoch == 0L || ticket.accepts(state.value, ticket.from))
+                if (restored && ticket.gateway != null) {
+                    val repo = requireNotNull(repository)
+                    val ready = withTimeoutOrNull(30_000) {
+                        repo.state.first { it.connected || it.needsLogin || it.offline || it.error != null || it.syncIssue != null }
+                    }
+                    check(ready?.connected == true && !ready.offline && !ready.needsLogin && ready.syncIssue == null &&
+                        repo === repository && activeGatewayId == ticket.gateway && navigationEpoch == startingEpoch)
+                    ticket.entry?.let { entry ->
+                        check(ready.roles.any { it.id == entry })
+                        if (repo.state.value.selected != entry) repo.select(entry)
+                        check(repo.state.value.selected == entry && navigationEpoch == startingEpoch)
+                        if (ticket.query != null) repo.searchMessages(ticket.query)
+                        ticket.anchor?.let { repo.openMessageContext(it) }
+                        check(repo === repository && repo.state.value.selected == entry && navigationEpoch == startingEpoch)
+                    }
+                    mutable.value = mutable.value.copy(bot = repo.state.value)
+                } else if (!restored) {
+                    check(ticket.accepts(state.value, ticket.from))
+                }
+                check(navigationEpoch == startingEpoch && activeGatewayId == ticket.gateway)
+                if (state.value.destination != ticket.back) navigate(ticket.back)
+                val card = ticket.card ?: return@launch
+                val directory = requireNotNull(state.value.bot.projectDirectory)
+                val returnEpoch = navigationEpoch
+                val owner = matchedLifeOwner(directory)
+                check(owner.cardScope() == card.lifeSourceScope)
+                val page = readResource(directory, card)
+                withContext(Dispatchers.IO) { getApplication<com.shadow.life.ShadowApp>().checkLifeAccount(owner) }
+                check(activeGatewayId == ticket.gateway && navigationEpoch == returnEpoch && ticket.accepts(state.value, ticket.back))
+                if (ticket.entry != null) {
+                    val latest = state.value
+                    check(canDiscuss() && latest.bot.projectDirectory == directory && "lifeSource" in latest.bot.capabilities)
+                    val updated = latest.resourceDrafts + (ticket.entry to ResourceDraft(card, page.title.take(160)))
+                    if (saveDrafts(latest.copy(resourceDrafts = updated))) {
+                        navigate(Destination.Chat)
+                    }
+                } else shareResource(card, page.title)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { shareError("原聊天、生活账号或助手连接已变化。请从原聊天重新打开资料卡。") }
+            finally {
+                if (isActive) { savedNavigation.remove<Bundle>(lifeResultKey); restoringLife = false }
+            }
+        }
+    }
+
     fun openResource(ref: ResourceRef) {
         val origin = mutable.value.destination
         if (origin !is Destination.Resource) navigate(Destination.Resource(ref, origin))
@@ -191,6 +314,7 @@ class BotViewModel(application: Application) : AndroidViewModel(application) {
     private val uploadLimit = Semaphore(1)
     init {
         restoreConnection(coldStart = true)
+        LifeReturn.read(savedNavigation[lifeResultKey])?.let(::consumeLife)
     }
     private fun clearAttachedConnection() {
         collector?.cancel()
@@ -495,6 +619,7 @@ class BotViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     fun navigate(destination: Destination) {
+        navigationEpoch++
         stopSpeaking()
         if (mutable.value.connecting) return
         if (destination == Destination.Settings && mutable.value.destination.isHomeTab)
