@@ -2,6 +2,7 @@ package com.shadow.app.life
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -27,9 +28,12 @@ internal enum class LifeWorkspacePage(val title: String) {
 }
 
 internal enum class LifeQuickAction(val title: String) {
+    Training("训练计划"), AfterSale("购买售后"), Kitchen("厨房"),
     Money("记收支"), Purchase("记购买"), Refund("选支出记退款"), Workout("记训练"),
     Trip("新建旅程"), Visit("记录到访"), Measurement("记健康指标"), Library("收存资料"), Item("新建物品"), Project("新建项目")
 }
+
+private val workspaceTools = listOf(LifeQuickAction.Training, LifeQuickAction.AfterSale, LifeQuickAction.Kitchen)
 
 internal enum class JournalForm(val title: String) { Meal("记一餐"), Weight("记体重") }
 
@@ -269,11 +273,19 @@ internal fun LifeWorkspaceContent(
                                     if (onTimeline != null) item { OutlinedButton(onClick = { onTimeline(state.date) }) { Text("全天记录") } }
                                     if (onSearch != null) item { TextButton(onClick = onSearch) { Text("搜索生活记录") } }
                                     if (onCollections != null) item { OutlinedButton(onClick = onCollections) { Text("浏览全部记录") } }
+                                    if (onQuick != null) item {
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            workspaceTools.forEach { tool -> FilledTonalButton(onClick = { onQuick(tool) }) { Text(tool.title) } }
+                                        }
+                                    }
                                     mealList(state, onRefresh, onMeal = { mealId = it })
                                 }
                                 LifeWorkspacePage.Meals -> {
                                     item { JournalDateSelector(state.date, onDate) }
-                                    item { FilledTonalButton(onClick = { form = JournalForm.Meal }) { Text("记一餐") } }
+                                    item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilledTonalButton(onClick = { form = JournalForm.Meal }) { Text("记一餐") }
+                                        if (onQuick != null) OutlinedButton(onClick = { onQuick(LifeQuickAction.Kitchen) }) { Text("厨房") }
+                                    } }
                                     mealList(state, onRefresh, onMeal = { mealId = it })
                                 }
                                 LifeWorkspacePage.Weight -> {
@@ -283,8 +295,7 @@ internal fun LifeWorkspaceContent(
                                 LifeWorkspacePage.QuickRecord -> {
                                     item { JournalDateSelector(state.date, onDate) }
                                     item { RecordActions { form = it } }
-                                    if (onQuick != null) items(LifeQuickAction.entries.size) { index ->
-                                        val action = LifeQuickAction.entries[index]
+                                    if (onQuick != null) items(LifeQuickAction.entries.filterNot(workspaceTools::contains)) { action ->
                                         OutlinedButton(onClick = { onQuick(action) }, modifier = Modifier.fillMaxWidth()) { Text(action.title) }
                                     }
                                 }

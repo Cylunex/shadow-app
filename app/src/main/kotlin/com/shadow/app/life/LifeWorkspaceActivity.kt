@@ -123,6 +123,9 @@ class LifeWorkspaceActivity : ComponentActivity() {
                                 check(owner != null && owner.accountId == selected.accountId && owner.subjectId == selected.subjectId && owner.generation == selected.sessionGeneration)
                                 val host = this@LifeWorkspaceActivity
                                 val route = when (action) {
+                                    LifeQuickAction.Training -> LifeTrainingActivity.intent(host, owner, date = selected.date)
+                                    LifeQuickAction.AfterSale -> LifeAfterSaleActivity.intent(host, owner)
+                                    LifeQuickAction.Kitchen -> LifeKitchenActivity.intent(host, owner)
                                     LifeQuickAction.Money -> LifeMoneyEntryActivity.intent(host, owner, selected.date)
                                     LifeQuickAction.Purchase -> LifeDailyEntryActivity.intent(host, owner, DailyEntry.Purchase, date = selected.date)
                                     LifeQuickAction.Library -> LifeDailyEntryActivity.intent(host, owner, DailyEntry.Library)
@@ -210,6 +213,7 @@ class LifeWorkspaceActivity : ComponentActivity() {
         private const val MEAL = "com.shadow.app.life.MEAL"
         private const val TIMELINE = "com.shadow.app.life.TIMELINE"
         internal const val GATEWAY_SESSION = "com.shadow.app.life.GATEWAY_SESSION"
+        internal const val CARD_FEATURES = "com.shadow.app.life.CARD_FEATURES"
         internal const val RECORD_CARDS = "com.shadow.app.life.RECORD_CARDS"
         internal const val CARD_PARENT = "com.shadow.app.life.CARD_PARENT"
         internal const val CARD_KIND = "com.shadow.app.life.CARD_KIND"

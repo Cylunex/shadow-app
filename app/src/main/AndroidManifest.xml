@@ -31,6 +31,9 @@
             </intent-filter>
         </activity>
         <activity android:name=".life.LifeMealItemsActivity" android:exported="false" />
+        <activity android:name=".life.LifeKitchenActivity" android:exported="false" />
+        <activity android:name=".life.LifeAfterSaleActivity" android:exported="false" />
+        <activity android:name=".life.LifeTrainingActivity" android:exported="false" />
         <activity android:name=".life.LifeManagedActivity" android:exported="false" />
         <activity android:name=".life.LifeTripExportActivity" android:exported="false" />
         <activity android:name=".life.LifeReservationActivity" android:exported="false" />

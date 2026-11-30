@@ -99,4 +99,20 @@ class LifeDailyWorkflowTest {
         assertEquals("第一行\n第二行", library.command(DailyEntry.Library, null, null).input.getString("text"))
         assertThrows(IllegalArgumentException::class.java) { library.copy(url = "file:///private/data").command(DailyEntry.Library, null, null) }
     }
+
+    @Test fun aMealFromARecipeKeepsTheChosenRevisionDateAndActualShare() {
+        val date = java.time.LocalDate.parse("2026-11-30")
+        val draft = DailyEntryInput(date,"Asia/Shanghai",amount="25",choice="lunch",recipeRevision=3)
+        val recorded = draft.command(DailyEntry.RecipeMeal,"recipe_lunch",null)
+        assertEquals("life.record_meal_from_recipe",recorded.capability)
+        assertEquals("0.25",recorded.input.getString("consumed_fraction"))
+        assertEquals("lunch",recorded.input.getString("meal_type"))
+        assertEquals(3,recorded.input.getInt("expected_recipe_revision"))
+        assertEquals("recipe_lunch",recorded.input.getString("recipe_id"))
+        assertEquals(date.toString(),recorded.input.getString("occurred_on"))
+        for (bad in listOf("0","100.01","1e2")) assertThrows(IllegalArgumentException::class.java) {
+            draft.copy(amount=bad).command(DailyEntry.RecipeMeal,"recipe_lunch",null)
+        }
+    }
+
 }

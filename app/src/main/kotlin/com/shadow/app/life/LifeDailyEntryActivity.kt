@@ -44,6 +44,12 @@ import java.util.UUID
 
 class LifeDailyEntryActivity : ComponentActivity() {
     companion object {
+        internal fun recipeIntent(context: Context, owner: ProductSession, recipeId: String, revision: Int, title: String): Intent {
+            require(revision > 0 && title.isNotBlank())
+            return intent(context, owner, DailyEntry.RecipeMeal, recipeId)
+                .putExtra("recipeRevision", revision).putExtra("recipeTitle", title)
+        }
+
         internal fun intent(context: Context, owner: ProductSession, form: DailyEntry, parent: String? = null,
                             currency: String? = null, zone: String? = null, date: LocalDate? = null): Intent {
             form.checkOrigin(parent, currency)
@@ -96,6 +102,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                         active == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                         else -> draftState.SaveableStateProvider(active.generation) {
                             DailyForm(form, active, parent, currency, intent.getStringExtra("zone"), intent.getStringExtra("date"),
+                                intent.getIntExtra("recipeRevision",0), intent.getStringExtra("recipeTitle").orEmpty(),
                                 draft, store, onBack = ::finish, open = { target ->
                                     launchChild(LifeDayDetailActivity.intent(this@LifeDailyEntryActivity, active, target))
                                 })
@@ -109,7 +116,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
 
 @Composable private fun DailyForm(
     form: DailyEntry, owner: ProductSession, parent: String?, currency: String?, originZone: String?, originDate: String?,
-    draft: JournalCommandDraft, store: AndroidLifeJournalStore, onBack: () -> Unit, open: (DayRecordTarget) -> Unit,
+    recipeRevision: Int, recipeTitle: String, draft: JournalCommandDraft, store: AndroidLifeJournalStore, onBack: () -> Unit, open: (DayRecordTarget) -> Unit,
 ) {
     var zone by rememberSaveable { mutableStateOf(originZone ?: ZoneId.systemDefault().id) }
     val initialDate = remember(originZone, originDate) { originDate ?: LocalDate.now(originZone?.let(ZoneId::of) ?: ZoneId.systemDefault()).toString() }
@@ -118,8 +125,8 @@ class LifeDailyEntryActivity : ComponentActivity() {
     var name by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
     var lines by rememberSaveable { mutableStateOf("") }
-    var amount by rememberSaveable { mutableStateOf("") }
-    var choice by rememberSaveable { mutableStateOf("offline_purchase") }
+    var amount by rememberSaveable { mutableStateOf(if (form == DailyEntry.RecipeMeal) "100" else "") }
+    var choice by rememberSaveable { mutableStateOf(if (form == DailyEntry.RecipeMeal) "lunch" else "offline_purchase") }
     var minutes by rememberSaveable { mutableStateOf("") }
     var url by rememberSaveable { mutableStateOf("") }
     var metric by rememberSaveable { mutableStateOf("heart_rate") }
@@ -146,6 +153,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
             receipt != null -> item {
                 Text(receipt.message)
                 when {
+                    receipt.conflict && form == DailyEntry.RecipeMeal -> TextButton(onClick = onBack) { Text("返回食谱，核对最新版本") }
                     receipt.canCorrect || receipt.conflict -> TextButton(onClick = {
                         draft.draftId = journalCommandId(UUID.randomUUID().toString())
                         draft.observe(owner, store)
@@ -175,7 +183,18 @@ class LifeDailyEntryActivity : ComponentActivity() {
                     JournalDateSelector(LocalDate.parse(end), { end = it.toString() }, step = false)
                     DailyField("旅程时区", zone, { zone = it })
                 }
-                if (form !in setOf(DailyEntry.Refund, DailyEntry.Measurement)) item {
+                if (form == DailyEntry.RecipeMeal) {
+                    item { Text(recipeTitle, style = MaterialTheme.typography.titleLarge) }
+                    item {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            mealLabels.forEach { (key, label) ->
+                                FilterChip(choice == key, { choice = key }, { Text(label) })
+                            }
+                        }
+                    }
+                    item { DailyField("吃了整份食谱的百分之几（%）", amount, { amount = it }, KeyboardType.Decimal) }
+                }
+                if (form !in setOf(DailyEntry.Refund, DailyEntry.Measurement, DailyEntry.RecipeMeal)) item {
                     DailyField(when (form) {
                         DailyEntry.Purchase -> "商户（选填）"
                         DailyEntry.Workout -> "训练名称"
@@ -231,7 +250,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                 } else item { DailyField(if (form == DailyEntry.Library) "正文" else "备注（选填）", note, { note = it }, multiline = true) }
                 item {
                     Button(enabled = !busy, onClick = {
-                        val input = DailyEntryInput(LocalDate.parse(date), zone, name, note, amount, lines, choice, minutes, distance, LocalDate.parse(end), metric, unit, url)
+                        val input = DailyEntryInput(LocalDate.parse(date), zone, name, note, amount, lines, choice, minutes, distance, LocalDate.parse(end), metric, unit, url, recipeRevision)
                         busy = true
                         scope.launch {
                             try { store.enqueue(owner, draft.draftId, input.command(form, parent, currency)); error = null }

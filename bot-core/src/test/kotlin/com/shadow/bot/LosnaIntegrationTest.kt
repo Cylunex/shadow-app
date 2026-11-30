@@ -329,6 +329,15 @@ class LosnaIntegrationTest {
             val nearby = api.messageContext("losna", MessageRef(reply.id, "assistant"), history.epoch)
             assertEquals(detail, api.resource(requireNotNull(nearby.items.single { it.id == reply.id }.resourceRef)))
             assertTrue("lifeRecordCards" in hello.capabilities)
+            assertTrue(hello.capabilities.containsAll(listOf("lifeTrainingCards", "lifeKitchenCards", "lifeReturnCards")))
+            assertEquals("周末训练", api.resource(ResourceRef("life.workout_plan","plan_fixture",scope)).title)
+            assertEquals("书包", api.resource(ResourceRef("life.return_case","case_fixture",scope)).title)
+            val stock = ResourceRef("life.food_stock_lot", "stock_fixture", scope)
+            val stockPage = api.resource(stock)
+            assertTrue(stockPage.fields.any { it.value == "0.75" })
+            val stockMessage = api.send(card.copy(id = UUID.randomUUID().toString(), resource = ResourceDraft(stock, "库存")), hello.generation)
+            val savedStock = api.history("losna", query = stockPage.title).items.single { it.id == stockMessage }
+            assertEquals(stockPage, api.resource(requireNotNull(savedStock.resourceRef)))
             val event = ResourceRef("life.owned_item_event", "event_fixture", scope, "owned_fixture")
             val eventPage = api.resource(event)
             assertTrue(eventPage.fields.any { it.value == "已更换快门" })
@@ -351,6 +360,17 @@ class LosnaIntegrationTest {
             assertTrue(eventHistory.items.any { it.id == eventId && it.resourceRef == event })
             val eventContext = api.messageContext("losna", MessageRef(eventReply.id, "assistant"), eventHistory.epoch)
             assertEquals(eventPage, api.resource(requireNotNull(eventContext.items.single { it.id == eventReply.id }.resourceRef)))
+            val plan = ResourceRef("life.workout_plan", "plan_fixture", scope)
+            api.send(PendingCommand(UUID.randomUUID().toString(), "losna", "把我的训练计划发给我", 1), hello.generation)
+            val offered = kotlinx.coroutines.withTimeout(60_000) {
+                var messages = api.snapshot("losna").messages
+                while (messages.none { it.role == "assistant" && it.resourceRef == plan }) {
+                    delay(250)
+                    messages = api.snapshot("losna").messages
+                }
+                messages.single { it.role == "assistant" && it.resourceRef == plan }
+            }
+            assertEquals("周末训练", api.resource(requireNotNull(offered.resourceRef)).title)
             val document = "synthetic attachment original".toByteArray()
             val id = UUID.randomUUID().toString()
             val first = api.uploadAttachment(id, "losna", "原始资料.pdf", "application/pdf", document)

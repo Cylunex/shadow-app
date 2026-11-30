@@ -1,0 +1,205 @@
+package com.shadow.app.life
+
+import android.app.DatePickerDialog
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.shadow.app.BotTheme
+import com.shadow.life.ProductSession
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+class LifeAfterSaleActivity : ComponentActivity() {
+    companion object {
+        internal fun intent(context: Context, owner: ProductSession, recordId: String? = null, itemId: String? = null, caseId: String? = null): Intent {
+            listOfNotNull(recordId,itemId,caseId).forEach(::afterSaleId)
+            return Intent(context,LifeAfterSaleActivity::class.java).putExtra("owner",owner.accountId)
+                .putExtra("subject",owner.subjectId).putExtra("generation",owner.generation)
+                .putExtra("record",recordId).putExtra("item",itemId).putExtra("case",caseId)
+        }
+    }
+    private val model by viewModels<LifeAfterSaleModel>()
+    override fun onResume() { super.onResume(); model.resume() }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        enableEdgeToEdge()
+        setContent { BotTheme {
+            val launch = rememberLifeChildLauncher(this@LifeAfterSaleActivity)
+            val owner = model.owner
+            val back = { if (model.draft != null && model.receipt == null && owner != null && !model.busy) model.cancelDraft() else finish() }
+            BackHandler(onBack = back)
+            val title = when {
+                owner == null -> "购买售后"
+                model.draft != null -> if (model.draft?.has("case") == true) "编辑售后" else "新建售后"
+                model.detail != null -> "售后详情"
+                model.picker || model.recordId != null && model.itemId == null -> "选择购买商品"
+                model.itemId != null -> "商品售后"
+                else -> "购买售后"
+            }
+            Scaffold(topBar = { TopAppBar(title = { Text(title) }, navigationIcon = {
+                IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
+            }) }) { padding ->
+                key(model.draft != null, model.detail?.case?.id) {
+                    LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(), contentPadding = PaddingValues(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        if (owner == null || !model.ready) {
+                            item { model.error?.let { JournalError(it, model::resume) } ?: LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                            return@LazyColumn
+                        }
+                        val status = model.receipt
+                        val detail = model.detail
+                        val form = model.draft
+                        if (status != null && form != null) {
+                            item { Text(if (status.status == JournalStatus.COMMITTED) "服务端已确认，正在核对售后原单" else status.message,style = MaterialTheme.typography.titleMedium) }
+                            if (status.conflict) item { Text("其他更改或最新到账金额影响了这次保存，请从当前商品和退款金额重新填写。") }
+                            if (status.conflict || status.canCorrect) item { OutlinedButton(onClick = model::reloadDraft, enabled = !model.busy) { Text("从最新资料重新填写") } }
+                            if (status.status != JournalStatus.COMMITTED || model.error != null) item {
+                                OutlinedButton(onClick = model::retry, enabled = !model.busy) {
+                                    Text(if (status.status == JournalStatus.COMMITTED) "重新读取售后" else "重新同步")
+                                }
+                            }
+                        } else if (form != null) {
+                            afterSaleForm(model,form)
+                        } else if (detail != null) {
+                            val c = detail.case
+                            if (model.verified) item { Text("已保存到 Life",color = MaterialTheme.colorScheme.primary) }
+                            item { Text(c.product.name,style = MaterialTheme.typography.headlineSmall); Text(c.progress,style = MaterialTheme.typography.titleMedium) }
+                            item { MoneySummary(c) }
+                            if (c.returned.isNotEmpty()) item { Text("寄回日期  ${c.returned}") }
+                            if (c.note.isNotEmpty()) item { Text(c.note) }
+                            item { Button(onClick = model::edit, enabled = !model.busy) { Text("编辑售后与到账分摊") } }
+                            item { OutlinedButton(onClick = { launch(LifeDayDetailActivity.intent(this@LifeAfterSaleActivity,owner,
+                                DayRecordTarget("money","purchase",c.product.record,null))) }) { Text("查看原购买") } }
+                            DayRecordTarget("money","return_case",c.id,null).cardRef()?.let { ref ->
+                                item { LifeRecordDiscussion(this@LifeAfterSaleActivity,owner,ref) }
+                            }
+                            if (c.refunds.isNotEmpty()) item { Text("本单已到账退款",style = MaterialTheme.typography.titleMedium) }
+                            items(c.refunds,key = { it.id }) { refund ->
+                                val currency = c.product.currency
+                                ListItem(headlineContent = { Text("到账 ${lifeMoneyText(refund.total,currency)}") },supportingContent = {
+                                    Text("本案分摊 ${lifeMoneyText(refund.allocated,currency)}")
+                                })
+                                if (refund.needsReview) Text("当前分摊超过这笔退款的可用金额。",color = MaterialTheme.colorScheme.error)
+                                TextButton(onClick = { launch(LifeDayDetailActivity.intent(this@LifeAfterSaleActivity,owner,
+                                    DayRecordTarget("money","money_entry",refund.id,null))) }) { Text("查看这笔退款") }
+                            }
+                            if (c.inactive.isNotEmpty()) item { Text("已失效退款的历史分摊",style = MaterialTheme.typography.titleMedium) }
+                            items(c.inactive,key = { "inactive_${it.first}" }) { (id,amount) ->
+                                Text("${lifeMoneyText(amount,c.product.currency)} · $id")
+                            }
+                            item { Text("修订记录",style = MaterialTheme.typography.titleMedium) }
+                            if (detail.history.isEmpty()) item { Text("服务端暂无修订回执。") }
+                            items(detail.history,key = { "revision_${it.revision}" }) { event ->
+                                val time = event.recordedAt.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                                Text("第 ${event.revision} 版 · $time")
+                            }
+                            if (detail.before != null) item { OutlinedButton(onClick = model::more, enabled = !model.busy) { Text("更早的修订") } }
+                        } else if (model.picker || model.recordId != null && model.itemId == null) {
+                            if (model.products.isEmpty()) item { Text("暂无可选择的购买商品。") }
+                            items(model.products,key = { it.id }) { product ->
+                                OutlinedCard(onClick = { launch(intent(this@LifeAfterSaleActivity,owner,product.record,product.id)) }, modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(16.dp)) { Text(product.name,style = MaterialTheme.typography.titleMedium)
+                                        product.lineAmount?.let { Text(lifeMoneyText(it,product.currency)) } }
+                                }
+                            }
+                            if (model.nextProducts != null) item { OutlinedButton(onClick = model::more, enabled = !model.busy) { Text("更多商品") } }
+                        } else {
+                            val item = model.product
+                            if (item == null) item { Button(onClick = { launch(intent(this@LifeAfterSaleActivity,owner).putExtra("picker",true)) }) { Text("选择商品办理售后") } }
+                            else item { Text(item.name,style = MaterialTheme.typography.headlineSmall)
+                                item.lineAmount?.let { Text("商品金额  ${lifeMoneyText(it,item.currency)}") }
+                                Button(onClick = model::edit,enabled = !model.busy) { Text("新建售后") } }
+                            if (model.cases.isEmpty()) item { Text("暂无售后单。") }
+                            items(model.cases,key = { it.id }) { c ->
+                                OutlinedCard(onClick = { launch(intent(this@LifeAfterSaleActivity,owner,c.product.record,c.product.id,c.id)) }, modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(16.dp),verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(c.product.name,style = MaterialTheme.typography.titleMedium)
+                                        Text("${c.progress} · 预计 ${lifeMoneyText(c.expected,c.product.currency)}")
+                                        if (c.note.isNotEmpty()) Text(c.note, maxLines = 2)
+                                    }
+                                }
+                            }
+                            if (model.nextCases != null) item { OutlinedButton(onClick = model::more,enabled = !model.busy) { Text("更多售后单") } }
+                        }
+                        model.error?.let { message -> item { Text(message,color = MaterialTheme.colorScheme.error)
+                            if (form == null) TextButton(onClick = model::resume) { Text("重新读取") }
+                        } }
+                    }
+                }
+            }
+        } }
+    }
+}
+
+@Composable private fun MoneySummary(c: AfterSaleCase) {
+    val code = c.product.currency
+    val needsReview = c.refunds.any { it.needsReview }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("预计退款  ${lifeMoneyText(c.expected,code)}")
+        Text((if (needsReview) "原分摊合计  " else "已分摊到账  ") + lifeMoneyText(c.received,code))
+        val remaining=c.remaining.toBigDecimal()
+        if (needsReview) Text("请核对这笔退款的分摊金额后再确认差额。")
+        else Text((if (remaining.signum() < 0) "多到账  " else "待到账  ") + lifeMoneyText(remaining.abs().toPlainString(),code))
+    }
+}
+
+private fun LazyListScope.afterSaleForm(model: LifeAfterSaleModel, form: JSONObject) {
+    val currency = form.getString("currency")
+    val source = model.detail?.case
+    val stale = source != null && source.revision != form.optInt("revision")
+    val enabled = !model.busy && !stale
+    item { Text(form.getString("name"),style = MaterialTheme.typography.titleLarge) }
+    if (stale) item { JournalError("售后已有新版本，请按最新金额重新填写。",model::reloadDraft) }
+    item { OutlinedTextField(form.getString("expected"),{ if (it.length <= 25) model.change("expected",it) },Modifier.fillMaxWidth(),enabled = enabled,
+        singleLine = true,label = { Text("预计退款（$currency）") },keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)) }
+    item {
+        val context = LocalContext.current
+        val date = form.getString("returned")
+        Text("寄回日期",style = MaterialTheme.typography.labelLarge)
+        OutlinedButton(onClick = {
+            val d = date.takeIf(String::isNotBlank)?.let(LocalDate::parse) ?: LocalDate.now()
+            DatePickerDialog(context,{ _,y,m,day -> model.change("returned",LocalDate.of(y,m+1,day).toString()) },d.year,d.monthValue-1,d.dayOfMonth).show()
+        },enabled = enabled) { Text(date.ifBlank { "选择日期" }) }
+        if (date.isNotBlank()) TextButton(onClick = { model.change("returned","") },enabled = enabled) { Text("清除寄回日期") }
+    }
+    item { OutlinedTextField(form.getString("note"),{ if (it.length <= 2000) model.change("note",it) },Modifier.fillMaxWidth(),
+        enabled = enabled,label = { Text("售后备注") }) }
+    if (source == null) item { Text("保存售后单后，可分配这笔购买已到账的退款。") }
+    else {
+        item { Text("分配已到账退款",style = MaterialTheme.typography.titleMedium) }
+        if (source.refunds.isEmpty()) item { Text("原购买暂无已关联的到账退款。") }
+        items(source.refunds,key = { it.id }) { row ->
+            val delta = form.getJSONObject("changes")
+            Text("到账 ${lifeMoneyText(row.total,currency)} · ${row.id}")
+            OutlinedTextField(if (delta.has(row.id)) delta.getString(row.id) else row.allocated.toBigDecimal().stripTrailingZeros().toPlainString(),
+                { if (it.length <= 25) model.allocate(row.id,it) },Modifier.fillMaxWidth(),enabled = enabled,singleLine = true,
+                label = { Text("分给本案的金额") },supportingText = { Text("本案最多可用 ${lifeMoneyText(row.available.toBigDecimal().max(java.math.BigDecimal.ZERO).toPlainString(),currency)}") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+        }
+    }
+    item { Button(onClick = model::save,enabled = enabled && form.getString("expected").isNotBlank(),modifier = Modifier.fillMaxWidth()) { Text("保存售后") } }
+}

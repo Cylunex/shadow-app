@@ -96,6 +96,20 @@ class NativeResourceTest {
         assertNull(parseResourceRef(ref.wireJson().put("id", "../record"), scope))
     }
 
+    @Test fun pendingWorkflowCardsRequireTheMatchingDomainCapabilityAfterReconnection() {
+        val capabilities = setOf("nativeResources", "lifeRecordCards", "lifeSource", "chat")
+        for ((kind, feature) in listOf("return_case" to "lifeReturnCards","workout_plan" to "lifeTrainingCards","shopping_item" to "lifeKitchenCards")) {
+            val parent = "list_weekend".takeIf { kind == "shopping_item" }
+            val ref = ResourceRef("life.$kind","record_workflow","a".repeat(64),parent)
+            val draft = ResourceDraft(ref, "记录")
+            val command = PendingCommand("cmd_workflow", "losna", "", 1, resource = draft)
+            assertFalse(command.supportedBy(capabilities,true))
+            assertTrue(command.supportedBy(capabilities + feature,true))
+            assertFalse(command.supportedBy(capabilities + feature - "lifeSource",true))
+            assertEquals(ref,parseResourceRef(ref.wireJson(),ref.lifeSourceScope))
+        }
+    }
+
     @Test fun aBoundCardRequiresTheSameSourceInTheDetailResponse() {
         val ref = ResourceRef.weightTrend.copy(lifeSourceScope = "a".repeat(64))
         val data = page(ref).put("points", JSONArray())

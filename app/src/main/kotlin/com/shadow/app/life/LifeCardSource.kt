@@ -51,6 +51,7 @@ internal fun rememberLifeIntentLauncher(vm: BotViewModel, state: ScreenState, di
             "lifeSource" in bot.capabilities && bot.projectDirectory?.nativeResources == true &&
             (!state.directGateway || "chat" in bot.capabilities)) {
             intent.putExtra(LifeWorkspaceActivity.GATEWAY_SESSION, vm.activeGatewayId)
+            intent.putStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES, ArrayList(bot.capabilities))
             intent.putExtra(LifeWorkspaceActivity.RECORD_CARDS, "lifeRecordCards" in bot.capabilities)
         }
         if (launch != null) launch(intent, direct) else context.startActivity(intent)
@@ -75,6 +76,7 @@ internal fun rememberLifeChildLauncher(host: ComponentActivity): (Intent) -> Uni
     return { intent ->
         if (gateway == null) host.startActivity(intent)
         else child.launch(intent.putExtra(LifeWorkspaceActivity.GATEWAY_SESSION, gateway)
+            .putStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES, host.intent.getStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES))
             .putExtra(LifeWorkspaceActivity.RECORD_CARDS, host.intent.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false)))
     }
 }
@@ -100,6 +102,7 @@ internal fun LifeRecordDiscussion(
 ) {
     val gateway = host.intent.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION) ?: return
     if (!host.intent.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false) || host.callingActivity?.packageName != host.packageName) return
+    if (ref.workflowCapability?.let { it !in host.intent.getStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES).orEmpty() } == true) return
     val verified by produceState<String?>(null, owner, gateway, ref) {
         value = try { verifiedLifeCardScope(host, owner, gateway) }
         catch (cancel: CancellationException) { throw cancel }
@@ -116,7 +119,7 @@ internal fun LifeRecordDiscussion(
 internal fun DayRecordTarget.cardRef(): ResourceRef? {
     if (path == null) return null
     val parent = when (kind) {
-        "visit", "reservation", "trip_segment", "owned_item_event", "action_completion" -> parentId
+        "visit", "reservation", "trip_segment", "owned_item_event", "action_completion", "meal_plan_entry", "shopping_item" -> parentId
         else -> null
     }
     val type = if (kind == "visit" && parent == null) "standalone_visit" else kind

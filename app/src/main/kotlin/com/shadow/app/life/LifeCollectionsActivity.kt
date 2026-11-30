@@ -86,6 +86,7 @@ class LifeCollectionsActivity : ComponentActivity() {
                                     section == LifeCollection.Money -> {
                                         TextButton(onClick = { launchChild(LifeMoneyEntryActivity.intent(this@LifeCollectionsActivity, active)) }) { Text("记收支") }
                                         DailyEntryButton(DailyEntry.Purchase, active, open = launchChild)
+                                        TextButton(onClick = { launchChild(LifeAfterSaleActivity.intent(this@LifeCollectionsActivity, active)) }) { Text("购买售后") }
                                     }
                                     section == LifeCollection.Items || section == LifeCollection.Plans -> TextButton(onClick = {
                                         launchChild(LifeManagedActivity.intent(this@LifeCollectionsActivity, active, section))
@@ -93,6 +94,7 @@ class LifeCollectionsActivity : ComponentActivity() {
                                     section == LifeCollection.Health -> {
                                         DailyEntryButton(DailyEntry.Measurement, active, open = launchChild)
                                         DailyEntryButton(DailyEntry.Workout, active, open = launchChild)
+                                        TextButton(onClick = { launchChild(LifeTrainingActivity.intent(this@LifeCollectionsActivity, active)) }) { Text("训练计划") }
                                     }
                                     section == LifeCollection.Library -> DailyEntryButton(DailyEntry.Library, active, open = launchChild)
                                     section == LifeCollection.Travel -> {
@@ -117,6 +119,7 @@ class LifeCollectionsActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CollectionList(section: LifeCollection, actions: (@Composable () -> Unit)? = null, load: suspend (String, String?) -> CollectionPage, open: (CollectionRow) -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
@@ -124,7 +127,7 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
     var revision by remember { mutableIntStateOf(0) }
     val search: () -> Unit = { query = text.trim(); revision++ }
     Column(Modifier.fillMaxSize()) {
-        if (actions != null) Row(Modifier.padding(horizontal = 12.dp)) { actions() }
+        if (actions != null) FlowRow(Modifier.padding(horizontal = 12.dp)) { actions() }
         OutlinedTextField(value = text, onValueChange = { text = it.take(200) },
             label = { Text(when (section) { LifeCollection.Plans -> "筛选最近项目"; LifeCollection.Search -> "搜索生活记录"; else -> "搜索${section.title}" }) },
             singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),

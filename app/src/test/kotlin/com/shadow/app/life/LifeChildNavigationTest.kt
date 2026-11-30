@@ -40,6 +40,7 @@ class LifeChildNavigationTest {
         val input = Intent(app, LifeChildNavigationHost::class.java)
             .putExtra(LifeWorkspaceActivity.GATEWAY_SESSION, "first")
             .putExtra(LifeWorkspaceActivity.RECORD_CARDS, true)
+            .putStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES, arrayListOf("lifeKitchenCards"))
         val controller = Robolectric.buildActivity(LifeChildNavigationHost::class.java, input)
         val host = controller.get()
         shadowOf(host).setCallingActivity(ComponentName(app, MainActivity::class.java))
@@ -51,6 +52,7 @@ class LifeChildNavigationTest {
                 val request = requireNotNull(shadowOf(host).nextStartedActivityForResult)
                 assertEquals("first", request.intent.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION))
                 assertTrue(request.intent.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false))
+                assertEquals(listOf("lifeKitchenCards"),request.intent.getStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES))
                 return request.requestCode
             }
             host.activityResultRegistry.dispatchResult(open(), Activity.RESULT_CANCELED, null)

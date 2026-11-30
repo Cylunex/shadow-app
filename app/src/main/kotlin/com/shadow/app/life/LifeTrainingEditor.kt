@@ -1,0 +1,223 @@
+package com.shadow.app.life
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable internal fun TrainingEditor(model: TrainingModel, draft: JSONObject, back: () -> Unit) {
+    val isPlan = model.screen == TrainingScreen.PlanEditor
+    val menu = remember(draft) { model.menu() }
+    val choices = remember(menu) { trainingMenuExercises(menu) }
+    val base = draft.optJSONObject("base")?.let(::TrainingPlan)
+    val frozen = draft.has("frozen")
+    val enabled = !model.busy && !frozen
+    var picker by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var custom by rememberSaveable { mutableStateOf(false) }
+    var drop by remember { mutableStateOf(false) }
+    val selected = if (isPlan) draft.getJSONArray("preferred").trainingStrings() else draft.getJSONArray("rows").mealRows().map { it.getJSONObject("exercise").getString("id") }
+    fun toggle(row: JSONObject) {
+        val itemId = row.getString("id")
+        model.change { copy ->
+            if (isPlan) {
+                val next = if (itemId in selected) selected - itemId else selected + itemId
+                require(next.size <= 30) { "常用动作最多 30 个。" }
+                copy.put("preferred",JSONArray(next)).put("menuChanged",true)
+            } else {
+                require(itemId !in selected && selected.size < 30) { "一次训练最多 30 个不同动作。" }
+                copy.getJSONArray("rows").put(trainingExerciseDraft(row))
+            }
+        }
+    }
+    if (drop) AlertDialog(onDismissRequest = {drop=false}, title = {Text("放弃这份本机草稿？")},
+        dismissButton = { TextButton(onClick = {drop=false}) { Text("继续填写") } },
+        confirmButton = { TextButton(onClick = {drop=false; if (model.discard()) back()}) { Text("放弃草稿") } })
+    if (custom) CustomExerciseDialog(close = {custom=false}) { exercise ->
+        model.change { copy ->
+            require(selected.size < 30 && choices.size < 100) { "已达到本次动作数量上限。" }
+            val extra = copy.optJSONArray("extra") ?: JSONArray().also { copy.put("extra",it) }
+            extra.put(exercise)
+            if (isPlan) {
+                copy.getJSONArray("preferred").put(exercise.getString("id"))
+                copy.put("menuChanged",true)
+            } else copy.getJSONArray("rows").put(trainingExerciseDraft(exercise))
+        }
+        custom = false
+    }
+    LazyColumn(Modifier.fillMaxSize().imePadding(),contentPadding = PaddingValues(18.dp),verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (frozen) item { Text("这份训练记录已准备好提交，重试会使用同一次请求。") }
+        else if (isPlan) {
+            item { OutlinedTextField(draft.optString("title"), { value -> model.change { it.put("title",value) } },Modifier.fillMaxWidth(),
+                enabled = enabled,singleLine = true,label = { Text("计划名称") }) }
+            if (base != null) item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    trainingStates.forEach { (key,label) -> FilterChip(draft.optString("state") == key,{model.change { it.put("state",key) }},{Text(label)},enabled=enabled) }
+                }
+            }
+            if (base == null || base.editableMenu && base.schedule is JSONObject) item {
+                Text("每周训练日",style=MaterialTheme.typography.titleMedium)
+                val days = draft.getJSONArray("weekdays").let { values -> List(values.length()) { values.getInt(it) } }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    trainingWeek.forEachIndexed { index,label ->
+                        val day = index+1
+                        FilterChip(day in days,{
+                            model.change {
+                                require(days != listOf(day)) { "请至少保留一个训练日。" }
+                                it.put("weekdays",JSONArray(if (day in days) days - day else days + day)).put("daysChanged",true)
+                            }
+                        },{Text("周$label")},enabled=enabled)
+                    }
+                }
+            }
+            item {
+                Text("常用动作 · ${selected.size}",style = MaterialTheme.typography.titleMedium)
+                if (base?.editableMenu == false) Text("该计划的旧版动作内容将原样保留。")
+            }
+            items(selected,key = { "selected/$it" }) { id ->
+                choices.find { it.getString("id") == id }?.let { exercise ->
+                    Row { TrainingExerciseInfo(exercise); TextButton(onClick = {toggle(exercise)},enabled = enabled && base?.editableMenu != false) { Text("移出计划") } }
+                }
+            }
+        } else {
+            item {
+                Text(draft.mealText("planTitle") ?: "自由训练",style = MaterialTheme.typography.titleLarge)
+                Text(draft.getString("date") + " · " + draft.getString("zone"))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    trainingFocus.forEach { (key,label) -> FilterChip(draft.getString("focus") == key,{model.change { it.put("focus",key) }},{Text(label)},enabled = enabled) }
+                }
+            }
+            val rows = draft.getJSONArray("rows").mealRows()
+            items(rows,key = { "actual/" + it.getJSONObject("exercise").getString("id") }) { row ->
+                val exercise = row.getJSONObject("exercise")
+                val index = rows.indexOf(row)
+                TrainingSets(model,draft,exercise,row,index,enabled)
+            }
+        }
+        if (!frozen && base?.editableMenu != false) {
+            item { OutlinedButton(onClick = {picker = !picker},enabled = enabled) { Text(if (picker) "收起动作库" else "从动作库选择") } }
+            if (picker) {
+                item {
+                    OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("查找动作或部位")})
+                    TextButton(onClick = {custom=true},enabled=enabled) { Text("录入自定义动作") }
+                }
+                val shown = choices.filter { it.getString("name").contains(query.trim(),true) || trainingFocus[it.optString("focus")].orEmpty().contains(query.trim()) }
+                if (shown.isEmpty()) item { Text("没有匹配的动作。") }
+                items(shown,key={ "catalog/" + it.getString("id") }) { exercise ->
+                    val marked = exercise.getString("id") in selected
+                    Column {
+                        TrainingExerciseInfo(exercise)
+                        TextButton(onClick = { toggle(exercise) },enabled = enabled && (isPlan || !marked)) {
+                            Text(if (marked && isPlan) "移出计划" else if (marked) "已加入训练" else "加入" + exercise.getString("name"))
+                        }
+                    }
+                }
+            }
+        }
+        model.error?.let { item { Text(it,color = MaterialTheme.colorScheme.error) } }
+        item {
+            Button(onClick=model::save,enabled=!model.busy,modifier=Modifier.fillMaxWidth()) {
+                Text(if (frozen) "继续保存" else if (isPlan) "保存计划" else "保存已完成组")
+            }
+            if (!frozen) TextButton(onClick={drop=true},enabled=enabled) { Text("放弃本机草稿") }
+        }
+    }
+}
+
+@Composable private fun TrainingSets(model: TrainingModel, draft: JSONObject, exercise: JSONObject, row: JSONObject, index: Int, enabled: Boolean) {
+    fun edit(change: (JSONArray) -> Unit) = model.change { copy -> change(copy.getJSONArray("rows").getJSONObject(index).getJSONArray("sets")) }
+    val sets = row.getJSONArray("sets").mealRows()
+    var history by rememberSaveable { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        TrainingExerciseInfo(exercise)
+        TextButton(onClick={history=!history}) { Text(if (history) "收起动作记录" else "查看以往组次") }
+        if (history) ExerciseHistory(model,exercise,LocalDate.parse(draft.getString("date")))
+        sets.forEachIndexed { number,set ->
+            val marked = set.optBoolean("done")
+            Row { Checkbox(marked,{value -> edit {
+                val current = it.getJSONObject(number)
+                if (value) trainingSet(exercise,current)
+                current.put("done",value)
+            }},enabled=enabled); Text("第 ${number+1} 组") }
+            OutlinedTextField(set.optString("value"),{value-> edit { it.getJSONObject(number).put("value",value).put("done",false) }},Modifier.fillMaxWidth(),
+                enabled=enabled,singleLine=true,label={Text(if (exercise.getString("unit") == "reps") "实际次数" else "实际秒数")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
+            if (exercise.getString("equipment") == "dumbbell") OutlinedTextField(set.optString("load"),{value -> edit { it.getJSONObject(number).put("load",value).put("done",false) }},
+                Modifier.fillMaxWidth(),enabled=enabled,singleLine=true,label={Text("每只哑铃公斤数（选填）")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+            if (sets.size>1 && !marked) TextButton(onClick={edit {it.remove(number)}},enabled=enabled) { Text("移除此组") }
+        }
+        Row {
+            TextButton(onClick={edit { require(it.length()<30) {"一个动作最多 30 组。"}; it.put(JSONObject()) }},enabled=enabled) { Text("添加一组") }
+            if (sets.none { it.optBoolean("done") }) TextButton(onClick={model.change { it.getJSONArray("rows").remove(index) }},enabled=enabled) { Text("移除动作") }
+        }
+        HorizontalDivider()
+    }
+}
+@Composable private fun ExerciseHistory(model: TrainingModel, exercise: JSONObject, date: LocalDate) {
+    var data by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(attempt) {
+        error = null
+        try {
+            val result = mutableListOf<JSONObject>()
+            val seen = mutableSetOf<String>()
+            var cursor: String? = null
+            do {
+                val page = model.prior(exercise,cursor)
+                for (actual in page) {
+                    check(seen.add(actual.getString("record_id"))) { "动作历史分页没有继续。" }
+                    if (LocalDate.parse(actual.getString("occurred_on")) <= date) result.add(actual)
+                }
+                cursor = page.lastOrNull()?.getString("record_id")
+            } while (page.size == 3 && result.size < 3)
+            data = result.take(3)
+        } catch(cancel:CancellationException){throw cancel}
+        catch(failed:Exception){error=failed.message ?: "动作历史暂不可读。"}
+    }
+    when {
+        error != null -> JournalError(requireNotNull(error)) { attempt++ }
+        data == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        data!!.isEmpty() -> Text("此前没有相同单位和器械的训练组次。")
+        else -> data.orEmpty().forEach { actual ->
+            Text(actual.getString("occurred_on") + " · " + actual.getJSONArray("sets").mealRows().joinToString("，",transform=::trainingSetText))
+        }
+    }
+}
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun CustomExerciseDialog(close:()->Unit, save:(JSONObject)->Unit) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var notes by rememberSaveable { mutableStateOf("") }
+    var caution by rememberSaveable { mutableStateOf("") }
+    var source by rememberSaveable { mutableStateOf("") }
+    var focus by rememberSaveable { mutableStateOf("chest") }
+    var difficulty by rememberSaveable { mutableStateOf("moderate") }
+    var dumbbell by rememberSaveable { mutableStateOf(false) }
+    var timed by rememberSaveable { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(onDismissRequest=close,title={Text("自定义动作")},confirmButton={TextButton(onClick={
+        try { save(trainingCustom(name,focus,dumbbell,timed,difficulty,notes,caution,source)) } catch(invalid:IllegalArgumentException) { error=invalid.message }
+    }){Text("加入动作")}},dismissButton={TextButton(onClick=close){Text("取消")}},text={
+        LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            item { OutlinedTextField(name,{name=it},label={Text("动作名称")}) }
+            item { FlowRow { trainingFocus.forEach { (key,label) -> FilterChip(focus==key,{focus=key},{Text(label)}) } } }
+            item { FlowRow { mapOf("easy" to "入门","moderate" to "进阶","challenging" to "挑战").forEach { (key,label) -> FilterChip(difficulty==key,{difficulty=key},{Text(label)}) } } }
+            item { Row { FilterChip(!dumbbell,{dumbbell=false},{Text("徒手")});FilterChip(dumbbell,{dumbbell=true},{Text("哑铃")}) } }
+            item { Row { FilterChip(!timed,{timed=false},{Text("按次")});FilterChip(timed,{timed=true},{Text("按秒")}) } }
+            item { OutlinedTextField(notes,{notes=it},label={Text("动作说明")}) }
+            item { OutlinedTextField(caution,{caution=it},label={Text("注意事项")}) }
+            item { OutlinedTextField(source,{source=it},singleLine=true,label={Text("教学来源网址")}) }
+            error?.let { item { Text(it,color=MaterialTheme.colorScheme.error) } }
+        }
+    })
+}

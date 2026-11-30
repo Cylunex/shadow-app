@@ -28,6 +28,10 @@ class LifeDayDetailActivity : ComponentActivity() {
     companion object {
         internal fun intent(context: Context, owner: ProductSession, target: DayRecordTarget): Intent {
             require(target.path != null)
+            if (target.domain == "kitchen") return LifeKitchenActivity.intent(context, owner, target.kind, target.id, target.parentId)
+            if (target.kind == "workout_session") return LifeTrainingActivity.intent(context, owner, sessionId = target.id)
+            if (target.kind == "workout_plan") return LifeTrainingActivity.intent(context, owner, planId = target.id)
+            if (target.kind == "return_case") return LifeAfterSaleActivity.intent(context, owner, caseId = target.id)
             if (target.kind == "library_item")
                 return LifeReferenceActivity.forAccount(context, target.id, owner.accountId, owner.subjectId)
             return Intent(context, LifeDayDetailActivity::class.java)
@@ -52,6 +56,7 @@ class LifeDayDetailActivity : ComponentActivity() {
             val launchChild = rememberLifeChildLauncher(this@LifeDayDetailActivity)
             var attempt by remember { mutableIntStateOf(0) }
             var detail by remember(visibility, attempt) { mutableStateOf<DayRecordDetail?>(null) }
+            var purchaseRecordId by remember(visibility, attempt) { mutableStateOf<String?>(null) }
             var selectedTarget by remember(visibility, attempt) { mutableStateOf(target) }
             var owner by remember(visibility, attempt) { mutableStateOf<ProductSession?>(null) }
             var error by remember(visibility, attempt) { mutableStateOf<String?>(null) }
@@ -73,6 +78,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                     selectedTarget = canonical
                     if (target.kind == "purchase") {
                         val recordId = record.getString("record_id")
+                        purchaseRecordId = recordId
                         val payment = try {
                             val money = DayRecordTarget("money", "money_entry", recordId, null)
                             readLifeApi(app, session, requireNotNull(money.path)) { money.readDetail(it.readLifeJson()) }
@@ -99,6 +105,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                         if (callingActivity?.packageName == packageName) {
                             route.addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT)
                             route.putExtra(LifeWorkspaceActivity.GATEWAY_SESSION, intent.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION))
+                            route.putStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES, intent.getStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES))
                             route.putExtra(LifeWorkspaceActivity.RECORD_CARDS, intent.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false))
                         }
                         startActivity(route)
@@ -129,6 +136,11 @@ class LifeDayDetailActivity : ComponentActivity() {
                                     launchChild(LifeManagedActivity.intent(this@LifeDayDetailActivity, session, section, target.id))
                                 }) { Text(if (section == LifeCollection.Items) "管理物品" else "管理项目") }
                             }
+                            purchaseRecordId?.let { recordId -> item {
+                                OutlinedButton(onClick = { launchChild(LifeAfterSaleActivity.intent(this@LifeDayDetailActivity, session, recordId = recordId)) }) {
+                                    Text("查看商品与售后")
+                                }
+                            } }
                             if (target.kind == "money_entry") item {
                                 OutlinedButton(onClick = { launchChild(LifeMoneyCorrectionActivity.intent(this@LifeDayDetailActivity, session, target.id)) }) {
                                     Text("更正收支")

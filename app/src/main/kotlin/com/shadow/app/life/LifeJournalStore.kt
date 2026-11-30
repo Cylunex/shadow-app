@@ -131,6 +131,13 @@ private fun journalRecordFromReceipt(capability: String, receipt: JSONObject, in
         "life.link_meal_consumption", "life.attach_meal_source" -> "meal" to "meal"
         "life.save_owned_item" -> "owned_item" to "owned_item"
         "life.record_owned_item_event" -> "owned_item_event" to "owned_item_event"
+        "health.set_plan" -> if (input.optString("kind") == "workout") "health_plan" to "workout_plan" else return null
+        "money.save_return_case" -> "return_case" to "return_case"
+        "life.save_recipe" -> "recipe" to "recipe"
+        "life.save_meal_plan" -> "meal_plan" to "meal_plan"
+        "life.set_food_stock" -> "food_stock_lot" to "food_stock_lot"
+        "life.build_shopping_list" -> "shopping_list" to "shopping_list"
+        "life.update_shopping_item" -> "shopping_list_item" to "shopping_item"
         "life.save_project" -> "life_project" to "project"
         "life.save_action_item" -> "action_item" to "action_completion"
         "library.revise", "library.annotate", "library.set_reading_state" -> "library_item" to "library_item"
@@ -149,6 +156,7 @@ private fun journalRecordFromReceipt(capability: String, receipt: JSONObject, in
     val parent = when (kind) {
         "owned_item_event" -> original("owned_item_id")
         "action_completion" -> original("project_id")
+        "shopping_item" -> original("shopping_list_id")
         "reservation" -> original("trip_id")
         else -> null
     }

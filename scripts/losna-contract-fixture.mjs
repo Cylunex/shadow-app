@@ -51,6 +51,9 @@ if (process.argv[3]) {
     }
     if (req.url === '/api/capabilities?include_schemas=true') {
       const properties = {
+        'life.kitchen_record': { kind: { type: 'string' }, id: { type: 'string' } },
+        'health.records': { id: { type: 'string' }, query:{type:'string'}, limit: { type: 'integer' } },
+        'money.return_cases': { case_id: { type: 'string' }, limit: { type: 'integer' } },
         'life.owned_items': { id: { type: 'string' }, limit: { type: 'integer' } },
         'life.list_meals': { limit: { type: 'integer' }, cursor: { type: 'string' } },
         'life.get_record': { id: { type: 'string' }, sections: { type: 'array', items: { type: 'string' } } },
@@ -58,6 +61,25 @@ if (process.argv[3]) {
       };
       res.end(JSON.stringify({ capabilities: Object.entries(properties).map(([name, properties]) => ({ name, description: name,
         input_schema: { type: 'object', properties, additionalProperties: false } })) }));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/life/kitchen-records/food_stock_lot/stock_fixture') {
+      res.end(JSON.stringify({kind:'food_stock_lot',record:{id:'stock_fixture',name:'冰箱里的青豆',quantity:'0.75',unit:'kg',
+        expires_on:'2026-12-03',note:null,revision:2}}));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/health' && (
+        url.searchParams.get('id') === 'plan_fixture' && url.searchParams.get('limit') === '1' ||
+        url.searchParams.get('q') === 'workout_plan' && url.searchParams.get('limit') === '6')) {
+      res.end(JSON.stringify({items:[{id:'plan_fixture',kind:'workout_plan',title:'周末训练',supporting:null,happened_on:null,
+        state:'active',revision:1,record_id:null,amount:null,currency:null,workout_plan:{schedule:{},detail:null}}],
+        next_cursor:null,as_of:'2026-11-30T00:00:00Z'}));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/money/return-cases' && url.searchParams.get('case_id') === 'case_fixture' && url.searchParams.get('limit') === '1') {
+      res.end(JSON.stringify({items:[{id:'case_fixture',purchase_item_id:'item_fixture',record_id:'record_fixture',name:'书包',
+        revision:2,currency:'CNY',expected_amount:'30.00',received:'10.00',remaining:'20.00',returned_on:null,note:null,refunds:[]}],
+        next_offset:null}));
       return;
     }
     if (req.method === 'GET' && url.pathname === '/api/life/owned-items' && url.searchParams.get('limit') === '1') {
@@ -105,6 +127,14 @@ const runtime = new Runtime({ store, memory: new Memory(store), config,
   driver: { availableTools: () => [], run: async (context, tools, _prompt, options) => {
     if (context.kind === 'chat') {
       const card = tools.find(tool => tool.name === 'companion_resource_card');
+      if (card && context.sourceIds?.some(id => store.get('sources', id)?.text === '把我的训练计划发给我')) {
+        const records = await card.execute({action:'list',kind:'life.workout_plan'});
+        const match = records.items?.find(row => row.title === '周末训练');
+        if (match) {
+          const detail = await card.execute({action:'attach',choice:match.choice});
+          if (detail.title) return {state:'completed',text:'这是计划：' + detail.title};
+        }
+      }
       if (card && context.sourceIds?.some(id => store.get('sources', id)?.resourceRef)) {
         const detail = await card.execute({ action: 'attach', choice: 1 });
         if (detail.title) return { state: 'completed', text: '已读到' + detail.title };

@@ -53,7 +53,7 @@ import java.text.NumberFormat
     val launchLife = rememberLifeIntentLauncher(vm, state, direct)
     if (page != null && readable) {
         val supportsLife = ref.projectId == "life" && "lifeSource" in state.bot.capabilities &&
-            (!ref.isLifeRecordCard || "lifeRecordCards" in state.bot.capabilities)
+            ref.supportsLifeCard(state.bot.capabilities)
         val openLife: () -> Unit = {
             if (!opening) jobs.launch {
                 opening = true

@@ -81,6 +81,16 @@ private val libraryId = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 private val tradeId = Regex("[1-9][0-9]{0,15}")
 
 private val sourceDigest = Regex("[a-f0-9]{64}")
+private val workflowCardLabels = mapOf(
+    "life.workout_plan" to ("训练计划" to "lifeTrainingCards"),
+    "life.return_case" to ("售后单" to "lifeReturnCards"),
+    "life.meal_plan_entry" to ("计划餐次" to "lifeKitchenCards"),
+    "life.shopping_item" to ("购物项" to "lifeKitchenCards"),
+    "life.meal_plan" to ("餐单" to "lifeKitchenCards"),
+    "life.shopping_list" to ("购物清单" to "lifeKitchenCards"),
+    "life.food_stock_lot" to ("食材批次" to "lifeKitchenCards"),
+    "life.recipe" to ("食谱" to "lifeKitchenCards"),
+)
 private val lifeRecordLabels = mapOf(
     "money_entry" to "收支记录", "purchase" to "购买记录", "measurement" to "健康测量", "observation" to "健康观测",
     "daily_wellbeing" to "身心记录", "sleep_session" to "睡眠记录", "workout_session" to "训练记录",
@@ -88,8 +98,8 @@ private val lifeRecordLabels = mapOf(
     "standalone_visit" to "独立到访",
     "reservation" to "预订", "trip_segment" to "行程路段", "owned_item" to "物品", "owned_item_event" to "物品记录",
     "project" to "生活项目", "action_completion" to "项目行动", "library_item" to "生活资料", "activity_capture" to "采集记录",
-).mapKeys { "life.${it.key}" }
-private val parentedLifeRecords = setOf("life.visit", "life.reservation", "life.trip_segment", "life.owned_item_event", "life.action_completion")
+).mapKeys { "life.${it.key}" } + workflowCardLabels.mapValues { it.value.first }
+private val parentedLifeRecords = setOf("life.meal_plan_entry", "life.shopping_item", "life.visit", "life.reservation", "life.trip_segment", "life.owned_item_event", "life.action_completion")
 
 data class ResourceRef(val kind: String, val id: String, val lifeSourceScope: String? = null, val parentId: String? = null) {
     init {
@@ -107,6 +117,9 @@ data class ResourceRef(val kind: String, val id: String, val lifeSourceScope: St
         }) { "资源引用无效。" }
     }
     val isLifeRecordCard get() = kind in lifeRecordLabels
+    val workflowCapability get() = workflowCardLabels[kind]?.second
+    fun supportsLifeCard(capabilities: Set<String>): Boolean = !isLifeRecordCard ||
+        (lifeSourceScope != null && "lifeRecordCards" in capabilities && (workflowCapability?.let(capabilities::contains) != false))
     val isWeightTrend get() = kind == "life.weightTrend"
     val projectId get() = kind.substringBefore('.')
     val label get() = lifeRecordLabels[kind] ?: when (kind) {

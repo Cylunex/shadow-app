@@ -64,7 +64,7 @@ data class InboxItem(val entryId: String, val text: String, val at: Long, val ac
 fun PendingCommand.supportedBy(capabilities: Set<String>, directGateway: Boolean): Boolean = when {
     action == "message" -> (!directGateway || "chat" in capabilities) && (attachments.isEmpty() || "attachments" in capabilities) &&
         (resource == null || "nativeResources" in capabilities && (resource.ref.lifeSourceScope == null || "lifeSource" in capabilities) &&
-            (!resource.ref.isLifeRecordCard || resource.ref.lifeSourceScope != null && "lifeRecordCards" in capabilities))
+            resource.ref.supportsLifeCard(capabilities))
     action.startsWith("work.") -> (!directGateway || "work" in capabilities) && "workDetails" in capabilities
     action.startsWith("commitment.") -> "commitmentDetails" in capabilities
     else -> "memoryActions" in capabilities

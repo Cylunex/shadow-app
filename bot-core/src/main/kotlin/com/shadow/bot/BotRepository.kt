@@ -648,7 +648,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
             require(boundSession?.gateway == null || "chat" in mutable.value.capabilities) { "当前网关未开放消息发送。" }
             require((text.isNotBlank() || attachments.isNotEmpty() || resource != null) && text.length <= 4000) { "请填写消息或添加内容，文字最多 4000 字。" }
             require(resource == null || "nativeResources" in mutable.value.capabilities) { "当前助手服务尚未支持项目卡片。" }
-            require(resource?.ref?.isLifeRecordCard != true || resource.ref.lifeSourceScope != null && "lifeRecordCards" in mutable.value.capabilities) { "当前连接未支持这张生活资料卡。" }
+            require(resource?.ref?.supportsLifeCard(mutable.value.capabilities) != false) { "当前连接未支持这张生活资料卡。" }
             require(resource?.ref?.lifeSourceScope == null || "lifeSource" in mutable.value.capabilities) { "当前助手服务无法核对这张生活卡片的来源。" }
             require(attachments.isEmpty() || "attachments" in mutable.value.capabilities) { "当前服务尚未启用附件消息。" }
             require(mutable.value.pending.size < 20) { "请先处理已有待发送消息。" }
@@ -791,7 +791,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
 
     suspend fun readResource(directory: ProjectDirectory, ref: ResourceRef): ResourcePage {
         check(directory.nativeResources && directory.projects.any { it.provides(ref) }) { "当前服务未提供这项记录。" }
-        check(!ref.isLifeRecordCard || ref.lifeSourceScope != null && "lifeRecordCards" in mutable.value.capabilities) { "当前连接未支持这张生活资料卡。" }
+        check(ref.supportsLifeCard(mutable.value.capabilities)) { "当前连接未支持这张生活资料卡。" }
         check(ref.lifeSourceScope == null || "lifeSource" in mutable.value.capabilities) { "当前连接无法核对这张生活卡片的来源。" }
         return readFromDirectory(directory) { api.resource(ref) }
     }

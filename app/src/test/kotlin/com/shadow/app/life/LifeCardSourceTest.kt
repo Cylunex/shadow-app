@@ -42,4 +42,35 @@ class LifeCardSourceTest {
         assertEquals("Weight", page.copy(ref = ResourceRef.weightTrend.copy(lifeSourceScope = owner.cardScope()))
             .workspaceIntent(context, owner).getStringExtra(LifeWorkspaceActivity.PAGE))
     }
+
+    @Test fun workflowCardsAndJournalReceiptsOpenTheirExactNativeRecord() {
+        val owner = ProductSession("owner-local", "subject_fixture", "https://life.example.com", "{}",
+            issuer = "https://id.example.com", environmentId = "fixture", generation = 7)
+        val context = RuntimeEnvironment.getApplication()
+        val id = "record_workflow"
+        for ((kind, screen, idKey) in listOf(
+            Triple("workout_session", LifeTrainingActivity::class.java, "session"),
+            Triple("workout_plan", LifeTrainingActivity::class.java, "plan"),
+            Triple("return_case", LifeAfterSaleActivity::class.java, "case"),
+            Triple("meal_plan", LifeKitchenActivity::class.java, "id"),
+            Triple("recipe", LifeKitchenActivity::class.java, "id"),
+            Triple("shopping_list", LifeKitchenActivity::class.java, "id"),
+            Triple("food_stock_lot", LifeKitchenActivity::class.java, "id"),
+            Triple("meal_plan_entry", LifeKitchenActivity::class.java, "childId"),
+            Triple("shopping_item", LifeKitchenActivity::class.java, "childId"),
+        )) {
+            val parent = "parent_workflow".takeIf { kind == "meal_plan_entry" || kind == "shopping_item" }
+            val ref = ResourceRef("life.$kind",id,owner.cardScope(),parent)
+            val page = ResourcePage(ref, "显示名称可变", "", emptyList())
+            val route = page.workspaceIntent(context,owner)
+            assertEquals(screen.name,route.component?.className)
+            assertEquals(id,route.getStringExtra(idKey))
+            if (parent != null) assertEquals(parent,route.getStringExtra("id"))
+            assertEquals(owner.accountId,route.getStringExtra("owner"))
+            assertEquals(owner.generation,route.getLongExtra("generation",-1))
+            assertEquals(ref,dayRecordForCard(kind,id,parent).cardRef()?.copy(lifeSourceScope = owner.cardScope()))
+            assertThrows(IllegalArgumentException::class.java) { page.workspaceIntent(context,owner.copy(subjectId = "other_owner")) }
+        }
+    }
+
 }

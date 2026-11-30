@@ -1,0 +1,277 @@
+package com.shadow.app.life
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.shadow.app.BotTheme
+import com.shadow.bot.ResourceRef
+import com.shadow.life.ProductSession
+import org.json.JSONObject
+import java.time.LocalDate
+
+class LifeKitchenActivity : ComponentActivity() {
+    companion object {
+        internal fun intent(context: Context, owner: ProductSession, kind: String? = null, id: String? = null, parentId: String? = null): Intent {
+            require((kind == null) == (id == null))
+            val parentKind = kitchenParentKind(kind)
+            require((parentId != null) == (parentKind != null))
+            if (kind != null) {
+                require(kitchenId.matches(requireNotNull(id)))
+                KitchenTarget(parentKind ?: KitchenKind.entries.single { it.wire == kind },parentId ?: id)
+            }
+            return Intent(context,LifeKitchenActivity::class.java).putExtra("owner",owner.accountId).putExtra("subject",owner.subjectId)
+                .putExtra("generation",owner.generation).putExtra("kind",parentKind?.wire ?: kind).putExtra("id",parentId ?: id)
+                .apply { if (parentId != null) putExtra("childKind",kind).putExtra("childId",id) }
+        }
+    }
+    private val model by viewModels<LifeKitchenModel>()
+    override fun onResume() { super.onResume(); model.foreground() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        enableEdgeToEdge()
+        setContent { BotTheme {
+            val children = rememberLifeChildLauncher(this)
+            val owner = model.owner
+            val target = model.target
+            val back = {
+                if (model.draft != null && owner != null && model.receipt?.status != JournalStatus.QUEUED && !model.recoveryPending) model.backFromForm()
+                else finish()
+            }
+            BackHandler(onBack = back)
+            Surface(Modifier.fillMaxSize()) {
+                Column(Modifier.safeDrawingPadding().fillMaxSize()) {
+                    TextButton(onClick = back) { Text("返回") }
+                    val form = model.draft
+                    when {
+                        owner == null -> model.error?.let { KitchenProblem(it,model::foreground) } ?: LinearProgressIndicator(Modifier.fillMaxWidth())
+                        model.recoveryPending -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        model.receipt != null -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val receipt = requireNotNull(model.receipt)
+                            Text(receipt.message, style = MaterialTheme.typography.titleMedium)
+                            model.error?.let { Text(it,color = MaterialTheme.colorScheme.error) }
+                            if (receipt.conflict || receipt.canCorrect) OutlinedButton(onClick = model::backFromForm) { Text("重新打开当前版本") }
+                            else TextButton(onClick = model::retry, enabled = !model.busy) { Text(if (receipt.status == JournalStatus.COMMITTED) "回读当前记录" else "按原请求重试") }
+                        }
+                        form != null -> KitchenForm(model,form)
+                        target != null && model.record != null -> {
+                            val row = requireNotNull(model.record)
+                            val gateway = intent.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION)
+                                ?.takeIf { callingActivity?.packageName == packageName && intent.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS,false) }
+                            val features = intent.getStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES).orEmpty()
+                            val scope by produceState<String?>(null,gateway,owner,target) {
+                                if (gateway != null) value = try { verifiedLifeCardScope(this@LifeKitchenActivity,owner,gateway) }
+                                    catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { null }
+                            }
+                            KitchenDetails(model,target,row,{ next -> children(intent(this@LifeKitchenActivity,owner,next.kind.wire,next.id)) },{ purchase ->
+                                children(LifeDayDetailActivity.intent(this@LifeKitchenActivity, owner, DayRecordTarget("money","purchase",purchase,null)))
+                            },{ sub,child,parent ->
+                                children(intent(this@LifeKitchenActivity,owner,sub,child,parent))
+                            },{
+                                children(LifeDailyEntryActivity.recipeIntent(this@LifeKitchenActivity,owner,target.id,row.getInt("revision"),row.getString("title")))
+                            }) { ref,label ->
+                                val verified = scope
+                                if (gateway != null && verified != null && ref.workflowCapability in features) TextButton(onClick = {
+                                    setResult(RESULT_OK,lifeCardResult(ref,verified,gateway)); finish()
+                                }) { Text(label) }
+                            }
+                        }
+                        else -> KitchenHome(model, { next -> children(intent(this@LifeKitchenActivity,owner,next.kind.wire,next.id)) },
+                            { planId,entryId -> children(intent(this@LifeKitchenActivity,owner,"meal_plan_entry",entryId,planId)) })
+                    }
+                }
+            }
+        } }
+    }
+}
+
+@Composable private fun KitchenProblem(message: String, retry: () -> Unit) {
+    Column(Modifier.padding(16.dp)) { Text(message,color = MaterialTheme.colorScheme.error); TextButton(onClick = retry) { Text("重新读取") } }
+}
+internal fun String.kitchenQuantity(): String = toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: this
+private fun JSONObject.qty(key: String = "quantity", unit: String = "unit") =
+    listOfNotNull(kText(key)?.kitchenQuantity(),kText(unit)).joinToString(" ")
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun KitchenHome(model: LifeKitchenModel, open: (KitchenTarget) -> Unit,
+    openEntry: (planId: String, entryId: String) -> Unit) {
+    val tabs = buildList {
+        if (KitchenKind.Plan.readCapability in model.caps) {
+            add("day" to "按日"); add("plans" to "餐单"); add("lists" to "购物"); add("lots" to "库存")
+        }
+        if (KitchenKind.Recipe.readCapability in model.caps) add("recipes" to "食谱")
+    }
+    val tab = model.tab.takeIf { name -> tabs.any { it.first == name } } ?: tabs.firstOrNull()?.first
+    val kind = when (tab) { "recipes" -> KitchenKind.Recipe; "lots" -> KitchenKind.Lot; "lists" -> KitchenKind.List; else -> KitchenKind.Plan }
+    val records = model.rows[kind].orEmpty()
+    var search by rememberSaveable(model.search) { mutableStateOf(model.search) }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Text("厨房",style = MaterialTheme.typography.headlineMedium) }
+        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) { for ((name,label) in tabs)
+            FilterChip(selected = tab == name,onClick = { model.selectTab(name) },label = { Text(label) }) } }
+        when {
+            tab == null -> item { Text("当前生活账号没有厨房读取权限。") }
+            tab == "recipes" -> item {
+                OutlinedTextField(search,{ search = it.take(200) },Modifier.fillMaxWidth(),singleLine = true,label = { Text("食谱名称") })
+                Row {
+                    TextButton(onClick = { model.filterRecipes(search) }) { Text("搜索") }
+                    if (KitchenAction.Recipe.capability in model.caps) TextButton(onClick = { model.begin(KitchenAction.Recipe) }) { Text("新建食谱") }
+                }
+            }
+            else -> {
+                if (kind == KitchenKind.Plan && KitchenAction.Plan.capability in model.caps) item {
+                    OutlinedButton(onClick = { model.begin(KitchenAction.Plan) }) { Text("创建餐单") }
+                }
+                if (tab == "lots" && KitchenAction.Stock.capability in model.caps) item {
+                    OutlinedButton(onClick = { model.begin(KitchenAction.Stock) }) { Text("添加食材批次") }
+                }
+            }
+        }
+        val error = if (kind == KitchenKind.Recipe) model.recipeError else model.planningError
+        if (error != null) item { KitchenProblem(error,model::foreground) }
+        else if (tab == "day") {
+            item { JournalDateSelector(model.day,model::selectDay) }
+            val entries = records.flatMap { plan -> plan.kRows("entries").filter { it.getString("plan_date") == model.day.toString() }
+                .map { plan to it } }.sortedBy { (_,entry) -> mealLabels.keys.indexOf(entry.getString("meal_type")) }
+            if (entries.isEmpty()) item { Text("当前餐单中，这天没有安排餐次。") }
+            items(entries,key = { it.second.getString("id") }) { (plan,entry) ->
+                KitchenRecordButton(entry.getString("title"),"${mealLabels[entry.getString("meal_type")]} · ${entry.getString("servings").kitchenQuantity()} 份 · ${plan.getString("title")}") {
+                    openEntry(plan.getString("id"),entry.getString("id"))
+                }
+            }
+            if (model.dayFiltered && (model.hasPreviousDayPage || model.nextDayCursor != null)) item { Row {
+                TextButton(onClick = { model.dayPage(false) },enabled = model.hasPreviousDayPage) { Text("上一页") }
+                TextButton(onClick = { model.dayPage(true) },enabled = model.nextDayCursor != null) { Text("下一页") }
+            } }
+        } else if (tab != null) {
+            if (records.isEmpty()) item { Text(if (tab == "recipes" && model.search.isNotBlank()) "没有匹配的食谱。" else "暂无${kind.label}。") }
+            items(records,key = { it.getString("id") }) { row ->
+                val detail = when (kind) {
+                    KitchenKind.Plan -> "${row.getString("starts_on")} 至 ${row.getString("ends_on")} · ${row.kRows("entries").size} 餐"
+                    KitchenKind.List -> "${row.kRows("items").count { it.getString("state") == "needed" }} 项待买"
+                    KitchenKind.Lot -> listOfNotNull(row.qty(),row.kText("expires_on")?.let { "$it 到期" }).joinToString(" · ")
+                    KitchenKind.Recipe -> listOfNotNull(row.getString("servings").kitchenQuantity() + " 份",if (row.kText("state") == "archived") "已归档" else null).joinToString(" · ")
+                }
+                KitchenRecordButton(row.getString(if (kind == KitchenKind.Lot) "name" else "title"),detail) { open(row.kTarget(kind)) }
+            }
+        }
+        if (error == null && (kind == KitchenKind.Lot && model.stockTruncated || kind == KitchenKind.Plan && records.size == 50 && !(tab == "day" && model.dayFiltered) ||
+                kind == KitchenKind.List && (records.size == 100 || model.rows[KitchenKind.Plan]?.size == 50) || kind == KitchenKind.Recipe && records.size == 100))
+            item { Text(if (kind == KitchenKind.Recipe) "当前最多展示 100 个匹配食谱，可搜索具体名称。" else "当前显示服务返回的最近记录。",style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+@Composable private fun KitchenRecordButton(title: String, detail: String, open: () -> Unit) {
+    OutlinedCard(onClick = open,modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp)) {
+            Text(title,style = MaterialTheme.typography.titleMedium)
+            Text(detail,style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun KitchenDetails(model: LifeKitchenModel,target: KitchenTarget,row: JSONObject,
+    open: (KitchenTarget)->Unit, purchase: (String)->Unit, openChild: (String,String,String)->Unit, logMeal: ()->Unit,
+    discuss: @Composable (ResourceRef,String)->Unit) {
+    val sub = model.childKind
+    val selected = sub?.let { kitchenChild(row,it,requireNotNull(model.childId)) }
+    LazyColumn(contentPadding = PaddingValues(16.dp),verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Text("${target.kind.label} · 修订 ${row.getInt("revision")}",style = MaterialTheme.typography.labelLarge) }
+        val heading = selected?.kText(if (sub == "shopping_item") "name" else "title") ?: row.getString(if (target.kind == KitchenKind.Lot) "name" else "title")
+        item { Text(heading,style = MaterialTheme.typography.headlineMedium) }
+        if (selected == null) item { discuss(ResourceRef("life.${target.kind.wire}",target.id),"发送到对话") }
+        else item { TextButton(onClick = { open(target) }) { Text("打开${target.kind.label} · ${row.getString("title")}") } }
+        model.status?.let { item { Text(it,style = MaterialTheme.typography.bodySmall) } }
+        when (target.kind) {
+            KitchenKind.Plan -> {
+                item { Text("${row.getString("starts_on")} 至 ${row.getString("ends_on")} · ${kitchenStates[row.getString("state")] ?: row.getString("state")}") }
+                if (selected == null && KitchenAction.Build.capability in model.caps) item {
+                    Button(onClick = { model.begin(KitchenAction.Build) }) { Text("生成购物清单") }
+                }
+                for ((date,entries) in (selected?.let(::listOf) ?: row.kRows("entries")).groupBy { it.getString("plan_date") }.toSortedMap()) {
+                    item { Text(date,style = MaterialTheme.typography.titleMedium) }
+                    items(entries,key = { it.getString("id") }) { entry ->
+                        Column {
+                            Text("${mealLabels[entry.getString("meal_type")]} · ${entry.getString("title")} · ${entry.getString("servings").kitchenQuantity()} 份")
+                            discuss(ResourceRef("life.meal_plan_entry",entry.getString("id"),parentId = target.id),"讨论这餐")
+                            val recipe = entry.kText("recipe_id")
+                            val snapshot = entry.optJSONObject("recipe_snapshot")
+                            val original = snapshot?.optJSONObject("recipe")
+                            if (recipe != null && snapshot != null && original != null && original.kText("id") == recipe && original.getInt("revision") == entry.getInt("recipe_revision")) {
+                                for (line in snapshot.kRows("items")) Text(listOf(line.getString("name"),line.qty("planned_quantity")).filter(String::isNotBlank).joinToString(" · "),style = MaterialTheme.typography.bodySmall)
+                                if (KitchenKind.Recipe.readCapability in model.caps) TextButton(onClick = { open(KitchenTarget(KitchenKind.Recipe,recipe)) }) {
+                                    Text("打开食谱 · 计划采用修订 ${entry.getInt("recipe_revision")}")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            KitchenKind.List -> {
+                val plan = row.getString("meal_plan_id")
+                item { TextButton(onClick = { open(KitchenTarget(KitchenKind.Plan,plan)) }) { Text("查看来源餐单 · 生成时修订 ${row.getInt("meal_plan_revision")}") } }
+                items(selected?.let(::listOf) ?: row.kRows("items"),key = { it.getString("id") }) { item ->
+                    val state = item.getString("state")
+                    Column {
+                        Text(listOf(item.getString("name"),item.qty()).filter(String::isNotBlank).joinToString(" · "),style = MaterialTheme.typography.titleMedium)
+                        discuss(ResourceRef("life.shopping_item",item.getString("id"),parentId = target.id),"讨论这项")
+                        val sources = item.optJSONArray("source_entry_ids")
+                        if (sources != null) for (i in 0 until sources.length()) {
+                            val source = sources.getString(i)
+                            if (kitchenId.matches(source)) TextButton(onClick = { openChild("meal_plan_entry",source,plan) }) {
+                                Text(if (sources.length() == 1) "查看来源餐次" else "查看来源餐次 ${i+1}")
+                            }
+                        }
+                        if (!item.isNull("purchase_item_id")) Text("已关联购买明细，改为待买或跳过会解除该关联。",style = MaterialTheme.typography.bodySmall)
+                        if (KitchenAction.Item.capability in model.caps && row.kText("state") != "cancelled") {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { for ((key,label) in shoppingStates)
+                                FilterChip(selected = state == key,onClick = { if (key != state) model.begin(KitchenAction.Item,item,key) },label = { Text(label) }) }
+                        } else Text(shoppingStates[state] ?: state)
+                    }
+                }
+            }
+            KitchenKind.Lot -> {
+                item { Text("库存 ${row.qty()}",style = MaterialTheme.typography.titleLarge) }
+                item { Text(row.kText("expires_on")?.let { "$it 到期" } ?: "到期日未记录") }
+                row.kText("note")?.let { item { Text(it) } }
+                row.kText("purchase_record_id")?.takeIf(kitchenId::matches)?.let { id -> item {
+                    TextButton(onClick = { purchase(id) }) { Text("查看来源购买记录") }
+                } }
+                if (KitchenAction.Stock.capability in model.caps) item { OutlinedButton(onClick = { model.begin(KitchenAction.Stock) }) { Text("更新库存") } }
+                if ("life.stock_recipes" in model.caps) item { KitchenStockRecipes(model,target,row.getInt("revision"),open) }
+            }
+            KitchenKind.Recipe -> {
+                item { Text("${row.getString("servings").kitchenQuantity()} 份" + if (row.kText("state") == "archived") " · 已归档" else "") }
+                if (row.kText("state") == "active" && "life.record_meal_from_recipe" in model.caps) item {
+                    Button(onClick = logMeal) { Text("按这份食谱记一餐") }
+                }
+                if (row.kText("state") == "active" && KitchenAction.Plan.capability in model.caps) item {
+                    Button(onClick = { model.begin(KitchenAction.Plan) }) { Text("用这份食谱排餐") }
+                }
+                if (KitchenAction.Recipe.capability in model.caps) item { TextButton(onClick = { model.begin(KitchenAction.Recipe) }) { Text("修订食谱") } }
+                items(row.kRows("items").sortedBy { it.getInt("position") }) { entry ->
+                    val item = entry.getJSONObject("snapshot"); Text(listOf(item.getString("name"),item.qty()).filter(String::isNotBlank).joinToString(" · "))
+                }
+                row.kText("instructions")?.let { item { Text("做法",style = MaterialTheme.typography.titleMedium); Text(it) } }
+                row.kText("source_url")?.let { item { androidx.compose.foundation.text.selection.SelectionContainer { Text(it) } } }
+            }
+        }
+    }
+}

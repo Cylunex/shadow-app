@@ -6,6 +6,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 internal enum class DailyEntry(val label: String, val capability: String, val resource: String) {
+    RecipeMeal("按食谱记一餐", "life.record_meal_from_recipe", "meal"),
     Purchase("记购买", "life.record_purchase", "purchase"),
     Refund("登记已到账退款", "money.record_refund", "money_entry"),
     Measurement("记健康指标", "health.record_measurement", "health_measurement"),
@@ -16,6 +17,7 @@ internal enum class DailyEntry(val label: String, val capability: String, val re
 
     fun checkOrigin(parent: String?, currency: String?) {
         when (this) {
+            RecipeMeal -> require(parent?.matches(Regex("[a-z][a-z0-9_]{7,127}")) == true && currency == null)
             Visit -> require((parent == null || parent.matches(Regex("trip_[a-z0-9_]+"))) && currency == null)
             Refund -> require(parent?.matches(Regex("money_[a-z0-9_]+")) == true && currency?.matches(Regex("[A-Z]{3}")) == true)
             else -> require(parent == null && currency == null)
@@ -27,7 +29,7 @@ internal data class DailyEntryInput(
     val date: LocalDate, val zoneId: String, val name: String = "", val note: String = "",
     val amount: String = "", val lines: String = "", val choice: String = "offline_purchase",
     val minutes: String = "", val distance: String = "", val end: LocalDate = date,
-    val metric: String = "heart_rate", val unit: String = "", val url: String = "",
+    val metric: String = "heart_rate", val unit: String = "", val url: String = "", val recipeRevision: Int? = null,
 ) {
     fun command(form: DailyEntry, parent: String?, currency: String?): JournalCommand {
         form.checkOrigin(parent, currency)
@@ -44,6 +46,17 @@ internal data class DailyEntryInput(
         }
         if (form != DailyEntry.Workout && form != DailyEntry.Library) text("note", note, 2000)
         when (form) {
+            DailyEntry.RecipeMeal -> {
+                require(recipeRevision != null && recipeRevision > 0 && choice in mealLabels) { "请从食谱详情重新选择餐别。" }
+                val percent = amount.trim()
+                require(decimal.matches(percent)) { "请输入实际吃掉的百分比。" }
+                val fraction = percent.toBigDecimal().movePointLeft(2).stripTrailingZeros()
+                require(fraction.signum() > 0 && fraction <= java.math.BigDecimal.ONE && fraction.scale() <= 6) {
+                    "食用比例须大于 0% 且不超过 100%，最多四位小数。"
+                }
+                input.put("recipe_id",parent).put("expected_recipe_revision",recipeRevision)
+                    .put("meal_type",choice).put("consumed_fraction",fraction.toPlainString())
+            }
             DailyEntry.Purchase -> {
                 text("merchant_name_raw", name, 200)
                 require(choice in purchaseScenes.keys) { "请选择购买场景。" }

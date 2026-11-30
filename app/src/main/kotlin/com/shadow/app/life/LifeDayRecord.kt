@@ -18,9 +18,20 @@ internal data class DayRecordTarget(val domain: String, val kind: String, val id
             "money" -> when (kind) {
                 "money_entry" -> "/api/life/records/$id?sections=money"
                 "purchase" -> "/api/life/records/$id?sections=purchase"
+                "return_case" -> "/api/money/return-cases?case_id=$id&limit=1"
                 else -> null
             }
-            "health" -> if (kind in healthKinds || kind == "weight_sample") "/api/health/records/$id" else null
+            "health" -> when (kind) {
+                "workout_plan" -> "/api/health?id=$id&limit=1"
+                in healthKinds, "weight_sample" -> "/api/health/records/$id"
+                else -> null
+            }
+            "kitchen" -> when (kind) {
+                "meal_plan_entry" -> parentId?.let { "/api/life/kitchen-records/meal_plan/$it" }
+                "shopping_item" -> parentId?.let { "/api/life/kitchen-records/shopping_list/$it" }
+                "meal_plan", "shopping_list", "food_stock_lot", "recipe" -> "/api/life/kitchen-records/$kind/$id"
+                else -> null
+            }
             "travel" -> when (kind) {
                 "trip" -> "/api/travel/trips/$id"
                 "visit" -> parentId?.let { "/api/travel/trips/$it" } ?: "/api/travel/visits/$id"
@@ -55,7 +66,9 @@ internal fun dayRecordForCard(kind: String, id: String, parent: String?): DayRec
     val domain = when (kind) {
         "meal" -> "meals"
         "money_entry", "purchase" -> "money"
-        in healthKinds -> "health"
+        "return_case" -> "money"
+        "workout_plan", in healthKinds -> "health"
+        "meal_plan", "shopping_list", "food_stock_lot", "recipe", "meal_plan_entry", "shopping_item" -> "kitchen"
         "trip", "visit", "reservation", "trip_segment" -> "travel"
         "activity_capture", "library_item" -> "library"
         "owned_item", "owned_item_event" -> "items"

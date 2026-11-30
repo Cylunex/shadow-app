@@ -76,6 +76,7 @@ import java.util.UUID
                         .putExtra("initialType", mealType).putExtra("initialNote", note.trim()).putStringArrayListExtra("names", ArrayList(foods))
                         .putExtra("command", commandId)
                     if (gateway != null) request.putExtra(LifeWorkspaceActivity.GATEWAY_SESSION, gateway)
+                        .putStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES, host?.intent?.getStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES))
                         .putExtra(LifeWorkspaceActivity.RECORD_CARDS, host?.intent?.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false) == true)
                     advanced.launch(request)
                 }) { Text("逐项填写份量、营养与付款") }
