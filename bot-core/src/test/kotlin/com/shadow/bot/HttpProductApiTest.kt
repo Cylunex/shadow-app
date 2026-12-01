@@ -7,6 +7,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HttpProductApiTest {
+    @Test fun attachmentLimitIsCheckedWithBoundedReads() {
+        fun source(bytes: Long) = AttachmentSource {
+            object : java.io.InputStream() {
+                var remaining = bytes
+                override fun read() = error("whole-file read")
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    require(length <= 65536)
+                    if (remaining == 0L) return -1
+                    val count = minOf(remaining, length.toLong()).toInt()
+                    remaining -= count
+                    return count
+                }
+            }
+        }
+        assertEquals(AttachmentSource.MAX_BYTES, source(AttachmentSource.MAX_BYTES).inspect().first)
+        assertThrows(IllegalArgumentException::class.java) { source(AttachmentSource.MAX_BYTES + 1).inspect() }
+        assertThrows(IllegalArgumentException::class.java) { source(0).inspect() }
+    }
+
     @Test fun commitmentsUseScopedConditionalReadAndOriginalCommandTarget() = runBlocking {
         MockWebServer().use { server ->
             val api = HttpProductApi.fixture(server.url("/proxy/"))

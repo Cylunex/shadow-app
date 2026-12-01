@@ -62,7 +62,7 @@ internal fun rememberLifeIntentLauncher(vm: BotViewModel, state: ScreenState, di
             "lifeSource" in bot.capabilities && bot.projectDirectory?.nativeResources == true &&
             (!state.directGateway || "chat" in bot.capabilities)) {
             intent.putExtra(LifeWorkspaceActivity.GATEWAY_SESSION, vm.activeGatewayId)
-            intent.putStringArrayListExtra(LIFE_HOST_PROJECTS, ArrayList(bot.projectDirectory?.projects.orEmpty().filter { it.preview != null || it.weightTrend }.map { it.id }))
+            intent.putStringArrayListExtra(LIFE_HOST_PROJECTS, ArrayList(bot.projectDirectory?.projects.orEmpty().filter { it.id in com.shadow.app.activeMobileProjects && (it.preview != null || it.weightTrend) }.map { it.id }))
             intent.putStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES, ArrayList(bot.capabilities))
             intent.putExtra(LifeWorkspaceActivity.RECORD_CARDS, "lifeRecordCards" in bot.capabilities)
         }

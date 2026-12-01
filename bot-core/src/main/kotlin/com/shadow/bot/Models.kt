@@ -107,7 +107,7 @@ data class AttachmentDraft(val id: String, val uri: String = "", val name: Strin
 data class SavedState(val session: Session? = null, val pending: List<PendingCommand> = emptyList(),
     val drafts: Map<String, String> = emptyMap(), val workDrafts: Map<String, String> = emptyMap(),
     val attachmentDrafts: Map<String, List<AttachmentDraft>> = emptyMap(), val commitmentDrafts: Map<String, String> = emptyMap(),
-    val resourceDrafts: Map<String, ResourceDraft> = emptyMap())
+    val resourceDrafts: Map<String, ResourceDraft> = emptyMap(), val parked: Map<String, String> = emptyMap())
 interface StateStore {
     fun read(): SavedState
     fun write(state: SavedState)
@@ -122,6 +122,22 @@ val SavedState.hasAssistantDrafts: Boolean
     get() = drafts.values.any(String::isNotBlank) || workDrafts.values.any(String::isNotBlank) ||
         commitmentDrafts.values.any(String::isNotBlank) || attachmentDrafts.values.any { it.isNotEmpty() } || resourceDrafts.isNotEmpty()
 
+private fun Session.archiveKey(): String? {
+    val identity = when {
+        oidc != null && oidc.subject.isNotBlank() -> listOf("oidc", oidc.issuer, oidc.subject, oidc.clientId)
+        gateway?.accountId != null -> listOf("gateway", requireNotNull(gateway.accountId))
+        else -> return null
+    }
+    return JSONArray(listOf(baseUrl) + identity).toString()
+}
+
+fun SavedState.parkForLogout(): SavedState {
+    if (!hasAssistantDrafts && pending.isEmpty()) return SavedState(parked = parked)
+    val key = requireNotNull(session?.archiveKey()) { "原连接缺少已验证的身份，请先处理待发消息和草稿。" }
+    val data = StateCodec.encode(copy(session = null, parked = emptyMap()))
+    return SavedState(parked = parked + (key to data))
+}
+
 /** Keep retry IDs and drafts bound to the identity that created them. */
 fun SavedState.withConnection(next: Session): SavedState {
     if (session?.canKeepData(next) == true) return copy(session = next)
@@ -129,7 +145,10 @@ fun SavedState.withConnection(next: Session): SavedState {
     require(!hasAssistantDrafts) {
         "原连接还有草稿。请先保存或清空草稿，再切换连接。"
     }
-    return SavedState(session = next)
+    val key = next.archiveKey()
+    val previous = key?.let(parked::get)
+    if (key != null && previous != null) return StateCodec.decode(previous).copy(session = next, parked = parked - key)
+    return SavedState(session = next, parked = parked)
 }
 
 internal fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
@@ -139,7 +158,8 @@ object StateCodec {
     private fun resourceJson(card: ResourceDraft) = JSONObject().put("ref", card.ref.wireJson()).put("title", card.title).put("lifeSourceScope", card.ref.lifeSourceScope)
     private fun readCard(row: JSONObject) = ResourceDraft(requireNotNull(parseResourceRef(row.getJSONObject("ref"), row.opt("lifeSourceScope"))) { "卡片资料格式无效。" }, row.getString("title"))
     fun encode(state: SavedState): String = JSONObject().apply {
-        put("version", 9)
+        put("version", 10)
+        if (state.parked.isNotEmpty()) put("parked", JSONObject(state.parked))
         state.session?.let { session -> put("session", JSONObject().put("baseUrl", session.baseUrl).put("cookies", JSONArray(session.cookies)).put("id", session.id).apply {
             session.gateway?.let { put("gateway", JSONObject().put("token", it.token).put("accountId", it.accountId)) }
             session.device?.let { put("device", JSONObject().put("id", it.id).put("token", it.token).put("expiresAt", it.expiresAt)) }
@@ -156,7 +176,7 @@ object StateCodec {
     }.toString()
     fun decode(raw: String): SavedState {
         val json = JSONObject(raw)
-        require(json.getInt("version") in 1..9) { "本地资料版本不受支持" }
+        require(json.getInt("version") in 1..10) { "本地资料版本不受支持" }
         val session = json.optJSONObject("session")?.let { row ->
             val cookies = row.getJSONArray("cookies")
             Session(row.getString("baseUrl"), (0 until cookies.length()).map(cookies::getString), row.optJSONObject("oidc")?.let {
@@ -169,7 +189,7 @@ object StateCodec {
                 it.string("workId").takeIf(String::isNotEmpty), if (it.has("expectedVersion") && !it.isNull("expectedVersion")) it.getLong("expectedVersion") else null,
                 (it.optJSONArray("attachments") ?: JSONArray()).objects().map(::parseAttachment), it.string("memoryId").takeIf(String::isNotEmpty), it.string("commitmentId").takeIf(String::isNotEmpty),
                 if (it.isNull("resource")) null else readCard(it.getJSONObject("resource")))
-        }, drafts = stringMap(json.optJSONObject("drafts")), workDrafts = stringMap(json.optJSONObject("workDrafts")), commitmentDrafts = stringMap(json.optJSONObject("commitmentDrafts")),
+        }, parked = stringMap(json.optJSONObject("parked")), drafts = stringMap(json.optJSONObject("drafts")), workDrafts = stringMap(json.optJSONObject("workDrafts")), commitmentDrafts = stringMap(json.optJSONObject("commitmentDrafts")),
             resourceDrafts = json.optJSONObject("resourceDrafts")?.let { cards -> cards.keys().asSequence().associateWith { readCard(cards.getJSONObject(it)) } }.orEmpty(),
             attachmentDrafts = json.optJSONObject("attachmentDrafts")?.let { entries -> entries.keys().asSequence().associateWith { entry ->
                 entries.getJSONArray(entry).objects().map { row ->

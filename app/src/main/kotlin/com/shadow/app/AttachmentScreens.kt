@@ -83,13 +83,13 @@ internal fun attachmentSize(bytes: Long) = if (bytes < 1024 * 1024) "${(bytes + 
         if (preview.attachment.mediaType.startsWith("image/")) value = withContext(Dispatchers.Default) {
             runCatching {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(preview.bytes, 0, preview.bytes.size, bounds)
+                preview.input().use { BitmapFactory.decodeStream(it, null, bounds) }
                 val options = BitmapFactory.Options().apply {
                     var sample = 1
                     while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) sample *= 2
                     inSampleSize = sample
                 }
-                BitmapFactory.decodeByteArray(preview.bytes, 0, preview.bytes.size, options)?.asImageBitmap()
+                preview.input().use { BitmapFactory.decodeStream(it, null, options) }?.asImageBitmap()
             }.getOrNull()
         }
     }

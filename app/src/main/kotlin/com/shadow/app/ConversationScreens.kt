@@ -63,9 +63,11 @@ import kotlinx.coroutines.launch
                 state.sharedResource?.let { Text(it.title.ifBlank { it.ref.label }, style = MaterialTheme.typography.bodySmall) }
                 state.sharedText?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (state.systemShare && state.sharedText != null && state.sharedUris.isNotEmpty()) Text("仅保存文字后，附件仍可发给伙伴。", style = MaterialTheme.typography.bodySmall)
                 Row {
-                    if (state.systemShare && state.sharedText != null && state.sharedUris.isEmpty()) {
-                        TextButton(onClick = vm::collectSharedText) { Text("存入我的资料") }
+                    if (state.systemShare && state.sharedText != null ) {
+                        val mixed = state.sharedUris.isNotEmpty()
+                        TextButton(onClick = { vm.collectSharedText(mixed) }) { Text(if (mixed) "仅保存文字" else "存入我的资料") }
                     }
                     TextButton(onClick = vm::dismissShare) { Text("取消") }
                 }

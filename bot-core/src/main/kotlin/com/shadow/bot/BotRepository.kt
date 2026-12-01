@@ -1,5 +1,9 @@
 package com.shadow.bot
 
+import kotlinx.coroutines.Dispatchers
+
+import kotlinx.coroutines.withContext
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -228,6 +232,25 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         clearWorks()
         mutable.value = mutable.value.copy(workBrowser = WorkBrowserState(active = true, query = query.trim(), status = status))
     }
+    suspend fun overviewWorks(query: String): List<Work> {
+        require(query == query.trim() && query.length <= 120)
+        val status = if (query.isEmpty()) "ongoing" else ""
+        val initial = mutable.value
+        check(currentSession() && initial.connected && !initial.needsLogin && "workBrowse" in initial.capabilities)
+        val version = generation
+        val epoch = memoryEpoch
+        val rows = mutableListOf<Work>()
+        for (role in initial.roles.filterNot { it.archived }) {
+            val page = api.workPage(role.id, query, status, limit = 3)
+            check(currentSession() && generation == version && memoryEpoch == epoch && !mutable.value.needsLogin &&
+                page.generation == version && page.epoch == epoch && role.id == page.entryId && page.query == query &&
+                page.status == status && page.items.all { it.entryId == role.id })
+            rows.addAll(page.items)
+            if (rows.size >= 3) break
+        }
+        return rows.take(3)
+    }
+
     suspend fun loadWorks(more: Boolean = false, silent: Boolean = false) {
         val request = workRequest
         val entry = mutable.value.selected ?: return
@@ -511,7 +534,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
             if (olderMessages.isNotEmpty()) olderMessages = previous.messages.filter { (it.role to it.id) !in currentIds }
             messages = olderMessages.filter { (it.role to it.id) !in currentIds } + snapshot.messages
             works = if (boundSession?.gateway == null || "work" in hello.capabilities) snapshot.works.filter { it.entryId == selected } else emptyList()
-            boundSession?.let { session -> runCatching { store.markRead(session, selected, snapshot.messages.lastOrNull()?.id.orEmpty(), snapshot.cursor) } }
+            boundSession?.let { session -> withContext(Dispatchers.IO) { runCatching { store.markRead(session, selected, snapshot.messages.lastOrNull()?.id.orEmpty(), snapshot.cursor) } } }
         }
         if (!currentSession()) return
         generation = hello.generation
@@ -524,14 +547,14 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         if (selected == null) clearBrowser(close = true)
         if (selected == null) clearCommitments(close = true)
         if (selected == null) clearGrowth(close = true)
-        runCatching {
+        withContext(Dispatchers.IO) { runCatching {
             val server = boundSession?.baseUrl
             if (server != null) {
                 val old = cacheForSession()?.takeIf { it.epoch == hello.memoryEpoch }
                 val saved = OfflineCache(server, hello.memoryEpoch, System.currentTimeMillis(), roles, selected ?: old?.entryId, if (selected != null) messages.takeLast(200) else old?.messages.orEmpty(), boundSession.id)
                 if (old?.copy(savedAt = saved.savedAt) != saved) store.writeCache(saved)
             }
-        }
+        } }
         if (selected == null || "workDetails" !in hello.capabilities) clearWorkLocked()
         else if (refreshDetails) refreshWorkLocked()
     }
@@ -624,10 +647,16 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         } // disk commit precedes network and UI acknowledgement
         mutable.value = mutable.value.copy(pending = pending)
     }
+    suspend fun uploadAttachmentSource(id: String, entryId: String, name: String, mediaType: String, source: AttachmentSource): Attachment {
+        require("attachments" in mutable.value.capabilities && mutable.value.roles.any { it.id == entryId }) { "当前服务尚未启用附件上传。" }
+        return guardedTransfer { api.uploadAttachmentSource(id, entryId, name, mediaType, source) }
+    }
     suspend fun uploadAttachment(id: String, entryId: String, name: String, mediaType: String, bytes: ByteArray): Attachment {
         require("attachments" in mutable.value.capabilities && mutable.value.roles.any { it.id == entryId }) { "当前服务尚未启用附件上传。" }
         return guardedTransfer { api.uploadAttachment(id, entryId, name, mediaType, bytes) }
     }
+    suspend fun copyAttachment(attachment: Attachment, entryId: String, output: java.io.OutputStream) =
+        guardedTransfer { api.copyAttachment(attachment, entryId, output) }
     suspend fun attachmentContent(attachment: Attachment, entryId: String) = guardedTransfer { api.attachmentContent(attachment, entryId) }
     // File transfers can run alongside the inbox. Serialize only a resulting access withdrawal.
     private suspend fun <T> guardedTransfer(block: suspend () -> T): T {

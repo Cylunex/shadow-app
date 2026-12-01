@@ -136,6 +136,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun BotScreen(state: ScreenState, vm: BotViewModel) {
+    val overviewPages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val projectBrowser = rememberProjectBrowseMemory(state)
     val chatListState = remember(state.baseUrl, state.bot.selected, state.bot.projectDirectory?.connectionId) { LazyListState() }
     val searchListState = rememberLazyListState()
@@ -149,7 +150,7 @@ class MainActivity : ComponentActivity() {
             is Destination.Resource -> destination.origin
             is Destination.Project -> if (destination.picking) Destination.ResourcePicker else Destination.Ecosystem
             Destination.ResourcePicker -> Destination.Chat
-            Destination.Library, Destination.Conversations -> Destination.Ecosystem
+            Destination.Investments, Destination.Library, Destination.Conversations -> Destination.Ecosystem
             Destination.Settings -> state.settingsOrigin
             Destination.MessageContext -> Destination.Search
             Destination.WorkDetail -> state.workOrigin
@@ -177,6 +178,7 @@ class MainActivity : ComponentActivity() {
             is Destination.Project -> state.bot.projectDirectory?.projects?.find { it.id == destination.id }?.title?.ifBlank { destination.id } ?: "项目内容"
             is Destination.Resource -> destination.ref.label
             Destination.ResourcePicker -> "选择项目卡片"
+            Destination.Investments -> "投资组合"
             Destination.Ecosystem -> "个人概览"
             Destination.Library -> "我的资料"
             Destination.Conversations -> "我的助手"
@@ -228,8 +230,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
             when (val destination = state.destination) {
-                Destination.Ecosystem, Destination.ResourcePicker, is Destination.Project -> EcosystemScreen(state, vm, projectBrowser)
-                is Destination.Resource -> ResourceScreen(state, vm, destination.ref, projectBrowser::refresh)
+                Destination.Ecosystem -> overviewPages.SaveableStateProvider("overview-" + vm.overviewSessionKey) { EcosystemScreen(state, vm, projectBrowser) }
+                Destination.ResourcePicker, is Destination.Project -> EcosystemScreen(state, vm, projectBrowser)
+                Destination.Investments -> FoliantScreen(vm)
+                is Destination.Resource -> if (destination.ref.kind == "foliant.trade" && '_' in destination.ref.id && FoliantClient.configured)
+                    FoliantScreen(vm, destination.ref.id) else ResourceScreen(state, vm, destination.ref, projectBrowser::refresh)
                 Destination.Library -> PersonalLibraryScreen(vm::discussInAssistant, state.libraryIncomingText, vm::libraryTextHandled)
                 Destination.Conversations -> Contacts(state, vm)
                 Destination.Chat -> key(state.bot.selected) { Chat(state, vm, chatListState) }
@@ -288,6 +293,8 @@ class MainActivity : ComponentActivity() {
     var address by remember(state.baseUrl, direct) { mutableStateOf(if (direct == state.directGateway) state.baseUrl else "") }
     var token by remember(direct) { mutableStateOf("") }
     LazyColumn(contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item { Text("统一账号", style = MaterialTheme.typography.headlineSmall) }
+        item { AccountSources(state, vm) }
         item { AppearanceSettings() }
         item { Text("连接我的助手", style = MaterialTheme.typography.headlineSmall) }
         item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -22,6 +22,9 @@ class OidcLoginActivity : Activity() {
     private lateinit var service: AuthorizationService
     private lateinit var store: SecureStateStore
     private lateinit var status: TextView
+    private val foliant get() = intent.getBooleanExtra("foliant", false)
+    private val domain get() = if (foliant) "foliant" else "losna"
+    private val attemptFile get() = if (foliant) "foliant-login" else "oidc-login"
     private var attemptId = ""
     override fun onCreate(savedInstanceState: Bundle?) {
         applyShadowTheme()
@@ -38,12 +41,22 @@ class OidcLoginActivity : Activity() {
             if (pending() == null) failed("登录已中断，请返回重新登录。")
             return
         }
+        attemptId = UUID.randomUUID().toString()
+        if (!com.shadow.auth.BrowserLogin.begin(this, domain, attemptId)) {
+            status.text = "请先完成或取消正在进行的统一登录。"
+            return
+        }
         scope.launch {
             try {
-                val base = HttpProductApi.normalizeBase(requireNotNull(intent.getStringExtra("base")))
-                val current = store.read()
-                require(current.pending.isEmpty() || current.session?.let { it.baseUrl == base && it.gateway == null } == true) { "请先处理原服务的待发记录。" }
-                val config = NativeLoginConfig.parse(base, HttpProductApi.from(Session(base, emptyList())).nativeLoginConfig())
+                val config = if (foliant) FoliantClient.config() else {
+                    val base = HttpProductApi.normalizeBase(requireNotNull(intent.getStringExtra("base")))
+                    val current = store.read()
+                    require(current.pending.isEmpty() || current.session?.let { it.baseUrl == base && it.gateway == null } == true) { "请先处理原服务的待发记录。" }
+                    NativeLoginConfig.parse(base, HttpProductApi.from(Session(base, emptyList())).nativeLoginConfig()).also {
+                        val pinned = com.shadow.life.BuildConfig.SHADOW_OIDC_ISSUER
+                        require(pinned.isBlank() || pinned == it.issuer) { "统一账号发行方不匹配。" }
+                    }
+                }
                 AuthorizationServiceConfiguration.fetchFromIssuer(Uri.parse(config.issuer), { discovery, error ->
                     if (isFinishing || isDestroyed) return@fetchFromIssuer
                     try {
@@ -56,12 +69,12 @@ class OidcLoginActivity : Activity() {
                         }
                         require(document.optJSONArray("code_challenge_methods_supported")?.let { (0 until it.length()).any { i -> it.getString(i) == "S256" } } == true)
                         require(!document.optBoolean("require_pushed_authorization_requests")) { "当前认证要求暂不支持的登录方式。" }
-                        val request = AuthorizationRequest.Builder(discovery, config.clientId, ResponseTypeValues.CODE, Uri.parse(OIDC_REDIRECT))
-                            .setScope("openid profile offline_access").setAdditionalParameters(mapOf("resource" to config.resource)).build()
+                        val request = AuthorizationRequest.Builder(discovery, config.clientId, ResponseTypeValues.CODE, Uri.parse(if (foliant) FoliantClient.redirect else OIDC_REDIRECT))
+                            .setScope(if (foliant) FoliantClient.scope else "openid profile offline_access").setAdditionalParameters(mapOf("resource" to config.resource)).build()
                         check(request.codeVerifier != null && request.nonce != null && request.state != null)
-                        attemptId = UUID.randomUUID().toString()
-                        store.writePrivate("oidc-login", JSONObject().put("id", attemptId).put("created", System.currentTimeMillis())
-                            .put("previous", store.read().session?.id).put("base", config.base).put("issuer", config.issuer)
+                        check(com.shadow.auth.BrowserLogin.owns(this@OidcLoginActivity, domain, attemptId))
+                        store.writePrivate(attemptFile, JSONObject().put("id", attemptId).put("created", System.currentTimeMillis())
+                            .put("previous", (if (foliant) null else store.read().session?.id)).put("base", config.base).put("issuer", config.issuer)
                             .put("request", request.jsonSerializeString()).toString())
                         status.text = "请在浏览器完成登录，完成后会自动返回。"
                         @Suppress("DEPRECATION")
@@ -76,9 +89,10 @@ class OidcLoginActivity : Activity() {
             }) }
         }
     }
-    private fun pending(): JSONObject? = runCatching { validLoginAttempt(store.readPrivate("oidc-login"), attemptId, System.currentTimeMillis()) }.getOrNull()
+    private fun pending(): JSONObject? = runCatching { validLoginAttempt(store.readPrivate(attemptFile), attemptId, System.currentTimeMillis()) }.getOrNull()
     private fun cancelAttempt() {
-        runCatching { if (store.readPrivate("oidc-login")?.let(::JSONObject)?.optString("id") == attemptId) store.writePrivate("oidc-login", "{}") }
+        com.shadow.auth.BrowserLogin.finish(this, domain, attemptId)
+        runCatching { if (store.readPrivate(attemptFile)?.let(::JSONObject)?.optString("id") == attemptId) store.writePrivate(attemptFile, "{}") }
     }
     override fun onSaveInstanceState(outState: Bundle) { outState.putString("attempt", attemptId); super.onSaveInstanceState(outState) }
     @Deprecated("AppAuth uses the platform activity result contract")
@@ -86,8 +100,9 @@ class OidcLoginActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != 110) return
         try {
+            check(com.shadow.auth.BrowserLogin.owns(this@OidcLoginActivity, domain, attemptId))
             val attempt = pending() ?: error("Expired attempt")
-            store.writePrivate("oidc-login", attempt.put("consumed", true).toString())
+            store.writePrivate(attemptFile, attempt.put("consumed", true).toString())
             val response = data?.let(AuthorizationResponse::fromIntent)
             if (response == null) { cancelAttempt(); setResult(RESULT_CANCELED); finish(); return }
             val expected = AuthorizationRequest.jsonDeserialize(attempt.getString("request"))
@@ -100,7 +115,15 @@ class OidcLoginActivity : Activity() {
                 auth.update(tokens, error)
                 scope.launch {
                     try {
+                        check(com.shadow.auth.BrowserLogin.owns(this@OidcLoginActivity, domain, attemptId))
                         val base = attempt.getString("base")
+                        if (foliant) {
+                            check(base == FoliantClient.base && attempt.getString("issuer") == com.shadow.life.BuildConfig.SHADOW_OIDC_ISSUER)
+                            FoliantClient.admit(store, requireNotNull(tokens.accessToken), auth.jsonSerializeString(), attemptId)
+                            setResult(RESULT_OK)
+                            finish()
+                            return@launch
+                        }
                         val provisional = Session(base, emptyList(), OidcSession(attempt.getString("issuer"), "", expected.clientId, "", auth.jsonSerializeString()), UUID.randomUUID().toString())
                         val api = HttpProductApi.from(provisional, BearerTokens { requireNotNull(auth.accessToken) })
                         val identity = api.nativeIdentity()
@@ -109,8 +132,9 @@ class OidcLoginActivity : Activity() {
                         store.read().withConnection(verified)
                         val session = enrollMobile(api, verified)
                         var keepData = false
-                        check(store.readPrivate("oidc-login")?.let(::JSONObject)?.optString("id") == attemptId)
                         store.update { current ->
+                            check(store.readPrivate(attemptFile)?.let(::JSONObject)?.optString("id") == attemptId &&
+                                com.shadow.auth.BrowserLogin.owns(this@OidcLoginActivity, domain, attemptId))
                             check((current.session?.id ?: "") == attempt.optString("previous", "")) { "连接已变更，请重新登录。" }
                             keepData = current.session?.canKeepData(session) == true
                             current.withConnection(session)

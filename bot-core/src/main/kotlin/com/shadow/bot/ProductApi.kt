@@ -1,5 +1,6 @@
 package com.shadow.bot
 
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Cookie
@@ -14,6 +15,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+
+private suspend fun <T> okhttp3.Call.readResponse(read: (okhttp3.Response) -> T): T =
+    kotlinx.coroutines.suspendCancellableCoroutine { result ->
+        result.invokeOnCancellation { cancel() }
+        enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: IOException) {
+                result.resumeWith(Result.failure(e))
+            }
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                response.use {
+                    if (result.isActive) result.resumeWith(runCatching { read(it) })
+                }
+            }
+        })
+    }
 
 class ApiFailure(val status: Int, message: String, val accountDenied: Boolean = false) : IOException(message)
 interface ProductApi {
@@ -45,7 +61,12 @@ interface ProductApi {
     suspend fun workPage(entryId: String, query: String = "", status: String = "", before: String? = null, ifRevision: String? = null, limit: Int = 50): WorkPage =
         throw ApiFailure(503, "当前服务尚未开放事项检索。")
     suspend fun messageContext(entryId: String, anchor: MessageRef, epoch: Long, before: String? = null, after: String? = null, limit: Int = 30): MessageContextPage = throw ApiFailure(503, "当前服务尚未开放消息定位。")
+    suspend fun uploadAttachmentSource(id: String, entryId: String, name: String, mediaType: String, source: AttachmentSource): Attachment =
+        uploadAttachment(id, entryId, name, mediaType, source.open().use(::readAttachmentBytes))
     suspend fun uploadAttachment(id: String, entryId: String, name: String, mediaType: String, bytes: ByteArray): Attachment = throw ApiFailure(503, "附件上传暂不可用。")
+    suspend fun copyAttachment(attachment: Attachment, entryId: String, target: java.io.OutputStream) {
+        target.write(attachmentContent(attachment, entryId))
+    }
     suspend fun attachmentContent(attachment: Attachment, entryId: String): ByteArray = throw ApiFailure(503, "附件暂不可用。")
     suspend fun live(entryId: String): LiveReplyState = throw ApiFailure(503, "当前服务尚未开放生成预览。")
     suspend fun history(entryId: String, before: String? = null, query: String = ""): MessagePage = throw ApiFailure(503, "当前服务尚未开放历史检索。")
@@ -87,21 +108,21 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
     }
     // Never forward credentials to redirect destinations or silently retry a POST.
     private val client = OkHttpClient.Builder().cookieJar(if (bearer == null) jar else CookieJar.NO_COOKIES).followRedirects(false).followSslRedirects(false)
-        .addInterceptor { chain ->
-            val request = chain.request()
-            if (bearer == null) chain.proceed(request) else {
-                require(request.url.scheme == apiRoot.scheme && request.url.host == apiRoot.host && request.url.port == apiRoot.port &&
-                    request.url.encodedPath.startsWith(apiRoot.encodedPath)) { "请求超出当前服务范围。" }
-                val token = kotlinx.coroutines.runBlocking { bearer.token() }
-                chain.proceed(request.newBuilder().header("Authorization", "Bearer $token").removeHeader("Cookie").build())
-            }
-        }
         .retryOnConnectionFailure(false).connectTimeout(15, TimeUnit.SECONDS).callTimeout(30, TimeUnit.SECONDS).build()
+    private suspend fun authorized(request: Request): Request {
+        val tokens = bearer ?: return request
+        val url = request.url
+        require(url.scheme == apiRoot.scheme && url.host == apiRoot.host && url.port == apiRoot.port &&
+            url.encodedPath.startsWith(apiRoot.encodedPath)) { "请求超出当前服务范围。" }
+        val token = tokens.token()
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        return request.newBuilder().header("Authorization", "Bearer $token").removeHeader("Cookie").build()
+    }
     private fun endpoint(path: String) = requireNotNull(apiRoot.resolve(path))
     private suspend fun request(path: String, body: JSONObject? = null, timeout: Long = 30): JSONObject = withContext(Dispatchers.IO) {
         val builder = Request.Builder().url(endpoint(path)).header("Accept", "application/json")
         if (body != null) builder.header("X-Losna-Request", "1").post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-        client.newBuilder().callTimeout(timeout, TimeUnit.SECONDS).readTimeout(timeout, TimeUnit.SECONDS).build().newCall(builder.build()).execute().use { response ->
+        client.newBuilder().callTimeout(timeout, TimeUnit.SECONDS).readTimeout(timeout, TimeUnit.SECONDS).build().newCall(authorized(builder.build())).readResponse { response ->
             if (!response.isSuccessful) throw ApiFailure(response.code, when (response.code) {
                 401 -> "登录已过期，请重新连接。"
                 403 -> "服务拒绝了当前请求，请检查入口配置。"
@@ -142,7 +163,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         JSONObject().put("entryId", state.entryId).put("generation", state.generation).put("revision", state.revision).put("id", id).put("action", action).put("messageId", messageId).put("positionMs", positionMs), timeout = if (action == "play") 70 else 5))
     override suspend fun playbackAudio(state: Playback): ByteArray = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(endpoint("speech/audio?entryId=${encode(state.entryId)}&audioId=${encode(state.audioId)}&revision=${state.revision}")).build()
-        client.newBuilder().callTimeout(5, TimeUnit.SECONDS).build().newCall(request).execute().use { response ->
+        client.newBuilder().callTimeout(5, TimeUnit.SECONDS).build().newCall(authorized(request)).readResponse { response ->
             if (!response.isSuccessful) throw ApiFailure(response.code, "播放已转移或过期，请重新读取。")
             val body = requireNotNull(response.body)
             require(body.contentLength() in 100..5 * 1024 * 1024 && body.contentType()?.toString() == "audio/mpeg")
@@ -275,7 +296,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
     override suspend fun artifactContent(artifact: Artifact, entryId: String): ByteArray = withContext(Dispatchers.IO) {
         require(artifact.downloadable && artifact.size in 0..20L * 1024 * 1024 && Regex("[a-f0-9]{64}").matches(artifact.sha256))
         val request = Request.Builder().url(endpoint("artifact-content/${encode(artifact.id)}?entryId=${encode(entryId)}")).build()
-        client.newCall(request).execute().use { response ->
+        client.newCall(authorized(request)).readResponse { response ->
             if (!response.isSuccessful) throw ApiFailure(response.code, "成果暂不可用，请返回事项刷新。")
             val output = java.io.ByteArrayOutputStream()
             response.body!!.byteStream().use { input ->
@@ -363,32 +384,55 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         parseHandshake(row)
         return Session(base.toString(), emptyList(), id = connectionId, gateway = access.copy(accountId = gatewayAccount(row)))
     }
-    override suspend fun uploadAttachment(id: String, entryId: String, name: String, mediaType: String, bytes: ByteArray): Attachment = withContext(Dispatchers.IO) {
-        require(bytes.isNotEmpty() && bytes.size <= 20 * 1024 * 1024) { "单个附件不能超过 20 MiB。" }
+    override suspend fun uploadAttachment(id: String, entryId: String, name: String, mediaType: String, bytes: ByteArray): Attachment =
+        uploadAttachmentSource(id, entryId, name, mediaType, AttachmentSource { bytes.inputStream() })
+
+    override suspend fun uploadAttachmentSource(id: String, entryId: String, name: String, mediaType: String, source: AttachmentSource): Attachment = withContext(Dispatchers.IO) {
+        val (size, hash) = source.inspect()
+        val body = object : okhttp3.RequestBody() {
+            override fun contentType() = mediaType.toMediaType()
+            override fun contentLength() = size
+            override fun writeTo(sink: okio.BufferedSink) {
+                source.open().use { input -> check(input.copyTo(sink.outputStream(), 65536) == size) }
+            }
+        }
         val url = endpoint("attachments").newBuilder().addQueryParameter("id", id).addQueryParameter("entryId", entryId).addQueryParameter("name", name).build()
-        val request = Request.Builder().url(url).header("X-Losna-Request", "1").post(bytes.toRequestBody(mediaType.toMediaType())).build()
-        client.newBuilder().callTimeout(120, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).build().newCall(request).execute().use { response ->
+        val request = Request.Builder().url(url).header("X-Losna-Request", "1").post(body).build()
+        client.newBuilder().callTimeout(120, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).build().newCall(authorized(request)).readResponse { response ->
             if (!response.isSuccessful) throw ApiFailure(response.code, if (response.code == 401) "登录已过期，请重新连接后重试附件。" else "附件上传未完成（${response.code}），请重试。")
             val receipt = parseAttachment(JSONObject(response.body!!.string()))
-            require(receipt.id == id && receipt.name == name && receipt.bytes == bytes.size.toLong() && receipt.sha256 == sha256(bytes)) { "附件回执不匹配，请重试原附件。" }
+            require(receipt.id == id && receipt.name == name && receipt.bytes == size && receipt.sha256 == hash) { "附件回执不匹配，请重试原附件。" }
             receipt
         }
     }
-    override suspend fun attachmentContent(attachment: Attachment, entryId: String): ByteArray = withContext(Dispatchers.IO) {
+    override suspend fun attachmentContent(attachment: Attachment, entryId: String): ByteArray =
+        java.io.ByteArrayOutputStream().also { copyAttachment(attachment, entryId, it) }.toByteArray()
+    override suspend fun copyAttachment(attachment: Attachment, entryId: String, target: java.io.OutputStream): Unit = withContext(Dispatchers.IO) {
         require(attachment.bytes in 1..20L * 1024 * 1024)
         val request = Request.Builder().url(endpoint("attachments/${encode(attachment.id)}?entryId=${encode(entryId)}")).build()
-        client.newCall(request).execute().use { response ->
+        client.newCall(authorized(request)).readResponse { response ->
             if (!response.isSuccessful) throw ApiFailure(response.code, "附件暂不可用，请返回聊天刷新。")
-            val bytes = response.body!!.byteStream().use(::readAttachmentBytes)
-            require(bytes.size.toLong() == attachment.bytes && sha256(bytes) == attachment.sha256) { "附件内容不完整，请重试。" }
-            bytes
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(65536)
+            var size = 0L
+            requireNotNull(response.body).byteStream().use { input ->
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    size += n
+                    require(size <= attachment.bytes)
+                    digest.update(buffer, 0, n)
+                    target.write(buffer, 0, n)
+                }
+            }
+            require(size == attachment.bytes && digest.digest().joinToString("") { "%02x".format(it) } == attachment.sha256) { "附件内容不完整，请重试。" }
         }
     }
     suspend fun login(token: String) = withContext(Dispatchers.IO) {
         check(gateway == null && bearer == null)
         require(token.isNotBlank()) { "请输入当前 DSH 启动口令。" }
         val url = base.newBuilder().addQueryParameter("token", token.trim()).build()
-        client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+        client.newCall(Request.Builder().url(url).build()).readResponse { response ->
             if (response.code !in listOf(302, 303) || jar.loadForRequest(endpoint("handshake")).none { it.name.startsWith("dsh-auth-") })
                 throw ApiFailure(response.code, "登录未成功，请检查 DSH 地址和当前启动口令。")
         }

@@ -28,8 +28,8 @@ def uri = new URI(redirect)
 if (uri.scheme != scheme || scheme != 'com.shadow.app') {
     throw new GradleException('Life OIDC redirect scheme must match the Android callback registered by the host.')
 }
-if (uri.authority == null && uri.normalize().path == '/oauth2redirect') {
-    throw new GradleException('The Shadow assistant reserves /oauth2redirect. Give Life a separate redirect path.')
+if (uri.authority == null && uri.normalize().path in ['/oauth2redirect', '/foliant/oauth2redirect']) {
+    throw new GradleException('Life must have a different redirect path from Losna and Foliant.')
 }
 def healthEnabled = setting('HEALTH_CONNECT_ENABLED', 'false')
 if (!(healthEnabled in ['true','false'])) throw new GradleException('HEALTH_CONNECT_ENABLED must be true or false')
@@ -40,6 +40,10 @@ if (aar && !aar.isFile()) {
 }
 project.ext.lifeSamsungAar = aar
 project.ext.lifeClientConfig = [
+    SHADOW_APP_LINK_HOST    : setting('SHADOW_APP_LINK_HOST','life.example.com'),
+    FOLIANT_API_BASE         : setting('FOLIANT_API_BASE',''),
+    FOLIANT_OIDC_CLIENT_ID   : setting('FOLIANT_OIDC_CLIENT_ID','shadow-app-foliant'),
+    FOLIANT_OIDC_RESOURCE    : setting('FOLIANT_OIDC_RESOURCE',''),
     SHADOW_API_BASE         : setting('SHADOW_API_BASE','https://api.example.com'),
     SHADOW_OIDC_ISSUER      : setting('SHADOW_OIDC_ISSUER',''),
     SHADOW_OIDC_CLIENT_ID   : setting('SHADOW_OIDC_CLIENT_ID','shadow-life-android'),
@@ -50,7 +54,7 @@ project.ext.lifeClientConfig = [
 ]
 project.ext.lifeManifestConfig = [
     appAuthRedirectScheme: scheme,
-    shadowLifeAppLinkHost: setting('SHADOW_APP_LINK_HOST','life.example.com'),
+    shadowLifeAppLinkHost: project.ext.lifeClientConfig.SHADOW_APP_LINK_HOST,
     amapMapsApiKey       : project.ext.lifeClientConfig.AMAP_MAPS_API_KEY,
     googleMapsApiKey     : project.ext.lifeClientConfig.GOOGLE_MAPS_API_KEY
 ]

@@ -30,6 +30,28 @@ import org.robolectric.annotation.GraphicsMode
 class EcosystemScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun overviewCanFilterAQueryWithoutConnectingTheAssistant() {
+        val vm = BotViewModel(compose.activity.application)
+        compose.setContent { BotTheme { EcosystemScreen(ScreenState(), vm) } }
+        compose.onNodeWithText("搜索生活、投资和助手事项").performTextInput("工资")
+        compose.onNodeWithText("投资").performClick()
+        compose.onNodeWithText("Foliant · 投资").assertIsDisplayed()
+        compose.onNodeWithText("Life · 生活").assertDoesNotExist()
+        compose.onNodeWithText("全部").performClick()
+        compose.onNodeWithText("Life · 生活").assertIsDisplayed()
+    }
+
+    @Test fun portfolioCardShowsLastValuationDateAndKeepsCostWhenNoSnapshotExists() {
+        val value = mutableStateOf(org.json.JSONObject("""{"total_cost":80,"valuation":{"snap_date":"2026-11-20","total_mv":90}}"""))
+        compose.setContent { BotTheme { InvestmentValuation(value.value) } }
+        compose.onNodeWithText("估值日期 · 2026-11-20").assertIsDisplayed()
+        compose.onNodeWithText("90").assertIsDisplayed()
+        compose.runOnIdle { value.value = org.json.JSONObject("""{"total_cost":80,"valuation":null}""") }
+        compose.onNodeWithText("暂无估值").assertIsDisplayed()
+        compose.onNodeWithText("持仓成本 · 80 元").assertIsDisplayed()
+        compose.onNodeWithText("90").assertDoesNotExist()
+    }
+
     @Test fun websiteAddedOnTheHomeScreenIsPortableAndOpensTheSavedPage() {
         var saved: String? = null
         val store = PersonalLibraryStore({ saved }, { saved = it })

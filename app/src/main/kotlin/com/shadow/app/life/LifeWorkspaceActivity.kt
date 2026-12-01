@@ -35,18 +35,23 @@ import java.time.LocalDate
 
 class LifeWorkspaceActivity : ComponentActivity() {
     private val journal by viewModels<LifeJournalViewModel>()
+    private var browserId = ""
     private var loginService: OidcSessions? = null
     private var loginBusy by mutableStateOf(false)
     private var notice by mutableStateOf<String?>(null)
     private var loginRevision by mutableIntStateOf(0)
     private val life get() = application as ShadowApp
     private val authorization = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (!com.shadow.auth.BrowserLogin.owns(this, "life", browserId)) { loginBusy = false; return@registerForActivityResult }
         val response = result.data
         if (result.resultCode != RESULT_OK || response == null) {
             loginBusy = false
+            life.sessions.cancelAttempt()
+            endBrowser()
             notice = "登录已取消。"
         } else try {
             auth().complete(response) { session -> runOnUiThread {
+                endBrowser()
                 if (isDestroyed) return@runOnUiThread
                 loginBusy = false
                 notice = if (session == null) "未能完成生活账号登录，请重试。" else null
@@ -54,13 +59,15 @@ class LifeWorkspaceActivity : ComponentActivity() {
                 journal.onForeground()
                 if (session != null) SyncScheduler.schedule(this, session.accountId)
             } }
-        } catch (_: Exception) { loginBusy = false; notice = "暂时无法读取登录信息，请重试。" }
+        } catch (_: Exception) { endBrowser(); loginBusy = false; notice = "暂时无法读取登录信息，请重试。" }
     }
 
     private fun auth() = loginService ?: OidcSessions(this, life.sessions).also { loginService = it }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        browserId = savedInstanceState?.getString("loginOwner").orEmpty()
+        loginBusy = com.shadow.auth.BrowserLogin.owns(this, "life", browserId)
         if (forwardInbox(intent)) { finish(); return }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
@@ -220,18 +227,21 @@ class LifeWorkspaceActivity : ComponentActivity() {
 
     private fun login() {
         if (loginBusy) return
+        browserId = java.util.UUID.randomUUID().toString()
+        if (!com.shadow.auth.BrowserLogin.begin(this, "life", browserId)) { notice = "请先完成或取消正在进行的统一登录。"; return }
         loginBusy = true
         notice = null
         try {
             auth().loginIntent { request -> runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
-                if (request == null) {
+                if (request == null || !com.shadow.auth.BrowserLogin.owns(this, "life", browserId)) {
+                    endBrowser()
                     loginBusy = false
                     notice = "生活账号登录暂不可用，请检查服务配置或连接。"
                 } else try { authorization.launch(request) }
-                catch (_: Exception) { loginBusy = false; notice = "无法打开系统登录页面。" }
+                catch (_: Exception) { endBrowser(); loginBusy = false; notice = "无法打开系统登录页面。" }
             } }
-        } catch (_: Exception) { loginBusy = false; notice = "暂时无法读取生活账号，请重试。" }
+        } catch (_: Exception) { endBrowser(); loginBusy = false; notice = "暂时无法读取生活账号，请重试。" }
     }
 
     private fun logout() {
@@ -249,7 +259,9 @@ class LifeWorkspaceActivity : ComponentActivity() {
         journal.onForeground()
     }
 
-    override fun onDestroy() { loginService?.close(); super.onDestroy() }
+    private fun endBrowser() = com.shadow.auth.BrowserLogin.finish(this, "life", browserId)
+    override fun onSaveInstanceState(outState: Bundle) { outState.putString("loginOwner", browserId); super.onSaveInstanceState(outState) }
+    override fun onDestroy() { if (isFinishing) endBrowser(); loginService?.close(); super.onDestroy() }
 
     companion object {
         internal const val PAGE = "com.shadow.app.life.PAGE"
@@ -257,7 +269,7 @@ class LifeWorkspaceActivity : ComponentActivity() {
         private const val OWNER = "com.shadow.app.life.OWNER"
         private const val SUBJECT = "com.shadow.app.life.SUBJECT"
         private const val MEAL = "com.shadow.app.life.MEAL"
-        private const val TIMELINE = "com.shadow.app.life.TIMELINE"
+        internal const val TIMELINE = "com.shadow.app.life.TIMELINE"
         internal const val GATEWAY_SESSION = "com.shadow.app.life.GATEWAY_SESSION"
         internal const val CARD_FEATURES = "com.shadow.app.life.CARD_FEATURES"
         internal const val RECORD_CARDS = "com.shadow.app.life.RECORD_CARDS"

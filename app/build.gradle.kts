@@ -28,6 +28,7 @@ android {
 kotlin { jvmToolchain(17) }
 dependencies {
     implementation(project(":life-runtime"))
+    implementation("androidx.security:security-crypto:1.1.0")
     implementation("com.google.android.gms:play-services-maps:20.0.0")
     implementation("com.amap.api:3dmap-location-search:11.2.100_loc11.2.100_sea9.8.1")
     implementation("androidx.health.connect:connect-client:1.1.0")

@@ -37,7 +37,14 @@ class OidcSessions(private val activity:Activity,private val store:SessionStore)
   fun loginIntent(silent:Boolean=false,callback:(Intent?)->Unit){
     if(!configured){callback(null);return}
     AuthorizationServiceConfiguration.fetchFromIssuer(Uri.parse(BuildConfig.SHADOW_OIDC_ISSUER), { configuration, error ->
-      if(configuration==null||error!=null){callback(null);return@fetchFromIssuer}
+      val issuer = URI(BuildConfig.SHADOW_OIDC_ISSUER)
+      val doc = configuration?.discoveryDoc?.docJson
+      if(configuration==null || error!=null || doc?.optString("issuer")!=issuer.toString() ||
+          listOf(configuration.authorizationEndpoint, configuration.tokenEndpoint).any {
+            it == null || !sameIssuerOrigin(URI(it.toString()), issuer)
+          } || doc.optJSONArray("code_challenge_methods_supported")?.let { methods ->
+            (0 until methods.length()).any { methods.optString(it) == "S256" }
+          } != true || doc.optBoolean("require_pushed_authorization_requests")){callback(null);return@fetchFromIssuer}
       val state=randomToken();val nonce=randomToken();store.beginAttempt(state,nonce)
       val builder=AuthorizationRequest.Builder(configuration,BuildConfig.SHADOW_OIDC_CLIENT_ID,ResponseTypeValues.CODE,Uri.parse(BuildConfig.SHADOW_OIDC_REDIRECT_URI)).setState(state).setNonce(nonce).setScope("openid profile offline_access").setAdditionalParameters(mapOf("resource" to BuildConfig.SHADOW_OIDC_RESOURCE))
       if(silent)builder.setPrompt("none")
@@ -55,14 +62,15 @@ class OidcSessions(private val activity:Activity,private val store:SessionStore)
 
   fun complete(intent:Intent,callback:(ProductSession?)->Unit){
     val response=AuthorizationResponse.fromIntent(intent);val attempt=store.pendingAttempt()
-    if(response==null||attempt==null||response.request.state!=attempt.state||response.request.nonce!=attempt.nonce){store.cancelAttempt();callback(null);return}
+    if(response==null||attempt==null||response.state!=attempt.state||response.request.state!=attempt.state||response.request.nonce!=attempt.nonce || response.request.clientId!=BuildConfig.SHADOW_OIDC_CLIENT_ID ||
+        response.request.redirectUri.toString()!=BuildConfig.SHADOW_OIDC_REDIRECT_URI){callback(null);return}
     val state=AuthState().also{it.update(response,null)}
     service.performTokenRequest(response.createTokenExchangeRequest()){tokens,error->
       state.update(tokens,error);val accessToken=state.accessToken
-      if(error!=null||tokens==null||accessToken==null){store.cancelAttempt();callback(null);return@performTokenRequest}
+      if(error!=null||tokens==null||accessToken==null){store.cancelAttempt(attempt);callback(null);return@performTokenRequest}
       executor.execute{
         val identity=runCatching{loadIdentity(accessToken)}.getOrNull()
-        if(identity==null){store.cancelAttempt();callback(null);return@execute}
+        if(identity==null || identity.issuer!=BuildConfig.SHADOW_OIDC_ISSUER || identity.oidcSub.isBlank() || identity.subjectId.isBlank() || identity.environmentId.isBlank()){store.cancelAttempt(attempt);callback(null);return@execute}
         val accountId="${identity.issuer}|${identity.oidcSub}|${identity.environmentId}"
         val value=ProductSession(accountId,identity.subjectId,BuildConfig.SHADOW_API_BASE,state.jsonSerializeString(),identity.oidcSub,identity.issuer,identity.environmentId,attempt.generation,1,identity.displayName)
         callback(value.takeIf{store.acceptLogin(attempt,it)})

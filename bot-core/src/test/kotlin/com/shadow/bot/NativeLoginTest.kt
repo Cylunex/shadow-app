@@ -12,6 +12,22 @@ class NativeLoginTest {
         override fun read() = value
         override fun write(state: SavedState) { value = state }
     }
+    @Test fun logoutKeepsOriginalCommandOnlyForTheVerifiedOwner() {
+        val command = PendingCommand("stable-id", "losna", "恢复", 1)
+        val original = SavedState(session, listOf(command), drafts = mapOf("losna" to "草稿"))
+        val parked = StateCodec.decode(StateCodec.encode(original.parkForLogout()))
+        assertNull(parked.session)
+        assertFalse(StateCodec.encode(parked).contains("refresh-one"))
+        val other = session.copy(oidc = session.oidc!!.copy(subject = "other"), id = "new")
+        val signedIn = parked.withConnection(other)
+        assertTrue(signedIn.pending.isEmpty())
+        assertTrue(signedIn.drafts.isEmpty())
+        val restored = signedIn.parkForLogout().withConnection(session.copy(id = "new-owner"))
+        assertEquals(listOf(command), restored.pending)
+        assertEquals(original.drafts, restored.drafts)
+        assertTrue(restored.parked.isEmpty())
+    }
+
     @Test fun managedGrantRoundTripsWithoutUpstreamCredentialsOrIdentityLoss() {
         val session = Session("https://example.com/", emptyList(), OidcSession("https://auth.example.com", "owner", "bot", "本人", ""), "connection", DeviceGrant("device", "synthetic-grant", 12345))
         val saved = SavedState(session = session, drafts = mapOf("losna" to "synthetic draft"))

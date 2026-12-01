@@ -457,9 +457,11 @@ class BotScreenTest {
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi") fun unifiedLoginIsPrimaryAndLegacySecretsStayCollapsed() {
         val vm = model()
         compose.setContent { BotTheme { BotScreen(ScreenState(destination = Destination.Settings, baseUrl = "https://example.com/dsh/"), vm) } }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("使用统一账号登录"))
         compose.onNodeWithText("使用统一账号登录").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithText("当前启动口令").assertDoesNotExist()
         screenshot("oidc-login-320")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("使用启动口令连接"))
         compose.onNodeWithText("使用启动口令连接").performClick()
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("当前启动口令"))
         compose.onNodeWithText("当前启动口令").assertIsDisplayed()
@@ -483,7 +485,9 @@ class BotScreenTest {
         compose.onNodeWithText("使用统一账号登录").assertDoesNotExist()
         compose.onNodeWithText("https://example.com/dsh/").assertDoesNotExist()
         compose.onNodeWithText("Product API 根地址").performTextInput("https://example.com/bridge/")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("网关访问令牌"))
         compose.onNodeWithText("网关访问令牌").performTextInput("synthetic")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("连接"))
         compose.onNodeWithText("连接", useUnmergedTree = true).performScrollTo().assertIsEnabled()
         compose.onNodeWithText("Losna / DSH").performScrollTo().performClick()
         compose.onNodeWithText("网关访问令牌").assertDoesNotExist()

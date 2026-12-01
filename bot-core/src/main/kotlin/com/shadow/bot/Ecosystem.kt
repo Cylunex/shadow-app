@@ -160,7 +160,10 @@ data class ResourceRef(val kind: String, val id: String, val lifeSourceScope: St
             "life.meal" -> mealId.matches(id)
             "life.weightTrend" -> id == "30d" || weightEndDate(id) != null
             "novel.book", "mdc.work" -> libraryId.matches(id)
-            "foliant.trade" -> tradeId.matches(id) && id.toLong() <= 9007199254740991L
+            "foliant.trade" -> id.substringBefore('_').let { number ->
+                tradeId.matches(number) && number.toLong() <= 9007199254740991L &&
+                    ('_' !in id || sourceDigest.matches(id.substringAfter('_')))
+            }
             else -> false
         }) { "资源引用无效。" }
     }

@@ -13,7 +13,7 @@ import kotlin.coroutines.resumeWithException
 internal fun authenticatedApi(context: Context, store: StateStore, session: Session) =
     HttpProductApi.from(session, session.oidc?.takeIf { session.device == null }?.let { RefreshingBearerTokens(store, session) { raw -> freshTokens(context, raw) } })
 
-private suspend fun freshTokens(context: Context, raw: String): FreshBearer {
+internal suspend fun freshTokens(context: Context, raw: String): FreshBearer {
     val state = runCatching { AuthState.jsonDeserialize(raw) }.getOrElse { throw ApiFailure(401, "请重新登录统一账号。") }
     val service = AuthorizationService(context.applicationContext, strictAuthConfiguration())
     try {

@@ -116,9 +116,9 @@ internal class MealPhotoVault(private val app:ShadowApp) {
         }
         fun schedule(app:Context,o:ProductSession,id:String){
             require(mealPhotoCommand.matches(id))
-            val request=OneTimeWorkRequestBuilder<LifeMealPhotoWorker>().setInputData(workDataOf("cmd" to id,"owner" to o.accountId,"subject" to o.subjectId,"base" to o.apiBase))
+            val request=OneTimeWorkRequestBuilder<LifeMealPhotoWorker>().setInputData(workDataOf("cmd" to id,"generation" to o.generation,"owner" to o.accountId,"subject" to o.subjectId,"base" to o.apiBase))
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
-            WorkManager.getInstance(app).enqueueUniqueWork("meal-photo-$id",ExistingWorkPolicy.KEEP,request)
+            WorkManager.getInstance(app).enqueueUniqueWork("meal-photo-$id-${o.generation}",ExistingWorkPolicy.KEEP,request)
         }
         fun cameraFile(context:Context,name:String):File {
             require(name==UUID.fromString(name).toString())
@@ -143,7 +143,7 @@ class LifeMealPhotoWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p) {
         val app=applicationContext as ShadowApp
         val o=app.sessions.active()
         // WorkManager can resume this encrypted job when the original business identity returns.
-        if(o==null || o.accountId!=inputData.getString("owner") || o.subjectId!=inputData.getString("subject") || o.apiBase!=inputData.getString("base"))return@withContext Result.retry()
+        if(o==null || o.accountId!=inputData.getString("owner") || o.subjectId!=inputData.getString("subject") || o.apiBase!=inputData.getString("base") || inputData.getLong("generation",o.generation)!=o.generation)return@withContext Result.success()
         val id=inputData.getString("cmd")?:return@withContext Result.failure()
         try{MealPhotoVault(app).transfer(o,id);Result.success()}
         catch(c:CancellationException){throw c}

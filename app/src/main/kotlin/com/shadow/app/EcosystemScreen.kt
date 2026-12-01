@@ -30,6 +30,8 @@ import com.shadow.app.life.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 
+internal val activeMobileProjects = setOf("life", "foliant", "losna")
+
 internal class ProjectBrowseMemory {
     var list = LazyListState()
         private set
@@ -55,6 +57,7 @@ internal class ProjectBrowseMemory {
     return remember(route, state.bot.projectDirectory, readable) { ProjectBrowseMemory() }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun EcosystemScreen(state: ScreenState, vm: BotViewModel,
     memory: ProjectBrowseMemory = rememberProjectBrowseMemory(state)) {
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
@@ -89,7 +92,7 @@ internal class ProjectBrowseMemory {
         return
     }
     val launchLife = rememberLifeLauncher(vm, state)
-    val entries = directory?.projects.orEmpty().filter { it.id in setOf("life", "foliant", "losna") }
+    val entries = directory?.projects.orEmpty().filter { it.id in activeMobileProjects }
     val unavailable = when {
         bot.needsLogin || state.baseUrl.isEmpty() -> "连接助手服务后可读取。"
         bot.offline || bot.syncIssue != null || !bot.connected && bot.error != null -> "暂时无法读取项目目录。"
@@ -117,11 +120,26 @@ internal class ProjectBrowseMemory {
     }
     val life = entries.firstOrNull { it.id == "life" && canEnter(it) }
     val foliant = entries.firstOrNull { it.id == "foliant" && canEnter(it) }
+    var search by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("全部") }
+    val term = search.trim()
+    fun show(label: String) = term.isEmpty() || filter == "全部" || filter == label
     val colors = MaterialTheme.colorScheme
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
+            OutlinedTextField(search, { search = it.take(120) }, Modifier.fillMaxWidth(),
+                label = { Text("搜索生活、投资和助手事项") }, singleLine = true)
+            if (term.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (label in listOf("全部", "生活", "投资", "助手")) {
+                    FilterChip(selected = filter == label, onClick = { filter = label }, label = { Text(label) })
+                }
+            }
+        }
+        if (show("生活")) item(key = "life") {
             OverviewCard("Life · 生活", colors.primaryContainer) {
-                RecentProjectRecord(directory, life, vm)
+                LocalLifeOverview(term, vm, state) {
+                    if (term.isEmpty()) RecentProjectRecord(directory, life, vm)
+                }
                 TextButton(onClick = { launchLife(LifeWorkspacePage.Today) }) { Text("进入生活") }
                 TextButton(onClick = { launchLife(LifeWorkspacePage.Weight) }) { Text("体重趋势") }
                 if (life != null) TextButton(onClick = { vm.navigate(Destination.Project(life.id)) }) {
@@ -129,25 +147,38 @@ internal class ProjectBrowseMemory {
                 }
             }
         }
-        item {
+        if (show("投资")) item(key = "foliant") {
             OverviewCard("Foliant · 投资", colors.secondaryContainer) {
-                if (foliant != null) Text("来自助手连接", style = MaterialTheme.typography.labelMedium)
-                RecentProjectRecord(directory, foliant, vm)
-                if (foliant != null) TextButton(onClick = { vm.navigate(Destination.Project(foliant.id)) }) {
-                    Text(foliant.preview ?: "项目对话与事项")
+                if (FoliantClient.configured) {
+                    InvestmentOverview(term, vm)
+                    TextButton(onClick = { vm.navigate(Destination.Investments) }) { Text("查看本人投资组合") }
                 } else {
-                    Text(if (directory == null) unavailable else "当前连接未开放投资记录。")
-                    if (bot.needsLogin || state.baseUrl.isEmpty()) TextButton(onClick = { vm.navigate(Destination.Settings) }) { Text("连接设置") }
-                    else TextButton(onClick = vm::refresh, enabled = !state.connecting && !bot.busy) { Text("重新读取") }
+                    if (foliant != null) Text("来自助手连接", style = MaterialTheme.typography.labelMedium)
+                    if (term.isEmpty()) RecentProjectRecord(directory, foliant, vm)
+                    else if (foliant != null) Text("此助手连接支持浏览近期成交。")
+                    if (foliant != null) TextButton(onClick = { vm.navigate(Destination.Project(foliant.id)) }) {
+                        Text(foliant.preview ?: "项目对话与事项")
+                    } else {
+                        Text(if (directory == null) unavailable else "当前连接未开放投资记录。")
+                        if (bot.needsLogin || state.baseUrl.isEmpty()) TextButton(onClick = { vm.navigate(Destination.Settings) }) { Text("连接设置") }
+                        else TextButton(onClick = vm::refresh, enabled = !state.connecting && !bot.busy) { Text("重新读取") }
+                    }
                 }
             }
         }
-        item {
+        if (show("助手")) item(key = "losna") {
             OverviewCard("Losna · 助手", colors.tertiaryContainer) {
                 val roles = bot.roles.filterNot { it.archived }
                 if (readable && !state.connecting && !bot.needsLogin && roles.isNotEmpty()) {
+                    if ("workBrowse" in bot.capabilities) AssistantOverview(term, vm, roles.map { it.id }, state)
                     Text("进行中的事项 · ${roles.sumOf { it.activeWorks }}")
-                }
+                } else Text(when {
+                    bot.needsLogin -> "请重新连接助手账号。"
+                    state.baseUrl.isBlank() -> "连接助手后可查看事项。"
+                    bot.offline || bot.syncIssue != null -> "助手暂时离线。"
+                    readable -> "暂无助手事项。"
+                    else -> "正在连接助手。"
+                })
                 TextButton(onClick = { vm.navigate(Destination.Conversations) }) { Text("查看助手会话") }
             }
         }

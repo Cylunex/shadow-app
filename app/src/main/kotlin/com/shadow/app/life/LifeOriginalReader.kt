@@ -29,10 +29,13 @@ import java.io.Closeable
 import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Keep the seekable PDF descriptor private. An interrupted process leaves no named original on disk. */
 internal class OriginalFile(context: android.content.Context) : Closeable {
@@ -71,11 +74,51 @@ private suspend fun loadOriginal(app: ShadowApp, owner: ProductSession, asset: L
     }
 }
 
-internal suspend fun exportLifeOriginal(app: ShadowApp, owner: ProductSession, asset: LifeOriginal, destination: Uri) {
+internal class OriginalCache : androidx.lifecycle.ViewModel() {
+    private val lock = Mutex()
+    private data class Key(val account: String, val subject: String, val generation: Long, val base: String, val original: LifeOriginal)
+    private var retained: Pair<Key, OriginalFile>? = null
+    @Volatile private var closed = false
+
+    suspend fun <T> use(app: ShadowApp, owner: ProductSession, asset: LifeOriginal, read: suspend (OriginalFile) -> T): T =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                check(!closed)
+                app.checkLifeAccount(owner)
+                val key = Key(owner.accountId, owner.subjectId, owner.generation, owner.apiBase, asset)
+                try {
+                    if (retained?.first != key) {
+                        retained?.second?.close()
+                        retained = null
+                        val file = OriginalFile(app)
+                        try { loadOriginal(app, owner, asset, file); retained = key to file }
+                        finally { if (retained == null) file.close() }
+                    }
+                    val file = requireNotNull(retained).second
+                    file.rewind()
+                    read(file).also { app.checkLifeAccount(owner) }
+                } finally {
+                    if (closed) { retained?.second?.close(); retained = null }
+                }
+            }
+        }
+
+    fun release() {
+        closed = true
+        if (lock.tryLock()) {
+            try { retained?.second?.close(); retained = null } finally { lock.unlock() }
+        } else kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            lock.withLock { retained?.second?.close(); retained = null }
+        }
+    }
+    override fun onCleared() = release()
+}
+
+internal suspend fun exportLifeOriginal(app: ShadowApp, owner: ProductSession, asset: LifeOriginal, destination: Uri, cache: OriginalCache? = null) {
     withContext(Dispatchers.IO) {
         // Verify the complete original before opening the user-selected document for writing.
-        OriginalFile(app).use { file ->
-            loadOriginal(app, owner, asset, file)
+        val files = cache ?: OriginalCache()
+        try { files.use(app, owner, asset) { file ->
             app.checkLifeAccount(owner)
             app.contentResolver.openOutputStream(destination, "wt")?.use { output ->
                 val buffer = ByteArray(64 * 1024)
@@ -90,7 +133,7 @@ internal suspend fun exportLifeOriginal(app: ShadowApp, owner: ProductSession, a
                 }
                 check(copied == asset.bytes) { "原件写入不完整。" }
             } ?: error("无法写入所选文件。")
-        }
+        } } finally { if (cache == null) files.release() }
     }
 }
 
@@ -122,7 +165,7 @@ private fun renderOriginal(file: OriginalFile, mime: String, page: Int): Origina
 }
 
 @Composable internal fun LifeOriginalReader(app: ShadowApp, owner: ProductSession, asset: LifeOriginal,
-    onExport: () -> Unit, onBack: () -> Unit, initialPage: Int = 1,
+    cache: OriginalCache, onExport: () -> Unit, onBack: () -> Unit, initialPage: Int = 1,
     onReadPage: ((LibraryAction, Int, Int) -> Unit)? = null) {
     BackHandler(onBack = onBack)
     var page by rememberSaveable(asset.id, initialPage) { mutableIntStateOf(initialPage.coerceAtLeast(1) - 1) }
@@ -130,17 +173,13 @@ private fun renderOriginal(file: OriginalFile, mime: String, page: Int): Origina
     var error by remember(asset) { mutableStateOf<String?>(null) }
     var attempt by remember(asset) { mutableIntStateOf(0) }
     val canPreview = asset.mime == "application/pdf" || asset.mime.startsWith("image/")
-    LaunchedEffect(asset, owner.accountId, attempt) {
+    LaunchedEffect(asset, owner.accountId, owner.subjectId, owner.generation, attempt) {
         if (!canPreview) return@LaunchedEffect
         error = null
         try {
-            OriginalFile(app).use { file ->
-                loadOriginal(app, owner, asset, file)
-                snapshotFlow { page }.collect { number ->
-                    app.checkLifeAccount(owner)
-                    output = null
-                    output = withContext(Dispatchers.IO) { renderOriginal(file, asset.mime, number) }
-                }
+            snapshotFlow { page }.collect { number ->
+                output = null
+                output = cache.use(app, owner, asset) { file -> renderOriginal(file, asset.mime, number) }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (e: Exception) { error = (e as? IllegalStateException)?.message ?: "无法预览原件，可尝试保存。" }

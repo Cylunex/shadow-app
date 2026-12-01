@@ -43,6 +43,7 @@ class LifeMealPhotoRecipeTest {
     }
     @Test fun offlinePhotoIsEncryptedRecoveredByOwnerAndEnqueuedExactlyOnce()=runBlocking {
         val app=RuntimeEnvironment.getApplication() as ShadowApp
+        if (!WorkManager.isInitialized()) WorkManager.initialize(app, androidx.work.Configuration.Builder().build())
         val bytes=byteArrayOf(0xff.toByte(),0xd8.toByte(),0xff.toByte())+"synthetic-photo-specimen".toByteArray()
         val count=AtomicInteger()
         ServerSocket(0,8,InetAddress.getByName("127.0.0.1")).use{server->
@@ -71,7 +72,7 @@ class LifeMealPhotoRecipeTest {
             assertFalse(vault.staged(other,id));assertTrue(runCatching{vault.transfer(o,id)}.isFailure)
             val restored=testLifeSession(app,"meal-photo").copy(apiBase=o.apiBase);app.sessions.save(restored)
             MealPhotoVault.recoverActive(app)
-            assertTrue(WorkManager.getInstance(app).getWorkInfosForUniqueWork("meal-photo-$id").get().isNotEmpty())
+            assertTrue(WorkManager.getInstance(app).getWorkInfosForUniqueWork("meal-photo-$id-${restored.generation}").get().isNotEmpty())
             vault.transfer(restored,id);vault.transfer(restored,id)
             assertEquals(1,count.get());assertFalse(vault.staged(o,id))
             val row=app.database.commands().command(id)!!;val input=JSONObject(app.queue.commandBody(row)).getJSONObject("input")

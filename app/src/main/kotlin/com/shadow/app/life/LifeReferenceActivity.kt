@@ -42,6 +42,7 @@ class LifeReferenceActivity : ComponentActivity() {
         }
     }
 
+    private val originals by viewModels<OriginalCache>()
     private val editor by viewModels<LifeLibraryEditor>()
     private var generation by mutableIntStateOf(0)
     override fun onResume() {
@@ -84,7 +85,8 @@ class LifeReferenceActivity : ComponentActivity() {
                 try {
                     check(owner.accountId == exportOwner && owner.generation == exportGeneration) { "生活账号已切换。" }
                     val asset = article?.originals?.find { it.id == exportId } ?: error("原件已变更。")
-                    exportLifeOriginal(app, owner, asset, Uri.parse(target))
+                    check(article?.revision == originalRevision) { "原件修订已变化。" }
+                    exportLifeOriginal(app, owner, asset, Uri.parse(target), originals)
                     exportMessage = "原件已保存。"
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { exportMessage = "原件未能完整写入，请重新保存。" }
@@ -113,7 +115,7 @@ class LifeReferenceActivity : ComponentActivity() {
                 if (original != null && owner != null) {
                     Column(Modifier.fillMaxSize()) {
                         exportMessage?.let { Text(it, Modifier.safeDrawingPadding().padding(horizontal = 16.dp)) }
-                        LifeOriginalReader(app, owner, original, onExport = {
+                        LifeOriginalReader(app, owner, original, originals, onExport = {
                             if (exportId == null) {
                                 exportOwner = owner.accountId
                                 exportGeneration = owner.generation

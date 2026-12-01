@@ -83,6 +83,67 @@ class LifeSystemIntegrationTest {
         assertTrue(files?.grantUriPermissions == true && !files.exported)
     }
 
+    @Test fun verifiedLinksOpenOriginalRevisionAndRejectForeignOriginsAndInvalidDates() {
+        fun forward(value: String): Intent? {
+            val input = Intent(Intent.ACTION_VIEW, Uri.parse(value)).putExtra("bot-entry", "untrusted")
+            val activity = Robolectric.buildActivity(LifeSystemEntry::class.java, input).create().get()
+            return shadowOf(activity).nextStartedActivity
+        }
+        val host = com.shadow.life.BuildConfig.SHADOW_APP_LINK_HOST
+        val record = requireNotNull(forward("https://$host/app/library/library_a?revision=3"))
+        assertEquals(ComponentName(app, LifeReferenceActivity::class.java), record.component)
+        assertEquals("shadow://life/library/library_a?revision=3", record.data.toString())
+        assertNull(record.extras)
+        assertEquals("2026-02-28", forward("https://$host/app/day/2026-02-28")?.getStringExtra(LifeWorkspaceActivity.DATE))
+        assertNull(forward("https://$host/app/day/2026-02-30"))
+        assertNull(forward("https://wrong.example.com/app"))
+        assertNull(forward("https://$host/app/library/library_a%2Fother"))
+    }
+
+    @Test fun investmentDiscoveryMustMatchPinnedDomainClientCallbackAndReadPermission() {
+        val issuer = "https://issuer.example.com"
+        val base = "https://invest.example.com"
+        val client = "mobile-invest"
+        val config = JSONObject().put("issuer", issuer).put("client_id", client).put("resource", base)
+            .put("redirect_uri", FoliantClient.redirect).put("scope", FoliantClient.scope)
+        assertEquals(client, FoliantClient.validateConfig(config, base, issuer, client, base).clientId)
+        for ((field, value) in listOf("issuer" to base, "client_id" to "losna",
+            "resource" to issuer, "redirect_uri" to "com.shadow.app:/oauth2redirect",
+            "scope" to FoliantClient.scope + " trade.write")) {
+            assertThrows(IllegalStateException::class.java) {
+                FoliantClient.validateConfig(JSONObject(config.toString()).put(field, value), base, issuer, client, base)
+            }
+        }
+    }
+
+    @Test fun cancellingOrReplacingABrowserAttemptPreservesTheActiveLifeSession() {
+        val store = (app as ShadowApp).sessions
+        val owner = com.shadow.app.life.testLifeSession(app as ShadowApp, "incumbent")
+        val first = store.beginAttempt("state-one", "nonce-one")
+        assertTrue(store.isCurrent(owner.generation, owner.accountId))
+        val next = store.beginAttempt("state-two", "nonce-two")
+        store.cancelAttempt(first)
+        assertEquals(next, store.pendingAttempt())
+        assertFalse(store.acceptLogin(first, owner))
+        store.cancelAttempt(next)
+        assertTrue(store.isCurrent(owner.generation, owner.accountId))
+        assertFalse(store.acceptLogin(next, owner))
+    }
+
+    @Test fun browserLeaseRejectsWrongDomainAndLateCallbacks() {
+        val lease = com.shadow.auth.BrowserLogin
+        lease.invalidate(app)
+        assertTrue(lease.begin(app, "life", "first"))
+        assertFalse(lease.begin(app, "foliant", "second"))
+        lease.finish(app, "foliant", "first")
+        assertTrue(lease.owns(app, "life", "first"))
+        lease.invalidate(app)
+        assertTrue(lease.begin(app, "foliant", "second"))
+        lease.finish(app, "life", "first")
+        assertTrue(lease.owns(app, "foliant", "second"))
+        assertFalse(lease.owns(app, "losna", "second"))
+    }
+
     @Test fun webAppLinkForwardsOnlyTheWorkspaceDestination() {
         val incoming = Intent(Intent.ACTION_VIEW, Uri.parse("https://life.example.com/app"))
             .putExtra("bot-entry", "external").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -165,6 +226,7 @@ class LifeSystemIntegrationTest {
         val address = "http://127.0.0.1:${server.localPort}"
         val authorization = AtomicReference<String>()
         val redirected = AtomicInteger()
+        val downloads = AtomicInteger()
         val payload = "一条生活资料".toByteArray()
         val worker = thread(isDaemon = true) {
             while (!server.isClosed) {
@@ -177,7 +239,7 @@ class LifeSystemIntegrationTest {
                     }
                     val response = when (path) {
                         "/api/redirect" -> "302 Found\r\nLocation: $address/target"
-                        "/api/assets/asset_test" -> "200 OK"
+                        "/api/assets/asset_test" -> { downloads.incrementAndGet(); "200 OK" }
                         else -> { redirected.incrementAndGet(); "404 Not Found" }
                     }
                     val body = if (path == "/api/assets/asset_test") payload else byteArrayOf()
@@ -202,7 +264,13 @@ class LifeSystemIntegrationTest {
             val output = java.io.File(app.cacheDir, "export-test.txt").apply { writeText("原目标") }
             assertThrows(IllegalStateException::class.java) { runBlocking { exportLifeOriginal(app, owner, asset.copy(digest = "bad"), Uri.fromFile(output)) } }
             assertEquals("原目标", output.readText())
-            runBlocking { exportLifeOriginal(app, owner, asset, Uri.fromFile(output)) }
+            val cache = com.shadow.app.life.OriginalCache()
+            val before = downloads.get()
+            try { runBlocking {
+                cache.use(app, owner, asset) { assertEquals(payload.first().toInt() and 255, it.contents.read()) }
+                exportLifeOriginal(app, owner, asset, Uri.fromFile(output), cache)
+            } } finally { cache.release() }
+            assertEquals(before + 1, downloads.get())
             assertArrayEquals(payload, output.readBytes())
             assertEquals("Bearer isolated-life-token", authorization.get())
             assertThrows(IllegalStateException::class.java) {
