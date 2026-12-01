@@ -40,6 +40,20 @@ class LifeImportTest {
     private fun ack(command: String)=JSONObject().put("protocol","shadow.execution-result").put("capability",IMPORT_RESOLVE).put("status","committed").put("command_id",command)
         .put("resources",JSONArray().put(JSONObject().put("type","money_import_candidate").put("id",id).put("revision",4)))
         .put("actual_values",JSONObject().put("candidate_id",id).put("batch_id",batch).put("status","ignored"))
+    @Test fun monthlySummaryKeepsTheCandidateParentAndRejectsAnotherMonth() {
+        val period = java.time.YearMonth.of(2026, 11)
+        val data = JSONObject("""{"period":"2026-11","totals":{"unconfirmed":2,"duplicates":1,"uncategorized":1,"refunds_unlinked":0},
+            "batches":[],"pending_preview":[{"id":"candidate_a","batch_id":"batch_selected","source_name":"本地样本","platform":"other",
+            "source_account":"default","counterparty":"超市","occurred_on":"2026-11-22","amount":"10.50","is_duplicate":true,
+            "category_missing":false,"refund_unlinked":false,"needs_data":false}],"truncated":true}""")
+        val summary = importMonthSummary(data, period)
+        assertEquals(2, summary.unconfirmed)
+        assertEquals("batch_selected", summary.pending.single().batchId)
+        assertTrue(summary.pending.single().duplicate)
+        assertTrue(summary.truncated)
+        assertThrows(IllegalStateException::class.java) { importMonthSummary(data,period.minusMonths(1)) }
+    }
+
     @Test fun sourceDecodingBoundsAndHashMustMatchActualUpload() {
         val bytes="商户,金额\n果园,6.80".toByteArray(Charset.forName("GB18030"))
         assertTrue(importTextContent(bytes).contains("果园"))

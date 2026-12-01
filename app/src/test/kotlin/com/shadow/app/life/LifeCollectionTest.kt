@@ -2,6 +2,7 @@ package com.shadow.app.life
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -52,5 +53,105 @@ class LifeCollectionTest {
         compose.onNodeWithText("车票").performClick()
         assertEquals("/api/life/records/money_transit?sections=money", chosen?.target?.path)
         compose.onNodeWithText("更多记录").assertDoesNotExist()
+    }
+
+    @Test fun interruptedNextPageRetainsVisibleRecordsAndRetriesTheSameCursor() {
+        val requests = mutableListOf<String?>()
+        var fail = true
+        compose.setContent { MaterialTheme {
+            CollectionList(LifeCollection.Money, load = { _, cursor ->
+                requests += cursor
+                if (cursor != null && fail) {
+                    fail = false
+                    throw LifeConnectionUnavailable("网络暂时中断")
+                }
+                val title = if (cursor == null) "原有账目" else "后续账目"
+                CollectionPage(listOf(CollectionRow(title, title, "", null, false)), if (cursor == null) "next" else null, false)
+            }) {}
+        } }
+        compose.onNodeWithText("更多记录").performClick()
+        compose.onNodeWithText("网络暂时中断").assertExists()
+        compose.onNodeWithText("原有账目").assertExists()
+        compose.onNodeWithText("重新读取").performClick()
+        compose.onNodeWithText("后续账目").assertExists()
+        assertEquals(listOf(null, "next", "next"), requests)
+    }
+
+    @Test fun denialOnNextPageRetractsEarlierDataAndRestartsTheRead() {
+        val requests = mutableListOf<String?>()
+        var deny = true
+        compose.setContent { MaterialTheme {
+            CollectionList(LifeCollection.Money, load = { _, cursor ->
+                requests += cursor
+                if (cursor != null && deny) {
+                    deny = false
+                    throw LifeHttpFailure(403, "读取权限已变化")
+                }
+                val title = if (cursor == null) "账本首页" else "账本次页"
+                CollectionPage(listOf(CollectionRow(title, title, "", null, false)), if (cursor == null) "next" else null, false)
+            }) {}
+        } }
+        compose.onNodeWithText("更多记录").performClick()
+        compose.onNodeWithText("读取权限已变化").assertExists()
+        compose.onNodeWithText("账本首页").assertDoesNotExist()
+        compose.onNodeWithText("重新读取").performClick()
+        compose.onNodeWithText("账本次页").assertExists()
+        assertEquals(listOf(null, "next", null, "next"), requests)
+    }
+
+    @Test fun refreshingASavedPageRestoresLiveActionsAndReplacesItsRows() {
+        var offline = true
+        compose.setContent { MaterialTheme {
+            CollectionList(LifeCollection.Money, actions = { androidx.compose.material3.Text("记收支") }, load = { _, _ ->
+                val title = if (offline) "上次读取的账目" else "最新账目"
+                CollectionPage(listOf(CollectionRow(title, title, "", null, false)), null, false, if (offline) 1000L else null)
+            }) {}
+        } }
+        compose.onNodeWithText("离线副本", substring = true).assertExists()
+        compose.onNodeWithText("上次读取的账目").assertExists()
+        compose.onNodeWithText("记收支").assertDoesNotExist()
+        compose.runOnIdle { offline = false }
+        compose.onNodeWithText("重新联网读取").performClick()
+        compose.onNodeWithText("离线副本", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("上次读取的账目").assertDoesNotExist()
+        compose.onNodeWithText("最新账目").assertExists()
+        compose.onNodeWithText("记收支").assertExists()
+    }
+
+    @Test fun savedMealShowsTheOriginalDayFoodsAndNotesWithoutRequiringADayList() {
+        val row = JSONObject("""{"meal_type":"lunch","items":[{"name":"面条","quantity":"2","unit":"碗","energy_kcal":"450"}],"note":"少油"}""")
+        val date = java.time.LocalDate.parse("2026-11-24")
+        val detail = cachedMealDetail(row, date)
+        assertEquals(mealLabels.getValue("lunch"), detail.title)
+        assertTrue("日期" to "2026-11-24" in detail.fields)
+        assertTrue("菜品" to "面条 · 2 碗" in detail.fields)
+        assertTrue("备注" to "少油" in detail.fields)
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun restoringSubmittedSearchReturnsToTheChosenResultOnPageTwo() {
+        val restore = StateRestorationTester(compose)
+        val cursors = mutableListOf<String?>()
+        restore.setContent { MaterialTheme {
+            CollectionList(LifeCollection.Money, load = { query, cursor ->
+                if (query.isNotEmpty()) cursors += cursor
+                val start = if (cursor == null) 0 else 15
+                val rows = (start until start + 15).map { index ->
+                    val id = "money_item_$index"
+                    CollectionRow(id, "出行账目 $index", "合成记录", DayRecordTarget("money", "money_entry", id, null), false)
+                }
+                CollectionPage(rows, if (cursor == null) "page2" else null, false)
+            }) {}
+        } }
+        compose.onNodeWithText("搜索账本与购买").performTextInput("出行")
+        compose.onNodeWithText("查找").performClick()
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("更多记录"))
+        compose.onNodeWithText("更多记录").performClick()
+        list.performScrollToNode(hasText("出行账目 25"))
+        compose.onNodeWithText("出行账目 25").performClick()
+        restore.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("出行账目 25").assertIsDisplayed()
+        assertEquals(listOf(null, "page2", null, "page2"), cursors)
     }
 }

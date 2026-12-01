@@ -66,11 +66,11 @@ class JournalViewModelTest {
             check(ownerRead.await(5, TimeUnit.SECONDS))
             return owner
         }
-        override suspend fun meals(session: ProductSession, date: LocalDate) = emptyList<JournalMeal>()
-        override suspend fun weights(session: ProductSession, date: LocalDate): WeightHistory {
+        override suspend fun meals(session: ProductSession, date: LocalDate) = LifeBrowseSnapshot(emptyList<JournalMeal>())
+        override suspend fun weights(session: ProductSession, date: LocalDate): LifeBrowseSnapshot<WeightHistory> {
             val points = if (session.accountId == "first" && receipts.value.isNotEmpty())
                 listOf(JournalWeight("sample_01", date, 65.0)) else emptyList()
-            return WeightHistory(points, points, false, 0)
+            return LifeBrowseSnapshot(WeightHistory(points, points, false, 0))
         }
         override suspend fun enqueue(session: ProductSession, id: String, command: JournalCommand) {
             receipts.value = listOf(JournalSubmission(id, JournalStatus.COMMITTED, "已保存"))

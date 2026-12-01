@@ -2,14 +2,12 @@ package com.shadow.app.life
 
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
@@ -75,9 +73,10 @@ internal data class LifeBrowseFilter(val facts: Boolean, val domain: String, val
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable internal fun LifeBrowseControls(facts:Boolean,domain:String,period:BrowsePeriod,
     view:(Boolean)->Unit,category:(String)->Unit,range:(BrowsePeriod)->Unit) {
-    Row(Modifier.padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+    FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
         BrowseMenu(if(facts) "全部数据" else "生活事件",listOf("生活事件","全部数据")) { view(it==1) }
         BrowseMenu(browseDomains.getValue(domain),browseDomains.values.toList()) { category(browseDomains.keys.elementAt(it)) }
         BrowseMenu(period.title,BrowsePeriod.entries.map { it.title }) { range(BrowsePeriod.entries[it]) }

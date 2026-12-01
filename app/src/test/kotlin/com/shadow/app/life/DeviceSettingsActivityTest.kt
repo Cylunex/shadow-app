@@ -15,6 +15,7 @@ import com.shadow.life.ScaleScanService
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Rule
@@ -31,6 +32,98 @@ import org.robolectric.annotation.Config
 class DeviceSettingsActivityTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val app get() = RuntimeEnvironment.getApplication() as ShadowApp
+
+    @Test fun sourceProgressShowsReadableStateWithoutExposingTheOpaqueCursor() {
+        val json = org.json.JSONObject("""{"items":[{"id":"hc","source_type":"health_connect","instance_key":"手机","permission_state":"granted","sync_epoch":3,"fingerprint":"sensitive fingerprint","cursors":[{"device_id":"手表","record_type":"步数","cursor":"sensitive cursor","state":"active","sync_epoch":3,"updated_at":"2026-12-01T00:02:00Z"}]}]}""")
+        val source = deviceSources(json, java.time.ZoneOffset.UTC).single()
+        assertEquals("Health Connect · 手机", source.title)
+        assertEquals("已授权 · 第 3 轮", source.state)
+        assertEquals("步数 · 手表 · 有效 · 已有同步位置 · 第 3 轮 · 2026-12-01 00:02", source.checkpoints.single())
+        assertFalse(source.toString().contains("sensitive"))
+    }
+
+    @Test fun pauseAndResumeRequireTheSameRunningRecordingAndGeneration() {
+        val owner = login("recorder")
+        com.shadow.life.LifeRecordingState.apply {
+            accountId = owner.id; subjectId = owner.subject; generation = owner.generation; status = "recording"
+        }
+        try {
+            changeRecordingPause(app, owner, true)
+            assertEquals("pause", shadowOf(app).nextStartedService.action)
+            assertThrows(IllegalStateException::class.java) { changeRecordingPause(app, owner, false) }
+            com.shadow.life.LifeRecordingState.status = "paused"
+            changeRecordingPause(app, owner, false)
+            assertEquals("resume", shadowOf(app).nextStartedService.action)
+            val fresh = login("recorder")
+            assertFalse(fresh.hasRecording())
+            assertThrows(IllegalStateException::class.java) { changeRecordingPause(app, owner, false) }
+            assertThrows(IllegalStateException::class.java) { changeRecordingPause(app, fresh, false) }
+            assertNull(shadowOf(app).nextStartedService)
+        } finally { com.shadow.life.LifeRecordingState.status = "idle" }
+    }
+
+    @Test fun deviceQueueRequiresConfirmationAndKeepsTheOpenFormsReceipt() {
+        val owner = testLifeSession(app, "confirm_queue")
+        val dao = app.database.commands()
+        for (id in listOf("working_form", "finished_form")) runBlocking {
+            dao.enqueue(com.shadow.life.PendingCommand(id, owner.accountId, owner.subjectId, "fixture", "body", "failed"))
+        }
+        val store = AndroidLifeJournalStore(app)
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            store.submission(owner, "working_form").collect {}
+        }
+        try {
+            runBlocking { withTimeout(5_000) {
+                while (!LifeQueueReceipts.duringCleanup { "working_form" in it }) kotlinx.coroutines.delay(5)
+            } }
+            ActivityScenario.launch(DeviceSettingsActivity::class.java).use {
+                compose.onNodeWithText("同步状态与离线队列").performClick()
+                compose.waitUntil(6_000) { compose.onAllNodesWithText("清理已结束记录").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("清理已结束记录").performClick()
+                compose.onNodeWithText("取消").performClick()
+                assertNotNull(runBlocking { dao.command("finished_form") })
+                compose.onNodeWithText("清理已结束记录").performClick()
+                compose.onNodeWithText("确认清理").performClick()
+                compose.waitUntil(6_000) { compose.onAllNodesWithText("已清理 1 项本机记录。").fetchSemanticsNodes().isNotEmpty() }
+                assertNull(runBlocking { dao.command("finished_form") })
+                assertNotNull(runBlocking { dao.command("working_form") })
+                compose.runOnIdle { login("next_device_owner") }
+                compose.waitUntil(6_000) { compose.onAllNodesWithText("本机队列").fetchSemanticsNodes().isEmpty() }
+                compose.onNodeWithText("已清理 1 项本机记录。").assertDoesNotExist()
+            }
+        } finally { job.cancel() }
+    }
+
+    @Test fun terminalCleanupKeepsActiveJobsOtherSubjectsAndFilesStillInUse() = runBlocking {
+        val owner = testLifeSession(app, "queue")
+        val dao = app.database.commands()
+        suspend fun command(id: String, state: String, subject: String = owner.subjectId) {
+            dao.enqueue(com.shadow.life.PendingCommand(id, owner.accountId, subject, "fixture", "body", state, encryptionVersion = 1))
+        }
+        command("done", "committed")
+        command("photo", "committed")
+        command("cursor", "blocked")
+        command("waiting", "pending")
+        command("foreign", "failed", "someone_else")
+        command("check", "committed")
+        dao.saveHealthRound(com.shadow.life.HealthSyncRoundRow(owner.accountId, owner.subjectId,
+            com.shadow.life.HealthRoundState("fixture", waitingCommandId = "cursor")))
+        val shared = java.io.File.createTempFile("attachment", ".enc", app.cacheDir).apply { writeText("test") }
+        suspend fun attachment(id: String, cmd: String, state: String) {
+            dao.enqueueAttachment(com.shadow.life.PendingAttachment(id, owner.accountId, owner.subjectId, cmd, shared.path, "image/png", state))
+        }
+        attachment("queuedFile", "check", "pending")
+        attachment("failedFile", "failedFileCmd", "failed")
+        assertEquals(2, app.queue.clearTerminal(owner, setOf("photo")) { app.checkLifeAccount(owner) })
+        assertNull(dao.command("done"))
+        for (id in listOf("photo", "cursor", "waiting", "foreign", "check")) assertNotNull(dao.command(id))
+        assertNotNull(dao.attachment("queuedFile"))
+        assertNull(dao.attachment("failedFile"))
+        assertTrue(shared.exists())
+        assertEquals(1, app.queue.retry(owner) { app.checkLifeAccount(owner) })
+        assertEquals("unknown", dao.command("cursor")?.state)
+        assertEquals("failed", dao.command("foreign")?.state)
+    }
 
     @Test fun nearbyPermissionsFollowAndroidVersionAndApproximateLocationCanStartAStay() {
         assertFalse(DeviceCapture.Scale.allowed(33) { it == Manifest.permission.BLUETOOTH_SCAN })

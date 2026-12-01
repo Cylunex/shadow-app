@@ -26,7 +26,7 @@ import java.time.LocalDate
 
 class LifeKitchenActivity : ComponentActivity() {
     companion object {
-        internal fun intent(context: Context, owner: ProductSession, kind: String? = null, id: String? = null, parentId: String? = null): Intent {
+        internal fun intent(context: Context, owner: ProductSession, kind: String? = null, id: String? = null, parentId: String? = null, day: java.time.LocalDate? = null): Intent {
             require((kind == null) == (id == null))
             val parentKind = kitchenParentKind(kind)
             require((parentId != null) == (parentKind != null))
@@ -36,6 +36,7 @@ class LifeKitchenActivity : ComponentActivity() {
             }
             return Intent(context,LifeKitchenActivity::class.java).putExtra("owner",owner.accountId).putExtra("subject",owner.subjectId)
                 .putExtra("generation",owner.generation).putExtra("kind",parentKind?.wire ?: kind).putExtra("id",parentId ?: id)
+                .apply { day?.let { putExtra("day", it.toString()) } }
                 .apply { if (parentId != null) putExtra("childKind",kind).putExtra("childId",id) }
         }
     }
@@ -72,28 +73,18 @@ class LifeKitchenActivity : ComponentActivity() {
                         form != null -> KitchenForm(model,form)
                         target != null && model.record != null -> {
                             val row = requireNotNull(model.record)
-                            val gateway = intent.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION)
-                                ?.takeIf { callingActivity?.packageName == packageName && intent.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS,false) }
-                            val features = intent.getStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES).orEmpty()
-                            val scope by produceState<String?>(null,gateway,owner,target) {
-                                if (gateway != null) value = try { verifiedLifeCardScope(this@LifeKitchenActivity,owner,gateway) }
-                                    catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { null }
-                            }
-                            KitchenDetails(model,target,row,{ next -> children(intent(this@LifeKitchenActivity,owner,next.kind.wire,next.id)) },{ purchase ->
+                            KitchenDetails(model,target,row,{ next -> children(intent(this@LifeKitchenActivity,owner,next.kind.wire,next.id,day=model.day)) },{ purchase ->
                                 children(LifeDayDetailActivity.intent(this@LifeKitchenActivity, owner, DayRecordTarget("money","purchase",purchase,null)))
                             },{ sub,child,parent ->
-                                children(intent(this@LifeKitchenActivity,owner,sub,child,parent))
+                                children(intent(this@LifeKitchenActivity,owner,sub,child,parent,day=model.day))
                             },{
-                                children(LifeDailyEntryActivity.recipeIntent(this@LifeKitchenActivity,owner,target.id,row.getInt("revision"),row.getString("title")))
+                                children(LifeDailyEntryActivity.recipeIntent(this@LifeKitchenActivity,owner,target.id,row.getInt("revision"),row.getString("title"),model.day))
                             }) { ref,label ->
-                                val verified = scope
-                                if (gateway != null && verified != null && ref.workflowCapability in features) TextButton(onClick = {
-                                    setResult(RESULT_OK,lifeCardResult(ref,verified,gateway)); finish()
-                                }) { Text(label) }
+                                LifeRecordDiscussion(this@LifeKitchenActivity, owner, ref, label)
                             }
                         }
-                        else -> KitchenHome(model, { next -> children(intent(this@LifeKitchenActivity,owner,next.kind.wire,next.id)) },
-                            { planId,entryId -> children(intent(this@LifeKitchenActivity,owner,"meal_plan_entry",entryId,planId)) })
+                        else -> KitchenHome(model, { next -> children(intent(this@LifeKitchenActivity,owner,next.kind.wire,next.id,day=model.day)) },
+                            { planId,entryId -> children(intent(this@LifeKitchenActivity,owner,"meal_plan_entry",entryId,planId,day=model.day)) })
                     }
                 }
             }
@@ -196,7 +187,7 @@ private fun JSONObject.qty(key: String = "quantity", unit: String = "unit") =
         item { Text("${target.kind.label} · 修订 ${row.getInt("revision")}",style = MaterialTheme.typography.labelLarge) }
         val heading = selected?.kText(if (sub == "shopping_item") "name" else "title") ?: row.getString(if (target.kind == KitchenKind.Lot) "name" else "title")
         item { Text(heading,style = MaterialTheme.typography.headlineMedium) }
-        if (selected == null) item { discuss(ResourceRef("life.${target.kind.wire}",target.id),"发送到对话") }
+        if (selected == null) item { discuss(ResourceRef("life.${target.kind.wire}",target.id),"问助手") }
         else item { TextButton(onClick = { open(target) }) { Text("打开${target.kind.label} · ${row.getString("title")}") } }
         model.status?.let { item { Text(it,style = MaterialTheme.typography.bodySmall) } }
         when (target.kind) {

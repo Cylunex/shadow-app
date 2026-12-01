@@ -8,6 +8,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -27,8 +39,8 @@ import kotlinx.coroutines.withContext
 
 class LifeFeatureDirectoryActivity:ComponentActivity(){
     companion object {
-        internal fun intent(context:Context,owner:ProductSession)=Intent(context,LifeFeatureDirectoryActivity::class.java)
-            .putExtra("owner",owner.accountId).putExtra("subject",owner.subjectId).putExtra("generation",owner.generation)
+        internal fun intent(context:Context,owner:ProductSession,date:LocalDate=LocalDate.now())=Intent(context,LifeFeatureDirectoryActivity::class.java)
+            .putExtra("date",date.toString()).putExtra("owner",owner.accountId).putExtra("subject",owner.subjectId).putExtra("generation",owner.generation)
     }
     private var visible by mutableIntStateOf(0)
     override fun onResume(){super.onResume();visible=kotlin.math.abs(visible)+1}
@@ -36,8 +48,10 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState);enableEdgeToEdge();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val app=application as ShadowApp
+        val date = intent.getStringExtra("date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now()
         val services=app.assets.open("life-personal-records.json").bufferedReader().use{lifeFeatures(personalGroups(it.readText()))}
         setContent{BotTheme{
+            WatchLifeBrowseOwner(app) { if (visible > 0) visible++ }
             val launch=rememberLifeChildLauncher(this)
             val retained=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             var owner by remember(visible){mutableStateOf<ProductSession?>(null)}
@@ -56,8 +70,8 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
                 if(session==null)Column(Modifier.safeDrawingPadding().padding(16.dp)){
                     TextButton(onClick=::finish){Text("返回生活")}
                     if(authError!=null)Text(authError.orEmpty()) else LinearProgressIndicator(Modifier.fillMaxWidth())
-                }else retained.SaveableStateProvider(libraryOwnerKey(session,"features")) { FeatureSearch(services,session,::finish,load={term,cursor->
-                    readLifeApi(app,session,LifeCollection.Search.path(term,cursor)){LifeCollection.Search.page(it.readLifeJson(),term)}
+                }else retained.SaveableStateProvider(libraryOwnerKey(session,"features")) { FeatureSearch(services,session,::finish,date,load={term,cursor->
+                    readBrowseCollection(app,session,LifeCollection.Search.path(term,cursor)){LifeCollection.Search.page(it,term)}
                 },open={route->
                     try{app.checkLifeAccount(session);launch(route)}catch(_:IllegalStateException){authError="生活账号已经切换。";owner=null}
                 }) }
@@ -66,7 +80,7 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
     }
 }
 @Composable internal fun FeatureSearch(services:List<LifeFeature>,session:ProductSession,back:()->Unit,
-    load:suspend (String,String?)->CollectionPage,open:(Intent)->Unit){
+    date:LocalDate=LocalDate.now(),load:suspend (String,String?)->CollectionPage,open:(Intent)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current
     var input by rememberSaveable {mutableStateOf("")}
     var expanded by rememberSaveable {mutableStateOf("")}
@@ -75,55 +89,127 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
     var rows by remember(session,query){mutableStateOf(emptyList<CollectionRow>())}
     var after by remember(session,query){mutableStateOf<String?>(null)}
     var next by remember(session,query){mutableStateOf<String?>(null)}
+    var cachedAt by remember(session,query){mutableStateOf<Long?>(null)}
     var error by remember(session,query){mutableStateOf<String?>(null)}
     var busy by remember(session,query){mutableStateOf(query.isNotBlank())}
     var retry by remember(session,query){mutableIntStateOf(0)}
-    val visited=remember(session,query){mutableSetOf<String>()}
-    LaunchedEffect(session,query,after,retry){
-        if(query.isEmpty())return@LaunchedEffect
-        busy=true;error=null
-        try{
-            if(after==null)delay(250)
-            val page=load(query,after)
-            check(page.next==null || page.next!=after && page.next !in visited){"记录分页未能继续。"}
-            rows=(rows+page.rows).distinctBy{it.key};after?.let(visited::add);next=page.next
-        }catch(c:CancellationException){throw c}catch(e:Exception){error=e.message?:"记录搜索暂时不可用。"}finally{busy=false}
-    }
-    Column(Modifier.fillMaxSize().safeDrawingPadding()){
-        Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-            TextButton(onClick=back){Text("返回生活")};Text("全部功能",style=MaterialTheme.typography.headlineSmall)
+    var depth by rememberSaveable(query) { mutableIntStateOf(1) }
+    val visited = remember(session, query) { mutableSetOf<String>() }
+    LaunchedEffect(session, query, after, retry) {
+        if (query.isEmpty()) return@LaunchedEffect
+        busy = true
+        error = null
+        try {
+            val firstCursor = after
+            if (firstCursor == null) delay(250)
+            val pages = if (firstCursor == null) depth else 1
+            var oldest = if (firstCursor == null) null else cachedAt
+            val cursors = if (firstCursor == null) mutableSetOf<String>() else visited.toMutableSet()
+            val loaded = mutableListOf<CollectionRow>()
+            var cursor = firstCursor
+            var count = 0
+            do {
+                cursor?.let { check(cursors.add(it)) { "记录分页未能继续。" } }
+                val page = load(query, cursor)
+                page.cachedAt?.let { oldest = minOf(oldest ?: it, it) }
+                loaded.addAll(page.rows)
+                cursor = page.next
+                check(cursor == null || cursor !in cursors) { "记录分页未能继续。" }
+                count++
+            } while (cursor != null && count < pages)
+            rows = (if (firstCursor == null) loaded else rows + loaded).distinctBy { it.key }
+            cachedAt = oldest
+            visited.clear()
+            visited.addAll(cursors)
+            depth = if (firstCursor == null) count else depth + count
+            next = cursor
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (problem: Exception) {
+            if (problem !is LifeConnectionUnavailable) {
+                rows = emptyList()
+                cachedAt = null
+                next = null
+                visited.clear()
+            }
+            error = problem.message ?: "记录搜索暂时不可用。"
+        } finally {
+            busy = false
         }
-        OutlinedTextField(input,{input=it.take(200)},Modifier.fillMaxWidth().padding(horizontal=16.dp),singleLine=true,label={Text("搜索功能或记录")})
-        key(query){LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-            if(query.isNotEmpty()){
-                item{Text("业务记录",style=MaterialTheme.typography.titleMedium)}
-                items(rows,key={"record/${it.key}"}){r->
-                    val navigable=r.library || r.target!=null
-                    ListItem(headlineContent={Text(r.title)},supportingContent={Text(r.subtitle,maxLines=2)},
-                        modifier=if(!navigable)Modifier else Modifier.clickable{
-                            if(r.library)open(LifeReferenceActivity.forAccount(context,r.id,session.accountId,session.subjectId))
-                            else r.target?.let{open(LifeDayDetailActivity.intent(context,session,it))}
-                        })
+    }
+    val colors = MaterialTheme.colorScheme
+    val groups = remember(matching) { matching.groupBy { it.group } }
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回生活") }
+            Text("全部功能", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+        }
+        OutlinedTextField(input, { input = it.take(200) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            singleLine = true, label = { Text("搜索功能或记录") }, shape = MaterialTheme.shapes.large,
+            leadingIcon = { Icon(Icons.Outlined.Search, null) },
+            trailingIcon = if (input.isEmpty()) null else ({
+                IconButton(onClick = { input = "" }) { Icon(Icons.Outlined.Close, "清除搜索") }
+            }))
+        key(query) {
+            LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (query.isNotEmpty()) {
+                    item { Text("业务记录", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium) }
+                    if (cachedAt != null) item {
+                        LifeOfflineLabel(cachedAt)
+                        TextButton(onClick = { after = null; retry++ }) { Text("重新联网读取") }
+                    }
+                    items(rows, key = { "record/${it.key}" }) { row ->
+                        val navigable = row.library || row.target != null
+                        ListItem(headlineContent = { Text(row.title) },
+                            supportingContent = row.subtitle.takeIf(String::isNotEmpty)?.let { { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) } },
+                            trailingContent = if (navigable) ({ Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null) }) else null,
+                            modifier = if (!navigable) Modifier else Modifier.clickable {
+                                if (row.library) open(LifeReferenceActivity.forAccount(context, row.id, session.accountId, session.subjectId))
+                                else row.target?.let { open(LifeDayDetailActivity.intent(context, session, it)) }
+                            })
+                    }
+                    item {
+                        when {
+                            error != null -> JournalError(error.orEmpty()) { if (rows.isEmpty()) after = null; retry++ }
+                            busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                            next != null -> TextButton(onClick = { after = next }) { Text("更多业务记录") }
+                            rows.isEmpty() -> Text("没有匹配的记录。", color = colors.onSurfaceVariant)
+                        }
+                    }
+                    item { Text("功能入口", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium) }
+                    if (matching.isEmpty()) item { Text("没有匹配的功能。", color = colors.onSurfaceVariant) }
                 }
-                item{when{
-                    error!=null->JournalError(error.orEmpty()){retry++}
-                    busy->LinearProgressIndicator(Modifier.fillMaxWidth())
-                    next!=null->TextButton(onClick={after=next}){Text("更多业务记录")}
-                    rows.isEmpty()->Text("没有匹配的记录。")
-                }}
-                item{Text("功能入口",style=MaterialTheme.typography.titleMedium)}
-                if(matching.isEmpty())item{Text("没有匹配的功能。")}
+                for ((group, entries) in groups) {
+                    item(key = "group/$group") {
+                        if (query.isNotEmpty()) Text(group, Modifier.padding(top = 8.dp).semantics { heading() },
+                            style = MaterialTheme.typography.labelLarge, color = colors.primary)
+                        else {
+                            val isOpen = expanded == group
+                            Surface(onClick = { expanded = if (isOpen) "" else group },
+                                modifier = Modifier.fillMaxWidth().semantics { stateDescription = if (isOpen) "已展开" else "已收起" },
+                                shape = MaterialTheme.shapes.medium,
+                                color = if (isOpen) colors.primaryContainer else colors.surfaceContainerLow) {
+                                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(group, style = MaterialTheme.typography.titleMedium)
+                                        if (!isOpen) Text(entries.take(3).joinToString(" · ") { it.title },
+                                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Text("${entries.size} 项", style = MaterialTheme.typography.labelMedium)
+                                    Icon(if (isOpen) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown, null)
+                                }
+                            }
+                        }
+                    }
+                    if (query.isNotEmpty() || expanded == group) items(entries, key = { it.key }) { feature ->
+                        ListItem(headlineContent = { Text(feature.title) },
+                            trailingContent = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null) },
+                            modifier = Modifier.clickable { open(feature.route(context, session, date)) })
+                    }
+                }
             }
-            for((group,entries)in matching.groupBy{it.group}){
-                item(key="group/$group"){
-                    if(query.isNotEmpty())Text(group,style=MaterialTheme.typography.labelLarge)
-                    else ListItem(headlineContent={Text(group)},trailingContent={Text(if(expanded==group)"收起" else "展开")},
-                        modifier=Modifier.clickable{expanded=if(expanded==group)"" else group})
-                }
-                if(query.isNotEmpty() || expanded==group)items(entries,key={it.key}){feature->
-                    ListItem(headlineContent={Text(feature.title)},modifier=Modifier.clickable{open(feature.route(context,session,LocalDate.now()))})
-                }
-            }
-        }}
+        }
     }
 }

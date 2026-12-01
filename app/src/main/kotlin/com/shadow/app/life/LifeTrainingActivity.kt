@@ -211,7 +211,12 @@ private fun trainingType(value: String) = if (value == "strength_training") "力
             fact.mealText("time_zone")?.let { Text("时区 · $it") }
             fact.mealText("heart_rate_avg")?.let { Text("平均心率 · $it") }
             fact.mealText("rpe")?.let { Text("主观强度 · $it") }
-            detail?.mealText("note")?.let { Text(it) }
+            (detail?.mealText("notes") ?: detail?.mealText("note"))?.let { Text(it) }
+            detail?.mealText("custom_title")?.let { Text(it) }
+        }
+        item {
+            val recording = remember(fact) { workoutRecording(fact) }
+            WorkoutRecordingChart(recording)
         }
         strength?.let {
             item { Text(trainingFocus[it.getString("focus")] ?: "实际动作",style = MaterialTheme.typography.titleLarge) }
@@ -234,5 +239,13 @@ private fun trainingType(value: String) = if (value == "strength_training") "力
             if (exercise.getString("unit") == "seconds") "按秒记录" else "按次记录").joinToString(" · "))
         Text(exercise.getString("guidance"))
         Text(exercise.getString("caution"))
+        trainingDifficulty[exercise.optString("difficulty")]?.let { Text("难度 · $it") }
+        val browser=androidx.compose.ui.platform.LocalUriHandler.current
+        val source=exercise.mealText("source_url")?.takeIf { url ->
+            runCatching { java.net.URI(url).let { it.scheme=="https" && it.host!=null && it.rawUserInfo==null } }.getOrDefault(false)
+        }
+        var failed by remember(source){mutableStateOf(false)}
+        if(source!=null)TextButton(onClick={ failed=runCatching { browser.openUri(source) }.isFailure }){Text("打开教学参考")}
+        if(failed)Text("未能打开教学参考，请检查浏览器。")
     }
 }

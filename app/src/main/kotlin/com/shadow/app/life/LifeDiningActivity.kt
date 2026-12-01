@@ -163,7 +163,7 @@ class LifeDiningActivity : ComponentActivity() {
                             DiningDishDetail(body,row, { kind,source -> launch(LifeDayDetailActivity.intent(this@LifeDiningActivity,active,dayRecordForCard(kind,source,null))) })
                             val food=row.getString("id");val shop=body.getString("merchant")
                             Button(onClick={launch(LifeMealItemsActivity.intent(this@LifeDiningActivity,active.accountId,active.subjectId,active.generation,date)
-                                .putStringArrayListExtra("names",arrayListOf(row.getString("dish"))).putExtra("initialFood",food))}) { Text("记入一餐") }
+                                .putStringArrayListExtra("names",arrayListOf(row.getString("dish"))).putExtra("initialFood",food).putExtra("initialFoodSnapshot",profileFood(row).toString()))}) { Text("记入一餐") }
                             TextButton(onClick={open("edit",food=food,shop=shop)}){ Text("编辑档案与档口价格") }
                             TextButton(onClick={open("prefEdit",shop=shop,name=row.getString("dish"))}) { Text("记录我的偏好") }
                             LifeRecordDiscussion(this@LifeDiningActivity,active,ResourceRef("life.merchant_dish",food))

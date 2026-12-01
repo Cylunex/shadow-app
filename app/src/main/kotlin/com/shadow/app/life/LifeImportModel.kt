@@ -108,6 +108,11 @@ internal class LifeImportModel(application: Application, private val saved: Save
             finally { busy = false }
         }
     }
+    suspend fun loadMonth(account: ProductSession, month: java.time.YearMonth): com.shadow.life.MoneyImportMonthSummary {
+        val data = get(account, "/api/money/import-month?period=$month")
+        return importMonthSummary(data, month)
+    }
+
     private suspend fun loadHistory(o: ProductSession, next: String?) {
         val data = get(o,"/api/money/imports?limit=25"+(next?.let { "&cursor=${Uri.encode(it)}" } ?: ""))
         val items = data.children("items")
@@ -216,7 +221,7 @@ internal class LifeImportModel(application: Application, private val saved: Save
         watching = viewModelScope.launch {
             try {
                 val tracker = app.database.invalidationTracker.createFlow("pending_commands")
-                tracker.collect {
+                LifeQueueReceipts.observe(snapshot.mapTo(mutableSetOf()) { it.getString("cmd") }, tracker).collect {
                     val rows = withContext(Dispatchers.IO) {
                         app.checkLifeAccount(o)
                         snapshot.associate { p ->

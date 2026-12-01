@@ -60,7 +60,12 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
     private fun initialDraft(): JSONObject {
         val names = saved.get<ArrayList<String>>("names").orEmpty()
         val rows = if (names.isEmpty()) JSONArray().put(JSONObject()) else JSONArray(names.map { JSONObject().put("name", it) })
-        saved.get<String>("initialFood")?.takeIf { names.size == 1 }?.let { rows.getJSONObject(0).put("food_ref_id",mealIdValue(it)) }
+        saved.get<String>("initialFood")?.takeIf { names.size == 1 }?.let { id ->
+            val food=mealIdValue(id)
+            val source=saved.get<String>("initialFoodSnapshot")?.let(::JSONObject)
+            if(source?.mealText("food_ref_id")==food && source.mealText("name")==names.single()) rows.put(0,source)
+            else rows.getJSONObject(0).put("food_ref_id",food)
+        }
         return JSONObject().put("date", day).put("zone", ZoneId.systemDefault().id).put("type", saved.get<String>("initialType") ?: "lunch")
             .put("note", saved.get<String>("initialNote").orEmpty()).put("paymentDate", day).put("photoDate", day).put("foods", rows)
     }
@@ -175,7 +180,11 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
     fun change(key: String, value: Any) = persistDraft(JSONObject(draft.toString()).put(key, value))
     fun changeFood(index: Int, key: String, value: Any) {
         val copy = JSONObject(draft.toString())
-        copy.getJSONArray("foods").getJSONObject(index).put(key, value)
+        val foods=copy.getJSONArray("foods")
+        val row=foods.getJSONObject(index)
+        if(key=="name" && mode!=MealAction.EditFood && row.has("food_ref_id") && row.optString("name").trim()!=value.toString().trim())
+            foods.put(index,JSONObject().put("name",value))
+        else row.put(key,value)
         persistDraft(copy)
     }
     fun addFood() {
@@ -184,6 +193,33 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         copy.getJSONArray("foods").put(JSONObject())
         persistDraft(copy)
     }
+    suspend fun foodOptions(query:String,cursor:String?):MealFoodOptions {
+        val account = requireNotNull(owner)
+        return mealFoodOptions(query,LocalDate.parse(draft.getString("date")),draft.getString("zone"),cursor) { path ->
+            readLifeApi(life,account,path) { it.readLifeJson() }
+        }
+    }
+
+    suspend fun addSelectedFoods(selected:List<JSONObject>) {
+        val account=requireNotNull(owner)
+        check(ready && !busy && receipt==null && mode in setOf(MealAction.AddFood,MealAction.Create))
+        val rows=selected.map { choice ->
+            val foodId=choice.mealText("id")
+            choice.optJSONObject("snapshot") ?: if(foodId==null) JSONObject().put("name",choice.getString("name"))
+            else {
+                val result=diningPage("dish",foodId,"","",LocalDate.parse(draft.getString("date")),emptyMap()) { path ->
+                    readLifeApi(life,account,path) { it.readLifeJson() }
+                }
+                profileFood(result.getJSONArray("items").getJSONObject(0))
+            }
+        }
+        life.checkLifeAccount(account)
+        check(ready && !busy && receipt==null && owner==account)
+        val foods=mergeMealFoods(draft.getJSONArray("foods"),rows)
+        require(mode==MealAction.Create || mode==MealAction.AddFood && foods.length()==1)
+        persistDraft(JSONObject(draft.toString()).put("foods",foods))
+    }
+
     fun removeDraftFood(index: Int) {
         val copy = JSONObject(draft.toString())
         val foods = copy.getJSONArray("foods")

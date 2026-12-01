@@ -34,6 +34,8 @@ internal data class LifeJournalState(
     val measurements: List<JournalWeight> = emptyList(),
     val weightsTruncated: Boolean = false,
     val weightOtherUnits: Int = 0,
+    val mealsCachedAt: Long? = null,
+    val weightsCachedAt: Long? = null,
     val mealError: String? = null,
     val weightError: String? = null,
     val storageError: String? = null,

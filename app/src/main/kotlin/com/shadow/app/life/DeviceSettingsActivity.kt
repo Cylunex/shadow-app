@@ -116,36 +116,47 @@ class DeviceSettingsActivity : ComponentActivity() {
                     TextButton(onClick = ::refreshOwner) { Text("重新读取") }
                     TextButton(onClick = ::finish) { Text("返回生活") }
                 } else key(current) {
-                    val flow = remember(current) {
-                        kotlinx.coroutines.flow.flow {
-                            app.deviceSync.observe(current.id).collect { emit(it) }
-                        }.catch {
-                            notice = "暂时无法读取本机设备状态，请返回后重试。"
-                        }
-                    }
-                    val devices by flow.collectAsStateWithLifecycle(initialValue = DeviceSyncStatus())
-                    val launch = rememberLifeChildLauncher(this@DeviceSettingsActivity)
-                    DevicePanel(current, devices, hasScaleKey, bodyProfile, notice, ::finish,
-                        captureSettings = { LifeCaptureDeviceControls(current, app, onNotice = { notice = it }, open = { session ->
-                            launch(LifeCaptureActivity.intent(this@DeviceSettingsActivity, session))
-                        }) },
-                        onProfile = { profile -> saveBodyProfile(current, profile) },
-                        recovering = recovering, onRecover = { capture -> recover(current, capture) },
-                        onControl = { capture, stop ->
-                            if (stop) control(capture, current, true) else start(capture, current)
-                        },
-                        onKey = { key -> saveKey(current, key) },
-                        healthAvailable = HealthConnectSync.enabled(),
-                        onHealth = { scheduleHealth(current, requestMissing = true) },
-                        samsungAvailable = SamsungHealthBridge.available(),
-                        onSamsung = { resume ->
-                            if (matches(current)) {
-                                val result = if (resume) SamsungHealthBridge.startIfAuthorized(this, current.id)
-                                    else SamsungHealthBridge.enable(this, current.id)
-                                notice = if (result.isFailure) "Samsung Health 无法处理请求，请检查设备、授权和服务方登记。"
-                                else if (resume) "已请求检查 Samsung Health 的同步状态。" else "已请求 Samsung Health 授权。"
+                    var syncDetails by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+                    if (syncDetails) {
+                        androidx.activity.compose.BackHandler { syncDetails = false }
+                        DeviceSyncDetails(app, current, onOwnerChanged = ::refreshOwner) { syncDetails = false }
+                    } else {
+                        val flow = remember(current) {
+                            kotlinx.coroutines.flow.flow {
+                                app.deviceSync.observe(current.id).collect { emit(it) }
+                            }.catch {
+                                notice = "暂时无法读取本机设备状态，请返回后重试。"
                             }
-                        })
+                        }
+                        val devices by flow.collectAsStateWithLifecycle(initialValue = DeviceSyncStatus())
+                        val launch = rememberLifeChildLauncher(this@DeviceSettingsActivity)
+                        DevicePanel(current, devices, hasScaleKey, bodyProfile, notice, ::finish,
+                            captureSettings = { LifeCaptureDeviceControls(current, app, onNotice = { notice = it }, open = { session ->
+                                launch(LifeCaptureActivity.intent(this@DeviceSettingsActivity, session))
+                            }) },
+                            onSyncDetails = { syncDetails = true },
+                            onRecordingPause = { paused ->
+                                if (matches(current)) runCatching { changeRecordingPause(this, current, paused) }
+                                    .onFailure { notice = "录音状态已变化，请检查权限和当前录音。" }
+                            },
+                            onProfile = { profile -> saveBodyProfile(current, profile) },
+                            recovering = recovering, onRecover = { capture -> recover(current, capture) },
+                            onControl = { capture, stop ->
+                                if (stop) control(capture, current, true) else start(capture, current)
+                            },
+                            onKey = { key -> saveKey(current, key) },
+                            healthAvailable = HealthConnectSync.enabled(),
+                            onHealth = { scheduleHealth(current, requestMissing = true) },
+                            samsungAvailable = SamsungHealthBridge.available(),
+                            onSamsung = { resume ->
+                                if (matches(current)) {
+                                    val result = if (resume) SamsungHealthBridge.startIfAuthorized(this, current.id)
+                                        else SamsungHealthBridge.enable(this, current.id)
+                                    notice = if (result.isFailure) "Samsung Health 无法处理请求，请检查设备、授权和服务方登记。"
+                                    else if (resume) "已请求检查 Samsung Health 的同步状态。" else "已请求 Samsung Health 授权。"
+                                }
+                            })
+                    }
                 }
             } }
         }
@@ -308,15 +319,16 @@ class DeviceSettingsActivity : ComponentActivity() {
 
 @Composable private fun DevicePanel(
     owner: DeviceOwner, devices: DeviceSyncStatus, hasScaleKey: Boolean?, bodyProfile: ScaleProfileSettings?, notice: String?, onBack: () -> Unit,
+    onSyncDetails: () -> Unit, onRecordingPause: (Boolean) -> Unit,
     onProfile: (ScaleProfileSettings) -> Boolean, recovering: Boolean, onRecover: (DeviceCapture) -> Unit,
     onControl: (DeviceCapture, Boolean) -> Unit, onKey: (String) -> Boolean, healthAvailable: Boolean, onHealth: () -> Unit,
     samsungAvailable: Boolean, onSamsung: (Boolean) -> Unit, captureSettings: @Composable () -> Unit,
 ) {
     var editingKey by remember { mutableStateOf(false) }
     var keyInput by remember { mutableStateOf("") }
-    val recording = LifeRecordingState.accountId == owner.id && LifeRecordingState.subjectId == owner.subject
+    val recording = owner.hasRecording()
     val recordState = if (recording) LifeRecordingState.status else "idle"
-    val locationOwner = LifeLocationState.accountId == owner.id && LifeLocationState.subjectId == owner.subject
+    val locationOwner = owner.hasLocation()
     val locationRunning = LifeLocationState.running && locationOwner
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp)) {
         TextButton(onClick = onBack) { Text("返回生活") }
@@ -325,6 +337,7 @@ class DeviceSettingsActivity : ComponentActivity() {
         LazyColumn(
             contentPadding = PaddingValues(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            item { FilledTonalButton(onClick = onSyncDetails) { Text("同步状态与离线队列") } }
             item {
                 DeviceSection("蓝牙体脂秤") {
                     Text(devices.scaleMessage)
@@ -356,6 +369,9 @@ class DeviceSettingsActivity : ComponentActivity() {
                 DeviceSection("录音") {
                     if (recording && LifeRecordingState.message.isNotBlank()) Text(LifeRecordingState.message)
                     if (recordState == "recording" || recordState == "paused") {
+                        Button(onClick = { onRecordingPause(recordState == "recording") }) {
+                            Text(if (recordState == "recording") "暂停录音" else "继续录音")
+                        }
                         OutlinedButton(onClick = { onControl(DeviceCapture.Recording, true) }) { Text("结束录音") }
                     } else {
                         val idle = LifeRecordingState.status !in listOf("recording", "paused", "finishing")
@@ -432,7 +448,7 @@ class DeviceSettingsActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun DeviceSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+@Composable internal fun DeviceSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     Surface(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

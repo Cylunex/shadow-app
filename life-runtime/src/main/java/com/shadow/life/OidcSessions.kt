@@ -73,7 +73,9 @@ class OidcSessions(private val activity:Activity,private val store:SessionStore)
         if(identity==null || identity.issuer!=BuildConfig.SHADOW_OIDC_ISSUER || identity.oidcSub.isBlank() || identity.subjectId.isBlank() || identity.environmentId.isBlank()){store.cancelAttempt(attempt);callback(null);return@execute}
         val accountId="${identity.issuer}|${identity.oidcSub}|${identity.environmentId}"
         val value=ProductSession(accountId,identity.subjectId,BuildConfig.SHADOW_API_BASE,state.jsonSerializeString(),identity.oidcSub,identity.issuer,identity.environmentId,attempt.generation,1,identity.displayName)
-        callback(value.takeIf{store.acceptLogin(attempt,it)})
+        val accepted=value.takeIf{store.acceptLogin(attempt,it)}
+        if(accepted!=null)(activity.application as? ShadowApp)?.refreshNotificationDevice(accepted)
+        callback(accepted)
       }
     }
   }

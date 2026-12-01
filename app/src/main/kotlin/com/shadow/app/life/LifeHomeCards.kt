@@ -2,6 +2,8 @@ package com.shadow.app.life
 
 import android.net.Uri
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -26,7 +28,7 @@ import java.time.ZoneId
 internal data class HomeLine(val text:String,val target:DayRecordTarget?=null)
 internal data class HomePoint(val date:LocalDate,val value:Double?,val failed:Boolean=false)
 internal data class HomeCard(val summary:String,val lines:List<HomeLine> = emptyList(),val error:Boolean=false,
-    val history:List<HomePoint> = emptyList(),val unit:String="",val authorized:Boolean=true)
+    val history:List<HomePoint> = emptyList(),val unit:String="",val authorized:Boolean=true, val cachedAt: Long? = null)
 private val denied=HomeCard("当前账号未获此分类的读取权限。",authorized=false)
 private fun record(text:String,domain:String,kind:String,id:String):HomeLine {
     val target=DayRecordTarget(domain,kind,id,null)
@@ -97,24 +99,40 @@ internal fun homeHealthCards(data:JSONObject,day:LocalDate,settings:HomeHealthSe
         HomeSection.Sleep to HomeCard(if("sleep_minutes" in settings.hidden)"已在健康设置中隐藏睡眠时长。" else if(sleep!=null)"当天总睡眠 "+sleep.getInt("total_day_minutes")+" 分钟"+settings.annotation("sleep_minutes",sleep.getDouble("total_day_minutes"),"分钟")?.let{" · "+it}.orEmpty() else "当天没有睡眠记录。",sleepRows))
 }
 
+private class HomeCardReader(val app: ShadowApp, val owner: ProductSession, val render: (Map<HomeSection,HomeCard>) -> Unit) {
+    private var oldest: Long? = null
+
+    suspend fun read(path: String): JSONObject {
+        val snapshot = readLifeBrowseJson(app, owner, path)
+        snapshot.cachedAt?.let { oldest = minOf(oldest ?: it, it) }
+        return snapshot.value
+    }
+
+    fun publish(cards: Map<HomeSection, HomeCard>) {
+        if (runCatching { app.checkLifeAccount(owner) }.isSuccess) {
+            render(cards.mapValues { (_, card) -> card.copy(cachedAt = oldest) })
+        }
+    }
+}
+
 internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalDate,shown:Set<HomeSection>,expanded:Set<HomeSection>,publish:(Map<HomeSection,HomeCard>)->Unit)=coroutineScope {
     val zone=ZoneId.systemDefault()
-    suspend fun read(path:String)=readLifeApi(app,owner,path){it.readLifeJson()}
-    fun request(sections:Set<HomeSection>,work:suspend()->Map<HomeSection,HomeCard>){
+    fun request(sections:Set<HomeSection>,work:suspend HomeCardReader.()->Map<HomeSection,HomeCard>){
         if(shown.none(sections::contains))return
         launch{
-            val values=try{work()}catch(c:CancellationException){throw c}catch(e:Exception){
+            val reader = HomeCardReader(app,owner,publish)
+            val values=try{reader.work()}catch(c:CancellationException){throw c}catch(e:Exception){
                 val missing=e is LifeHttpFailure && e.status==404 && sections.contains(HomeSection.Sleep)
                 sections.associateWith{if(missing)HomeCard("当天尚无健康汇总。") else HomeCard(e.message?.takeIf{m->m.any{it.code>127}} ?: "读取失败，可重新加载。",error=true)}
             }
-            if(runCatching { app.checkLifeAccount(owner) }.isSuccess)publish(values)
+            reader.publish(values)
         }
     }
     val today=setOf(HomeSection.Summary,HomeSection.Money,HomeSection.Agenda,HomeSection.Travel,HomeSection.TravelMap,HomeSection.Library,HomeSection.Devices,HomeSection.Meals)
     request(today){
         val cards=homeTodayCards(read("/api/today?date="+day+"&time_zone="+Uri.encode(zone.id)),day).toMutableMap()
         app.checkLifeAccount(owner)
-        publish(cards.toMap())
+        this.publish(cards.toMap())
         if(expanded.any{it in setOf(HomeSection.Money,HomeSection.Library)}){
             try {
                 val days=readDaySlice(read(dayPath(day,zone,null).replace("view=events","view=facts")),day,zone)
@@ -143,7 +161,7 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
         val settings=withContext(Dispatchers.IO){HomeHealthPreferences(app,owner).read()}
         val base=current?.let{homeHealthCards(it,day,settings)} ?: health.associateWith{HomeCard("当天尚无健康汇总。")}
         app.checkLifeAccount(owner)
-        publish(base)
+        this.publish(base)
         val historySections=setOf(HomeSection.Health,HomeSection.Sleep,HomeSection.Activity).intersect(expanded)
         if(historySections.isEmpty())base else {
             val gate=Semaphore(3)
@@ -191,26 +209,37 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
     }
 }
 
-@Composable internal fun HomeDomainCard(tile:HomeTile,data:HomeCard?,open:(DayRecordTarget?)->Unit,retry:()->Unit){
-    OutlinedCard(onClick={open(null)},modifier=Modifier.fillMaxWidth()){
-        Column(Modifier.padding(horizontal=16.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-            Text(tile.section.title,style=MaterialTheme.typography.titleMedium)
+@Composable internal fun HomeDomainCard(tile: HomeTile, data: HomeCard?, open: (DayRecordTarget?) -> Unit, retry: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val summary = tile.section == HomeSection.Summary
+    Surface(onClick = { open(null) }, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
+        color = if (summary) colors.primaryContainer else colors.surface) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(tile.section.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null)
+            }
             when {
-                data==null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                data.error -> JournalError(data.summary,retry)
+                data == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                data.error -> JournalError(data.summary, retry)
                 else -> {
-                    Text(data.summary)
-                    if(!tile.compact && data.history.isNotEmpty())HomeWeek(data.history,data.unit)
-                    if(!tile.compact) data.lines.take(6).forEach{row->
-                        if(row.target==null) Text(row.text,style=MaterialTheme.typography.bodySmall)
-                        else TextButton(onClick={open(row.target)}){Text(row.text)}
+                    LifeOfflineLabel(data.cachedAt)
+                    Text(data.summary, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    if (!tile.compact && data.history.isNotEmpty()) HomeWeek(data.history, data.unit)
+                    if (!tile.compact) {
+                        val lines = data.lines.take(6)
+                        if (lines.isNotEmpty()) HorizontalDivider(color = colors.outlineVariant)
+                        lines.forEach { row ->
+                            val target = row.target
+                            if (target == null) Text(row.text, style = MaterialTheme.typography.bodySmall)
+                            else TextButton(onClick = { open(target) }) { Text(row.text) }
+                        }
                     }
                 }
             }
         }
     }
 }
-
 
 @Composable private fun HomeWeek(days:List<HomePoint>,unit:String){
     val max=days.mapNotNull(HomePoint::value).maxOrNull()?.coerceAtLeast(1.0) ?: 1.0

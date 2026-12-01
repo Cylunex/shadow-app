@@ -58,7 +58,7 @@ class LifeMealItemsActivity : ComponentActivity() {
             val back = { if (model.visible && model.mealId != null && model.mode != null) model.returnToMeal() else finish() }
             BackHandler(onBack = back)
             Scaffold(topBar = { TopAppBar(title = { Text(when (model.mode) {
-                MealAction.Create -> "逐项记一餐"; MealAction.AddFood -> "添加菜品"; MealAction.EditFood -> "更正菜品"
+                MealAction.Create -> "逐项记一餐"; MealAction.AddFood -> "添加菜品"; MealAction.EditFood -> "更正菜品"; MealAction.RemoveFood -> "移除菜品"
                 MealAction.Payment -> "补记实际付款"; MealAction.LinkPayment -> "关联已有支出"; MealAction.Photo -> "添加餐照"
                 null -> "菜品与付款"
             }) }, navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } }) }) { padding ->
@@ -122,7 +122,10 @@ class LifeMealItemsActivity : ComponentActivity() {
                 values.mealText("quantity")?.let { Text(it + " " + values.optString("unit")) }
                 nutrientFields.forEach { (key, label) -> values.mealText(key)?.let { Text("$label · $it") } }
                 values.mealText("evidence_note")?.let { Text("依据 · $it") }
-                TextButton(onClick = { begin(MealAction.EditFood, item) }) { Text("更正这道菜") }
+                FlowRow {
+                    TextButton(onClick = { begin(MealAction.EditFood, item) }) { Text("更正这道菜") }
+                    TextButton(onClick = { begin(MealAction.RemoveFood, item) }) { Text("移除此项") }
+                }
                 HorizontalDivider()
             }
         }
@@ -152,7 +155,8 @@ class LifeMealItemsActivity : ComponentActivity() {
     val openPicker = picker
     if (openPicker != null) {
         BackHandler { picker = null }
-        MealSourcePicker(model, openPicker == "photo") { picker = null }
+        if(openPicker=="foods") MealFoodPicker(model){picker=null}
+        else MealSourcePicker(model, openPicker == "photo") { picker = null }
         return
     }
     LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -168,10 +172,18 @@ class LifeMealItemsActivity : ComponentActivity() {
                 MealField("餐食备注", draft, "note", editable) { model.change("note", it) }
             }
         }
+        if (mode == MealAction.RemoveFood) item {
+            val food = JSONObject(draft.getString("originalFood"))
+            Text(food.getString("name"), style = MaterialTheme.typography.titleLarge)
+            Text("从这餐的摄入明细中移除这道菜？")
+            if (model.details?.items?.size == 1) Text("移除最后一道菜时，这餐需要保留图片来源。")
+        }
         if (mode == MealAction.Create || mode == MealAction.AddFood || mode == MealAction.EditFood) {
             if (mode == MealAction.EditFood) item {
                 Row { Checkbox(draft.optBoolean("fractionOnly"), { model.change("fractionOnly", it) }, enabled = editable); Text("只更正实际食用比例") }
             }
+            if(mode==MealAction.Create || mode==MealAction.AddFood && draft.getJSONArray("foods").getJSONObject(0).length()==0)
+                item { OutlinedButton(onClick = { picker="foods" },enabled=editable) { Text("从常吃菜品或门店选择") } }
             val foods = draft.getJSONArray("foods")
             items(foods.length()) { index ->
                 val row = foods.getJSONObject(index)
@@ -238,7 +250,7 @@ class LifeMealItemsActivity : ComponentActivity() {
         item { Button(onClick = model::submit, enabled = editable, modifier = Modifier.fillMaxWidth()) {
             Text(if (!editable) "正在保存…" else when (mode) {
                 MealAction.Create -> "保存这餐"; MealAction.Payment -> "保存实付"; MealAction.LinkPayment -> "关联所选支出"
-                MealAction.Photo -> "关联所选餐照"; else -> "保存菜品"
+                MealAction.Photo -> "关联所选餐照"; MealAction.RemoveFood -> "确认移除"; else -> "保存菜品"
             })
         } }
     }

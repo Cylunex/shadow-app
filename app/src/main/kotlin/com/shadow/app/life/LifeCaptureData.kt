@@ -35,6 +35,7 @@ internal enum class CaptureEdit(val label:String,val cap:String) {
     Transcript("更正这一段转写","life.revise_transcript"),Rule("保存订单采集规则","life.set_order_capture"),
     Protect("更改录音保留状态","life.protect_capture"),Retry("重试转写","life.retry_recording"),Review("生成采集回顾","life.generate_activity_review"),
     Classify("更正活动分类","life.classify_activity"),Policy("保存处理与保留设置","life.set_capture_policy"),
+    Archive("另存到生活资料","life.archive_activity"),
     Manual("记录活动","life.ingest_activity"),Expense("按原始账单补记","life.record_captured_expenses"),Goal("保存时间目标","life.set_capture_goal"),DeleteRecording("删除这段录音","life.delete_recording"),DeleteActivity("删除这条活动","life.delete_activity"),Cleanup("执行保留策略","life.cleanup_captures")
 }
 internal val capturePlatforms=linkedMapOf("generic" to "通用","taobao" to "淘宝","jd" to "京东","meituan" to "美团","alipay" to "支付宝","wechat" to "微信")
@@ -87,7 +88,7 @@ internal fun captureBody(action:CaptureEdit,row:JSONObject?,fields:JSONObject,da
         }
         CaptureEdit.Cleanup->out.put("limit",50)
         CaptureEdit.DeleteRecording->out.put("segment_id",requireNotNull(row).getString("id"))
-        CaptureEdit.DeleteActivity->out.put("id",requireNotNull(row).getString("id"))
+        CaptureEdit.Archive, CaptureEdit.DeleteActivity->out.put("id",requireNotNull(row).getString("id"))
         CaptureEdit.Rule->{
             val pkg=fields.getString("app_package").trim();val platform=fields.getString("platform");val source=fields.getString("source_account").trim()
             require(pkg.matches(Regex("[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)+")) && pkg.length<=300 && platform in capturePlatforms && source.length in 1..200){"请填写有效的应用包名、平台及来源账号。"}

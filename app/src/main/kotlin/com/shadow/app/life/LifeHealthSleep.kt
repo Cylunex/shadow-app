@@ -50,7 +50,8 @@ internal fun sleepStageLabels(fact:JSONObject):List<Pair<String,String>>{
         Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("睡眠阶段",style=MaterialTheme.typography.titleMedium)
             if(totals.isNotEmpty())Text(totals.joinToString(" · "))
-            fact.reviewText("provider_sleep_score")?.let{Text("设备睡眠评分 $it / 100")}
+            val recording = remember(fact) { sleepRecording(fact) }
+            SleepRecordingChart(recording)
             var n by rememberSaveable(fact.optString("id")){mutableIntStateOf(0)}
             for((phase,range) in phases.take(n))Text("$phase · $range")
             if(phases.size>n)TextButton(onClick={n+=24}){Text(if(n==0)"展开阶段时段（${phases.size} 段）" else "查看更多阶段")}

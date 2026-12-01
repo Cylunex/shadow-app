@@ -1,6 +1,15 @@
 package com.shadow.app
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,7 +38,7 @@ private class OverviewAuthorization(val explanation: String) : Exception(explana
 
 private data class OverviewRow(val title: String, val subtitle: String, val open: () -> Unit)
 
-@Composable private fun SourceRows(query: String, source: Any?, label: String, noResults: String, read: suspend () -> List<OverviewRow>) {
+@Composable private fun SourceRows(query: String, source: Any?, label: String, noResults: String, status: @Composable () -> Unit = {}, read: suspend () -> List<OverviewRow>) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     if (!lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return
     var retry by remember { mutableIntStateOf(0) }
@@ -49,19 +58,26 @@ private data class OverviewRow(val title: String, val subtitle: String, val open
         catch (_: Exception) { failed = true }
     }
     Column(Modifier.fillMaxWidth()) {
+        if (result != null) status()
         when {
             grantMessage != null -> Text(requireNotNull(grantMessage))
             failed -> TextButton(onClick = { retry++ }) { Text("暂时无法读取，点击重试") }
             result == null -> Text("正在读取…", style = MaterialTheme.typography.bodySmall)
             result!!.isEmpty() -> Text(noResults)
-            else -> result.orEmpty().forEach { row ->
-                TextButton(onClick = row.open) { Column {
-                    Text(row.title)
-                    if (row.subtitle.isNotBlank()) Text(row.subtitle, style = MaterialTheme.typography.bodySmall)
-                } }
+            else -> result.orEmpty().forEachIndexed { index, row ->
+                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(Modifier.fillMaxWidth().clickable(onClick = row.open).padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(row.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (row.subtitle.isNotBlank()) Text(row.subtitle, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
-        if (result != null) IconButton(onClick = { retry++ }) { Icon(Icons.Outlined.Refresh, "刷新${label}摘要") }
+        if (result != null) IconButton(onClick = { retry++ }, modifier = Modifier.align(Alignment.End)) { Icon(Icons.Outlined.Refresh, "刷新${label}摘要") }
     }
 }
 
@@ -72,10 +88,12 @@ private data class OverviewRow(val title: String, val subtitle: String, val open
     val launch = rememberUpdatedState(rememberLifeIntentLauncher(vm, state))
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     if (!lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return
-    var owner by remember { mutableStateOf<ProductSession?>(null) }
-    var checked by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    var ownerRevision by remember { mutableIntStateOf(0) }
+    WatchLifeBrowseOwner(app) { ownerRevision++ }
+    var owner by remember(ownerRevision) { mutableStateOf<ProductSession?>(null) }
+    var checked by remember(ownerRevision) { mutableStateOf(false) }
+    var failed by remember(ownerRevision) { mutableStateOf(false) }
+    LaunchedEffect(ownerRevision) {
         val account = withContext(Dispatchers.IO) { runCatching { app.sessions.active() } }
         owner = account.getOrNull()
         failed = account.isFailure
@@ -88,16 +106,22 @@ private data class OverviewRow(val title: String, val subtitle: String, val open
         else if (checked) fallback()
         return
     }
-    SourceRows(query, current.accountId to current.generation, "生活", if (query.isEmpty()) "今天暂无生活记录" else "没有找到生活记录") {
+    var cachedAt by remember(query, current) { mutableStateOf<Long?>(null) }
+    SourceRows(query, current, "生活", if (query.isEmpty()) "今天暂无生活记录" else "没有找到生活记录",
+        status = { LifeOfflineLabel(cachedAt) }) {
         val rows = if (query.isEmpty()) {
             val zone = ZoneId.systemDefault()
             val today = LocalDate.now(zone)
-            val day = readLifeApi(app, current, dayPath(today, zone, null)) { readDaySlice(it.readLifeJson(), today, zone) }
+            val snapshot = readLifeBrowseJson(app, current, dayPath(today, zone, null))
+            val day = readDaySlice(snapshot.value, today, zone)
+            cachedAt = snapshot.cachedAt
             day.items.map { CollectionRow(it.libraryId ?: it.key, it.title,
                 listOfNotNull(it.time, it.amount).joinToString(" · "), it.detail, it.libraryId != null) }
         } else {
             val search = LifeCollection.Search
-            readLifeApi(app, current, search.path(query, null)) { search.page(it.readLifeJson(), query).rows }
+            val snapshot = readLifeBrowseJson(app, current, search.path(query, null))
+            cachedAt = snapshot.cachedAt
+            search.page(snapshot.value, query).rows
         }
         rows.filter { it.library || it.target?.path != null }.take(3).map { row ->
             OverviewRow(row.title, row.subtitle) {

@@ -155,15 +155,52 @@ class LifeSystemIntegrationTest {
         assertEquals(0, outgoing.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
-    @Test fun recordingNotificationOpensTheShadowWorkspaceAndTargetsItsOwnService() {
+    @Test
+    @Config(instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
+        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, com.shadow.app.life.JournalTestKeys::class])
+    fun recordingNotificationOpensTheShadowWorkspaceAndTargetsItsOwnService() {
         val controller = Robolectric.buildService(LifeRecordingService::class.java).create()
+        val service = controller.get()
+        val state = com.shadow.life.LifeRecordingState
+        val owner = com.shadow.app.life.testLifeSession(app as ShadowApp, "notification_recorder")
+        val component = ComponentName(app, LifeRecordingService::class.java)
+        val start = Intent().setComponent(component).putExtra("account_id", owner.accountId)
+            .putExtra("account_subject", owner.subjectId).putExtra("account_generation", owner.generation)
+        fun actions() = requireNotNull(shadowOf(service).lastForegroundNotification).actions.map {
+            shadowOf(it.actionIntent).savedIntent.also { action ->
+                assertEquals(component, action.component)
+                assertEquals(owner.accountId, action.getStringExtra("account_id"))
+                assertEquals(owner.subjectId, action.getStringExtra("account_subject"))
+                assertEquals(owner.generation, action.getLongExtra("account_generation", -1))
+            }
+        }
         try {
-            controller.get().onStartCommand(Intent().setAction("pause"), 0, 1)
-            val notice = requireNotNull(shadowOf(controller.get()).lastForegroundNotification)
-            assertEquals(ComponentName(app, com.shadow.app.life.DeviceSettingsActivity::class.java), shadowOf(notice.contentIntent).savedIntent.component)
-            val actions = notice.actions.map { shadowOf(it.actionIntent).savedIntent }
-            assertEquals(listOf("start", "stop"), actions.map { it.action })
-            assertTrue(actions.all { it.component == ComponentName(app, LifeRecordingService::class.java) })
+            service.onStartCommand(Intent(start).setAction("pause"), 0, 1)
+            assertNull(shadowOf(service).lastForegroundNotification)
+            assertNotEquals("paused", state.status)
+
+            shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+            service.onStartCommand(start, 0, 2)
+            assertEquals("recording", state.status)
+            val notice = requireNotNull(shadowOf(service).lastForegroundNotification)
+            notice.contentIntent.send()
+            assertEquals(ComponentName(app, com.shadow.app.life.DeviceSettingsActivity::class.java), shadowOf(app).nextStartedActivity.component)
+            val recording = actions()
+            assertEquals(listOf("pause", "stop"), recording.map { it.action })
+            service.onStartCommand(recording.first(), 0, 3)
+            assertEquals("paused", state.status)
+            val paused = actions()
+            assertEquals(listOf("resume", "stop"), paused.map { it.action })
+            service.onStartCommand(paused.first(), 0, 4)
+            compose.waitUntil(5000) {
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                state.status == "recording"
+            }
+            service.onStartCommand(actions().last(), 0, 5)
+            compose.waitUntil(5000) {
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                state.status == "idle"
+            }
         } finally { controller.destroy() }
     }
 

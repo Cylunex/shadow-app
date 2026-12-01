@@ -55,6 +55,7 @@ class LifeImportActivity : ComponentActivity() {
             val owner = m.owner
             val child = rememberLifeChildLauncher(host)
             val drafts = rememberSaveableStateHolder()
+            var monthly by rememberSaveable { mutableStateOf(false) }
             var creating by rememberSaveable { mutableStateOf(false) }
             var picked by rememberSaveable { mutableStateOf<String?>(null) }
             val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -73,11 +74,11 @@ class LifeImportActivity : ComponentActivity() {
                 IMPORT_STAGE -> target(batch=a.id); IMPORT_FILE -> target(file=a.id); IMPORT_RESOLVE -> target(a.batch,a.id)
             } }
             fun ledger(id: String) { if (owner != null) child(LifeDayDetailActivity.intent(host,owner,DayRecordTarget("money","money_entry",id,null))) }
-            val back = { if (creating && m.plans.isEmpty() && !m.busy) creating = false else finish() }
+            val back = { if (monthly) monthly = false else if (creating && m.plans.isEmpty() && !m.busy) creating = false else finish() }
             BackHandler(onBack=back)
             val title = when {
                 m.candidateId != null -> "候选账目"; m.fileId != null -> "账单原件"; m.batchId != null -> "账单批次"
-                creating -> "导入账单"; else -> "账单导入"
+                monthly -> "按月核对账单"; creating -> "导入账单"; else -> "账单导入"
             }
             Scaffold(topBar = { TopAppBar(title = { Text(title) },navigationIcon = {
                 IconButton(onClick=back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
@@ -86,7 +87,10 @@ class LifeImportActivity : ComponentActivity() {
                     Box(Modifier.padding(padding).padding(20.dp)) {
                         m.error?.let { JournalError(it,m::resume) } ?: LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
-                } else drafts.SaveableStateProvider(listOf(owner.accountId, owner.subjectId, owner.generation).joinToString("|")) { key(m.plans.isNotEmpty(),creating) {
+                } else drafts.SaveableStateProvider(listOf(owner.accountId, owner.subjectId, owner.generation).joinToString("|")) {
+                    if (monthly) ImportMonthPage(Modifier.padding(padding), owner,
+                        intent.getStringExtra("month"), m::loadMonth) { batch, row -> target(batch, row) }
+                    else key(m.plans.isNotEmpty(), creating) {
                     val b = m.batch
                     val f = m.file
                     LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(),contentPadding=PaddingValues(20.dp),
@@ -120,6 +124,7 @@ class LifeImportActivity : ComponentActivity() {
                             creating -> item { ImportSourcePage(m) { picker.launch(arrayOf("*/*")) } }
                             else -> {
                                 item { Button(onClick={ creating=true },enabled=!m.busy) { Text("选择账单并导入") } }
+                                item { OutlinedButton(onClick = { monthly = true }) { Text("按月核对账单") } }
                                 item { Text("导入历史",style=MaterialTheme.typography.titleLarge) }
                                 if (!m.busy && m.error==null && m.history.isEmpty()) item { Text("当前生活账号还没有导入批次。") }
                                 items(m.history,key={ it.getString("id") }) { h ->

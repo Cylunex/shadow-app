@@ -21,6 +21,8 @@ internal fun ShadowApp.checkLifeAccount(expected: ProductSession) {
     }
 }
 
+internal class LifeConnectionUnavailable(message: String) : IllegalStateException(message)
+
 internal class LifeHttpFailure(val status:Int, message:String):IllegalStateException(message)
 
 internal suspend fun <T> readLifeApi(
@@ -31,8 +33,11 @@ internal suspend fun <T> readLifeApi(
     app.checkLifeAccount(session)
     val fresh = when (val result = app.sessions.fresh(session.accountId, app)) {
         is SessionRefresh.Ready -> result.value
-        SessionRefresh.Retryable -> error("暂时无法连接生活服务，请稍后重试。")
-        SessionRefresh.ReauthRequired -> error("生活账号需要重新登录。")
+        SessionRefresh.Retryable -> throw LifeConnectionUnavailable("暂时无法连接生活服务，请稍后重试。")
+        SessionRefresh.ReauthRequired -> {
+            app.invalidateBrowseCache(session)
+            error("生活账号需要重新登录。")
+        }
     }
     app.checkLifeAccount(session)
     val connection = URL(session.apiBase.trimEnd('/') + path).openConnection() as HttpURLConnection
@@ -49,17 +54,23 @@ internal suspend fun <T> readLifeApi(
             connection.setFixedLengthStreamingMode(bytes.size)
             connection.outputStream.use { it.write(bytes) }
         }
-        when (val code = connection.responseCode) {
+        val code = connection.responseCode
+        if (code == 401 || code == 403) app.invalidateBrowseCache(session)
+        if (code == 404 || code == 410) app.readCache.forget(session, path)
+        when (code) {
             in 200..299 -> Unit
             401 -> error("生活会话已失效，请重新登录。")
             403 -> throw LifeHttpFailure(code,"当前生活账号无权查看这条记录。")
             404 -> throw LifeHttpFailure(code,"这条生活记录已不存在。")
+            408, 429, in 500..599 -> throw LifeHttpFailure(code, "生活服务暂时无法提供记录（HTTP $code）。")
             else -> error("生活服务暂时无法提供记录（HTTP $code）。")
         }
         onHeaders?.invoke(connection.contentLengthLong, connection.getHeaderField("ETag"))
         connection.inputStream.use(read).also { app.checkLifeAccount(session) }
+    } catch (failure: javax.net.ssl.SSLException) {
+        throw IllegalStateException("无法验证生活服务的安全连接。", failure)
     } catch (_: IOException) {
-        error("读取中断，请检查连接后重试。")
+        throw LifeConnectionUnavailable("读取中断，请检查连接后重试。")
     } finally {
         connection.disconnect()
     }

@@ -79,9 +79,11 @@ class LifeDayDetailActivity : ComponentActivity() {
         val target = DayRecordTarget(intent.getStringExtra("domain").orEmpty(), intent.getStringExtra("kind").orEmpty(),
             intent.getStringExtra("id").orEmpty(), intent.getStringExtra("parent"))
         setContent { BotTheme {
+            WatchLifeBrowseOwner(app) { visibility++ }
             val launchChild = rememberLifeChildLauncher(this@LifeDayDetailActivity)
             var attempt by remember { mutableIntStateOf(0) }
             var detail by remember(visibility, attempt) { mutableStateOf<DayRecordDetail?>(null) }
+            var cachedAt by remember(visibility, attempt) { mutableStateOf<Long?>(null) }
             var canVoid by remember(visibility,attempt){mutableStateOf(false)}
             var sleepFact by remember(visibility,attempt) { mutableStateOf<org.json.JSONObject?>(null) }
             var purchaseRecordId by remember(visibility, attempt) { mutableStateOf<String?>(null) }
@@ -96,7 +98,12 @@ class LifeDayDetailActivity : ComponentActivity() {
                         session.subjectId == intent.getStringExtra("subject") && session.generation == intent.getLongExtra("generation", -1)) {
                         "生活账号已切换，请从当前账号重新打开记录。"
                     }
-                    val record = readLifeApi(app, session, path) { it.readLifeJson() }
+                    val selectingExpense = intent.getBooleanExtra("selectExpense", false)
+                    val snapshot = if (selectingExpense) {
+                        LifeBrowseSnapshot(readLifeApi(app, session, path) { it.readLifeJson() })
+                    } else readLifeBrowseJson(app, session, path)
+                    val record = snapshot.value
+                    cachedAt = snapshot.cachedAt
                     val canonical = if (target.kind == "weight_sample") {
                         val kind = record.getString("kind")
                         check(kind == "measurement" || kind == "observation") { "这次测量的来源已变化。" }
@@ -106,7 +113,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                     var value = canonical.readDetail(record)
                     selectedTarget = canonical
                     if (target.kind == "money_entry") purchaseRecordId = record.getString("record_id")
-                    if (target.kind == "purchase") {
+                    if (target.kind == "purchase" && snapshot.cachedAt == null) {
                         val recordId = record.getString("record_id")
                         purchaseRecordId = recordId
                         val payment = try {
@@ -123,9 +130,10 @@ class LifeDayDetailActivity : ComponentActivity() {
                     }
                     owner = session
                     val mealDate = value.mealDate
+                    if (mealDate != null && snapshot.cachedAt != null) value = cachedMealDetail(record, mealDate)
                     val refund = value.refundable.takeIf { intent.getBooleanExtra("selectExpense", false) }
                     val route = when {
-                        mealDate != null -> LifeWorkspaceActivity.mealIntent(this@LifeDayDetailActivity, mealDate, target.id, session)
+                        mealDate != null && snapshot.cachedAt == null -> LifeWorkspaceActivity.mealIntent(this@LifeDayDetailActivity, mealDate, target.id, session)
                         refund != null -> LifeDailyEntryActivity.intent(this@LifeDayDetailActivity, session, DailyEntry.Refund, refund.id, refund.currency,
                             date = intent.getStringExtra("refundDate")?.let(java.time.LocalDate::parse))
                         else -> null
@@ -136,6 +144,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                         if (callingActivity?.packageName == packageName) {
                             route.addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT)
                             route.putExtra(LifeWorkspaceActivity.GATEWAY_SESSION, intent.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION))
+                            route.putStringArrayListExtra(LIFE_HOST_PROJECTS, intent.getStringArrayListExtra(LIFE_HOST_PROJECTS))
                             route.putStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES, intent.getStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES))
                             route.putExtra(LifeWorkspaceActivity.RECORD_CARDS, intent.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false))
                         }
@@ -157,9 +166,13 @@ class LifeDayDetailActivity : ComponentActivity() {
                     error?.let { message -> item { JournalError(message) { attempt++ } } }
                     if (error == null && detail == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     detail?.let { record ->
+                        if (cachedAt != null) item {
+                            LifeOfflineLabel(cachedAt)
+                            TextButton(onClick = { attempt++ }) { Text("重新联网读取") }
+                        }
                         item { Text(record.title, style = MaterialTheme.typography.headlineSmall) }
                         val session = owner
-                        if (session != null) {
+                        if (session != null && cachedAt == null) {
                             if (target.kind in setOf("money_entry","purchase")) purchaseRecordId?.let { source -> item {
                                 TextButton(onClick={launchChild(LifeAmountEvidenceActivity.intent(this@LifeDayDetailActivity,session,source))}) { Text("核对金额依据") }
                             } }
@@ -203,6 +216,8 @@ class LifeDayDetailActivity : ComponentActivity() {
                                     Text("管理这笔预订")
                                 }
                             }
+                        }
+                        if (session != null) {
                             items(record.links) { (label, next) ->
                                 TextButton(onClick = { launchChild(LifeDayDetailActivity.intent(this@LifeDayDetailActivity, session, next)) }) { Text(label) }
                             }

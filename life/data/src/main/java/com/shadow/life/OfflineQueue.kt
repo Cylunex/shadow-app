@@ -1,5 +1,8 @@
 package com.shadow.life
 
+import androidx.room.withTransaction
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -60,15 +63,34 @@ class OfflineQueue(private val database:ShadowDatabase,private val crypto:QueueC
   fun copyAttachment(attachment:PendingAttachment,input:InputStream,output:OutputStream)=crypto.decryptAttachment(attachment,input,output)
   suspend fun commit(command:PendingCommand,plainReceipt:String)=database.commands().commitWithHealthRound(command,crypto.encryptReceipt(command,plainReceipt))
 
-  suspend fun retry(session:ProductSession):Int=database.commands().retryCommands(session.accountId,session.subjectId)+database.commands().retryAttachments(session.accountId,session.subjectId)
+  suspend fun retry(session:ProductSession, verify:()->Unit = {}):Int = database.withTransaction {
+    verify()
+    database.commands().retryCommands(session.accountId,session.subjectId) +
+      database.commands().retryAttachments(session.accountId,session.subjectId)
+  }
 
-  suspend fun clearTerminal(session:ProductSession):Int{
-    val dao=database.commands()
-    val attachments=dao.terminalAttachments(session.accountId,session.subjectId)
-    var cleared=dao.clearTerminalCommands(session.accountId,session.subjectId)
-    for(attachment in attachments){
-      val file=File(attachment.localPath)
-      if((!file.exists()||file.delete()))cleared+=dao.clearTerminalAttachment(attachment.id)
+  suspend fun clearTerminal(session:ProductSession, retained:Set<String> = emptySet(), verify:()->Unit = {}):Int {
+    val dao = database.commands()
+    val ids = database.withTransaction {
+      verify()
+      dao.terminalCommandIds(session.accountId,session.subjectId).filterNot(retained::contains)
+        .chunked(500).sumOf { dao.clearTerminalCommands(session.accountId,session.subjectId,it) }
+    }
+    var cleared = ids
+    for (snapshot in dao.terminalAttachments(session.accountId,session.subjectId)) {
+      if (snapshot.commandId in retained) continue
+      cleared += withContext(NonCancellable) {
+        database.withTransaction {
+          verify()
+          if (dao.attachment(snapshot.id) != snapshot) return@withTransaction 0
+          val removed = dao.clearTerminalAttachment(snapshot.id)
+          if (removed > 0 && !dao.hasAttachmentFile(snapshot.localPath)) {
+            val file = File(snapshot.localPath)
+            check(!file.exists() || file.delete()) { "未能清理本机附件，请重试。" }
+          }
+          removed
+        }
+      }
     }
     return cleared
   }

@@ -1,5 +1,20 @@
 package com.shadow.app.life
 
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
+import com.shadow.app.BotTheme
+import com.shadow.app.TestLifeEncryptedPreferences
+import com.shadow.app.TestLifeMasterKeys
+import com.shadow.life.ShadowApp
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+import org.junit.Rule
 import android.app.Application
 import org.json.JSONArray
 import org.json.JSONObject
@@ -135,5 +150,111 @@ class LifeTimelineTest {
         assertEquals("第二程", detail.title)
         assertTrue("开始" to "2026-11-21 06:30" in detail.fields)
         assertThrows(IllegalStateException::class.java) { target.copy(id = "reservation_missing").readDetail(json) }
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w320dp-h640dp-mdpi", application = ShadowApp::class,
+    instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
+    shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+class LifeTimelineReturnTest {
+    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun openingARecordOnPageTwoReturnsToTheSamePlaceAndRetriesInterruptedPages() {
+        val app = ui.activity.application as ShadowApp
+        val date = LocalDate.parse("2026-11-21")
+        val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val paths = CopyOnWriteArrayList<String>()
+        val failNext = AtomicBoolean(true)
+        val worker = thread(isDaemon = true) {
+            try {
+                while (!server.isClosed) server.accept().use { socket ->
+                    val reader = socket.getInputStream().bufferedReader()
+                    val path = android.net.Uri.parse(reader.readLine().split(" ")[1])
+                    while (!reader.readLine().isNullOrEmpty()) { /* drain request headers */ }
+                    val body = JSONObject().put("date", date.toString()).put("time_zone", ZoneId.systemDefault().id)
+                        .put("authorized_domains", JSONArray(listOf("money"))).put("as_of", "fixture").put("total", 60)
+                    var status = 200
+                    val rows = JSONArray()
+                    if (path.path == "/api/life/day") {
+                        val after = path.getQueryParameter("cursor")
+                        paths += after ?: "first"
+                        if (after != null && failNext.getAndSet(false)) status = 503
+                        val start = if (after == null) 0 else 30
+                        repeat(30) {
+                            rows.put(JSONObject().put("domain", "money").put("kind", "money_entry")
+                                .put("id", "money_item_${start + it}").put("title", "Record ${start + it}").put("related", JSONArray()))
+                        }
+                        body.put("next_cursor", if (after == null) "page2" else JSONObject.NULL)
+                    }
+                    val bytes = body.put("items", rows).toString().toByteArray()
+                    val output = socket.getOutputStream()
+                    output.write("HTTP/1.1 $status Response\r\nConnection: close\r\nContent-Length: ${bytes.size}\r\n\r\n".toByteArray())
+                    output.write(bytes)
+                }
+            } catch (closed: SocketException) {
+                if (!server.isClosed) throw closed
+            }
+        }
+        try {
+            val owner = testLifeSession(app, "day-reader").copy(apiBase = "http://127.0.0.1:${server.localPort}")
+            app.sessions.save(owner)
+            var opened: String? = null
+            ui.setContent { BotTheme { LifeTimelineScreen({}, {}, date) { opened = it.getStringExtra("id") } } }
+            ui.waitUntil(10_000) { ui.onAllNodesWithText("Record 0").fetchSemanticsNodes().isNotEmpty() }
+            val list = ui.onNode(hasScrollToIndexAction())
+            list.performScrollToNode(hasText("加载更多"))
+            ui.onNodeWithText("加载更多").performClick()
+            ui.waitUntil(10_000) { ui.onAllNodesWithText("重新读取").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Record 29").assertIsDisplayed()
+            ui.onNodeWithText("重新读取").performScrollTo().assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            ui.waitUntil(10_000) {
+                ui.waitForIdle()
+                paths.count { it == "page2" } == 2
+            }
+            ui.waitForIdle()
+            list.performScrollToNode(hasText("Record 41"))
+            ui.onAllNodesWithText("查看详情")[1].performClick()
+            val number = requireNotNull(opened).removePrefix("money_item_").toInt()
+            assertTrue(number >= 30)
+            ui.onNodeWithText("Record $number").assertIsDisplayed()
+
+            ui.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+            ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            ui.waitUntil(10_000) {
+                ui.waitForIdle()
+                paths.count { it == "page2" } == 3
+            }
+            ui.waitUntil(10_000) { ui.onAllNodesWithText("Record $number").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Record $number").assertIsDisplayed()
+            assertEquals(listOf("first", "page2", "page2", "first", "page2"), paths.toList())
+        } finally {
+            server.close()
+            worker.join(3000)
+        }
+    }
+
+    @Test fun aRejectedContinuationWithdrawsAllEarlierRowsAndRestartsFromTheFirstPage() {
+        val date = LocalDate.of(2026, 11, 21)
+        val requests = mutableListOf<String?>()
+        var allowed = true
+        ui.setContent { BotTheme { DayEventList(date, {}, {}) { cursor ->
+            requests += cursor
+            if (cursor != null) {
+                allowed = false
+                throw LifeHttpFailure(403, "读取权限已变化")
+            }
+            val row = DayEvent("private", "饮食", "旧记录", null, null, emptyList())
+            DaySlice(date, "now", if (allowed) setOf("meals") else emptySet(), if (allowed) 1 else 0,
+                if (allowed) listOf(row) else emptyList(), if (allowed) "next" else null)
+        } } }
+        val list = ui.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("加载更多"))
+        ui.onNodeWithText("加载更多").performClick()
+        ui.onNodeWithText("读取权限已变化").assertExists()
+        ui.onNodeWithText("旧记录").assertDoesNotExist()
+        ui.onNodeWithText("重新读取").performScrollTo().assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        ui.onNodeWithText("当前账号没有已授权的领域。").assertExists()
+        assertEquals(listOf(null, "next", null), requests)
     }
 }

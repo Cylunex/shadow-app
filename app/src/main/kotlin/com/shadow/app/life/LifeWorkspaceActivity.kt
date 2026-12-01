@@ -76,6 +76,7 @@ class LifeWorkspaceActivity : ComponentActivity() {
         val timeline = intent.action == TIMELINE
         setContent { BotTheme {
             val state by journal.state.collectAsStateWithLifecycle()
+            WatchLifeBrowseOwner(life) { journal.onForeground() }
             LaunchedEffect(state.accountId, state.subjectId, state.sessionGeneration, state.verifyingOwner) {
                 if (!state.verifyingOwner && state.accountId != null) MealPhotoVault.recoverActive(life)
             }
@@ -83,16 +84,7 @@ class LifeWorkspaceActivity : ComponentActivity() {
             val jobs = rememberCoroutineScope()
             val launchChild = rememberLifeChildLauncher(this@LifeWorkspaceActivity)
             val target = intent.getStringExtra(GATEWAY_SESSION)
-            var scope by remember(state.accountId, state.subjectId, state.verifyingOwner, target, loginRevision) { mutableStateOf<String?>(null) }
-            LaunchedEffect(state.accountId, state.subjectId, state.verifyingOwner, target, loginRevision) {
-                if (!timeline && !state.verifyingOwner && state.accountId != null && !target.isNullOrEmpty() && callingActivity?.packageName == packageName) {
-                    scope = try {
-                        val owner = withContext(Dispatchers.IO) { life.sessions.active() }
-                        if (owner?.accountId != state.accountId || owner?.subjectId != state.subjectId || owner == null) null
-                        else verifiedLifeCardScope(this@LifeWorkspaceActivity, owner, target)
-                    } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
-                }
-            }
+            var selectingCard by remember(homeOwner, target) { mutableStateOf(false) }
             Column {
                 notice?.let { Text(it, Modifier.statusBarsPadding().padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.primary) }
                 if (timeline) key(loginRevision) { LifeTimelineScreen(onExit = ::finish, onLogin = ::login, initialDate = date, open = launchChild) }
@@ -101,7 +93,7 @@ class LifeWorkspaceActivity : ComponentActivity() {
                     onFeatures = {
                         val owner=life.sessions.active()
                         if(owner!=null && homeOwner==Triple(owner.accountId,owner.subjectId,owner.generation))
-                            launchChild(LifeFeatureDirectoryActivity.intent(this@LifeWorkspaceActivity,owner))
+                            launchChild(LifeFeatureDirectoryActivity.intent(this@LifeWorkspaceActivity,owner,state.date))
                     },
                     onOpenHome = { section,record ->
                         val owner=life.sessions.active()
@@ -177,7 +169,7 @@ class LifeWorkspaceActivity : ComponentActivity() {
                                     LifeQuickAction.Review -> LifeReviewActivity.intent(host, owner, date = selected.date)
                                     LifeQuickAction.Training -> LifeTrainingActivity.intent(host, owner, date = selected.date)
                                     LifeQuickAction.AfterSale -> LifeAfterSaleActivity.intent(host, owner)
-                                    LifeQuickAction.Kitchen -> LifeKitchenActivity.intent(host, owner)
+                                    LifeQuickAction.Kitchen -> LifeKitchenActivity.intent(host, owner, day = selected.date)
                                     LifeQuickAction.Money -> LifeMoneyEntryActivity.intent(host, owner, selected.date)
                                     LifeQuickAction.Purchase -> LifeDailyEntryActivity.intent(host, owner, DailyEntry.Purchase, date = selected.date)
                                     LifeQuickAction.Library -> LifeDailyEntryActivity.intent(host, owner, DailyEntry.Library)
@@ -203,9 +195,26 @@ class LifeWorkspaceActivity : ComponentActivity() {
                     onTimeline = { day -> launchChild(Intent(this@LifeWorkspaceActivity, LifeWorkspaceActivity::class.java)
                         .setAction(TIMELINE).putExtra(DATE, day.toString())) },
                     datedWeightTrend = intent.getStringArrayListExtra(CARD_FEATURES)?.contains(com.shadow.bot.DATED_WEIGHT_TREND)==true,
-                    onDiscuss = scope?.let { verified -> { ref, _ ->
-                        setResult(RESULT_OK, lifeCardResult(ref, verified, requireNotNull(target)))
-                        finish()
+                    onDiscuss = target?.takeIf { callingActivity?.packageName == packageName }?.let { gateway -> { ref, _ ->
+                        if (!selectingCard) {
+                            selectingCard = true
+                            notice = "正在核对生活记录来源…"
+                            jobs.launch {
+                                try {
+                                    val owner = withContext(Dispatchers.IO) { life.sessions.active() }
+                                    check(owner != null && homeOwner == Triple(owner.accountId, owner.subjectId, owner.generation)) {
+                                        "生活账号已切换，请从当前账号重新打开记录。"
+                                    }
+                                    returnVerifiedLifeCard(this@LifeWorkspaceActivity, owner, gateway, ref)
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (e: Exception) {
+                                    notice = (e as? IllegalStateException)?.message ?: "暂时无法连接助手，请重试。"
+                                } finally {
+                                    selectingCard = false
+                                }
+                            }
+                        }
                     } },
                 )
             }

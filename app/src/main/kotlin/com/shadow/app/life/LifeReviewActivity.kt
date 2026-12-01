@@ -116,7 +116,7 @@ class LifeReviewActivity : ComponentActivity() {
     open:(LifeReviewSection,String?,LocalDate?)->Unit,occurrence:(String)->Unit,report:(String,Int,Int)->Unit,similar:(String,String?)->Unit,meals:(LocalDate)->Unit,project:(DayRecordTarget)->Unit) {
     val section=model.section; val detail=model.id!=null
     val row=page.rows.firstOrNull()
-    if (!detail && section in listOf(LifeReviewSection.Weekly,LifeReviewSection.Private,LifeReviewSection.Recovery,LifeReviewSection.Wellness,LifeReviewSection.Evening) || section==LifeReviewSection.Intervals)
+    if (!detail && section in listOf(LifeReviewSection.Weekly,LifeReviewSection.Recovery,LifeReviewSection.Wellness,LifeReviewSection.Evening) || section==LifeReviewSection.Intervals)
         JournalDateSelector(model.date,model::selectDay,step=section==LifeReviewSection.Recovery)
     when (section) {
         LifeReviewSection.Reviews -> if (!detail) {
@@ -205,16 +205,7 @@ class LifeReviewActivity : ComponentActivity() {
                 r.optJSONObject("sleep")?.let{night->TextButton(onClick={project(DayRecordTarget("health","sleep_session",night.getString("id"),null))}){Text("查看当晚睡眠阶段")}}
             }
         }
-        LifeReviewSection.Private -> {
-            SectionHeading("${model.date.year} 年 ${model.date.monthValue} 月")
-            Row {TextButton(onClick={model.selectDay(model.date.minusMonths(1))}){Text("上个月")};TextButton(onClick={model.selectDay(model.date.plusMonths(1))}){Text("下个月")} }
-            Text("有记录 ${page.info.getInt("recorded_days")} 天 · 共 ${page.info.getInt("total_count")} 次")
-            page.info.reviewText("latest_on")?.let { Text("本月最近一次 $it") }
-            for (r in page.rows) ReviewRow(r.getString("occurred_on"),listOfNotNull(if (r.getBoolean("explicit_denial")) "本人明确记录无" else "${r.getInt("done_count")} 次",
-                r.reviewText("duration_minutes")?.let {"$it 分钟"},r.reviewText("note")).joinToString(" · "))
-            if(page.info.optBoolean("truncated"))Text("当月明细仅显示最近 1000 条，合计覆盖整月。")
-            Text("来源为已同步的私密历史。没有记录的日期保留为空。",style=MaterialTheme.typography.bodySmall)
-        }
+        LifeReviewSection.Private -> PrivateHistoryCalendar(page,model.date,LocalDate.now(model.zone),model::selectDay,project)
     }
     if (!detail && page.rows.isEmpty() && section !in listOf(LifeReviewSection.Wellness,LifeReviewSection.Weekly,LifeReviewSection.Private))
         Text("还没有记录。")

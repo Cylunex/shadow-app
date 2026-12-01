@@ -79,7 +79,15 @@ data class CommittedCommandRow(val commandId:String,val accountId:String,val sub
   @Query("update pending_commands set state=:state,failureReason=:reason where commandId=:id")suspend fun setCommandState(id:String,state:String,reason:String="")
   @Query("update pending_commands set state='committed',receiptBody=:receipt,failureReason='' where commandId=:id")suspend fun commitCommand(id:String,receipt:String)
   @Query("update pending_commands set state='unknown',attempts=0,failureReason='' where accountId=:account and subjectId=:subject and state in ('blocked','failed') and encryptionVersion=1")suspend fun retryCommands(account:String,subject:String):Int
-  @Query("delete from pending_commands where accountId=:account and subjectId=:subject and state in ('committed','blocked','failed') and commandId not in (select waitingCommandId from health_sync_rounds where waitingCommandId is not null)")suspend fun clearTerminalCommands(account:String,subject:String):Int
+  @Query("""select commandId from pending_commands where accountId=:account and subjectId=:subject
+    and state in ('committed','blocked','failed')
+    and commandId not in (select waitingCommandId from health_sync_rounds where waitingCommandId is not null)
+    and commandId not in (select commandId from pending_attachments where accountId=:account and subjectId=:subject and state not in ('committed','blocked','failed'))""")
+  suspend fun terminalCommandIds(account:String,subject:String):List<String>
+  @Query("delete from pending_commands where accountId=:account and subjectId=:subject and commandId in (:ids) and state in ('committed','blocked','failed')")
+  suspend fun clearTerminalCommands(account:String,subject:String,ids:List<String>):Int
+  @Query("select exists(select 1 from pending_attachments where localPath=:path)")
+  suspend fun hasAttachmentFile(path:String):Boolean
   @Insert(onConflict=OnConflictStrategy.IGNORE)suspend fun enqueueAttachment(value:PendingAttachment):Long
   @Query("select * from pending_attachments where id=:id")suspend fun attachment(id:String):PendingAttachment?
   @Query("select * from pending_attachments where accountId=:account and subjectId=:subject and state in ('pending','uploading','unknown') and encryptionVersion=1 order by createdAt limit :limit")suspend fun pendingAttachments(account:String,subject:String,limit:Int):List<PendingAttachment>
@@ -88,7 +96,10 @@ data class CommittedCommandRow(val commandId:String,val accountId:String,val sub
   @Query("update pending_attachments set state=:state,failureReason=:reason where id=:id")suspend fun markAttachment(id:String,state:String,reason:String="")
   @Query("update pending_attachments set state=:state,attempts=attempts+1,failureReason='' where id=:id")suspend fun markAttachmentAttempt(id:String,state:String)
   @Query("update pending_attachments set state='pending',attempts=0,failureReason='' where accountId=:account and subjectId=:subject and state in ('blocked','failed') and encryptionVersion=1")suspend fun retryAttachments(account:String,subject:String):Int
-  @Query("select * from pending_attachments where accountId=:account and subjectId=:subject and state in ('committed','blocked','failed')")suspend fun terminalAttachments(account:String,subject:String):List<PendingAttachment>
+  @Query("""select * from pending_attachments where accountId=:account and subjectId=:subject and state in ('committed','blocked','failed')
+    and commandId not in (select waitingCommandId from health_sync_rounds where waitingCommandId is not null)
+    and commandId not in (select commandId from pending_commands where accountId=:account and subjectId=:subject and state not in ('committed','blocked','failed'))""")
+  suspend fun terminalAttachments(account:String,subject:String):List<PendingAttachment>
   @Query("delete from pending_attachments where id=:id and state in ('committed','blocked','failed')")suspend fun clearTerminalAttachment(id:String):Int
 }
 @Database(entities=[PendingCommand::class,PendingAttachment::class,HealthSyncRoundRow::class],version=9,exportSchema=true)abstract class ShadowDatabase:RoomDatabase(){abstract fun commands():CommandDao}

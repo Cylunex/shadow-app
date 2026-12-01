@@ -4,7 +4,6 @@ import android.app.Activity
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.produceState
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Text
 import com.shadow.bot.ResourceRef
@@ -19,12 +18,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.viewModelScope
-import android.os.SystemClock
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -109,58 +102,42 @@ internal suspend fun verifiedLifeCardScope(host: ComponentActivity, owner: Produ
         source.takeIf { it == owner.cardScope() && store.read().session?.id == gateway }
     }
 
-/** Many visible rows share one source check. Selecting a card always checks both sessions again. */
-internal class LifeCardAvailability : ViewModel() {
-    private var cachedKey: List<Any>? = null
-    private var expires = 0L
-    private var inFlight: Deferred<String?>? = null
-
-    suspend fun check(host: ComponentActivity, owner: ProductSession, gateway: String): String? {
-        val key = listOf(owner.accountId, owner.subjectId, owner.generation, gateway)
-        val now = SystemClock.elapsedRealtime()
-        val previous = inFlight
-        if (cachedKey == key && previous != null && (previous.isActive || now < expires)) return previous.await()
-        cachedKey = key
-        expires = now + 10_000
-        return viewModelScope.async {
-            try { verifiedLifeCardScope(host,owner,gateway) }
-            catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { null }
-        }.also { inFlight = it }.await()
-    }
+internal suspend fun returnVerifiedLifeCard(host: ComponentActivity, owner: ProductSession, gateway: String, ref: ResourceRef) {
+    val scope = verifiedLifeCardScope(host, owner, gateway)
+        ?: error("助手和生活记录的数据来源不同，请核对登录账号。")
+    host.setResult(Activity.RESULT_OK, lifeCardResult(ref, scope, gateway))
+    host.finish()
 }
 
 @Composable
 internal fun LifeRecordDiscussion(
-    host: ComponentActivity, owner: ProductSession, ref: ResourceRef,
+    host: ComponentActivity, owner: ProductSession, ref: ResourceRef, label: String = "问助手",
 ) {
     val gateway = host.intent.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION) ?: return
     if (!host.intent.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false) || host.callingActivity?.packageName != host.packageName) return
     if (ref.workflowCapability?.let { it !in host.intent.getStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES).orEmpty() } == true) return
-    val availability = remember(host) { ViewModelProvider(host)[LifeCardAvailability::class.java] }
     val jobs = rememberCoroutineScope()
-    var selecting by remember(ref,owner,gateway) { mutableStateOf(false) }
-    var invalid by remember(ref,owner,gateway) { mutableStateOf(false) }
-    val verified by produceState<String?>(null, owner, gateway) {
-        value = try { availability.check(host, owner, gateway) }
-        catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { null }
-    }
-    if (invalid) { Text("生活来源已变化，请返回后重新打开。"); return }
-    verified?.let { scope ->
-        FilledTonalButton(enabled = !selecting,onClick = {
-            selecting = true
-            jobs.launch {
-                try {
-                    if (verifiedLifeCardScope(host,owner,gateway)==scope) {
-                        host.setResult(Activity.RESULT_OK, lifeCardResult(ref,scope,gateway))
-                        host.finish()
-                    } else invalid = true
-                } catch (cancel: CancellationException) { throw cancel }
-                catch (_:Exception) { invalid = true }
-                finally { selecting = false }
+    var selecting by remember(ref, owner, gateway) { mutableStateOf(false) }
+    var message by remember(ref, owner, gateway) { mutableStateOf<String?>(null) }
+    androidx.compose.foundation.layout.Column {
+        FilledTonalButton(enabled = !selecting, onClick = {
+            if (!selecting) {
+                selecting = true
+                message = null
+                jobs.launch {
+                    try {
+                        returnVerifiedLifeCard(host, owner, gateway, ref)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (e: Exception) {
+                        message = (e as? IllegalStateException)?.message ?: "暂时无法连接助手，请重试。"
+                    } finally {
+                        selecting = false
+                    }
+                }
             }
-        }) { Text("发送到对话") }
+        }) { Text(if (selecting) "正在核对来源…" else label) }
+        message?.let { Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
     }
 }
 

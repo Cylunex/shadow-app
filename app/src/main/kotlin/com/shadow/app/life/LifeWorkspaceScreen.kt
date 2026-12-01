@@ -257,6 +257,10 @@ internal fun LifeWorkspaceContent(
                         }
                         return@Column
                     }
+                    if (page == LifeWorkspacePage.Today && form == null && mealId == null && !showQueue &&
+                        state.subjectId != null && state.sessionGeneration != null && onDevices != null) {
+                        LifeActiveCaptureBar(DeviceOwner(state.accountId, state.sessionGeneration, state.subjectId), onDevices)
+                    }
                     val listState = key(page, state.date) { rememberLazyListState() }
                     val openForm = form
                     if (openForm != null) {
@@ -277,6 +281,14 @@ internal fun LifeWorkspaceContent(
                         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        val cachedAt = when {
+                            showQueue -> null
+                            selectedMeal != null || page == LifeWorkspacePage.Meals -> state.mealsCachedAt
+                            page == LifeWorkspacePage.Weight -> state.weightsCachedAt
+                            page == LifeWorkspacePage.Today -> listOfNotNull(state.mealsCachedAt, state.weightsCachedAt).minOrNull()
+                            else -> null
+                        }
+                        if (cachedAt != null) item { LifeOfflineLabel(cachedAt) }
                         if (showQueue) {
                             state.formError?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
                             if (state.submissions.isEmpty()) item { Text("还没有从这里提交的记录。") }
@@ -303,7 +315,8 @@ internal fun LifeWorkspaceContent(
                                     val diet=if(state.subjectId!=null && state.sessionGeneration!=null) ({
                                         context.startActivity(LifeHealthInsightsActivity.destination(context,state.accountId,state.subjectId,state.sessionGeneration,"diet",state.date,meal.id))
                                     }) else null
-                                    mealDetail(meal, state.date, onDiscuss, edit, manage, void, diet)
+                                    if (state.mealsCachedAt == null) mealDetail(meal, state.date, onDiscuss, edit, manage, void, diet)
+                                    else mealDetail(meal, state.date, null)
                                 }
                             }
                         } else {
@@ -364,7 +377,7 @@ internal fun LifeWorkspaceContent(
                                 }
                                 LifeWorkspacePage.Weight -> {
                                     item { JournalDateSelector(state.date, onDate) }
-                                    weightHistory(state, onRefresh, onRecord = { form = JournalForm.Weight }, onDiscuss, onWeightSample, datedWeightTrend)
+                                    weightHistory(state, onRefresh, onRecord = { form = JournalForm.Weight }, onDiscuss.takeIf { state.weightsCachedAt == null }, onWeightSample, datedWeightTrend)
                                 }
                                 LifeWorkspacePage.QuickRecord -> {
                                     item { JournalDateSelector(state.date, onDate) }

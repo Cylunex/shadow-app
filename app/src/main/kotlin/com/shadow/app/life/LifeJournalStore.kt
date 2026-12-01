@@ -20,8 +20,8 @@ import java.time.format.DateTimeFormatter
 
 internal interface LifeJournalStore {
     fun active(): ProductSession?
-    suspend fun meals(session: ProductSession, date: LocalDate): List<JournalMeal>
-    suspend fun weights(session: ProductSession, date: LocalDate): WeightHistory
+    suspend fun meals(session: ProductSession, date: LocalDate): LifeBrowseSnapshot<List<JournalMeal>>
+    suspend fun weights(session: ProductSession, date: LocalDate): LifeBrowseSnapshot<WeightHistory>
     suspend fun enqueue(session: ProductSession, id: String, command: JournalCommand)
     fun submissions(session: ProductSession): Flow<List<JournalSubmission>>
     suspend fun retry(session: ProductSession, id: String)
@@ -31,12 +31,24 @@ internal class AndroidLifeJournalStore(private val application: Application) : L
     private val app get() = application as ShadowApp
     override fun active() = app.sessions.active()
 
-    override suspend fun meals(session: ProductSession, date: LocalDate) = readJournalMeals(date) { path ->
-        readLifeApi(app, session, path) { it.readLifeJson() }
+    override suspend fun meals(session: ProductSession, date: LocalDate): LifeBrowseSnapshot<List<JournalMeal>> {
+        var oldest: Long? = null
+        val rows = readJournalMeals(date) { path ->
+            val page = readLifeBrowseJson(app, session, path)
+            page.cachedAt?.let { oldest = minOf(oldest ?: it, it) }
+            page.value
+        }
+        return LifeBrowseSnapshot(rows, oldest)
     }
 
-    override suspend fun weights(session: ProductSession, date: LocalDate) = readJournalWeights(date) { path ->
-        readLifeApi(app, session, path) { it.readLifeJson() }
+    override suspend fun weights(session: ProductSession, date: LocalDate): LifeBrowseSnapshot<WeightHistory> {
+        var cachedAt: Long? = null
+        val history = readJournalWeights(date) { path ->
+            val page = readLifeBrowseJson(app, session, path)
+            cachedAt = page.cachedAt
+            page.value
+        }
+        return LifeBrowseSnapshot(history, cachedAt)
     }
 
     override suspend fun enqueue(session: ProductSession, id: String, command: JournalCommand) = withContext(Dispatchers.IO) {
@@ -66,7 +78,7 @@ internal class AndroidLifeJournalStore(private val application: Application) : L
         }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     fun submission(session: ProductSession, id: String): Flow<JournalSubmission?> =
-        app.database.invalidationTracker.createFlow("pending_commands")
+        LifeQueueReceipts.observe(setOf(id), app.database.invalidationTracker.createFlow("pending_commands")
             .onStart { emit(emptySet()) }
             .map {
                 app.checkLifeAccount(session)
@@ -78,7 +90,7 @@ internal class AndroidLifeJournalStore(private val application: Application) : L
                     if (row.moveToFirst()) journalSubmission(row.getString(0), row.getString(1), row.getString(2), row.getLong(3), row.getString(4))
                     else null
                 }
-            }.distinctUntilChanged().flowOn(Dispatchers.IO)
+            }.distinctUntilChanged().flowOn(Dispatchers.IO))
 
     suspend fun committedTarget(owner: ProductSession, id: String): DayRecordTarget? = withContext(Dispatchers.IO) {
         app.checkLifeAccount(owner)
@@ -127,7 +139,7 @@ internal class AndroidLifeJournalStore(private val application: Application) : L
 private fun journalRecordFromReceipt(capability: String, receipt: JSONObject, input: JSONObject): DayRecordTarget? {
     val (type, kind) = when (capability) {
         "money.record_entry", "money.record_foreign_entry", "money.correct_entry" -> "money_entry" to "money_entry"
-        "life.record_meal", "life.correct_meal", "life.correct_intake", "life.add_intake", "life.add_meal_payment",
+        "life.record_meal", "life.correct_meal", "life.correct_intake", "life.remove_intake", "life.add_intake", "life.add_meal_payment",
         "life.link_meal_consumption", "life.attach_meal_source" -> "meal" to "meal"
         "life.save_owned_item" -> "owned_item" to "owned_item"
         "life.record_owned_item_event" -> "owned_item_event" to "owned_item_event"
@@ -168,7 +180,7 @@ private fun journalRecordFromReceipt(capability: String, receipt: JSONObject, in
         "life.update_shopping_item" -> "shopping_list_item" to "shopping_item"
         "life.save_project" -> "life_project" to "project"
         "life.save_action_item" -> "action_item" to "action_completion"
-        "library.revise", "library.set_reading_state" -> "library_item" to "library_item"
+        "library.revise", "library.set_reading_state", "life.archive_activity" -> "library_item" to "library_item"
         "travel.add_reservation", "travel.correct_reservation" -> "reservation" to "reservation"
         else -> return null
     }
@@ -202,7 +214,7 @@ internal fun journalSubmission(id: String, capability: String, state: String, cr
         "life.correct_meal" -> "餐食更正"
         "health.record_measurement" -> "健康测量"
         "money.record_entry", "money.record_foreign_entry" -> "收支"
-        "library.capture" -> "资料"
+        "library.capture", "life.archive_activity" -> "资料"
         "life.record_purchase" -> "购买"
         "money.record_refund" -> "退款"
         "health.record_workout" -> "训练"
@@ -215,7 +227,7 @@ internal fun journalSubmission(id: String, capability: String, state: String, cr
         "travel.record_visit" -> "到访"
         "life.save_owned_item", "life.record_owned_item_event" -> "物品"
         "life.save_project", "life.save_action_item" -> "项目"
-        "life.correct_intake", "life.add_intake" -> "餐食内容"
+        "life.correct_intake", "life.remove_intake", "life.add_intake" -> "餐食内容"
         "life.add_meal_payment", "life.link_meal_consumption" -> "餐食付款"
         "life.attach_meal_source" -> "餐食来源"
         else -> "记录"

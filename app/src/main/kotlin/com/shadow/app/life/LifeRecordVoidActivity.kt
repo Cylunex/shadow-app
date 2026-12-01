@@ -63,7 +63,11 @@ internal class VoidModel(application:Application,private val saved:SavedStateHan
                 val fresh=read(session)
                 if(saved.get<Int>("seenRevision")?.let{it!=fresh.revision}==true){reason="";saved["reason"]="";retained=null;saved.remove<String>("retained")}
                 saved["seenRevision"]=fresh.revision;base=fresh
-                if(fresh.payments&&fresh.state=="active")meals=queue.meals(session,fresh.day).filter{it.id!=fresh.id}
+                if (fresh.payments && fresh.state == "active") {
+                    meals = readJournalMeals(fresh.day) { path ->
+                        readLifeApi(app, session, path) { it.readLifeJson() }
+                    }.filter { it.id != fresh.id }
+                }
             }
             observe(session)
         }catch(c:CancellationException){throw c}catch(e:Exception){error=e.message;ready=true}}

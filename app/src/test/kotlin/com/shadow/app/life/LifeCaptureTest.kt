@@ -38,6 +38,13 @@ class LifeCaptureTest {
         return JSONObject().put("id","recording_fixture").put("revision",4).put("started_at","2026-11-30T11:12:00Z")
             .put("ended_at","2026-11-30T11:12:09Z").put("state","completed").put("spans",lines)
     }
+    @Test fun archiveUsesTheOriginalActivityIdentity() {
+        val command = captureBody(CaptureEdit.Archive, JSONObject().put("id","activity_original"),
+            JSONObject().put("id","activity_other"),day,zone)
+        assertEquals("life.archive_activity",command.capability)
+        assertEquals("activity_original",command.input.getString("id"))
+    }
+
     @Test fun exactRecordingAndEditedSegmentPreserveOriginalTimingSpeakerOtherSpansAndRevision(){
         val row=sample();val page=CapturePage("recording",row.getString("id"))
         val envelope=JSONObject().put("kind","recording").put("record",row)

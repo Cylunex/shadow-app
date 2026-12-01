@@ -12,7 +12,7 @@ import kotlinx.coroutines.*
 import org.json.*
 import java.io.File
 import java.time.*
-object LifeLocationState{var accountId:String? by mutableStateOf(null);var subjectId:String? by mutableStateOf(null);var running:Boolean by mutableStateOf(false);var message:String by mutableStateOf("")}
+object LifeLocationState{var accountId:String? by mutableStateOf(null);var subjectId:String? by mutableStateOf(null);var generation:Long? by mutableStateOf(null);var running:Boolean by mutableStateOf(false);var message:String by mutableStateOf("")}
 class LifeLocationService:Service(),LocationListener {
  private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO);private val detector=StayDetector()
  private var zone=ZoneId.systemDefault().id
@@ -25,7 +25,11 @@ class LifeLocationService:Service(),LocationListener {
       if (session == null) stopSelfResult(startId)
       return START_NOT_STICKY
     }
-  if(intent?.action=="stop"){finish();stopSelf();return START_NOT_STICKY}
+  if(intent?.action=="stop"){
+    if ((application as ShadowApp).activeCaptureSession().sameCaptureOwner(session)) { finish();stopSelf() }
+    else if (session == null) stopSelfResult(startId)
+    return START_NOT_STICKY
+  }
   if(LifeLocationState.running)return START_NOT_STICKY
   val app=application as ShadowApp;val active=app.activeCaptureSession()?:run{stopSelf();return START_NOT_STICKY}
   if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED&&ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_COARSE_LOCATION)!=PackageManager.PERMISSION_GRANTED){stopSelf();return START_NOT_STICKY}
@@ -36,7 +40,7 @@ class LifeLocationService:Service(),LocationListener {
   val stop=PendingIntent.getService(this,5202,Intent(this,LifeLocationService::class.java).setAction("stop").bindCaptureOwner(active),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
   val open = PendingIntent.getActivity(this, 5202, lifeWorkspaceIntent(this), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
   startForeground(5202,NotificationCompat.Builder(this,"life_location").setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentTitle("Life 正在记录停留地点").setContentText("仅保存满足停留条件的区间，可随时结束").setOngoing(true).setContentIntent(open).addAction(0,"结束",stop).build())
-  LifeLocationState.accountId=active.accountId;LifeLocationState.subjectId=active.subjectId;LifeLocationState.running=true;LifeLocationState.message=if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED)"等待精度足够的定位，停留至少五分钟后形成记录。" else "当前仅授权大致位置；精度不足时不形成停留，可在系统设置授予精确位置。"
+  LifeLocationState.accountId=active.accountId;LifeLocationState.subjectId=active.subjectId;LifeLocationState.generation=active.generation;LifeLocationState.running=true;LifeLocationState.message=if(ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED)"等待精度足够的定位，停留至少五分钟后形成记录。" else "当前仅授权大致位置；精度不足时不形成停留，可在系统设置授予精确位置。"
   manager=getSystemService(LocationManager::class.java)
   try{
    var requested=0

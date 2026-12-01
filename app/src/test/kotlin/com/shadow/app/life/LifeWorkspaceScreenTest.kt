@@ -87,7 +87,7 @@ class LifeWorkspaceScreenTest {
         scrollTo("1 碗").assertIsDisplayed()
         scrollTo("辣椒另放").assertIsDisplayed()
         assertNull(ref)
-        scrollTo("发送到对话").performClick()
+        scrollTo("问助手").performClick()
         assertEquals(ResourceRef("life.meal", meal.id), ref)
         compose.onNodeWithContentDescription("返回").performClick()
         scrollTo("前一天").performClick()
@@ -204,13 +204,13 @@ class LifeWorkspaceScreenTest {
         scrollTo("来源仅返回了部分测量。").assertIsDisplayed()
         scrollTo("测量明细").assertIsDisplayed()
         scrollTo("65.5 kg").assertIsDisplayed()
-        compose.onNodeWithText("发送到对话").assertDoesNotExist()
+        compose.onNodeWithText("问助手").assertDoesNotExist()
         compose.runOnIdle {
             val now = LocalDate.now()
             state.value = state.value.copy(date = now, weights = listOf(evening.copy(date = now)),
                 measurements = listOf(evening.copy(date = now)))
         }
-        scrollTo("发送到对话").performClick()
+        scrollTo("问助手").performClick()
         assertEquals(ResourceRef.weightTrend, ref)
     }
 
@@ -219,11 +219,11 @@ class LifeWorkspaceScreenTest {
         val state=mutableStateOf(signedIn().copy(weights=listOf(sample),measurements=listOf(sample)))
         var shared:ResourceRef?=null
         compose.setContent { Screen(state,LifeWorkspacePage.Weight,onDiscuss={ref,_->shared=ref},datedTrend=true) }
-        scrollTo("发送到对话").performClick()
+        scrollTo("问助手").performClick()
         assertEquals(day,shared?.weightThrough)
         val today=LocalDate.now()
         compose.runOnIdle { state.value=state.value.copy(date=today,weights=listOf(sample.copy(date=today))) }
-        scrollTo("发送到对话").performClick()
+        scrollTo("问助手").performClick()
         assertEquals(today,shared?.weightThrough)
     }
 
@@ -254,7 +254,7 @@ class LifeWorkspaceScreenTest {
                 weights = listOf(reading), measurements = listOf(reading))
         }
         compose.onNodeWithText("这条记录来自不同的 Life 账号。").assertIsDisplayed()
-        compose.onNodeWithText("发送到对话").assertDoesNotExist()
+        compose.onNodeWithText("问助手").assertDoesNotExist()
         compose.onNodeWithText("记体重").assertDoesNotExist()
         compose.runOnIdle { states.value = signedIn().copy(date = today) }
         scrollTo("记体重").assertIsDisplayed()

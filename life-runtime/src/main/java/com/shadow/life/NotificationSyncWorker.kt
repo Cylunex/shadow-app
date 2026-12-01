@@ -1,5 +1,7 @@
 package com.shadow.life
 
+import android.net.Uri
+import java.time.Instant
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,12 +11,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.room.withTransaction
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -27,15 +28,50 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.UUID
 
 object NotificationSyncScheduler{
   fun onceName(accountId:String)="shadow-notifications-once-$accountId"
   fun periodicName(accountId:String)="shadow-notifications-periodic-$accountId"
+  fun authorized(context:Context):Boolean {
+    val manager=context.getSystemService(NotificationManager::class.java)
+    return manager.areNotificationsEnabled() &&
+      manager.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE &&
+      (Build.VERSION.SDK_INT<33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)
+  }
+
+  internal suspend fun reconcile(app:ShadowApp, owner:ProductSession) {
+    if(!app.sessions.isCurrent(owner.generation, owner.accountId)) return
+    val enabled=authorized(app)
+    val input=JSONObject().put("installation_id", app.sessions.installationId()).put("platform","android")
+      .put("authorization_state", if(enabled) "enabled" else "denied")
+    val capability="notifications.register_device"
+    val changed=app.database.withTransaction {
+      val latest=app.database.query(
+        "SELECT commandId FROM pending_commands WHERE accountId=? AND subjectId=? AND capability=? ORDER BY createdAt DESC, rowid DESC LIMIT 1",
+        arrayOf(owner.accountId,owner.subjectId,capability)
+      ).use { if(it.moveToFirst()) it.getString(0) else null }?.let { app.database.commands().command(it) }
+      if(latest!=null && JSONObject(app.queue.commandBody(latest)).getJSONObject("input").let {
+          it.optString("authorization_state")==input.getString("authorization_state") && it.optString("installation_id")==input.getString("installation_id")
+        }) {
+        if(latest.state !in setOf("failed","blocked")) return@withTransaction false
+        app.database.commands().setCommandState(latest.commandId,"unknown")
+        return@withTransaction true
+      }
+      val id="cmd_notice_device_"+UUID.randomUUID().toString().replace("-","")
+      val payload=JSONObject().put("protocol","shadow.command").put("command_id",id).put("capability",capability).put("input",input)
+      app.queue.enqueueCommand(owner,id,capability,payload.toString())
+      true
+    }
+    if(!app.sessions.isCurrent(owner.generation, owner.accountId)) return
+    if(changed) SyncScheduler.schedule(app,owner.accountId)
+    if(enabled) schedule(app,owner.accountId) else cancel(app,owner.accountId)
+  }
+
   fun schedule(context:Context,accountId:String){
     val constraints=Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
     val data=workDataOf("account_id" to accountId)
-    WorkManager.getInstance(context).enqueueUniqueWork(onceName(accountId),ExistingWorkPolicy.REPLACE,OneTimeWorkRequestBuilder<NotificationSyncWorker>().setInputData(data).setConstraints(constraints).build())
-    WorkManager.getInstance(context).enqueueUniquePeriodicWork(periodicName(accountId),ExistingPeriodicWorkPolicy.UPDATE,PeriodicWorkRequestBuilder<NotificationSyncWorker>(15,TimeUnit.MINUTES).setInputData(data).setConstraints(constraints).build())
+    WorkManager.getInstance(context).enqueueUniquePeriodicWork(periodicName(accountId),ExistingPeriodicWorkPolicy.KEEP,PeriodicWorkRequestBuilder<NotificationSyncWorker>(15,TimeUnit.MINUTES).setInputData(data).setConstraints(constraints).build())
   }
   fun cancel(context:Context,accountId:String){WorkManager.getInstance(context).cancelUniqueWork(onceName(accountId));WorkManager.getInstance(context).cancelUniqueWork(periodicName(accountId))}
 }
@@ -44,34 +80,58 @@ class NotificationSyncWorker(context:Context,params:WorkerParameters):CoroutineW
   override suspend fun doWork():Result=withContext(Dispatchers.IO){
     val accountId=inputData.getString("account_id")?:return@withContext Result.failure()
     val app=applicationContext as ShadowApp
+    val active=app.sessions.active()?.takeIf{it.accountId==accountId}?:return@withContext Result.success()
     val fresh=when(val value=app.sessions.fresh(accountId,applicationContext)){is SessionRefresh.Ready->value.value;SessionRefresh.Retryable->return@withContext Result.retry();SessionRefresh.ReauthRequired->return@withContext Result.failure()}
-    val response=runCatching{get(fresh)}.getOrElse{return@withContext Result.retry()}
-    if(!response.optJSONObject("preferences").let{it?.optBoolean("enabled",true)?:true})return@withContext Result.success()
-    if(Build.VERSION.SDK_INT>=33&&applicationContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return@withContext Result.success()
+    if(!NotificationSyncScheduler.authorized(applicationContext)) return@withContext Result.success()
     val manager=applicationContext.getSystemService(NotificationManager::class.java)
     manager.createNotificationChannel(NotificationChannel(CHANNEL_ID,"生活提醒",NotificationManager.IMPORTANCE_DEFAULT).apply{description="周期、健康、物品和资料处理提醒";setShowBadge(true)})
     val installationId=app.sessions.installationId()
-    for(item in response.optJSONArray("items").objects().filter{candidate->candidate.optString("delivery_state")=="ready"&&candidate.optJSONArray("deliveries").objects().none{it.optString("installation_id")==installationId&&it.optString("state") in setOf("scheduled","delivered")}}){
-      val id=item.getString("id")
-      val intent=lifeWorkspaceIntent(applicationContext, "com.shadow.life.INBOX_ACTIVITY").putExtra(OPEN_INBOX_EXTRA,true).putExtra("com.shadow.life.NOTIFICATION_ACCOUNT", accountId).putExtra("com.shadow.life.NOTIFICATION_SUBJECT", fresh.session.subjectId).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-      val pending=PendingIntent.getActivity(applicationContext,id.hashCode(),intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-      manager.notify(id.hashCode(),Notification.Builder(applicationContext,CHANNEL_ID).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Shadow Life").setContentText("有一项生活安排待处理").setContentIntent(pending).setAutoCancel(true).setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PRIVATE).build())
-      val input=JSONObject().put("notification_id",id).put("installation_id",installationId).put("state","delivered").put("attempt",1)
-      val commandId="cmd_android_delivery_${digest("$id:$installationId").take(48)}"
-      val body=JSONObject().put("protocol","shadow.command").put("capability","notifications.set_delivery_state").put("command_id",commandId).put("input",input).toString()
-      app.queue.enqueueCommand(fresh.session,commandId,"notifications.set_delivery_state",body)
-    }
+    var cursor: String? = null
+    val seen = mutableSetOf<String>()
+    do {
+      if(!app.sessions.isCurrent(active.generation,accountId)) return@withContext Result.success()
+      val response=runCatching{get(fresh,cursor)}.getOrElse{return@withContext Result.retry()}
+      if(response.optJSONObject("preferences")?.optBoolean("enabled",true)==false) return@withContext Result.success()
+      val items=response.optJSONArray("items").objects()
+      for(item in items) {
+        val delivery = notificationDeliveryAttempt(item, installationId) ?: continue
+        val id=item.getString("id")
+        val intent=lifeWorkspaceIntent(applicationContext, "com.shadow.life.INBOX_ACTIVITY").putExtra(OPEN_INBOX_EXTRA,true).putExtra("com.shadow.life.NOTIFICATION_ACCOUNT", accountId).putExtra("com.shadow.life.NOTIFICATION_SUBJECT", fresh.session.subjectId).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        item.optJSONObject("target")?.let { intent.putExtra(NOTICE_TARGET, it.toString()) }
+        val pending=PendingIntent.getActivity(applicationContext,id.hashCode(),intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        if(!app.sessions.isCurrent(active.generation,accountId)) return@withContext Result.success()
+        manager.notify(id.hashCode(),Notification.Builder(applicationContext,CHANNEL_ID).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Shadow Life").setContentText("有一项生活安排待处理").setContentIntent(pending).setAutoCancel(true).setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PRIVATE).build())
+        val input=JSONObject().put("notification_id",id).put("installation_id",installationId).put("state","delivered").put("attempt",delivery)
+        val commandId="cmd_android_delivery_${digest(if(delivery==1) "$id:$installationId" else "$id:$installationId:${item.optString("snoozed_until")}").take(48)}"
+        val body=JSONObject().put("protocol","shadow.command").put("capability","notifications.set_delivery_state").put("command_id",commandId).put("input",input).toString()
+        app.queue.enqueueCommand(fresh.session,commandId,"notifications.set_delivery_state",body)
+      }
+      // The service orders by the effective due time. All later pages can wait for the next poll.
+      if(items.any { it.optString("delivery_state") in setOf("scheduled","snoozed") }) break
+      cursor=if(response.isNull("next_cursor")) null else response.optString("next_cursor").takeIf { it.isNotBlank() && seen.add(it) }
+    } while(cursor!=null)
     SyncScheduler.schedule(applicationContext,accountId)
     Result.success()
   }
 
-  private fun get(fresh:FreshSession):JSONObject{
-    val connection=URL("${fresh.session.apiBase}/api/notifications?limit=100").openConnection() as HttpURLConnection
-    try{connection.requestMethod="GET";connection.connectTimeout=10_000;connection.readTimeout=20_000;connection.setRequestProperty("Authorization","Bearer ${fresh.accessToken}");connection.setRequestProperty("Accept","application/json");if(connection.responseCode !in 200..299)error("notification query failed");return JSONObject(connection.inputStream.bufferedReader().use{it.readText()})}finally{connection.disconnect()}
+  private fun get(fresh:FreshSession,cursor:String?):JSONObject{
+    val connection=URL("${fresh.session.apiBase}/api/notifications?limit=100"+(cursor?.let{"&cursor="+Uri.encode(it)}?:"")).openConnection() as HttpURLConnection
+    try{connection.instanceFollowRedirects=false;connection.requestMethod="GET";connection.connectTimeout=10_000;connection.readTimeout=20_000;connection.setRequestProperty("Authorization","Bearer ${fresh.accessToken}");connection.setRequestProperty("Accept","application/json");if(connection.responseCode !in 200..299)error("notification query failed");return JSONObject(connection.inputStream.bufferedReader().use{it.readText()})}finally{connection.disconnect()}
   }
+}
+
+internal fun notificationDeliveryAttempt(item: JSONObject, installation: String): Int? {
+  if(item.optString("delivery_state") != "ready" || item.optString("read_state") == "read") return null
+  val previous = item.optJSONArray("deliveries").objects().firstOrNull { it.optString("installation_id") == installation }
+  if(previous == null || previous.optString("state") !in setOf("scheduled","delivered")) return 1
+  if(item.optString("state") != "snoozed") return null
+  val until = runCatching { Instant.parse(item.getString("snoozed_until")) }.getOrNull() ?: return null
+  val delivered = runCatching { Instant.parse(previous.getString("updated_at")) }.getOrNull() ?: return null
+  return if(delivered < until) previous.optInt("attempt",1) + 1 else null
 }
 
 private fun JSONArray?.objects():List<JSONObject>{if(this==null)return emptyList();return (0 until length()).mapNotNull{optJSONObject(it)}}
 private fun digest(value:String)=MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString(""){"%02x".format(it)}
+const val NOTICE_TARGET="com.shadow.life.NOTIFICATION_TARGET"
 internal const val OPEN_INBOX_EXTRA="com.shadow.life.OPEN_INBOX"
 private const val CHANNEL_ID="shadow_life_reminders"

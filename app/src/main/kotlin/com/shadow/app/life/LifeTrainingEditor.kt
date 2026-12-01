@@ -24,12 +24,20 @@ import java.time.LocalDate
     val frozen = draft.has("frozen")
     val enabled = !model.busy && !frozen
     var picker by rememberSaveable { mutableStateOf(false) }
+    var replacing by rememberSaveable { mutableIntStateOf(-1) }
+    var equipment by rememberSaveable { mutableStateOf("") }
+    var difficulty by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var custom by rememberSaveable { mutableStateOf(false) }
     var drop by remember { mutableStateOf(false) }
     val selected = if (isPlan) draft.getJSONArray("preferred").trainingStrings() else draft.getJSONArray("rows").mealRows().map { it.getJSONObject("exercise").getString("id") }
     fun toggle(row: JSONObject) {
         val itemId = row.getString("id")
+        if (!isPlan && replacing >= 0) {
+            model.change { it.put("rows",alternativeExercise(it.getJSONArray("rows"),replacing,row)) }
+            if(model.error==null)replacing=-1
+            return
+        }
         model.change { copy ->
             if (isPlan) {
                 val next = if (itemId in selected) selected - itemId else selected + itemId
@@ -40,6 +48,23 @@ import java.time.LocalDate
                 copy.getJSONArray("rows").put(trainingExerciseDraft(row))
             }
         }
+    }
+    if(replacing>=0) {
+        var match by rememberSaveable(replacing){mutableStateOf("")}
+        AlertDialog(onDismissRequest={replacing=-1}, title={Text("替换未完成的组次")}, text={
+            Column {
+                OutlinedTextField(match,{match=it},label={Text("搜索动作")},singleLine=true)
+                LazyColumn(Modifier.heightIn(max=320.dp)) {
+                    val options=choices.filter { row -> row.getString("id")!=selected.getOrNull(replacing) &&
+                        row.getString("name").contains(match.trim(),true) }
+                    if(options.isEmpty())item { Text("没有匹配的动作。") }
+                    items(options,key={it.getString("id")}) { exercise ->
+                        TextButton(onClick={toggle(exercise)}){Text(exercise.getString("name"))}
+                    }
+                }
+                model.error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
+            }
+        },confirmButton={TextButton(onClick={replacing=-1}){Text("返回训练")}})
     }
     if (drop) AlertDialog(onDismissRequest = {drop=false}, title = {Text("放弃这份本机草稿？")},
         dismissButton = { TextButton(onClick = {drop=false}) { Text("继续填写") } },
@@ -98,21 +123,37 @@ import java.time.LocalDate
                     trainingFocus.forEach { (key,label) -> FilterChip(draft.getString("focus") == key,{model.change { it.put("focus",key) }},{Text(label)},enabled = enabled) }
                 }
             }
+            item { TrainingRest(draft,enabled,model::change) }
             val rows = draft.getJSONArray("rows").mealRows()
             items(rows,key = { "actual/" + it.getJSONObject("exercise").getString("id") }) { row ->
                 val exercise = row.getJSONObject("exercise")
                 val index = rows.indexOf(row)
                 TrainingSets(model,draft,exercise,row,index,enabled)
+                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick={replacing=index},enabled=enabled){Text("换动作")}
+                    for((offset,label) in listOf(-1 to "上移",1 to "下移")) {
+                        if(index+offset in rows.indices)TextButton(onClick={model.change { copy ->
+                            val ordered=copy.getJSONArray("rows").mealRows().toMutableList()
+                            ordered.add(index+offset,ordered.removeAt(index)); copy.put("rows",JSONArray(ordered))
+                            replacing=-1
+                        }},enabled=enabled){Text(label)}
+                    }
+                }
             }
         }
         if (!frozen && base?.editableMenu != false) {
-            item { OutlinedButton(onClick = {picker = !picker},enabled = enabled) { Text(if (picker) "收起动作库" else "从动作库选择") } }
+            item { OutlinedButton(onClick = {picker = !picker;replacing=-1},enabled = enabled) { Text(if (picker) "收起动作库" else "从动作库选择") } }
             if (picker) {
                 item {
                     OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("查找动作或部位")})
+                    TrainingFilter("器械",trainingEquipment,equipment){equipment=it}
+                    TrainingFilter("难度",trainingDifficulty,difficulty){difficulty=it}
                     TextButton(onClick = {custom=true},enabled=enabled) { Text("录入自定义动作") }
                 }
-                val shown = choices.filter { it.getString("name").contains(query.trim(),true) || trainingFocus[it.optString("focus")].orEmpty().contains(query.trim()) }
+                val shown = choices.filter {
+                    (equipment.isEmpty() || it.optString("equipment")==equipment) && (difficulty.isEmpty() || it.optString("difficulty")==difficulty) &&
+                        (it.getString("name").contains(query.trim(),true) || trainingFocus[it.optString("focus")].orEmpty().contains(query.trim()))
+                }
                 if (shown.isEmpty()) item { Text("没有匹配的动作。") }
                 items(shown,key={ "catalog/" + it.getString("id") }) { exercise ->
                     val marked = exercise.getString("id") in selected
@@ -142,13 +183,19 @@ import java.time.LocalDate
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         TrainingExerciseInfo(exercise)
         TextButton(onClick={history=!history}) { Text(if (history) "收起动作记录" else "查看以往组次") }
-        if (history) ExerciseHistory(model,exercise,LocalDate.parse(draft.getString("date")))
+        if (history) ExerciseHistory(model,exercise,LocalDate.parse(draft.getString("date")),
+            if(enabled && sets.size==1 && sets.single().optString("value").isBlank() && sets.single().optString("load").isBlank()) { previous -> model.change { copy ->
+                val restored=previous.mealRows().map { set -> JSONObject().put("value",set.getString(exercise.getString("unit")))
+                    .put("load",set.mealText("load_kg").orEmpty()).put("done",false) }
+                copy.getJSONArray("rows").getJSONObject(index).put("sets",JSONArray(restored))
+            } } else null)
         sets.forEachIndexed { number,set ->
             val marked = set.optBoolean("done")
-            Row { Checkbox(marked,{value -> edit {
-                val current = it.getJSONObject(number)
+            Row { Checkbox(marked,{value -> model.change { copy ->
+                val current = copy.getJSONArray("rows").getJSONObject(index).getJSONArray("sets").getJSONObject(number)
                 if (value) trainingSet(exercise,current)
                 current.put("done",value)
+                if(value)copy.put("restUntil",System.currentTimeMillis()+1000L*copy.optInt("restSeconds",60))
             }},enabled=enabled); Text("第 ${number+1} 组") }
             OutlinedTextField(set.optString("value"),{value-> edit { it.getJSONObject(number).put("value",value).put("done",false) }},Modifier.fillMaxWidth(),
                 enabled=enabled,singleLine=true,label={Text(if (exercise.getString("unit") == "reps") "实际次数" else "实际秒数")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
@@ -163,7 +210,7 @@ import java.time.LocalDate
         HorizontalDivider()
     }
 }
-@Composable private fun ExerciseHistory(model: TrainingModel, exercise: JSONObject, date: LocalDate) {
+@Composable private fun ExerciseHistory(model: TrainingModel, exercise: JSONObject, date: LocalDate, reuse: ((JSONArray)->Unit)?) {
     var data by remember { mutableStateOf<List<JSONObject>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
@@ -189,7 +236,9 @@ import java.time.LocalDate
         error != null -> JournalError(requireNotNull(error)) { attempt++ }
         data == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
         data!!.isEmpty() -> Text("此前没有相同单位和器械的训练组次。")
-        else -> data.orEmpty().forEach { actual ->
+        else -> data.orEmpty().forEachIndexed { index,actual ->
+            if(index==0 && reuse!=null && actual.getJSONArray("sets").length() in 1..30)
+                TextButton(onClick={reuse(actual.getJSONArray("sets"))}){Text("沿用上次组次")}
             Text(actual.getString("occurred_on") + " · " + actual.getJSONArray("sets").mealRows().joinToString("，",transform=::trainingSetText))
         }
     }

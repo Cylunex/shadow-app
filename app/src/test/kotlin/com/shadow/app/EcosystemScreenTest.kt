@@ -33,8 +33,12 @@ class EcosystemScreenTest {
     @Test fun overviewCanFilterAQueryWithoutConnectingTheAssistant() {
         val vm = BotViewModel(compose.activity.application)
         compose.setContent { BotTheme { EcosystemScreen(ScreenState(), vm) } }
-        compose.onNodeWithText("搜索生活、投资和助手事项").performTextInput("工资")
+        compose.onNodeWithText("搜索记录或事项").performTextInput("工资")
         compose.onNodeWithText("投资").performClick()
+        compose.onNodeWithText("Foliant · 投资").assertIsDisplayed()
+        compose.onNodeWithText("Life · 生活").assertDoesNotExist()
+        compose.onNodeWithContentDescription("清除搜索").performClick()
+        compose.onNodeWithText("投资").assertIsSelected()
         compose.onNodeWithText("Foliant · 投资").assertIsDisplayed()
         compose.onNodeWithText("Life · 生活").assertDoesNotExist()
         compose.onNodeWithText("全部").performClick()

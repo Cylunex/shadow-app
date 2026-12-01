@@ -63,19 +63,20 @@ internal class LifeJournalViewModel internal constructor(
                 launch {
                     try {
                         val entries = store.meals(active, date)
-                        mutable.update { it.copy(meals = entries) }
+                        mutable.update { it.copy(meals = entries.value, mealsCachedAt = entries.cachedAt) }
                     } catch (error: Exception) {
                         if (error is CancellationException) throw error
-                        mutable.update { it.copy(meals = emptyList(), mealError = readError(error)) }
+                        mutable.update { it.copy(meals = emptyList(), mealsCachedAt = null, mealError = readError(error)) }
                     }
                 }
                 launch {
                     try {
-                        val history = store.weights(active, date)
-                        mutable.update { it.copy(weights = history.days, measurements = history.measurements, weightOtherUnits = history.otherUnits, weightsTruncated = history.truncated) }
+                        val result = store.weights(active, date)
+                        val history = result.value
+                        mutable.update { it.copy(weightsCachedAt = result.cachedAt, weights = history.days, measurements = history.measurements, weightOtherUnits = history.otherUnits, weightsTruncated = history.truncated) }
                     } catch (error: Exception) {
                         if (error is CancellationException) throw error
-                        mutable.update { it.copy(weights = emptyList(), measurements = emptyList(), weightsTruncated = false, weightOtherUnits = 0, weightError = readError(error)) }
+                        mutable.update { it.copy(weightsCachedAt = null, weights = emptyList(), measurements = emptyList(), weightsTruncated = false, weightOtherUnits = 0, weightError = readError(error)) }
                     }
                 }
             }
@@ -86,7 +87,7 @@ internal class LifeJournalViewModel internal constructor(
     fun selectDate(date: LocalDate) {
         if (date == mutable.value.date) return
         saved["life-day"] = date.toString()
-        mutable.update { it.copy(date = date, meals = emptyList(), weights = emptyList(), measurements = emptyList(), weightsTruncated = false,
+        mutable.update { it.copy(date = date, mealsCachedAt = null, meals = emptyList(), weightsCachedAt = null, weights = emptyList(), measurements = emptyList(), weightsTruncated = false,
             weightOtherUnits = 0, mealError = null, weightError = null, formError = null) }
         refresh()
     }

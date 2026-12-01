@@ -332,3 +332,19 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
     }
     return DayRecordDetail(title, fields, links = links, refundable = refundable, timeZone = timeZone)
 }
+
+
+// Opening a saved meal must work even when its separate day list has never been loaded.
+internal fun cachedMealDetail(record: JSONObject, date: LocalDate): DayRecordDetail {
+    val fields = buildList {
+        add("日期" to date.toString())
+        record.optJSONArray("items")?.objects()?.forEach { food ->
+            val name = food.field("name") ?: food.field("free_text") ?: "食物"
+            val quantity = food.numberWithUnit("quantity", "unit")
+            add("菜品" to listOfNotNull(name, quantity).joinToString(" · "))
+            nutrientFields.forEach { (key, label) -> food.field(key)?.let { add(label to it) } }
+        }
+        record.field("note")?.let { add("备注" to it) }
+    }
+    return DayRecordDetail(mealLabels[record.field("meal_type")] ?: "餐食详情", fields)
+}

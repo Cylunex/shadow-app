@@ -20,10 +20,10 @@ internal fun lifeFeatures(groups:List<PersonalGroup>):List<LifeFeature> = buildL
         "diet"->"营养 食物组 热量 蛋白质 早晚称重 午餐";else->"检验 化验 报告单 指标 历史"
     },"insights/$key"){c,s,d->LifeHealthInsightsActivity.intent(c,s,key,d)}
     addPage("健康","设置显示指标与参考范围","隐藏指标 参考值 目标 体重区间","metric-settings"){c,s,_->LifeHomeHealthSettingsActivity.intent(c,s)}
-    addPage("健康","体重趋势","体脂 体成分 曲线 体重秤","weight"){c,s,_->LifeWorkspaceActivity.weightIntent(c,s)}
+    addPage("健康","体重趋势","体脂 体成分 曲线 体重秤","weight"){c,s,d->LifeWorkspaceActivity.weightIntent(c,s,d)}
     addPage("健康","训练计划与实际组次","力量 运动 器械 哑铃 动作 身体训练","training"){c,s,d->LifeTrainingActivity.intent(c,s,date=d)}
     addPage("财务","记收支","支出 收入 记账 金额","cash"){c,s,d->LifeMoneyEntryActivity.intent(c,s,d)}
-    addPage("财务","账单导入","账单 月账单 CSV PDF 候选 去重 文件","import"){c,s,_->LifeImportActivity.intent(c,s)}
+    addPage("财务","账单导入","账单 月账单 CSV PDF 候选 去重 文件","import"){c,s,d->LifeImportActivity.intent(c,s).putExtra("month",java.time.YearMonth.from(d).toString())}
     addPage("财务","购买售后","退换货 退款 退货 保价 售后单","after"){c,s,_->LifeAfterSaleActivity.intent(c,s)}
     addPage("旅行","旅行地图与行程","地点 交通 预订 行李 日程 旅记 GPX 住宿 机票 离线 地图","travel"){c,s,_->LifeTravelActivity.intent(c,s)}
     addPage("项目","关联项目","股票 Foliant 博客 Garden 生态 项目目录","directory"){c,s,_->LifeProjectDirectoryActivity.intent(c,s)}
@@ -43,12 +43,12 @@ internal fun lifeFeatures(groups:List<PersonalGroup>):List<LifeFeature> = buildL
         LifeFinanceSection.Prices->"历史 单价 规格 同款 价格";else->"账本 消费 规划"
     },"finance/${section.name}"){c,s,d->LifeFinanceActivity.intent(c,s,section,date=d)}
     for((tab,label) in mapOf("plans" to "餐单计划","lists" to "购物清单","lots" to "库存与保质期","recipes" to "食谱与配料"))
-        addPage("厨房",label,"食品 做饭 菜谱 人份 库存 食材","kitchen/$tab"){c,s,_->LifeKitchenActivity.intent(c,s).putExtra("tab",tab)}
+        addPage("厨房",label,"食品 做饭 菜谱 人份 库存 食材","kitchen/$tab"){c,s,d->LifeKitchenActivity.intent(c,s,day=d).putExtra("tab",tab)}
     for((page,label) in mapOf("menu" to "食堂菜单","stats" to "菜品统计","prefs" to "饮食偏好"))
         addPage("饮食",label,"门店 外卖 菜品 商户 常吃","dining/$page"){c,s,d->LifeDiningActivity.intent(c,s,date=d,page=page)}
     for((page,label) in assistantSections)addPage("生活助手",label,"助手 对话 AI","assistant/$page"){c,s,_->LifeAssistantActivity.intent(c,s,page)}
     for((tab,label) in captureFeatureTabs)addPage("采集",label,"采集 录音 原件 订单 规则","capture/$tab"){c,s,d->LifeCaptureActivity.intent(c,s,date=d).putExtra("featureTab",tab)}
-    for(section in LifeCollection.entries)addPage("浏览",section.title,section.description,"browse/${section.name}"){c,s,_->LifeCollectionsActivity.intent(c,s.accountId,s.subjectId,section)}
+    for(section in LifeCollection.entries)addPage("浏览",section.title,section.description,"browse/${section.name}"){c,s,d->LifeCollectionsActivity.intent(c,s.accountId,s.subjectId,section,date=d)}
     for(type in DailyEntry.entries.filter{it!=DailyEntry.RecipeMeal})addPage("快速记录",type.label,type.capability,"entry/${type.name}"){c,s,d->
         if(type==DailyEntry.Refund)LifeCollectionsActivity.intent(c,s.accountId,s.subjectId,LifeCollection.Money,true,d)
         else LifeDailyEntryActivity.intent(c,s,type,date=d)

@@ -59,6 +59,16 @@ class LifeMealItemsTest {
         assertThrows(IllegalArgumentException::class.java) { mealFoodInput(JSONObject().put("name","米饭").put("consumed_fraction","1.1")) }
     }
 
+    @Test fun removingOneFoodUsesItsOwnIdAndRevision() {
+        val draft = JSONObject().put("date",day.toString()).put("zone","UTC").put("meal","meal_original_01")
+            .put("revision",9).put("itemId","intake_original_01").put("itemRevision",3)
+        val command = mealItemsCommand(MealAction.RemoveFood,draft)
+        assertEquals("life.remove_intake",command.capability)
+        assertEquals("intake_original_01",command.input.getString("item_id"))
+        assertEquals(3,command.input.getInt("expected_revision"))
+        assertThrows(IllegalArgumentException::class.java) { mealItemsCommand(MealAction.RemoveFood,draft.put("itemRevision",0)) }
+    }
+
     @Test fun selectingLedgerEntryProducesOnlyALinkAndUsesTheChosenMeal() {
         val draft = JSONObject().put("date",day.toString()).put("zone","Asia/Tokyo").put("meal","meal_second_01")
             .put("recordId","record_paid_01").put("recordRevision",3)

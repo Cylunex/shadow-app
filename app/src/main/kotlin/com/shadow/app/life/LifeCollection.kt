@@ -32,7 +32,17 @@ internal enum class LifeCollection(val title: String, val domain: String, val de
 internal data class CollectionRow(
     val id: String, val title: String, val subtitle: String, val target: DayRecordTarget?, val library: Boolean, val batch: String? = null, val thumbnail:String?=null,
 ) { val key get() = (target?.domain ?: "library") + "/" + (target?.kind ?: "library_item") + "/" + id }
-internal data class CollectionPage(val rows: List<CollectionRow>, val next: String?, val limited: Boolean)
+internal data class CollectionPage(val rows: List<CollectionRow>, val next: String?, val limited: Boolean, val cachedAt: Long? = null)
+
+internal suspend fun readBrowseCollection(
+    app: com.shadow.life.ShadowApp,
+    session: com.shadow.life.ProductSession,
+    path: String,
+    parse: (JSONObject) -> CollectionPage,
+): CollectionPage {
+    val snapshot = readLifeBrowseJson(app, session, path)
+    return parse(snapshot.value).copy(cachedAt = snapshot.cachedAt)
+}
 private fun JSONObject.stringOrNull(key: String) = if (isNull(key)) null else getString(key).trim().takeIf(String::isNotEmpty)
 
 internal fun LifeCollection.page(data: JSONObject, query: String): CollectionPage {

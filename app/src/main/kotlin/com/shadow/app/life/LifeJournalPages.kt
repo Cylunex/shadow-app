@@ -142,7 +142,7 @@ internal fun LazyListScope.mealDetail(meal: JournalMeal, date: LocalDate, onDisc
     }
     val ref = runCatching { ResourceRef("life.meal", meal.id) }.getOrNull()
     if (onDiscuss != null && ref != null) item {
-        Button(onClick = { onDiscuss(ref, "${date} ${label}") }) { Text("发送到对话") }
+        Button(onClick = { onDiscuss(ref, "${date} ${label}") }) { Text("问助手") }
     }
     if (onEdit != null) item { OutlinedButton(onClick = onEdit) { Text("更正餐别或备注") } }
     if (onDiet != null) item { OutlinedButton(onClick=onDiet) { Text("这餐的营养复盘") } }
@@ -180,7 +180,7 @@ internal fun LazyListScope.weightHistory(
             }
             if (onDiscuss != null && ref!=null && state.weights.isNotEmpty()) item {
                 val title=if(datedWeightTrend) "截至 ${state.date} 的 30 天体重趋势" else "近 30 天体重趋势"
-                Button(onClick = { onDiscuss(ref, title) }) { Text("发送到对话") }
+                Button(onClick = { onDiscuss(ref, title) }) { Text("问助手") }
             }
             item { TextButton(onClick = onRefresh, enabled = !state.loading) { Text("刷新测量") } }
             if (state.measurements.isNotEmpty()) item { Text("测量明细", style = MaterialTheme.typography.titleMedium) }

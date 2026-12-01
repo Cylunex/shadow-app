@@ -27,14 +27,15 @@ class LifeInboxScreenTest {
         val store = object : LifeNoticeStore {
             override fun active() = owner
             override suspend fun page(owner: ProductSession, cursor: String?) = LifeNoticePage(listOf(
-                LifeNotice("notice_one", "重试资料处理", "原始正文", "11-28 10:00", false, "library_original")), null)
-            override suspend fun markRead(owner: ProductSession, item: String) = "cmd_one"
+                LifeNotice("notice_one", "重试资料处理", "原始正文", "11-28 10:00", false, NoticeDestination("library_item","library_original",null))), null)
+            override suspend fun preferences(owner: ProductSession, value: InboxPreferences) = "cmd_preferences"
+        override suspend fun update(owner: ProductSession, item: String, action: NoticeAction) = "cmd_one"
             override fun observe(owner: ProductSession, commandId: String) = receipt
         }
         val inbox = LifeInboxController(store, CoroutineScope(Dispatchers.Unconfined))
         var opened: Pair<String, String>? = null
         inbox.open(owner.accountId)
-        compose.setContent { BotTheme { InboxContent(inbox, {}, {}, {}, { id, account -> opened = id to account }) } }
+        compose.setContent { BotTheme { InboxContent(inbox, {}, {}, {}, { target, account -> opened = target.id to account.accountId }) } }
         compose.onNodeWithText("原始正文").assertIsDisplayed()
         compose.onNodeWithText("查看资料").performClick()
         assertEquals("library_original" to owner.accountId, opened)

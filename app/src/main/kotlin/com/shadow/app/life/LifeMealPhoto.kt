@@ -48,6 +48,11 @@ internal class MealPhotoVault(private val app:ShadowApp) {
         }catch(e:Exception){path.delete();throw e}
     }
     fun removeDraft(o:ProductSession,id:String){photo(o,id).delete()}
+    fun activeCommands(o:ProductSession):Set<String> {
+        app.checkLifeAccount(o)
+        return requireNotNull(directory(o).list()).mapTo(mutableSetOf()) { it.removeSuffix(".bak").removeSuffix(".job") }
+            .filterTo(mutableSetOf()) { mealPhotoCommand.matches(it) }
+    }
     fun staged(o:ProductSession,id:String)=job(o,id).let { it.isFile || File(it.path+".bak").isFile }
     fun prepare(o:ProductSession,commandId:String,image:String,cmd:JournalCommand) {
         app.checkLifeAccount(o);require(cmd.capability in listOf("life.record_meal","life.attach_meal_source"))

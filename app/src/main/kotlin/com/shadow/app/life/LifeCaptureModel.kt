@@ -149,7 +149,7 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
         val actual=ack.getJSONObject("actual_values")
         val refs=ack.travelRows("resources")
         if(target!=null){
-            check(refs.any{it.getString("id")==target.id})
+            if (action != CaptureEdit.Archive) check(refs.any{it.getString("id")==target.id})
             if(action in setOf(CaptureEdit.DeleteRecording,CaptureEdit.DeleteActivity)){
                 val failure=try{exact(a,target);null}catch(e:IllegalStateException){e}
                 check(failure?.message=="这条生活记录已不存在。"){"删除已收讫，等待重新核对来源。"}
@@ -159,6 +159,13 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
             when(action){
                 CaptureEdit.Transcript->{check(actual.getString("segment_id")==target.id&&r.getInt("revision")>fields.getInt("revision"))
                     if(r.getInt("revision")==fields.getInt("revision")+1) check(r.travelRows("spans")[fields.getInt("index")].getString("text")==fields.getString("text").trim())}
+                CaptureEdit.Archive -> {
+                    val libraryId = actual.getString("library_item_id")
+                    check(r.getString("library_item_id") == libraryId &&
+                        refs.any { it.getString("type") == "library_item" && it.getString("id") == libraryId }) {
+                        "资料已收录，等待重新核对采集来源。"
+                    }
+                }
                 CaptureEdit.Expense->{
                     val ledger=r.travelText("consumption_record_id");if(ledger!=null)check(refs.any{it.getString("id")==ledger})
                     else check(refs.none{it.getString("type")=="consumption_record"})

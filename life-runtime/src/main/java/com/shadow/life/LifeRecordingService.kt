@@ -20,6 +20,7 @@ import java.util.UUID
 object LifeRecordingState {
  var accountId:String? by mutableStateOf(null)
  var subjectId:String? by mutableStateOf(null)
+ var generation:Long? by mutableStateOf(null)
  var status:String by mutableStateOf("idle")
  var message:String by mutableStateOf("")
 }
@@ -37,16 +38,22 @@ class LifeRecordingService:Service(){
       if (owner == null) stopSelfResult(startId)
       return START_NOT_STICKY
     }
+  if (intent?.action in setOf("pause","resume","stop") &&
+      !(application as ShadowApp).activeCaptureSession().sameCaptureOwner(owner)) {
+    if (owner == null) stopSelfResult(startId)
+    return START_NOT_STICKY
+  }
+  if (intent?.action == "resume" && LifeRecordingState.status != "paused") return START_NOT_STICKY
   when(intent?.action){
-   "pause"->{running=false;recorder?.let{runCatching{it.stop()}};LifeRecordingState.status="paused";createNotification(true)}
+   "pause"->{if(LifeRecordingState.status!="recording")return START_NOT_STICKY;running=false;recorder?.let{runCatching{it.stop()}};LifeRecordingState.status="paused";createNotification(true)}
    "stop"->{running=false;recorder?.let{runCatching{it.stop()}};LifeRecordingState.status="finishing";scope.launch{job?.join();withContext(Dispatchers.Main){LifeRecordingState.status="idle";stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}}}
    else->{
     val app=application as ShadowApp;val current=app.activeCaptureSession()?:run{stopSelf();return START_NOT_STICKY}
     if(ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){stopSelf();return START_NOT_STICKY}
     if(owner!=null&&!current.sameCaptureOwner(owner)){stopSelf();return START_NOT_STICKY}
-    owner=current;LifeRecordingState.accountId=current.accountId;LifeRecordingState.subjectId=current.subjectId;handler.removeCallbacks(accountWatch);handler.postDelayed(accountWatch,5000)
+    owner=current;LifeRecordingState.accountId=current.accountId;LifeRecordingState.subjectId=current.subjectId;LifeRecordingState.generation=current.generation;handler.removeCallbacks(accountWatch);handler.postDelayed(accountWatch,5000)
     if(sessionId.isBlank())sessionId="recording_${UUID.randomUUID().toString().replace("-","")}"
-    if(job?.isActive==true){if(LifeRecordingState.status=="paused")scope.launch{job?.join();withContext(Dispatchers.Main){onStartCommand(Intent(this@LifeRecordingService,LifeRecordingService::class.java).bindCaptureOwner(current),0,0)}};return START_NOT_STICKY}
+    if(job?.isActive==true){if(LifeRecordingState.status=="paused")scope.launch{job?.join();withContext(Dispatchers.Main){onStartCommand(Intent(this@LifeRecordingService,LifeRecordingService::class.java).setAction("resume").bindCaptureOwner(current),0,0)}};return START_NOT_STICKY}
     createNotification()
     running=true;LifeRecordingState.status="recording";LifeRecordingState.message="录音按短片段加密保存；离线可继续记录。"
     job=scope.launch{try{while(running&&app.activeCaptureSession().sameCaptureOwner(current)){recordSegment(app,current)};if(!app.activeCaptureSession().sameCaptureOwner(current)||LifeRecordingState.status=="interrupted"){running=false;LifeRecordingState.status="interrupted";withContext(Dispatchers.Main){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}}}catch(e:CancellationException){throw e}catch(_:Exception){LifeRecordingState.message="录音已中断，已封存的片段仍在同步队列。";LifeRecordingState.status="interrupted";running=false;withContext(Dispatchers.Main){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}}}
@@ -57,7 +64,7 @@ class LifeRecordingService:Service(){
   val manager=getSystemService(NotificationManager::class.java);manager.createNotificationChannel(NotificationChannel("life_recording","Life 录音",NotificationManager.IMPORTANCE_LOW))
   fun action(value:String)=PendingIntent.getService(this,value.hashCode(),Intent(this,LifeRecordingService::class.java).setAction(value).bindCaptureOwner(owner),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
   val open=PendingIntent.getActivity(this,5201,lifeWorkspaceIntent(this),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-  startForeground(5201,NotificationCompat.Builder(this,"life_recording").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle(if(paused)"Life 录音已暂停" else "Life 正在录音").setContentText("音频在本机加密保存，可暂停或结束").setContentIntent(open).setOngoing(true).addAction(0,if(paused)"继续" else "暂停",action(if(paused)"start" else "pause")).addAction(0,"结束",action("stop")).build())
+  startForeground(5201,NotificationCompat.Builder(this,"life_recording").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle(if(paused)"Life 录音已暂停" else "Life 正在录音").setContentText("音频在本机加密保存，可暂停或结束").setContentIntent(open).setOngoing(true).addAction(0,if(paused)"继续" else "暂停",action(if(paused)"resume" else "pause")).addAction(0,"结束",action("stop")).build())
  }
  private suspend fun recordSegment(app:ShadowApp,session:ProductSession){
   if(ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)throw SecurityException("Microphone permission withdrawn")
@@ -88,7 +95,7 @@ class LifeRecordingService:Service(){
    if(app.activeCaptureSession().sameCaptureOwner(session))enqueueRecording(this,app,session,file,metaFile,metadata)
   }finally{audio.unregisterAudioRecordingCallback(recordingCallback);audio.release();recorder=null}
  }
- override fun onDestroy(){handler.removeCallbacks(accountWatch);running=false;recorder?.let{runCatching{it.stop()}};scope.cancel();if(LifeRecordingState.status=="recording"){LifeRecordingState.status="interrupted";LifeRecordingState.message="录音服务已停止，请打开 Life 继续。"};super.onDestroy()}
+ override fun onDestroy(){handler.removeCallbacks(accountWatch);running=false;recorder?.let{runCatching{it.stop()}};scope.cancel();if(LifeRecordingState.status in setOf("recording","paused","finishing")){LifeRecordingState.status="interrupted";LifeRecordingState.message="录音服务已停止，请打开 Life 继续。"};super.onDestroy()}
 }
 internal fun recordingDirectory(context:Context,session:ProductSession)=File(context.filesDir,"recording-capture/${java.security.MessageDigest.getInstance("SHA-256").digest((session.accountId+"\u0000"+session.subjectId).toByteArray()).joinToString(""){"%02x".format(it)}}")
 private suspend fun enqueueRecording(context:Context,app:ShadowApp,session:ProductSession,file:File,meta:File,metadata:JSONObject,retainOriginal:Boolean=false){

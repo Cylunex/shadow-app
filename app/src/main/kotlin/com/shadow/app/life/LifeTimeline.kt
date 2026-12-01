@@ -4,11 +4,13 @@ import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -32,7 +34,7 @@ internal data class DayEvent(
 )
 internal data class DaySlice(
     val date: LocalDate, val asOf: String, val domains: Set<String>, val total: Int,
-    val items: List<DayEvent>, val next: String?,
+    val items: List<DayEvent>, val next: String?, val cachedAt: Long? = null,
 )
 
 private val domainNames = mapOf("meals" to "饮食", "money" to "收支", "health" to "健康", "travel" to "旅行",
@@ -89,7 +91,7 @@ internal fun readDaySlice(json: JSONObject, date: LocalDate, zone: ZoneId): DayS
 
 internal fun DaySlice.append(page: DaySlice): DaySlice {
     check(next != null && date == page.date && asOf == page.asOf && domains == page.domains) { "记录或授权已变化，请刷新。" }
-    return page.copy(items = (items + page.items).distinctBy { it.key })
+    return page.copy(cachedAt = listOfNotNull(cachedAt, page.cachedAt).minOrNull(), items = (items + page.items).distinctBy { it.key })
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -99,11 +101,14 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     var owner by remember { mutableStateOf<ProductSession?>(null) }
     var ready by remember { mutableStateOf(false) }
     var identityError by remember { mutableStateOf(false) }
-    var epoch by remember { mutableIntStateOf(0) }
     var attempt by remember { mutableIntStateOf(0) }
+    var epoch by remember { mutableIntStateOf(0) }
+    WatchLifeBrowseOwner(app) { owner = null; ready = false; attempt++ }
     var dateText by rememberSaveable { mutableStateOf((initialDate ?: LocalDate.now()).toString()) }
     val date = LocalDate.parse(dateText)
     var facts by rememberSaveable { mutableStateOf(false) }
+    val zone = ZoneId.systemDefault()
+    val history = key(date, zone, facts) { rememberSaveableStateHolder() }
     val scope = rememberCoroutineScope()
     LifecycleResumeEffect(attempt) {
         epoch++
@@ -136,8 +141,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                 !ready -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 identityError -> JournalError("无法读取 Life 的本机账号。") { attempt++ }
                 session == null -> Button(onClick = onLogin, modifier = Modifier.padding(20.dp)) { Text("登录 Life") }
-                else -> key(session.accountId,session.subjectId,session.generation,date,facts,epoch) {
-                    val zone=ZoneId.systemDefault()
+                else -> history.SaveableStateProvider(libraryOwnerKey(session, "day/$date/$zone/$facts")) {
                     val openEvent:(DayEvent)->Unit = { event ->
                         val intent = when {
                             event.detail != null -> LifeDayDetailActivity.intent(context, session, event.detail)
@@ -146,15 +150,15 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                         }
                         intent?.let { if (open != null) open(it) else context.startActivity(it) }
                     }
-                    DayEventList(date,{ dateText=it.toString() },openEvent,extras={
+                    DayEventList(date,{ dateText=it.toString() },openEvent,refreshEpoch = epoch,extras={
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             FilterChip(selected=!facts,onClick={facts=false},label={Text("生活事件")})
                             FilterChip(selected=facts,onClick={facts=true},label={Text("全部数据")})
                         }
-                        LifeMemories(date,zone,openEvent) { path -> readLifeApi(app,session,path) { it.readLifeJson() } }
+                        key(epoch) { LifeMemories(date,zone,openEvent) { path -> readLifeBrowseJson(app,session,path) } }
                     }) { cursor ->
-                        val json = readLifeApi(app, session, dayPath(date, zone, cursor,facts)) { it.readLifeJson() }
-                        readDaySlice(json, date, zone)
+                        val result = readLifeBrowseJson(app, session, dayPath(date, zone, cursor, facts))
+                        readDaySlice(result.value, date, zone).copy(cachedAt = result.cachedAt)
                     }
                 }
             }
@@ -162,40 +166,65 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     }
 }
 
-@Composable internal fun DayEventList(date: LocalDate, selectDate: (LocalDate) -> Unit, onOpen: (DayEvent) -> Unit, extras: (@Composable ()->Unit)? = null, load: suspend (String?) -> DaySlice) {
-    var content by remember { mutableStateOf<DaySlice?>(null) }
-    var cursor by remember { mutableStateOf<String?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var request by remember { mutableIntStateOf(0) }
-    val used = remember { mutableSetOf<String>() }
-    fun reload() {
-        content = null; cursor = null; used.clear(); error = null; loading = true; request++
+@Composable internal fun DayEventList(date: LocalDate, selectDate: (LocalDate) -> Unit, onOpen: (DayEvent) -> Unit, extras: (@Composable ()->Unit)? = null, refreshEpoch: Int = 0, load: suspend (String?) -> DaySlice) {
+    var content by remember(refreshEpoch) { mutableStateOf<DaySlice?>(null) }
+    var targetDepth by rememberSaveable { mutableIntStateOf(1) }
+    var loadedDepth by remember(refreshEpoch) { mutableIntStateOf(0) }
+    var error by remember(refreshEpoch) { mutableStateOf<String?>(null) }
+    var loading by remember(refreshEpoch) { mutableStateOf(true) }
+    var request by remember(refreshEpoch) { mutableIntStateOf(0) }
+    var anchor by rememberSaveable { mutableIntStateOf(-1) }
+    var offset by rememberSaveable { mutableIntStateOf(0) }
+    val list = rememberLazyListState()
+    val used = remember(refreshEpoch) { mutableSetOf<String>() }
+    fun restart() {
+        content = null
+        used.clear()
+        loadedDepth = 0
+        targetDepth = 1
+        anchor = 0
+        offset = 0
     }
-    LaunchedEffect(request) {
+    fun read() {
+        error = null
+        loading = true
+        request++
+    }
+    LaunchedEffect(request, refreshEpoch) {
         try {
-            val page = load(cursor)
-            check(page.next == null || page.next != cursor && page.next !in used) { "分页未能继续，请刷新。" }
-            content = if (cursor == null) page else checkNotNull(content).append(page)
-            cursor?.let(used::add)
+            while (loadedDepth < targetDepth && (loadedDepth == 0 || content?.next != null)) {
+                val previous = content
+                val cursor = previous?.next
+                val page = load(cursor)
+                check(page.next == null || page.next != cursor && page.next !in used) { "分页未能继续，请刷新。" }
+                content = previous?.append(page) ?: page
+                cursor?.let(used::add)
+                loadedDepth++
+            }
+            if (anchor >= 0) {
+                list.requestScrollToItem(anchor, offset)
+                anchor = -1
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (failure: Exception) {
-            if (failure is CancellationException) throw failure
-            // A failed continuation can mean that authorization was withdrawn.
-            content = null
+            val interrupted = failure is LifeConnectionUnavailable || failure is LifeHttpFailure &&
+                (failure.status in 500..599 || failure.status == 408 || failure.status == 429)
+            if (!interrupted) restart()
             error = (failure as? IllegalStateException)?.message ?: "暂时无法读取当日记录。"
+        } finally {
+            loading = false
         }
-        loading = false
     }
-    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(state = list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             JournalDateSelector(date, selectDate)
             extras?.invoke()
-            TextButton(onClick = ::reload, enabled = !loading) { Text("刷新") }
+            TextButton(onClick = { restart(); read() }, enabled = !loading) { Text("刷新") }
         }
-        if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        error?.let { message -> item { JournalError(message, ::reload) } }
         content?.let { page ->
             item {
+                LifeOfflineLabel(page.cachedAt)
                 Text("当日记录 · ${page.total}", style = MaterialTheme.typography.titleLarge)
                 val labels = page.domains.map { domainNames[it] ?: it }.joinToString("、")
                 Text(if (labels.isEmpty()) "当前账号没有已授权的领域。" else "可查看 $labels", style = MaterialTheme.typography.bodySmall)
@@ -208,7 +237,11 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                     row.amount?.let { Text(it) }
                     if (row.related.isNotEmpty()) Text("关联记录 · " + row.related.joinToString("、"), style = MaterialTheme.typography.bodySmall)
                     if (row.detail != null || row.libraryId != null) {
-                        TextButton(onClick = { onOpen(row) }) {
+                        TextButton(onClick = {
+                            anchor = list.firstVisibleItemIndex
+                            offset = list.firstVisibleItemScrollOffset
+                            onOpen(row)
+                        }) {
                             Text(when {
                                 row.detail?.domain == "meals" -> "查看这餐"
                                 row.libraryId != null -> "查看资料"
@@ -219,8 +252,12 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                     HorizontalDivider(Modifier.padding(top = 4.dp))
                 }
             }
-            if (page.next != null) item {
-                OutlinedButton(enabled = !loading, onClick = { loading = true; cursor = page.next; request++ }) { Text("加载更多") }
+        }
+        item {
+            when {
+                loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                error != null -> JournalError(requireNotNull(error), ::read)
+                content?.next != null -> OutlinedButton(onClick = { targetDepth = loadedDepth + 1; read() }) { Text("加载更多") }
             }
         }
     }
@@ -245,18 +282,24 @@ internal fun readLifeMemories(json:JSONObject,date:LocalDate,zone:ZoneId):List<P
     }
 }
 
-@Composable private fun LifeMemories(date:LocalDate,zone:ZoneId,open:(DayEvent)->Unit,load:suspend(String)->JSONObject) {
+@Composable private fun LifeMemories(date:LocalDate,zone:ZoneId,open:(DayEvent)->Unit,load:suspend(String)->LifeBrowseSnapshot<JSONObject>) {
     var attempt by remember { mutableIntStateOf(0) }
+    var cachedAt by remember(date,zone) { mutableStateOf<Long?>(null) }
     var memories by remember { mutableStateOf<List<Pair<Int,DayEvent>>?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(attempt,date,zone) {
         failure=null
-        try { memories=readLifeMemories(load("/api/life/memories?date=$date&time_zone=${Uri.encode(zone.id)}"),date,zone) }
+        try {
+            val result = load("/api/life/memories?date=$date&time_zone=${Uri.encode(zone.id)}")
+            memories = readLifeMemories(result.value,date,zone)
+            cachedAt = result.cachedAt
+        }
         catch(e:CancellationException) { throw e }
         catch(e:Exception) { memories=null; failure=e.message ?: "往年记录读取失败。" }
     }
     failure?.let { JournalError(it) { attempt++ } }
     if(!memories.isNullOrEmpty()) {
+        LifeOfflineLabel(cachedAt)
         Text("往年今日",style=MaterialTheme.typography.titleMedium)
         for((years,row) in memories.orEmpty()) {
             val label="${years}年前 · ${row.domain} · ${row.title}"

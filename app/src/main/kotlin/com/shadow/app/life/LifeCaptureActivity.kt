@@ -223,6 +223,9 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     }
                     if(CaptureEdit.Protect.cap in model.caps)TravelButton(if(row.getBoolean("protected"))"解除长期保留" else "长期保留活动"){
                         model.begin(CaptureEdit.Protect,JSONObject());model.save()}
+                    if (CaptureEdit.Archive.cap in model.caps && row.travelText("text") != null && row.isNull("library_item_id")) {
+                        TravelButton("另存到生活资料") { model.begin(CaptureEdit.Archive, JSONObject()); model.save() }
+                    }
                     if(CaptureEdit.DeleteActivity.cap in model.caps)TravelButton("删除这条活动"){model.begin(CaptureEdit.DeleteActivity,JSONObject())}
                     if(row.getString("device_id")=="recording_processor")TravelButton("打开原始录音"){open("recording",row.getString("source_id"))}
                     row.travelText("library_item_id")?.let{id->TravelButton("打开资料原件"){open("library_item",id)}}
@@ -314,6 +317,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             }
             CaptureEdit.Cleanup->item{Text("依照当前账号保存期限，清理最多 50 条过期屏幕材料及 50 段过期原音。手动保留的内容继续保存。")}
             CaptureEdit.DeleteRecording->item{Text("删除原音与关联转写后，采集和回顾将无法再读取这段录音。")}
+            CaptureEdit.Archive->item{Text("将此条采集的正文和来源保存到生活资料。")}
             CaptureEdit.DeleteActivity->item{Text("确认删除本条采集的正文和衍生材料？独立的记账记录继续保留。")}
             CaptureEdit.Review->item{TravelTabs(periods,f.getString("period")){set("period",it)}}
             CaptureEdit.Classify->item{TravelHeading("行为");TravelTabs(behaviors,f.getString("behavior")){set("behavior",it)}

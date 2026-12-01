@@ -1,6 +1,17 @@
 package com.shadow.app
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -123,24 +134,30 @@ internal class ProjectBrowseMemory {
     var search by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("全部") }
     val term = search.trim()
-    fun show(label: String) = term.isEmpty() || filter == "全部" || filter == label
+    fun show(label: String) = filter == "全部" || filter == label
     val colors = MaterialTheme.colorScheme
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             OutlinedTextField(search, { search = it.take(120) }, Modifier.fillMaxWidth(),
-                label = { Text("搜索生活、投资和助手事项") }, singleLine = true)
-            if (term.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                label = { Text("搜索记录或事项") }, singleLine = true,
+                shape = MaterialTheme.shapes.large,
+                leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                trailingIcon = if (search.isEmpty()) null else ({
+                    IconButton(onClick = { search = "" }) { Icon(Icons.Outlined.Close, "清除搜索") }
+                }))
+            Spacer(Modifier.height(4.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (label in listOf("全部", "生活", "投资", "助手")) {
-                    FilterChip(selected = filter == label, onClick = { filter = label }, label = { Text(label) })
+                    FilterChip(selected = filter == label, onClick = { filter = label }, label = { Text(if (label == "助手") "助手事项" else label) })
                 }
             }
         }
         if (show("生活")) item(key = "life") {
-            OverviewCard("Life · 生活", colors.primaryContainer) {
+            OverviewCard("Life · 生活", Icons.Outlined.Home, colors.primaryContainer) {
                 LocalLifeOverview(term, vm, state) {
                     if (term.isEmpty()) RecentProjectRecord(directory, life, vm)
                 }
-                TextButton(onClick = { launchLife(LifeWorkspacePage.Today) }) { Text("进入生活") }
+                Button(onClick = { launchLife(LifeWorkspacePage.Today) }) { Text("进入生活") }
                 TextButton(onClick = { launchLife(LifeWorkspacePage.Weight) }) { Text("体重趋势") }
                 if (life != null) TextButton(onClick = { vm.navigate(Destination.Project(life.id)) }) {
                     Text(if (directory?.projectActivity == true) "项目记录与对话" else "查看项目记录")
@@ -148,18 +165,18 @@ internal class ProjectBrowseMemory {
             }
         }
         if (show("投资")) item(key = "foliant") {
-            OverviewCard("Foliant · 投资", colors.secondaryContainer) {
+            OverviewCard("Foliant · 投资", Icons.AutoMirrored.Outlined.List, colors.secondaryContainer) {
                 if (FoliantClient.configured) {
                     InvestmentOverview(term, vm)
                     TextButton(onClick = { vm.navigate(Destination.Investments) }) { Text("查看本人投资组合") }
                 } else {
-                    if (foliant != null) Text("来自助手连接", style = MaterialTheme.typography.labelMedium)
+                    if (foliant != null) Text("来自助手连接", Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelMedium)
                     if (term.isEmpty()) RecentProjectRecord(directory, foliant, vm)
-                    else if (foliant != null) Text("此助手连接支持浏览近期成交。")
+                    else if (foliant != null) Text("此助手连接支持浏览近期成交。", Modifier.fillMaxWidth())
                     if (foliant != null) TextButton(onClick = { vm.navigate(Destination.Project(foliant.id)) }) {
                         Text(foliant.preview ?: "项目对话与事项")
                     } else {
-                        Text(if (directory == null) unavailable else "当前连接未开放投资记录。")
+                        Text(if (directory == null) unavailable else "当前连接未开放投资记录。", Modifier.fillMaxWidth())
                         if (bot.needsLogin || state.baseUrl.isEmpty()) TextButton(onClick = { vm.navigate(Destination.Settings) }) { Text("连接设置") }
                         else TextButton(onClick = vm::refresh, enabled = !state.connecting && !bot.busy) { Text("重新读取") }
                     }
@@ -167,18 +184,18 @@ internal class ProjectBrowseMemory {
             }
         }
         if (show("助手")) item(key = "losna") {
-            OverviewCard("Losna · 助手", colors.tertiaryContainer) {
+            OverviewCard("Losna · 助手", Icons.Outlined.Face, colors.tertiaryContainer) {
                 val roles = bot.roles.filterNot { it.archived }
                 if (readable && !state.connecting && !bot.needsLogin && roles.isNotEmpty()) {
                     if ("workBrowse" in bot.capabilities) AssistantOverview(term, vm, roles.map { it.id }, state)
-                    Text("进行中的事项 · ${roles.sumOf { it.activeWorks }}")
+                    Text("进行中的事项 · ${roles.sumOf { it.activeWorks }}", Modifier.fillMaxWidth())
                 } else Text(when {
                     bot.needsLogin -> "请重新连接助手账号。"
                     state.baseUrl.isBlank() -> "连接助手后可查看事项。"
                     bot.offline || bot.syncIssue != null -> "助手暂时离线。"
                     readable -> "暂无助手事项。"
                     else -> "正在连接助手。"
-                })
+                }, Modifier.fillMaxWidth())
                 TextButton(onClick = { vm.navigate(Destination.Conversations) }) { Text("查看助手会话") }
             }
         }
@@ -217,11 +234,19 @@ internal class ProjectBrowseMemory {
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun OverviewCard(title: String, color: Color, actions: @Composable () -> Unit) {
-    Surface(shape = MaterialTheme.shapes.large, color = color) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+@Composable private fun OverviewCard(title: String, icon: ImageVector, tint: Color, actions: @Composable () -> Unit) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Column {
+            Surface(color = tint) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon, contentDescription = null)
+                    Text(title, style = MaterialTheme.typography.titleLarge)
+                }
+            }
+            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 actions()
             }
         }

@@ -81,7 +81,7 @@ internal fun mealFoodInput(draft: JSONObject): JSONObject {
     return result
 }
 
-internal enum class MealAction { Create, AddFood, EditFood, Payment, LinkPayment, Photo }
+internal enum class MealAction { Create, AddFood, EditFood, RemoveFood, Payment, LinkPayment, Photo }
 
 internal fun mealItemsCommand(mode: MealAction, draft: JSONObject): JournalCommand {
     val date = LocalDate.parse(draft.getString("date")).toString()
@@ -117,6 +117,10 @@ internal fun mealItemsCommand(mode: MealAction, draft: JSONObject): JournalComma
             JournalCommand("life.record_meal", input)
         }
         MealAction.AddFood -> JournalCommand("life.add_intake", base().put("item", mealFoodInput(draft.getJSONArray("foods").getJSONObject(0))).put("reason", "在 Shadow 补记这餐的菜品"))
+        MealAction.RemoveFood -> JournalCommand("life.remove_intake", JSONObject()
+            .put("item_id", mealIdValue(draft.getString("itemId")))
+            .put("expected_revision", draft.getInt("itemRevision").also { require(it > 0) })
+            .put("reason", "从本餐移除误记的菜品"))
         MealAction.EditFood -> {
             val input = JSONObject().put("item_id", mealIdValue(draft.getString("itemId"))).put("expected_revision", draft.getInt("itemRevision"))
                 .put("reason", "在 Shadow 更正这道菜的实际摄入")

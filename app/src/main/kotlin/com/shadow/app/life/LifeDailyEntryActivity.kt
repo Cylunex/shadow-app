@@ -33,20 +33,20 @@ import java.util.UUID
 
 @Composable internal fun DailyEntryButton(
     form: DailyEntry, owner: ProductSession, parent: String? = null, currency: String? = null,
-    zone: String? = null, open: ((Intent) -> Unit)? = null,
+    zone: String? = null, date: LocalDate? = null, open: ((Intent) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     TextButton(onClick = {
-        val route = LifeDailyEntryActivity.intent(context, owner, form, parent, currency, zone)
+        val route = LifeDailyEntryActivity.intent(context, owner, form, parent, currency, zone, date)
         if (open == null) context.startActivity(route) else open(route)
     }) { Text(form.label) }
 }
 
 class LifeDailyEntryActivity : ComponentActivity() {
     companion object {
-        internal fun recipeIntent(context: Context, owner: ProductSession, recipeId: String, revision: Int, title: String): Intent {
+        internal fun recipeIntent(context: Context, owner: ProductSession, recipeId: String, revision: Int, title: String, date: LocalDate? = null): Intent {
             require(revision > 0 && title.isNotBlank())
-            return intent(context, owner, DailyEntry.RecipeMeal, recipeId)
+            return intent(context, owner, DailyEntry.RecipeMeal, recipeId, date = date)
                 .putExtra("recipeRevision", revision).putExtra("recipeTitle", title)
         }
 

@@ -1,6 +1,15 @@
 package com.shadow.app.life
 
 import android.content.Intent
+import android.Manifest
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import org.json.JSONObject
+import com.shadow.life.NOTICE_TARGET
+import com.shadow.life.NotificationSyncScheduler
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -27,6 +36,7 @@ import kotlinx.coroutines.launch
 
 internal data class LifeInboxState(
     val session: ProductSession? = null, val items: List<LifeNotice> = emptyList(), val next: String? = null,
+    val preferences: InboxPreferences? = null, val preferencePending: InboxPending? = null,
     val busy: Boolean = true, val error: String? = null, val signedOut: Boolean = false, val wrongOwner: Boolean = false,
 )
 
@@ -69,7 +79,7 @@ internal class LifeInboxController(private val store: LifeNoticeStore, private v
         state = LifeInboxState(busy = false, wrongOwner = true, error = "这条提醒来自不同的生活账号，请返回后切换账号。")
     }
 
-    private fun current(owner: ProductSession): Boolean {
+    fun current(owner: ProductSession): Boolean {
         if (!state.session.matchesInboxOwner(owner)) return false
         if (runCatching { store.active().matchesInboxOwner(owner) }.getOrDefault(false)) return true
         changed()
@@ -91,7 +101,7 @@ internal class LifeInboxController(private val store: LifeNoticeStore, private v
                 if (!current(owner)) return@launch
                 if (cursor != null) usedCursors += cursor
                 val items = if (cursor == null) result.items else state.items + result.items
-                state = state.copy(items = items.distinctBy { it.id }, next = result.next?.takeUnless { it in usedCursors }, busy = false)
+                state = state.copy(preferences = result.preferences, preferencePending = result.preferencePending, items = items.distinctBy { it.id }, next = result.next?.takeUnless { it in usedCursors }, busy = false)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (current(owner)) {
@@ -104,36 +114,41 @@ internal class LifeInboxController(private val store: LifeNoticeStore, private v
 
     fun retry() { if (!state.busy) retryAction?.invoke() }
 
-    fun markRead(id: String) {
+    fun update(id: String, action: NoticeAction) {
         val owner = state.session ?: return
         val notice = state.items.find { it.id == id } ?: return
-        if (state.busy || notice.isRead || notice.receipt == ReadReceipt.Waiting || !current(owner)) return
+        if (state.busy || (notice.receipt == ReadReceipt.Failed && action != notice.action) ||
+            (action == NoticeAction.Read && notice.isRead) || (action == NoticeAction.Unread && !notice.isRead) || notice.receipt == ReadReceipt.Waiting || !current(owner)) return
         retryAction = null
         state = state.copy(busy = true, error = null)
         job = scope.launch {
             try {
-                val command = store.markRead(owner, id)
+                val command = store.update(owner, id, action)
                 if (current(owner)) state = state.copy(busy = false, items = state.items.map {
-                    if (it.id == id) it.copy(receipt = ReadReceipt.Waiting, commandId = command) else it
+                    if (it.id == id) it.copy(receipt = ReadReceipt.Waiting, commandId = command, action = action) else it
                 })
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
                 if (current(owner)) {
-                    state = state.copy(busy = false, error = "未能保存已读状态，请重试。")
-                    retryAction = { markRead(id) }
+                    state = state.copy(busy = false, error = "未能保存提醒更改，请重试。")
+                    retryAction = { update(id, action) }
                 }
             }
         }
     }
 
-    suspend fun observeRead(owner: ProductSession, id: String, command: String) {
+    suspend fun observeUpdate(owner: ProductSession, id: String, command: String) {
         store.observe(owner, command).catch { if (current(owner)) {
             state = state.copy(error = "暂时无法读取同步状态。")
             retryAction = { open(expected, expectedSubject) }
         } }.collect { value ->
-            if (current(owner)) state = state.copy(items = state.items.map { row ->
+            if (current(owner)) state = state.copy(items = state.items.mapNotNull { row ->
                 if (row.id != id || row.commandId != command) row else when (value) {
-                    "committed" -> row.copy(isRead = true, receipt = null, commandId = null)
+                    "committed" -> when(row.action) {
+                        NoticeAction.Dismiss -> null
+                        NoticeAction.Read, NoticeAction.Unread -> row.copy(isRead = row.action == NoticeAction.Read, receipt = null, commandId = null)
+                        NoticeAction.Snooze -> row.copy(snoozed = true, receipt = null, commandId = null)
+                    }
                     "failed", "blocked" -> row.copy(receipt = ReadReceipt.Failed)
                     null -> row.copy(receipt = null, commandId = null)
                     else -> row
@@ -142,10 +157,41 @@ internal class LifeInboxController(private val store: LifeNoticeStore, private v
         }
     }
 
-    fun openLibrary(notice: LifeNotice, open: (String, String) -> Unit) {
+    fun openTarget(notice: LifeNotice, open: (NoticeDestination, ProductSession) -> Unit) {
         val owner = state.session ?: return
-        if (current(owner)) state.items.firstOrNull { it.id == notice.id }?.libraryId?.let { open(it, owner.accountId) }
+        if (current(owner)) state.items.firstOrNull { it.id == notice.id }?.target?.let { open(it, owner) }
     }
+
+    fun savePreferences(value: InboxPreferences) {
+        val owner = state.session ?: return
+        if (state.busy || state.preferencePending?.receipt == ReadReceipt.Waiting || !current(owner)) return
+        state = state.copy(busy = true, error = null)
+        job = scope.launch {
+            try {
+                val input = value.input()
+                val id = store.preferences(owner, value)
+                if (current(owner)) state = state.copy(busy = false, preferencePending = InboxPending(id, ReadReceipt.Waiting, input))
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if (current(owner)) {
+                state = state.copy(busy = false, error = e.message ?: "未能保存提醒设置。")
+                retryAction = { savePreferences(value) }
+            } }
+        }
+    }
+
+    suspend fun observePreferences(owner: ProductSession, pending: InboxPending) {
+        store.observe(owner, pending.id).catch { if (current(owner)) {
+            state = state.copy(error = "暂时无法读取提醒设置的同步状态。")
+            retryAction = { open(expected, expectedSubject) }
+        } }.collect { value ->
+            if (current(owner) && state.preferencePending?.id == pending.id) when(value) {
+                "committed" -> state = state.copy(preferences = InboxPreferences.parse(pending.input), preferencePending = null)
+                "failed","blocked" -> state = state.copy(preferencePending = pending.copy(receipt = ReadReceipt.Failed))
+                null -> state = state.copy(preferencePending = null)
+            }
+        }
+    }
+
 }
 
 class LifeInboxActivity : ComponentActivity() {
@@ -155,30 +201,64 @@ class LifeInboxActivity : ComponentActivity() {
     }
     private val inbox by lazy { LifeInboxController(AndroidLifeNoticeStore(application as ShadowApp), lifecycleScope) }
 
+    private var incomingTarget by mutableStateOf<NoticeDestination?>(null)
+    private var requestedPermission by mutableStateOf(false)
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { openInbox() }
+    private fun openPermission() {
+        if (Build.VERSION.SDK_INT >= 33 && !requestedPermission &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestedPermission = true
+            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        incomingTarget = extractTarget(intent)
         setContent { BotTheme {
             val launchChild = rememberLifeChildLauncher(this@LifeInboxActivity)
+            val owner = inbox.state.session
+            LaunchedEffect(incomingTarget, owner) {
+                val target = incomingTarget
+                if (target != null && owner != null && inbox.current(owner)) {
+                    incomingTarget = null
+                    intent.removeExtra(NOTICE_TARGET)
+                    launchChild(target.intent(this@LifeInboxActivity, owner))
+                }
+            }
             InboxContent(inbox, onExit = ::finish, onRefresh = ::openInbox,
                 onLogin = { startActivity(Intent(this, LifeWorkspaceActivity::class.java)) },
-                onLibrary = { id, owner -> launchChild(LifeReferenceActivity.forAccount(this, id, owner)) })
+                onTarget = { target, owner -> launchChild(target.intent(this, owner)) }, onPermission = ::openPermission,
+                deviceEnabled = NotificationSyncScheduler.authorized(this))
         } }
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        incomingTarget = extractTarget(intent)
         if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) openInbox()
     }
-    private fun openInbox() = inbox.open(intent.getStringExtra(OWNER), intent.getStringExtra(SUBJECT))
+    private fun extractTarget(intent: Intent): NoticeDestination? {
+        if (!intent.hasExtra(OWNER) || !intent.hasExtra(SUBJECT)) return null
+        return intent.getStringExtra(NOTICE_TARGET)?.let { runCatching { noticeDestination(JSONObject(it)) }.getOrNull() }
+    }
+
+    private fun openInbox() {
+        inbox.open(intent.getStringExtra(OWNER), intent.getStringExtra(SUBJECT))
+        inbox.state.session?.let { (application as ShadowApp).refreshNotificationDevice(it) }
+    }
     override fun onResume() { super.onResume(); openInbox() }
     override fun onPause() { inbox.clear(); super.onPause() }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun InboxContent(inbox: LifeInboxController, onExit: () -> Unit,
-    onRefresh: () -> Unit, onLogin: () -> Unit, onLibrary: (String, String) -> Unit) {
+    onRefresh: () -> Unit, onLogin: () -> Unit, onTarget: (NoticeDestination, ProductSession) -> Unit,
+    onPermission: () -> Unit = {}, deviceEnabled: Boolean = false) {
     val state = inbox.state
     Scaffold(topBar = { TopAppBar(title = { Text("提醒收件箱") }, navigationIcon = {
         IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
@@ -196,28 +276,53 @@ class LifeInboxActivity : ComponentActivity() {
                 if (state.wrongOwner) Text(message, color = MaterialTheme.colorScheme.error)
                 else JournalError(message, inbox::retry)
             } }
+            val preferences = state.preferences
+            if (preferences != null && state.session != null) item(key = "preferences") {
+                val pending = state.preferencePending
+                if (pending != null && pending.receipt == ReadReceipt.Waiting)
+                    LaunchedEffect(state.session, pending.id) { inbox.observePreferences(state.session, pending) }
+                InboxSettings(preferences, pending, state.busy, deviceEnabled, onPermission, inbox::savePreferences)
+            }
             if (state.session != null && !state.busy && state.error == null && state.items.isEmpty()) item { Text("还没有生活提醒。") }
             items(state.items, key = { it.id }) { item ->
                 val owner = state.session
                 if (owner != null && item.commandId != null && item.receipt == ReadReceipt.Waiting) {
-                    LaunchedEffect(owner.accountId, owner.generation, item.commandId) { inbox.observeRead(owner, item.id, item.commandId) }
+                    LaunchedEffect(owner.accountId, owner.generation, item.commandId) { inbox.observeUpdate(owner, item.id, item.commandId) }
                 }
                 Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         val readStatus = when {
-                            item.isRead -> "已读"
                             item.receipt == ReadReceipt.Waiting -> "已保存在本机，等待同步"
-                            item.receipt == ReadReceipt.Failed -> "已读状态同步失败"
+                            item.receipt == ReadReceipt.Failed -> "同步失败 · ${item.action.label}"
+                            item.snoozed -> "已推迟"
+                            item.isRead -> "已读"
                             else -> "未读"
                         }
                         Text("${item.scheduled} · $readStatus", style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(item.title, style = MaterialTheme.typography.titleMedium)
                         if (item.body.isNotBlank()) Text(item.body)
-                        if (item.libraryId != null) TextButton(onClick = { inbox.openLibrary(item, onLibrary) }) { Text("查看资料") }
-                        if (!item.isRead && item.receipt != ReadReceipt.Waiting) {
-                            TextButton(onClick = { inbox.markRead(item.id) }, enabled = !state.busy) {
-                                Text(if (item.receipt == ReadReceipt.Failed) "重新同步" else "标为已读")
+                        item.target?.let { target ->
+                            TextButton(onClick = { inbox.openTarget(item, onTarget) }) { Text(target.label) }
+                        }
+                        if (item.receipt == ReadReceipt.Failed) {
+                            TextButton(onClick = { inbox.update(item.id, item.action) }, enabled = !state.busy) { Text("重新同步") }
+                        } else if (item.receipt == null) {
+                            val readAction = if (item.isRead) NoticeAction.Unread else NoticeAction.Read
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { inbox.update(item.id, readAction) }, enabled = !state.busy) { Text(readAction.label) }
+                                var menu by rememberSaveable(item.id) { mutableStateOf(false) }
+                                Box {
+                                    TextButton(onClick = { menu = true }, enabled = !state.busy) { Text("更多操作") }
+                                    DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                                        for (action in listOf(NoticeAction.Snooze, NoticeAction.Dismiss)) {
+                                            DropdownMenuItem(text = { Text(action.label) }, onClick = {
+                                                menu = false
+                                                inbox.update(item.id, action)
+                                            })
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -225,6 +330,43 @@ class LifeInboxActivity : ComponentActivity() {
             }
             if (state.next != null && state.error == null) item {
                 OutlinedButton(onClick = inbox::more, enabled = !state.busy) { Text("更多提醒") }
+            }
+        }
+    }
+}
+
+@Composable private fun InboxSettings(value: InboxPreferences, pending: InboxPending?, busy: Boolean,
+    deviceEnabled: Boolean, onPermission: () -> Unit, save: (InboxPreferences) -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val shown = pending?.input?.let(InboxPreferences::parse) ?: value
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起提醒设置" else "提醒设置") }
+            if (expanded) {
+                var enabled by rememberSaveable(shown.enabled) { mutableStateOf(shown.enabled) }
+                var start by rememberSaveable(shown.start) { mutableStateOf(shown.start.orEmpty()) }
+                var end by rememberSaveable(shown.end) { mutableStateOf(shown.end.orEmpty()) }
+                val editable = pending == null && !busy
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("生活提醒", Modifier.weight(1f))
+                    Switch(enabled, onCheckedChange = { enabled = it }, enabled = editable)
+                }
+                Text("静默时段 · ${shown.zone}", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(start, { start = it }, Modifier.weight(1f), enabled = editable,
+                        singleLine = true, label = { Text("开始") }, placeholder = { Text("22:30") })
+                    OutlinedTextField(end, { end = it }, Modifier.weight(1f), enabled = editable,
+                        singleLine = true, label = { Text("结束") }, placeholder = { Text("07:00") })
+                }
+                val next = shown.copy(enabled = enabled, start = start.trim().ifEmpty { null }, end = end.trim().ifEmpty { null })
+                val valid = runCatching { next.input() }.isSuccess
+                if (!valid) Text("请填写两个 HH:mm 时间，或同时留空。", color = MaterialTheme.colorScheme.error)
+                when (pending?.receipt) {
+                    null -> Button(onClick = { save(next) }, enabled = editable && valid && next != value) { Text("保存设置") }
+                    ReadReceipt.Waiting -> Text("提醒设置已保存在本机，等待同步")
+                    ReadReceipt.Failed -> TextButton(onClick = { save(shown) }, enabled = !busy) { Text("重新同步提醒设置") }
+                }
+                TextButton(onClick = onPermission) { Text(if (deviceEnabled) "系统通知设置" else "开启本机系统通知") }
             }
         }
     }

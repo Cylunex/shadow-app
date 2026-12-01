@@ -11,6 +11,12 @@ class SessionStore(context:Context) {
   private val preferences=EncryptedSharedPreferences.create(context,"shadow_life_sessions",MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
   val refreshMutex=Mutex()
 
+  fun onSessionChange(listener:()->Unit):()->Unit {
+    val callback=android.content.SharedPreferences.OnSharedPreferenceChangeListener { _,_ -> listener() }
+    preferences.registerOnSharedPreferenceChangeListener(callback)
+    return { preferences.unregisterOnSharedPreferenceChangeListener(callback) }
+  }
+
   @Synchronized fun save(value:ProductSession){check(preferences.edit().putString(sessionKey(value.accountId),encode(value)).commit()){"Unable to persist account session"}}
   fun load(accountId:String):ProductSession?=preferences.getString(sessionKey(accountId),null)?.let{runCatching{val json=JSONObject(it);ProductSession(json.getString("account"),json.getString("subject"),json.getString("api"),json.getString("auth_state"),json.optString("oidc_sub",json.getString("subject")),json.optString("issuer",""),json.optString("environment","default"),json.optLong("generation"),json.optLong("token_revision",1),json.optString("display_name").takeIf(String::isNotBlank))}.getOrNull()}
   fun active():ProductSession?=preferences.getString("active_account",null)?.let(::load)
