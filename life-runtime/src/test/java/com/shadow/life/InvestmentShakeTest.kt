@@ -1,0 +1,82 @@
+package com.shadow.life
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.time.LocalDate
+import org.json.JSONObject
+
+class InvestmentShakeTest {
+    private fun row(y:Int,vararg cells:String)=cells.mapIndexed { index,value -> OrderTextBox(index*155+10,y,135,24,value) }
+    private val owner=ProductSession("account_test","subject_test","https://life.example.com","{}")
+    private val fundHeader=row(62,"基金名称","基金代码","持有金额(元)","昨日收益","持有收益率")
+    private val fundTitle=row(12,"我的基金")
+    private val fundRows=row(118,"成长混合A","009861","1,200.00","-3.21","+1.50%")+
+        row(176,"样本债券C","000123","1,200.00","-3.21","-0.50%")
+
+    @Test fun twoFundsKeepLeadingZerosUnitsSignsAndEqualAmountsWithStableEvidenceForTheSameOwnerAndDay(){
+        val snapshot=investmentSnapshot(InvestmentScene.Funds.pkg,fundTitle+fundHeader+fundRows)!!
+        assertEquals(InvestmentScene.Funds,snapshot.scene)
+        assertEquals(listOf("009861","000123"),snapshot.rows.map{it[1]})
+        assertEquals(listOf("-3.21","-3.21"),snapshot.rows.map{it[3]})
+        val restored=InvestmentEvidence.from(snapshot.json().toString(),"2026-11-23")
+        val (command,payload)=restored.command(owner)
+        assertEquals(command,restored.command(owner).first)
+        assertNotEquals(command,restored.command(owner.copy(subjectId="other_subject")).first)
+        assertNotEquals(command,restored.copy(date=LocalDate.parse("2026-11-24")).command(owner).first)
+        assertNotEquals(command,restored.copy(rows=restored.rows.drop(1)).command(owner).first)
+        assertEquals("note",payload.getString("item_type"))
+        val evidence=JSONObject(payload.getJSONObject("source").getString("original_text"))
+        assertEquals("持有金额(元)",evidence.getJSONArray("columns").getString(2))
+        assertEquals("+1.50%",evidence.getJSONArray("rows").getJSONArray(0).getString(4))
+        assertEquals("-0.50%",evidence.getJSONArray("rows").getJSONArray(1).getString(4))
+        assertEquals("2026-11-23",payload.getJSONObject("source").getString("captured_on"))
+        assertFalse(payload.has("record_expenses"))
+    }
+
+    @Test fun twoLineTradesPreserveBuySellTimeQuantityAndDistinctEqualPriceFills(){
+        val page=row(8,"历史成交")+row(65,"名称/代码","方向/成交时间","成交价/成交数量")+
+            row(120,"试验科技","买入","10.380")+row(150,"000001","09:31:02","100")+
+            row(205,"试验科技","卖出","10.380")+row(235,"000001","14:25:00","200")+
+            row(290,"半条记录","买入","50.00")
+        val snapshot=investmentSnapshot(InvestmentScene.Trades.pkg,page)!!
+        assertEquals(listOf("名称","方向","成交价","代码","成交时间","成交数量"),snapshot.columns)
+        assertEquals(listOf("试验科技","买入","10.380","000001","09:31:02","100"),snapshot.rows[0])
+        assertEquals(listOf("试验科技","卖出","10.380","000001","14:25:00","200"),snapshot.rows[1])
+        assertEquals(2,snapshot.rows.size)
+    }
+
+    @Test fun repeatedFundCardsKeepTheirOwnHoldingAmountsAndIgnoreFooter(){
+        val page=row(10,"基金持仓")+row(50,"沪深指数A")+row(80,"持有金额","昨日收益","持有收益")+
+            row(115,"230.05","+12.11","-18")+row(175,"试验债券C")+row(209,"持有金额","昨日收益","持有收益")+
+            row(245,"420.10","-1.1","+23")+row(300,"合计")+row(336,"650.15","11.01","+5")
+        val data=investmentSnapshot(InvestmentScene.Funds.pkg,page)!!
+        assertEquals(listOf("沪深指数A","试验债券C"),data.rows.map{it[0]})
+        assertEquals("420.10",data.rows[1][1])
+    }
+
+    @Test fun watchlistKeepsNavAndDailyChangeSeparateFromFundHoldings() {
+        val values=row(75,"试验成长混合A","000001","1.0450","-0.53%","11-23")
+        val headings=row(42,"基金名称","基金代码","最新净值","日涨跌幅","净值日期")
+        val snapshot=investmentSnapshot(InvestmentScene.Watchlist.pkg,row(10,"自选基金")+headings+values)!!
+        assertEquals(InvestmentScene.Watchlist,snapshot.scene)
+        assertEquals("1.0450",snapshot.rows.single()[2])
+        assertNull(investmentSnapshot(InvestmentScene.Funds.pkg,fundTitle+headings+values))
+        assertNull(investmentSnapshot(InvestmentScene.Watchlist.pkg,row(10,"基金自选")+headings+
+            row(75,"试验成长混合A","000001","1.0450","-0.53%","02-30")))
+        val tradeHeader=row(10,"历史成交")+row(42,"证券代码","方向","成交价","成交股数")
+        assertNull(investmentSnapshot(InvestmentScene.Trades.pkg,tradeHeader+row(75,"600001","卖出","13%","100")))
+        assertNull(investmentSnapshot(InvestmentScene.Trades.pkg,tradeHeader+row(75,"600001","买入","13","100%")))
+    }
+
+    @Test fun onlyAnExplicitInvestmentPageWithCompleteRowsAndSupportedHeadersIsEligible(){
+        val holding=row(10,"持仓")+row(55,"证券名称","证券代码","市值","股票余额","持仓盈亏")+
+            row(110,"样本制造","600001","12500.00","1200","-305.00")
+        assertEquals(InvestmentScene.Positions,investmentSnapshot(InvestmentScene.Positions.pkg,holding)?.scene)
+        assertNull(investmentSnapshot("com.tencent.mm",holding))
+        assertNull(investmentSnapshot(InvestmentScene.Funds.pkg,fundHeader+fundRows))
+        assertNull(investmentSnapshot(InvestmentScene.Trades.pkg,row(12,"历史成交")+row(40,"证券代码","方向","成交价","成交股数")+
+            row(76,"600001","未成交","12.00","100")))
+        assertNull(investmentSnapshot(InvestmentScene.Funds.pkg,fundTitle+fundHeader+fundRows.filter{it.x>170}))
+        assertNull(investmentSnapshot(InvestmentScene.Funds.pkg,row(10,"交易详情")+row(45,"持有金额","当前资产")))
+    }
+}

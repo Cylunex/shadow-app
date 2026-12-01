@@ -13,6 +13,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.ui.Alignment
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -42,15 +51,46 @@ class LifeCaptureActivity:ComponentActivity(){
         setContent{BotTheme{
             val launch=rememberLifeChildLauncher(this)
             val files=rememberCaptureFilePickers(archive)
-            val back={if(model.edit!=null && model.command==null && !model.busy)model.reset() else finish()}
+            val pages = rememberSaveableStateHolder()
+            var section by rememberSaveable { mutableStateOf(model.landingTab) }
+            var sectionHistory by rememberSaveable { mutableStateOf(emptyList<String>()) }
+            fun selectSection(next: String) {
+                if (section == next) return
+                val visited = sectionHistory + section
+                val earlier = visited.indexOf(next)
+                sectionHistory = if (earlier < 0) visited else visited.take(earlier)
+                section = next
+            }
+            val sourceSettings = section == "sources" && model.target == null && model.edit == null && model.command == null
+            val back = {
+                if (model.edit != null && model.command == null && !model.busy) model.reset()
+                else if (model.owner != null && model.target == null && model.edit == null && model.command == null && sectionHistory.isNotEmpty()) {
+                    section = sectionHistory.last()
+                    sectionHistory = sectionHistory.dropLast(1)
+                } else finish()
+            }
             BackHandler(onBack=back)
             Surface(Modifier.fillMaxSize()){ Column(Modifier.safeDrawingPadding().fillMaxSize()){
-                TextButton(onClick=back){Text("返回")}
-                if(model.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-                model.issue?.let{Text(it,Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.error)
+                Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
+                    Text(model.edit?.label ?: when (model.target?.kind) {
+                        "recording" -> "录音详情"; "activity_capture" -> "活动来源"; "capture_order" -> "订单来源"; else -> "采集工作区"
+                    }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    if (model.owner != null && model.edit == null && !sourceSettings) IconButton(onClick = model::resume, enabled = !model.busy) {
+                        Icon(Icons.Outlined.Refresh, "刷新采集")
+                    }
+                }
+                if(model.busy && (!sourceSettings || model.owner == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
+                model.issue?.takeIf { !sourceSettings || model.owner == null }?.let{Text(it,Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.error)
                     if(!model.busy && model.edit==null)TextButton(onClick=model::resume){Text("重新读取")}}
                 val owner=model.owner
                 if(owner!=null){
+                    DisposableEffect(owner.accountId, owner.subjectId, owner.generation) {
+                        val verify = { if (runCatching { model.app.checkLifeAccount(owner) }.isFailure) model.resume() }
+                        val unregister = model.app.sessions.onSessionChange(verify)
+                        verify()
+                        onDispose(unregister)
+                    }
                     fun open(kind:String,id:String){launch(intent(this@LifeCaptureActivity,owner,kind,id,model.day))}
                     fun linked(kind:String,id:String){
                         when(kind){
@@ -71,13 +111,36 @@ class LifeCaptureActivity:ComponentActivity(){
                         model.edit!=null -> CaptureForm(model,requireNotNull(model.edit))
                         model.target!=null && model.record!=null -> {
                             val target=requireNotNull(model.target)
-                            CaptureDetail(model,owner,target,requireNotNull(model.record),::linked,{start,end,title->
-                                launch(LifePersonalActivity.clip(this@LifeCaptureActivity,owner,target.id,start,end,title))
-                            }){
-                                dayRecordForCard(target.kind,target.id,null).cardRef()?.let{LifeRecordDiscussion(this@LifeCaptureActivity,owner,it)}
+                            val row = requireNotNull(model.record)
+                            val contentId = if (target.kind == "recording") listOf(target.id, row.optString("asset_version_id"), recordingDuration(row)).joinToString("/")
+                                else target.kind + "/" + target.id
+                            pages.SaveableStateProvider(libraryOwnerKey(owner, contentId)) {
+                                CaptureDetail(model, owner, target, row, ::linked, { start, end, title ->
+                                    launch(LifePersonalActivity.clip(this@LifeCaptureActivity, owner, target.id, start, end, title))
+                                }) {
+                                    dayRecordForCard(target.kind,target.id,null).cardRef()?.let{LifeRecordDiscussion(this@LifeCaptureActivity,owner,it)}
+                                }
                             }
                         }
-                        model.workspace!=null -> CaptureWorkspace(model,owner,requireNotNull(model.workspace),::linked){CaptureArchivePanel(archive,files,model.day,model.caps)}
+                        model.target == null -> pages.SaveableStateProvider(libraryOwnerKey(owner, "capture-workspace")) {
+                            CaptureSectionSelector(section, ::selectSection, "life.capture_search" in model.caps)
+                            fun devices() {
+                                if (runCatching { model.app.checkLifeAccount(owner) }.isSuccess)
+                                    launch(Intent(this@LifeCaptureActivity, DeviceSettingsActivity::class.java))
+                                else model.resume()
+                            }
+                            val workspacePages = rememberSaveableStateHolder()
+                            if (section == "sources") LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item { InvestmentShakeSettings(model.app, owner) }
+                                item { OutlinedButton(onClick = ::devices) { Text("采集权限与设备") } }
+                                item { TextButton(onClick = { selectSection("orders") }) { Text("订单与应用规则") } }
+                            } else model.workspace?.let { data -> workspacePages.SaveableStateProvider("records") {
+                                CaptureWorkspace(model, owner, data, section, ::linked, ::devices) {
+                                    CaptureArchivePanel(archive, files, model.day, model.caps)
+                                }
+                            } }
+                        }
                     }
                 }
             }}
@@ -95,9 +158,8 @@ private fun clockRange(model:LifeCaptureModel,r:JSONObject)=captureClock(model,r
 private fun orderName(r:JSONObject)=listOfNotNull(capturePlatforms[r.getString("platform")],r.getString("external_id"),captureState[r.getString("status")]).joinToString(" · ")
 private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
 
-@Composable private fun CaptureWorkspace(model:LifeCaptureModel,owner:ProductSession,w:JSONObject,open:(String,String)->Unit,archive:@Composable ()->Unit){
+@Composable private fun CaptureWorkspace(model:LifeCaptureModel,owner:ProductSession,w:JSONObject,section:String,open:(String,String)->Unit,devices:()->Unit,archive:@Composable ()->Unit){
     val caps=model.caps
-    var section by rememberSaveable { mutableStateOf(model.landingTab) }
     fun rule(r:JSONObject?){
         val f=r?.let{JSONObject(it.toString())}?:JSONObject().put("revision",0).put("app_package","").put("source_account","")
             .put("platform","generic").put("enabled",true).put("auto_accounting",false)
@@ -107,17 +169,23 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
         f.put("screen",pkg.isNotEmpty() && CaptureAppPermissions.screen(model.app,owner,pkg))
         model.begin(CaptureEdit.Rule,f)
     }
-    LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Text("采集工作区",style=MaterialTheme.typography.headlineMedium);JournalDateSelector(model.day,model::chooseDay)
-            model.message?.let{Text(it)}
-            TravelTabs(linkedMapOf("recordings" to "原音","activities" to "活动","orders" to "订单与规则","originals" to "资料与餐食","reviews" to "回顾","search" to "搜索","archive" to "归档"),section){section=it}}
+    var orderFilter by rememberSaveable { mutableStateOf("全部订单") }
+    val tabPages = rememberSaveableStateHolder()
+    tabPages.SaveableStateProvider(section) {
+      key(model.day) {
+        if (section == "search" && "life.capture_search" in caps) CaptureSearchPanel(model, owner, open)
+        else LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        if (section != "archive") item(key="day"){JournalDateSelector(model.day,model::chooseDay);model.message?.let{Text(it)}}
         when(section){
             "archive"->item{archive();CaptureQueuePanel(model,owner,w)}
-            "search"->item{if("life.capture_search" in caps)CaptureSearchPanel(model,owner,open)else Text("当前服务未提供来源搜索。")}
+            "search"->item{Text("当前服务未提供来源搜索。")}
             "recordings"->{
+                item { OutlinedButton(onClick = devices) { Text("录音与设备") } }
                 if(w.travelRows("recordings").isEmpty())item{Text("当天没有录音片段。")}
-                items(w.travelRows("recordings")){r->TravelButton(r.getString("title")+" · "+captureState[r.getString("state")].orEmpty()){
-                    open("recording",r.getString("id"))};Text(clockRange(model,r))}
+                items(w.travelRows("recordings"), key = { "recording/" + it.getString("id") }) { r ->
+                    CaptureSourceRow(r.getString("title"), listOfNotNull(captureState[r.getString("state")], clockRange(model,r)).joinToString(" · "),
+                        Icons.Outlined.PlayArrow) { open("recording",r.getString("id")) }
+                }
                 if(w.travelText("recordings_next_before_id")!=null)item{TravelButton("更多录音"){model.more(true)}}
                 model.policy?.let{p->item{val settings=p.getJSONObject("policy")
                     TravelHeading("原音存储");Text("共 ${p.getLong("recorded_seconds")/60} 分钟 · ${p.getLong("audio_bytes")/1024} KiB")
@@ -128,7 +196,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                         TravelButton("按保存期限清理"){model.begin(CaptureEdit.Cleanup,JSONObject())}
                     for(deleted in p.travelRows("recent_deletions"))Text("已删除 · "+captureClock(model,deleted.getString("deleted_at")))
                     Text(settings.travelText("audio_keep_days")?.let{"普通原音保留 $it 天"}?:"原音未设置定期清理")
-                }};model.partial["policy"]?.let{item{Text(it)}}
+                }};model.partial["policy"]?.let{item{JournalError(it,model::resume)}}
             }
             "activities"->{
                 item{CaptureUsageImport(model,owner)
@@ -136,19 +204,36 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                         model.begin(CaptureEdit.Manual,JSONObject().put("time",java.time.LocalTime.now(model.zone).withSecond(0).withNano(0).toString())
                             .put("title","").put("minutes","").put("device_id",model.app.sessions.installationId()).put("source_id","manual_"+java.util.UUID.randomUUID().toString().replace("-","")))
                     }}
-                model.partial["activities"]?.let{item{Text(it)}}
+                model.partial["activities"]?.let{item{JournalError(it,model::resume)}}
                 model.activity?.let{a->
                     item{Text("应用使用 ${a.getLong("usage_seconds")/60} 分钟 · 共 ${a.getInt("total")} 条已采集活动")}
-                    items(a.travelRows("items")){r->TravelButton(r.getString("title")+" · "+activityKinds[r.getString("kind")].orEmpty()){
-                        open("activity_capture",r.getString("id"))};Text(clockRange(model,r))}
+                    if (a.travelRows("items").isEmpty()) item { Text("当天没有已采集的活动。") }
+                    items(a.travelRows("items"), key = { "activity/" + it.getString("id") }) { r ->
+                        CaptureSourceRow(r.getString("title"), listOfNotNull(activityKinds[r.getString("kind")], clockRange(model,r)).joinToString(" · "),
+                            Icons.AutoMirrored.Outlined.List) { open("activity_capture",r.getString("id")) }
+                    }
                     if(a.travelText("next_before_id")!=null)item{TravelButton("更多活动"){model.more(false)}}
                 }
                 if(model.activity==null&&model.partial["activities"]==null)item{Text("当前账号未授权查看活动明细。")}
             }
             "orders"->{
-                item{TravelHeading("订单来源")}
-                if(w.travelRows("orders").isEmpty())item{Text("当天没有订单材料。")}
-                items(w.travelRows("orders")){r->TravelButton(orderName(r)){open("capture_order",r.getString("id"))}}
+                val orders = w.travelRows("orders")
+                val shown = orders.filter { row -> when (orderFilter) {
+                    "待核对" -> row.optBoolean("conflict") || row.travelText("status") == "unknown"
+                    "已关联账目" -> row.travelText("record_id") != null
+                    else -> true
+                } }
+                item { TravelTabs(listOf("全部订单","待核对","已关联账目").associateWith { it }, orderFilter) { orderFilter = it } }
+                if (shown.isEmpty()) item {
+                    Text(if (orders.isEmpty()) "当天没有订单材料。" else "当天没有符合筛选条件的订单。")
+                }
+                items(shown, key = { "order/" + it.getString("id") }) { r ->
+                    val fields = r.optJSONObject("fields") ?: r.travelText("fields")?.let { runCatching { JSONObject(it) }.getOrNull() }
+                    val title = fields?.travelText("merchant") ?: fields?.travelText("product") ?: r.getString("external_id")
+                    val info = listOfNotNull(capturePlatforms[r.getString("platform")], captureState[r.getString("status")],
+                        fields?.travelText("paid_amount")?.let { "实付 $it" }, if (r.optBoolean("conflict")) "来源有冲突" else null)
+                    CaptureSourceRow(title, info.joinToString(" · "), Icons.Outlined.ShoppingCart) { open("capture_order", r.getString("id")) }
+                }
                 val editable=CaptureEdit.Rule.cap in caps && "life.capture_record" in caps
                 item{TravelHeading("应用采集规则");if(editable)TravelButton("添加应用规则"){rule(null)}}
                 items(w.travelRows("rules")){r->Column{Text(r.getString("app_package"))
@@ -158,22 +243,32 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                 }}
             }
             "originals"->{
-                val originals=w.travelRows("image_materials");val meals=w.travelRows("recorded_meals")
-                if(originals.isEmpty()&&meals.isEmpty())item{Text("当天没有可见的截图资料或关联餐食。")}
-                items(originals){r->Text(r.getString("title"))
-                    TravelButton("查看原图资料"){open("library_item",r.getString("item_id"))}}
-                items(meals){r->TravelButton(mealLabels[r.getString("meal_type")]?:"已记录餐食"){open("meal",r.getString("meal_id"))}}
+                val originals=w.travelRows("image_materials");val meals=w.optJSONArray("recorded_meals")?.mealRows().orEmpty()
+                if (originals.isEmpty() && meals.isEmpty()) item {
+                    Text(if (w.has("recorded_meals")) "当天没有可见的截图资料或餐食。" else "当天没有可见的截图资料。")
+                }
+                if (originals.isNotEmpty()) item { TravelHeading("截图原件") }
+                items(originals, key = { "library/" + it.getString("item_id") }) { r ->
+                    CaptureSourceRow(r.getString("title"), r.travelText("captured_at")?.let { captureClock(model,it) }
+                        ?: r.travelText("captured_on").orEmpty(), Icons.AutoMirrored.Outlined.List) { open("library_item",r.getString("item_id")) }
+                }
+                if (meals.isNotEmpty()) item { TravelHeading("当天餐食") }
+                items(meals, key = { "meal/" + it.getString("meal_id") }) { r ->
+                    CaptureSourceRow(mealLabels[r.getString("meal_type")] ?: "已记录餐食", "", Icons.Outlined.DateRange) { open("meal", r.getString("meal_id")) }
+                }
             }
             "reviews"->{
+                if (w.travelRows("reviews").isEmpty()) item { Text("当天还没有采集回顾。") }
                 if(CaptureEdit.Review.cap in caps)item{TravelButton("生成回顾"){model.begin(CaptureEdit.Review,JSONObject().put("period","day"))}}
                 items(w.travelRows("reviews")){r->TravelHeading(periods[r.getString("period")].orEmpty()+" · "+r.getString("from_on"))
                     Text(if(r.getBoolean("stale"))"来源已变化，可重新生成。" else r.getString("body"))
                     for(source in r.travelRows("source_refs"))TravelButton(source.getString("title")){open("activity_capture",source.getString("id"))}}
-                model.partial["insights"]?.let{item{Text(it)}}
+                model.partial["insights"]?.let{item{JournalError(it,model::resume)}}
                 if("life.capture_insights" in caps)item{CaptureAnalysis(model,owner)}
             }
         }
         if(w.optBoolean("truncated") && section in listOf("orders","originals"))item{Text("当日列表达到服务显示上限。")}
+      } }
     }
 }
 
@@ -184,11 +279,19 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
     var start by rememberSaveable(target.id){mutableIntStateOf(0)}
     var end by rememberSaveable(target.id){mutableIntStateOf(duration)}
     LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Text(if(target.kind=="capture_order")orderName(row) else row.getString("title"),style=MaterialTheme.typography.headlineMedium)
-            discussion();model.message?.let{Text(it)}}
+        item {
+            Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(if (target.kind == "capture_order") orderName(row) else row.getString("title"), style = MaterialTheme.typography.headlineSmall)
+                    if (target.kind == "capture_order") Text("来源账号 · " + row.getString("source_account"), style = MaterialTheme.typography.bodyMedium)
+                    else Text(clockRange(model,row), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            discussion();model.message?.let{Text(it)}
+        }
         when(target.kind){
             "recording"->{
-                item{Text(clockRange(model,row));Text(captureState[row.getString("state")].orEmpty());row.travelText("error")?.let{Text(it)}}
+                item{Text(captureState[row.getString("state")] ?: row.getString("state"));row.travelText("error")?.let{Text(it,color=MaterialTheme.colorScheme.error)}}
                 if(row.getBoolean("audio_available"))item{
                     Text("选段 ${secTime(start)} — ${secTime(end)}")
                     if(duration>1) RangeSlider(start.toFloat()..end.toFloat(),{range->
@@ -200,6 +303,12 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     if(start!=0 || end!=duration)TravelButton("选整段"){start=0;end=duration}
                 }else item{Text("原音已过保留期。")}
                 val spans=row.travelRows("spans")
+                item { TravelHeading("转写文字") }
+                if (spans.isEmpty()) item { Text(when (row.getString("state")) {
+                    "queued", "running" -> "转写完成后会在这里显示文字。"
+                    "failed" -> "这段原音未能完成转写。"
+                    else -> "这段原音没有转写文字。"
+                }) }
                 items(spans.size){index->val span=spans[index]
                     val s=span.getInt("start_ms");val e=span.getInt("end_ms")
                     Text(listOfNotNull(secTime(s)+" — "+secTime(e),span.travelText("speaker")).joinToString(" · "));Text(span.getString("text"))
@@ -213,8 +322,21 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                 if(CaptureEdit.Retry.cap in model.caps&&row.getString("state")=="failed")item{TravelButton("重试转写"){model.begin(CaptureEdit.Retry,JSONObject());model.save()}}
             }
             "activity_capture"->{
-                item{Text(clockRange(model,row));row.travelText("app_package")?.let{Text(it)}
-                    row.travelText("text")?.let{Text(it)}
+                item {
+                    row.travelText("app_package")?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
+                    if (row.getString("device_id") == "recording_processor") TravelButton("打开原始录音") { open("recording", row.getString("source_id")) }
+                    row.travelText("library_item_id")?.let { id -> TravelButton("打开资料原件") { open("library_item", id) } }
+                    row.travelText("capture_order_id")?.let { id -> TravelButton("查看归集订单") { open("capture_order", id) } }
+                    (row.travelText("consumption_record_id") ?: row.optJSONObject("linked_ledger")?.travelText("record_id"))?.let {
+                        id -> TravelButton("查看记账记录") { open("money_entry", id) }
+                    }
+                    row.travelText("related_consumption_record_id")?.let { id -> TravelButton("查看相关消费线索") { open("money_entry",id) } }
+                }
+                row.travelText("text")?.let { body -> item {
+                    TravelHeading("采集原文")
+                    androidx.compose.foundation.text.selection.SelectionContainer { Text(body) }
+                } }
+                item {
                     if(row.getString("kind")=="screen_text")CaptureOrderEvidence(model,owner,target.id)
                     if(!row.isNull("latitude"))Text("${row.getString("latitude")}, ${row.getString("longitude")} · 精度 ${row.getString("accuracy_m")} 米")
                     Text(listOfNotNull(behaviors[row.travelText("behavior")],domains[row.travelText("life_domain")],row.travelText("project_title")).joinToString(" · "))
@@ -227,15 +349,11 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                         TravelButton("另存到生活资料") { model.begin(CaptureEdit.Archive, JSONObject()); model.save() }
                     }
                     if(CaptureEdit.DeleteActivity.cap in model.caps)TravelButton("删除这条活动"){model.begin(CaptureEdit.DeleteActivity,JSONObject())}
-                    if(row.getString("device_id")=="recording_processor")TravelButton("打开原始录音"){open("recording",row.getString("source_id"))}
-                    row.travelText("library_item_id")?.let{id->TravelButton("打开资料原件"){open("library_item",id)}}
-                    row.travelText("capture_order_id")?.let{id->TravelButton("查看归集订单"){open("capture_order",id)}}
-                    (row.travelText("consumption_record_id")?:row.optJSONObject("linked_ledger")?.travelText("record_id"))?.let{id->TravelButton("查看记账记录"){open("money_entry",id)}}
-                    row.travelText("related_consumption_record_id")?.let{id->TravelButton("查看相关消费线索"){open("money_entry",id)}}
+
                 }
             }
             "capture_order"->{
-                item{Text("来源账号 · "+row.getString("source_account"))
+                item{
                     if(row.optBoolean("conflict"))Text("多份来源存在冲突，请核对原始材料。")
                     val fields=remember(row){runCatching{JSONObject(row.getString("fields"))}.getOrNull()}
                     for((key,label) in mapOf("merchant" to "商户","product" to "商品","paid_amount" to "实付","order_amount" to "订单金额","refund_amount" to "退款",

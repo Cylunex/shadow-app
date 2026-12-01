@@ -47,7 +47,7 @@ internal fun lifeFeatures(groups:List<PersonalGroup>):List<LifeFeature> = buildL
     for((page,label) in mapOf("menu" to "食堂菜单","stats" to "菜品统计","prefs" to "饮食偏好"))
         addPage("饮食",label,"门店 外卖 菜品 商户 常吃","dining/$page"){c,s,d->LifeDiningActivity.intent(c,s,date=d,page=page)}
     for((page,label) in assistantSections)addPage("生活助手",label,"助手 对话 AI","assistant/$page"){c,s,_->LifeAssistantActivity.intent(c,s,page)}
-    for((tab,label) in captureFeatureTabs)addPage("采集",label,"采集 录音 原件 订单 规则","capture/$tab"){c,s,d->LifeCaptureActivity.intent(c,s,date=d).putExtra("featureTab",tab)}
+    for((tab,label) in captureFeatureTabs)addPage("采集",label,if(tab=="sources")"采集来源 摇一摇 同花顺 支付宝 投资 设备 权限" else "采集 录音 原件 订单 规则","capture/$tab"){c,s,d->LifeCaptureActivity.intent(c,s,date=d).putExtra("featureTab",tab)}
     for(section in LifeCollection.entries)addPage("浏览",section.title,section.description,"browse/${section.name}"){c,s,d->LifeCollectionsActivity.intent(c,s.accountId,s.subjectId,section,date=d)}
     for(type in DailyEntry.entries.filter{it!=DailyEntry.RecipeMeal})addPage("快速记录",type.label,type.capability,"entry/${type.name}"){c,s,d->
         if(type==DailyEntry.Refund)LifeCollectionsActivity.intent(c,s.accountId,s.subjectId,LifeCollection.Money,true,d)
@@ -62,4 +62,4 @@ internal fun lifeFeatures(groups:List<PersonalGroup>):List<LifeFeature> = buildL
     }}
 }
 internal val captureFeatureTabs=linkedMapOf("recordings" to "原音与录音片段","activities" to "活动记录","orders" to "采集订单与规则",
-    "originals" to "采集资料与餐食","reviews" to "采集回顾","search" to "搜索采集","archive" to "采集归档与出入")
+    "sources" to "采集来源与设备","originals" to "采集资料与餐食","reviews" to "采集回顾","search" to "搜索采集","archive" to "采集归档与出入")

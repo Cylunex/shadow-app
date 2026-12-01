@@ -2,6 +2,17 @@ package com.shadow.app.life
 
 import android.net.Uri
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -40,44 +51,135 @@ internal data class CaptureSearch(val from:LocalDate,val until:LocalDate,val zon
         for((key,title)in data)TravelButton(title){select(key);expanded=false}
     }
 }
-@Composable internal fun CaptureSearchPanel(model:LifeCaptureModel,owner:ProductSession,open:(String,String)->Unit){
-    val day=model.day
-    var from by rememberSaveable(day){mutableStateOf(day.toString())};var to by rememberSaveable(day){mutableStateOf(day.toString())}
-    var query by rememberSaveable{mutableStateOf("")};var pkg by rememberSaveable{mutableStateOf("")}
-    var kind by rememberSaveable{mutableStateOf("")};var behavior by rememberSaveable{mutableStateOf("")}
-    var domain by rememberSaveable{mutableStateOf("")};var project by rememberSaveable{mutableStateOf("")}
-    var filters by rememberSaveable{mutableStateOf(false)}
-    var rows by remember(owner,day){mutableStateOf(emptyList<JSONObject>())};var cursor by remember(owner,day){mutableStateOf<String?>(null)}
-    var last by remember(owner,day){mutableStateOf<CaptureSearch?>(null)}
-    var pending by remember{mutableStateOf(false)};var issue by remember{mutableStateOf<String?>(null)}
-    val scope=rememberCoroutineScope()
-    fun run(more:Boolean){
-        if(pending)return
-        pending=true;issue=null
-        scope.launch{try{
-            val f=if(more)requireNotNull(last) else CaptureSearch(LocalDate.parse(from),LocalDate.parse(to).plusDays(1),model.zone,query.trim(),kind,behavior,domain,pkg.trim(),project)
-            val next=captureRead(model.app,owner,f.path(if(more)cursor else null));check(next.getString("coverage")=="captured_intervals_only")
-            val result=(if(more)rows else emptyList())+next.travelRows("items")
-            check(result.distinctBy{travelId(it.getString("id"))}.size==result.size)
-            val nextCursor=next.travelText("next_before_id");check(!more||nextCursor==null||nextCursor!=cursor)
-            rows=result;cursor=nextCursor;last=f
-        }catch(e:CancellationException){throw e}catch(_:Exception){issue="未能完成搜索，请核对日期与授权后重试。"}
-        finally{pending=false}}
-    }
-    Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
-        OutlinedTextField(query,{query=it.take(200)},Modifier.fillMaxWidth(),label={Text("原文或标题")})
-        TravelButton(if(filters)"收起条件" else "日期与筛选条件"){filters=!filters}
-        if(filters){
-            OutlinedTextField(from,{from=it},label={Text("开始日期")});OutlinedTextField(to,{to=it},label={Text("结束日期（含当天）")})
-            TravelTabs(mapOf("" to "所有类型")+activityKinds,kind){kind=it}
-            TravelTabs(mapOf("" to "所有行为")+behaviors,behavior){behavior=it};TravelTabs(mapOf("" to "所有领域")+domains,domain){domain=it}
-            OutlinedTextField(pkg,{pkg=it},label={Text("应用包名")});CaptureProjectPicker(model,owner,project){project=it}
+@Composable internal fun CaptureSearchPanel(model:LifeCaptureModel, owner:ProductSession, open:(String,String)->Unit) {
+    val day = model.day
+    var from by rememberSaveable { mutableStateOf(day.toString()) }
+    var to by rememberSaveable { mutableStateOf(day.toString()) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var pkg by rememberSaveable { mutableStateOf("") }
+    var kind by rememberSaveable { mutableStateOf("") }
+    var behavior by rememberSaveable { mutableStateOf("") }
+    var domain by rememberSaveable { mutableStateOf("") }
+    var project by rememberSaveable { mutableStateOf("") }
+    var filters by rememberSaveable { mutableStateOf(false) }
+    var submitted by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var depth by rememberSaveable { mutableIntStateOf(1) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var inputError by remember { mutableStateOf<String?>(null) }
+    val list = rememberLazyListState()
+    var anchor by rememberSaveable { mutableIntStateOf(-1) }
+    var offset by rememberSaveable { mutableIntStateOf(0) }
+    val focus = LocalFocusManager.current
+
+    fun submit() {
+        val start = runCatching { LocalDate.parse(from) }.getOrNull()
+        val end = runCatching { LocalDate.parse(to) }.getOrNull()
+        if (start == null || end == null || end < start || end >= start.plusDays(366)) {
+            filters = true
+            inputError = "请填写有效的开始和结束日期，范围为 1 至 366 天。"
+            return
         }
-        Button(onClick={run(false)},enabled=!pending){Text("搜索采集来源")}
-        if(pending)LinearProgressIndicator(Modifier.fillMaxWidth());issue?.let{Text(it)}
-        if(last!=null && rows.isEmpty())Text("这个范围内没有匹配的来源。")
-        for(r in rows)TravelButton(r.getString("title")+" · "+captureClock(model,r.getString("started_at"))){open("activity_capture",r.getString("id"))}
-        if(cursor!=null)TravelButton("更多搜索结果"){run(true)}
+        focus.clearFocus()
+        inputError = null
+        filters = false
+        depth = 1
+        anchor = -1
+        offset = 0
+        submitted = listOf(from, to, query.trim(), kind, behavior, domain, pkg.trim(), project)
+        refresh++
+    }
+
+    var rows by remember(submitted, refresh) { mutableStateOf(emptyList<JSONObject>()) }
+    var loadedDepth by remember(submitted, refresh) { mutableIntStateOf(0) }
+    var next by remember(submitted, refresh) { mutableStateOf<String?>(null) }
+    var request by remember(submitted, refresh) { mutableIntStateOf(0) }
+    var error by remember(submitted, refresh) { mutableStateOf<String?>(null) }
+    var busy by remember(submitted, refresh) { mutableStateOf(submitted.isNotEmpty()) }
+    val seen = remember(submitted, refresh) { mutableSetOf<String>() }
+    LaunchedEffect(owner, submitted, refresh, request) {
+        if (submitted.isEmpty()) return@LaunchedEffect
+        busy = true
+        error = null
+        try {
+            val f = CaptureSearch(LocalDate.parse(submitted[0]), LocalDate.parse(submitted[1]).plusDays(1), model.zone,
+                submitted[2], submitted[3], submitted[4], submitted[5], submitted[6], submitted[7])
+            val ids = rows.mapTo(mutableSetOf()) { it.getString("id") }
+            while (loadedDepth < depth && (loadedDepth == 0 || next != null)) {
+                val cursor = next
+                val reply = captureRead(model.app, owner, f.path(cursor))
+                check(reply.getString("coverage") == "captured_intervals_only")
+                val page = reply.travelRows("items")
+                for (row in page) check(ids.add(travelId(row.getString("id")))) { "搜索结果已变化，请重新搜索。" }
+                val continuation = reply.travelText("next_before_id")
+                check(continuation == null || continuation != cursor && continuation !in seen) { "分页位置已变化，请重新搜索。" }
+                cursor?.let(seen::add)
+                rows = rows + page
+                next = continuation
+                loadedDepth++
+            }
+            depth = loadedDepth
+            if (anchor >= 0) {
+                list.requestScrollToItem(anchor, offset)
+                anchor = -1
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            val temporary = e is LifeConnectionUnavailable || e is LifeHttpFailure &&
+                (e.status in 500..599 || e.status == 408 || e.status == 429)
+            if (!temporary) {
+                rows = emptyList()
+                next = null
+                seen.clear()
+                loadedDepth = 0
+                depth = 1
+                anchor = -1
+                offset = 0
+            }
+            error = e.message?.takeIf { text -> text.any { it.code > 127 } } ?: "暂时无法读取采集来源。"
+        } finally { busy = false }
+    }
+    LazyColumn(Modifier.fillMaxSize().imePadding(), state = list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item(key = "searchBox") {
+            OutlinedTextField(query, { query = it.take(200) }, Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text("原文或标题") }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, "清除关键词") } },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submit() }))
+        }
+        item {
+            TravelButton(if (filters) "收起条件" else "日期与筛选条件") { filters = !filters }
+            if (filters) {
+                OutlinedTextField(from, { from = it.take(10) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("开始日期") })
+                OutlinedTextField(to, { to = it.take(10) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("结束日期（含当天）") })
+                TravelTabs(mapOf("" to "所有类型") + activityKinds, kind) { kind = it }
+                TravelTabs(mapOf("" to "所有行为") + behaviors, behavior) { behavior = it }
+                TravelTabs(mapOf("" to "所有领域") + domains, domain) { domain = it }
+                OutlinedTextField(pkg, { pkg = it.take(300) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("应用包名") })
+                CaptureProjectPicker(model, owner, project) { project = it }
+            }
+        }
+        item {
+            inputError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Button(onClick = ::submit) { Text("搜索采集来源") }
+            if (submitted.isEmpty()) Text("搜索范围 · $from 至 $to", style = MaterialTheme.typography.bodySmall)
+            else Text(listOf("搜索结果", submitted[0] + " 至 " + submitted[1], submitted[2], activityKinds[submitted[3]],
+                behaviors[submitted[4]], domains[submitted[5]]).filterNotNull().filter(String::isNotBlank).joinToString(" · "),
+                style = MaterialTheme.typography.labelLarge)
+        }
+        items(rows, key = { it.getString("id") }) { row ->
+            CaptureSourceRow(row.getString("title"), captureClock(model, row.getString("started_at")), Icons.AutoMirrored.Outlined.List) {
+                anchor = list.firstVisibleItemIndex
+                offset = list.firstVisibleItemScrollOffset
+                open("activity_capture", row.getString("id"))
+            }
+        }
+        item {
+            when {
+                busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                error != null -> JournalError(error.orEmpty()) { request++ }
+                next != null -> TravelButton("更多搜索结果") { depth = loadedDepth + 1; request++ }
+                submitted.isNotEmpty() && rows.isEmpty() -> Text("这个范围内没有匹配的来源。")
+            }
+        }
     }
 }
 internal fun goalFields(r:JSONObject?)=if(r==null)JSONObject().put("title","").put("minutes","60").put("period","day").put("direction","at_least").put("active",true)

@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <queries>
         <package android:name="com.shadow.life" />
+        <package android:name="com.eg.android.AlipayGphone" />
+        <package android:name="com.hexin.plat.android" />
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH" /></intent>
     </queries>
@@ -15,6 +17,8 @@
         <meta-data android:name="com.shadow.life.ACCOUNT_SCALE_PROFILES" android:value="true" />
         <meta-data android:name="com.shadow.life.DEVICE_ACTIVITY" android:value="com.shadow.app.life.DeviceSettingsActivity" />
         <meta-data android:name="com.shadow.life.INBOX_ACTIVITY" android:value="com.shadow.app.life.LifeInboxActivity" />
+        <meta-data android:name="com.shadow.life.INVESTMENT_PREVIEW_ACTIVITY" android:value="com.shadow.app.life.InvestmentCaptureActivity" />
+        <activity android:name=".life.InvestmentCaptureActivity" android:taskAffinity="com.shadow.app.investmentcapture" android:exported="false" android:excludeFromRecents="true" />
         <activity android:name=".life.LifeRecoveredDraftActivity" android:exported="false" />
         <activity android:name=".life.LifeHomeHealthSettingsActivity" android:exported="false" />
         <activity android:name=".life.LifeHandoffActivity" android:exported="true" />

@@ -150,7 +150,7 @@ class MainActivity : ComponentActivity() {
             is Destination.Resource -> destination.origin
             is Destination.Project -> if (destination.picking) Destination.ResourcePicker else Destination.Ecosystem
             Destination.ResourcePicker -> Destination.Chat
-            Destination.Investments, Destination.Library, Destination.Conversations -> Destination.Ecosystem
+            is Destination.InvestmentTrade, is Destination.InvestmentHolding, Destination.Investments, Destination.Library, Destination.Conversations -> Destination.Ecosystem
             Destination.Settings -> state.settingsOrigin
             Destination.MessageContext -> Destination.Search
             Destination.WorkDetail -> state.workOrigin
@@ -158,6 +158,12 @@ class MainActivity : ComponentActivity() {
             Destination.Search, Destination.Progress, Destination.Persona, Destination.Memories, Destination.Commitments, Destination.Browser, Destination.Growth, Destination.AttachmentPreview -> Destination.Chat
             else -> Destination.Conversations
         })
+    }
+    val backDispatcher = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    val investmentDestination = when (val current = state.destination) {
+        Destination.Investments, is Destination.InvestmentTrade, is Destination.InvestmentHolding -> true
+        is Destination.Resource -> current.ref.kind == "foliant.trade" && FoliantClient.configured
+        else -> false
     }
     BackHandler(state.destination != Destination.Ecosystem) { back() }
     var menuOpen by remember(state.destination) { mutableStateOf(false) }
@@ -178,6 +184,8 @@ class MainActivity : ComponentActivity() {
             is Destination.Project -> state.bot.projectDirectory?.projects?.find { it.id == destination.id }?.title?.ifBlank { destination.id } ?: "项目内容"
             is Destination.Resource -> destination.ref.label
             Destination.ResourcePicker -> "选择项目卡片"
+            is Destination.InvestmentTrade -> "成交详情"
+            is Destination.InvestmentHolding -> "持仓详情"
             Destination.Investments -> "投资组合"
             Destination.Ecosystem -> "个人概览"
             Destination.Library -> "我的资料"
@@ -197,7 +205,7 @@ class MainActivity : ComponentActivity() {
             Destination.Growth -> "成长手记"
             Destination.Persona -> "角色与人设"
         }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }, navigationIcon = {
-            if (!state.destination.isHomeTab) IconButton(onClick = { back() }) {
+            if (!state.destination.isHomeTab) IconButton(onClick = { if (investmentDestination && backDispatcher != null) backDispatcher.onBackPressed() else back() }) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
             }
         }, actions = {
@@ -232,7 +240,9 @@ class MainActivity : ComponentActivity() {
             when (val destination = state.destination) {
                 Destination.Ecosystem -> overviewPages.SaveableStateProvider("overview-" + vm.overviewSessionKey) { EcosystemScreen(state, vm, projectBrowser) }
                 Destination.ResourcePicker, is Destination.Project -> EcosystemScreen(state, vm, projectBrowser)
-                Destination.Investments -> FoliantScreen(vm)
+                Destination.Investments -> overviewPages.SaveableStateProvider("investments") { FoliantScreen(vm) }
+                is Destination.InvestmentTrade -> FoliantScreen(vm, "${destination.id}_${destination.ledger}")
+                is Destination.InvestmentHolding -> FoliantScreen(vm, initialHolding = destination)
                 is Destination.Resource -> if (destination.ref.kind == "foliant.trade" && '_' in destination.ref.id && FoliantClient.configured)
                     FoliantScreen(vm, destination.ref.id) else ResourceScreen(state, vm, destination.ref, projectBrowser::refresh)
                 Destination.Library -> PersonalLibraryScreen(vm::discussInAssistant, state.libraryIncomingText, vm::libraryTextHandled)

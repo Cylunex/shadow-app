@@ -42,7 +42,7 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
     var message by mutableStateOf<String?>(null);private set
     var removed by mutableStateOf(false);private set
     var busy by mutableStateOf(false);private set
-    private var reading:Job?=null;private var watch:Job?=null;private var write:Job?=null
+    private var paging:Job?=null;private var reading:Job?=null;private var watch:Job?=null;private var write:Job?=null
     private suspend fun get(account:ProductSession,path:String)=captureRead(app,account,path)
     private val query get()="date=$day&time_zone=${Uri.encode(zone.id)}"
     private suspend fun exact(account:ProductSession,t:CapturePage):JSONObject{
@@ -59,18 +59,20 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
         error("原始采集已不存在或当前账号不可见。")
     }
     fun resume(){
-        reading?.cancel();watch?.cancel();startBlank()
+        paging?.cancel();reading?.cancel();watch?.cancel();startBlank()
         reading=viewModelScope.launch{
             try{
                 val account=withContext(Dispatchers.IO){store.active()}
                 check(account!=null&&account.accountId==saved.get<String>("owner")&&account.subjectId==saved.get<String>("subject")&&account.generation==saved.get<Long>("generation")){"生活账号已切换，请重新打开采集。"}
+                withContext(Dispatchers.IO) { app.checkLifeAccount(account) }
+                owner = account
                 val c=get(account,"/api/capabilities");check(c.getString("subject_id")==account.subjectId)
                 caps=c.travelRows("capabilities").map{it.getString("name")}.toSet()
                 if(target==null)readDaily(account)else try{record=exact(account,target)}catch(e:IllegalStateException){
                     if((command!=null && edit in setOf(CaptureEdit.DeleteRecording,CaptureEdit.DeleteActivity) || removed) && e.message=="这条生活记录已不存在。")record=null else throw e
                 }
                 withContext(Dispatchers.IO){app.checkLifeAccount(account)};owner=account;observe(account)
-            }catch(e:CancellationException){throw e}catch(e:Exception){issue=captureIssue(e)}finally{busy=false}
+            }catch(e:CancellationException){throw e}catch(e:Exception){issue=captureIssue(e)}finally{if(isActive)busy=false}
         }
     }
     private fun startBlank(){owner=null;record=null;caps=emptySet();workspace=null;activity=null;policy=null;insights=null;partial=emptyMap();issue=null;receipt=null;busy=true}
@@ -82,24 +84,71 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
             .filter{it.second in caps}.map{(k,_,path)->async{
                 try{Triple(k,get(account,path),null)}catch(e:CancellationException){throw e}catch(e:Exception){Triple(k,null,captureIssue(e))}
             }}.awaitAll()
-        workspace=w.await()
-        val records=extra.associate{it.first to it.second};activity=records["activities"];policy=records["policy"];insights=records["insights"]
+        workspace=restorePages(account, true, w.await())
+        val records=extra.associate{it.first to it.second};activity=records["activities"]
+        activity = activity?.let { restorePages(account, false, it) }
+        policy=records["policy"];insights=records["insights"]
         partial=extra.mapNotNull{(k,_,e)->e?.let{k to it}}.toMap()
     }
-    fun chooseDay(date:LocalDate){if(command!=null||edit!=null)return;day=date;saved["day"]=date.toString();resume()}
-    fun more(recordings:Boolean){
-        val account=owner ?: return
-        val source=if(recordings)workspace else activity
-        val key=if(recordings)"recordings"else "items";val cursorKey=if(recordings)"recordings_next_before_id"else "next_before_id"
-        val cursor=source?.travelText(cursorKey)?:return
-        act{
-            val next=get(account,if(recordings)captureDatePath(day,zone,cursor)else "/api/life/activities?$query&limit=50&before_id=${travelId(cursor)}")
-            val rows=source.travelRows(key)+next.travelRows(key)
-            check(rows.distinctBy{it.getString("id")}.size==rows.size && next.travelText(cursorKey)!=cursor){"记录分页有变化，请重新读取。"}
-            val result=JSONObject(source.toString()).put(key,JSONArray(rows)).put(cursorKey,next.opt(cursorKey)?:JSONObject.NULL)
-            if(recordings)workspace=result else activity=result
+    fun chooseDay(date:LocalDate) {
+        if (command != null || edit != null || day == date) return
+        saved.remove<Int>("recordingPages")
+        saved.remove<Int>("activityPages")
+        day = date
+        saved["day"] = date.toString()
+        resume()
+    }
+
+    private fun depthKey(recordings: Boolean) = if (recordings) "recordingPages" else "activityPages"
+
+    private suspend fun nextPage(account: ProductSession, recordings: Boolean, source: JSONObject): JSONObject? {
+        val key = if (recordings) "recordings" else "items"
+        val cursorKey = if (recordings) "recordings_next_before_id" else "next_before_id"
+        val cursor = source.travelText(cursorKey) ?: return null
+        val path = if (recordings) captureDatePath(day, zone, cursor)
+            else "/api/life/activities?$query&limit=50&before_id=${travelId(cursor)}"
+        val next = get(account, path)
+        val rows = source.travelRows(key) + next.travelRows(key)
+        check(rows.distinctBy { it.getString("id") }.size == rows.size && next.travelText(cursorKey) != cursor) {
+            "记录分页有变化，请重新读取。"
+        }
+        return JSONObject(source.toString()).put(key, JSONArray(rows)).put(cursorKey, next.opt(cursorKey) ?: JSONObject.NULL)
+    }
+
+    private suspend fun restorePages(account: ProductSession, recordings: Boolean, first: JSONObject): JSONObject {
+        val key = depthKey(recordings)
+        val requested = saved.get<Int>(key) ?: 1
+        var count = 1
+        var page = first
+        while (count < requested) {
+            try { page = nextPage(account, recordings, page) ?: break }
+            catch (e:CancellationException) { throw e }
+            catch (e:Exception) { issue = captureIssue(e); break }
+            count++
+        }
+        saved[key] = count
+        return page
+    }
+
+    fun more(recordings: Boolean) {
+        val account = owner ?: return
+        val first = (if (recordings) workspace else activity) ?: return
+        if (busy) return
+        busy = true
+        issue = null
+        paging = viewModelScope.launch {
+            try {
+                val page = nextPage(account, recordings, first) ?: return@launch
+                app.checkLifeAccount(account)
+                if (recordings) workspace = page else activity = page
+                val key = depthKey(recordings)
+                saved[key] = (saved.get<Int>(key) ?: 1) + 1
+            } catch (e:CancellationException) { throw e }
+            catch (e:Exception) { issue = captureIssue(e) }
+            finally { if (isActive) busy = false }
         }
     }
+
     private fun act(block:suspend()->Unit){
         if(busy)return;busy=true;issue=null
         write=viewModelScope.launch{try{block()}catch(e:CancellationException){throw e}catch(e:Exception){issue=captureIssue(e)}finally{busy=false}}

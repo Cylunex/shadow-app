@@ -47,7 +47,7 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
  }
  private val preferenceWatch=android.content.SharedPreferences.OnSharedPreferenceChangeListener{_,key->
    if(key?.startsWith("payment_auto:")==true){autoCycle.invalidate();automatic?.cancel();automatic=null}
-   if(key?.startsWith("bill_shake:")==true || key?.startsWith("capture_app:")==true)refreshShake()
+   if(key?.startsWith("bill_shake:")==true || key?.startsWith("capture_app:")==true || key?.startsWith("investment_shake:")==true)refreshShake()
  }
  override fun onCreate(){
    super.onCreate()
@@ -141,16 +141,17 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
  private fun refreshShake(){
    if(active!==this)return
    val owner=(application as ShadowApp).activeCaptureSession();val account=owner?.accountId
-   val enabled=owner!=null && CaptureAppPermissions.shakePackages.any{CaptureAppPermissions.shake(this,owner,it)}
+   val enabled=owner!=null && (CaptureAppPermissions.shakePackages.any{CaptureAppPermissions.shake(this,owner,it)} ||
+     InvestmentScene.entries.any { InvestmentShake.enabled(this,owner,it) })
    if(!enabled){
      listen(null);if(foreground){stopForeground(STOP_FOREGROUND_REMOVE);foreground=false}
      BillShakeStatus.message="摇一摇未开启";return
    }
    if(!foreground)try{
-     getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("life_bill_shake","Life 摇一摇记账",NotificationManager.IMPORTANCE_LOW))
+     getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("life_bill_shake","生活摇一摇采集",NotificationManager.IMPORTANCE_LOW))
      val open=PendingIntent.getActivity(this,5204,lifeWorkspaceIntent(this),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
      val notification=NotificationCompat.Builder(this,"life_bill_shake").setSmallIcon(android.R.drawable.ic_menu_edit)
-       .setContentTitle("Life 摇一摇记账已开启").setContentText("打开支付账单详情后摇动；可回 Life 关闭").setContentIntent(open).setOngoing(true).build()
+       .setContentTitle("生活摇一摇采集已开启").setContentText("在已开启的订单或投资页面摇动手机").setContentIntent(open).setOngoing(true).build()
      if(Build.VERSION.SDK_INT>=34)startForeground(5204,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(5204,notification)
      foreground=true
    }catch(e:Exception){
@@ -192,8 +193,20 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
    val root=rootInActiveWindow
    val pkg=root?.packageName?.toString()
    android.util.Log.i("LifeShake","Gesture recognized; source=${pkg?:"unavailable"}")
-   if(pkg==packageName){root.recycle();feedback("已识别摇动。打开支付账单或已开启的外卖订单详情再摇动");return}
+   if(pkg==packageName){root.recycle();feedback("已识别摇动。打开已启用的账单、订单或投资列表后再摇动");return}
    if(pkg==null){root?.recycle();feedback("已识别摇动，但当前页面不可读取，请打开单笔账单详情");return}
+   if(InvestmentScene.entries.any { it.pkg==pkg && InvestmentShake.enabled(this,owner,it) }) {
+     val window=root.windowId
+     root.recycle()
+     if(takeoutWork?.isActive==true)return
+     pending?.cancel();automatic?.cancel();autoCycle.invalidate()
+     takeoutWork=scope.launch(Dispatchers.Main) {
+       try { captureInvestmentOrBill(app,owner,pkg,window) }
+       catch(c:CancellationException){throw c}
+       catch(_:Exception){feedback("无法读取该列表，请回到来源应用重试。")}
+     }
+     return
+   }
    if(pkg !in billPlatforms){
      root.recycle();if(takeoutWork?.isActive==true)return
      if(!CaptureAppPermissions.shake(this,owner,pkg)){
@@ -219,6 +232,37 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
      try{savePage(app,owner,pkg,text,true)}
      catch(e:CancellationException){throw e}catch(_:Exception){feedback("账单未保存，请回 Life 检查登录与存储")}
    }
+ }
+ private suspend fun captureInvestmentOrBill(app:ShadowApp,owner:ProductSession,pkg:String,window:Int) {
+   fun sameWindow():Boolean {
+     val root=rootInActiveWindow ?: return false
+     return try { root.windowId==window && root.packageName?.toString()==pkg } finally { root.recycle() }
+   }
+   val metrics=resources.displayMetrics
+   val boxes=orderReader.read {
+     val root=rootInActiveWindow ?: return@read null
+     if(root.windowId!=window || root.packageName?.toString()!=pkg){root.recycle();return@read null}
+     readTakeoutNodeBoxes(root,metrics.widthPixels,metrics.heightPixels)
+   }
+   if(!app.activeCaptureSession().sameCaptureOwner(owner) || !unlocked() || !sameWindow())return
+   val snapshot=boxes?.let{investmentSnapshot(pkg,it)}
+   if(snapshot!=null) {
+     if(!InvestmentShake.enabled(this,owner,snapshot.scene)){feedback("此投资列表的摇一摇尚未开启。");return}
+     val target=lifeWorkspaceIntent(this,"com.shadow.life.INVESTMENT_PREVIEW_ACTIVITY").bindCaptureOwner(owner)
+       .putExtra("investment_snapshot",snapshot.json().toString()).putExtra("investment_date",java.time.LocalDate.now().toString())
+       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+     startActivity(target)
+     return
+   }
+   if (pkg in billPlatforms && CaptureAppPermissions.shake(this, owner, pkg)) {
+     val text = readPaymentFrame(pkg, window)
+     if (text != null && resemblesBillDetail(text) && sameWindow() && unlocked() &&
+         app.activeCaptureSession().sameCaptureOwner(owner) && CaptureAppPermissions.shake(this, owner, pkg)) {
+       savePage(app, owner, pkg, text, true)
+       return
+     }
+   }
+   feedback("未识别到完整行。请显示列表标题、列名和至少一行完整数据，再摇一次。")
  }
  private fun feedback(message:String){BillShakeStatus.message=message;android.util.Log.i("LifeShake",message);Toast.makeText(this,message,Toast.LENGTH_LONG).show()}
  override fun onAccessibilityEvent(event:AccessibilityEvent?){

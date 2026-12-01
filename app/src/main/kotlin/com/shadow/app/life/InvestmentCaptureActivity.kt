@@ -1,0 +1,298 @@
+package com.shadow.app.life
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.provider.Settings
+import android.view.WindowManager
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.shadow.app.BotTheme
+import com.shadow.life.InvestmentEvidence
+import com.shadow.life.InvestmentScene
+import com.shadow.life.InvestmentShake
+import com.shadow.life.LifeScreenCaptureService
+import com.shadow.life.ProductSession
+import com.shadow.life.ShadowApp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import kotlinx.coroutines.withContext
+
+@Composable internal fun InvestmentShakeSettings(app:ShadowApp,owner:ProductSession) {
+    var revision by remember { mutableIntStateOf(0) }
+    var error by remember(owner) { mutableStateOf<String?>(null) }
+    val context=LocalContext.current
+    var drafts by remember(owner) { mutableStateOf(emptyMap<InvestmentScene, String>()) }
+    var resume by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(owner) { resume++; onPauseOrDispose {} }
+    LaunchedEffect(owner, revision, resume) {
+        try {
+            drafts = withContext(Dispatchers.IO) {
+                InvestmentScene.entries.filter { InvestmentShake.enabled(app, owner, it) }.mapNotNull { scene ->
+                    InvestmentDraftStore(app, owner, scene).read()?.pages?.let { pages ->
+                        scene to "打开草稿 · ${pages.screens.size} 屏 · ${pages.evidence.rows.size} 行"
+                    }
+                }.toMap()
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { error = e.message ?: "未能读取采集草稿。" }
+    }
+    Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        Text("摇一摇收存投资列表",style=MaterialTheme.typography.titleMedium)
+        Text("在已开启的列表摇动手机，可收存当前屏，也可继续向下采集。",style=MaterialTheme.typography.bodySmall)
+        for(scene in InvestmentScene.entries) {
+            val on=remember(owner,revision,scene) { InvestmentShake.enabled(app,owner,scene) }
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                    value = on,
+                    role = Role.Switch,
+                    onValueChange = { value ->
+                        try {
+                            InvestmentShake.set(app, owner, scene, value)
+                            revision++
+                            error = null
+                        } catch (e: Exception) {
+                            error = e.message ?: "未能修改此设置。"
+                        }
+                    },
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(scene.title, Modifier.weight(1f))
+                Switch(checked = on, onCheckedChange = null)
+            }
+            if (on) drafts[scene]?.let { label ->
+                TextButton(onClick = { context.startActivity(InvestmentCaptureActivity.forDraft(context, owner, scene)) }) {
+                    Text(label)
+                }
+            }
+        }
+        if(LifeScreenCaptureService.active==null) {
+            TextButton(onClick={try { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                catch(_:Exception){error="系统设置未能打开。"}}){Text("打开系统无障碍设置")}
+        }
+        error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+    }
+}
+
+class InvestmentCaptureActivity : ComponentActivity() {
+    companion object {
+        internal fun forDraft(context: Context, owner: ProductSession, scene: InvestmentScene) =
+            Intent(context, InvestmentCaptureActivity::class.java)
+                .putExtra("account_id", owner.accountId).putExtra("account_subject", owner.subjectId)
+                .putExtra("account_generation", owner.generation).putExtra("investment_resume", scene.name)
+    }
+
+    private val app get() = application as ShadowApp
+    private val journal by lazy { AndroidLifeJournalStore(app) }
+    private val page by lazy {
+        runCatching { InvestmentEvidence.from(requireNotNull(intent.getStringExtra("investment_snapshot")),
+            requireNotNull(intent.getStringExtra("investment_date"))) }.getOrNull()
+    }
+    private val scene by lazy {
+        page?.scene ?: runCatching { InvestmentScene.valueOf(requireNotNull(intent.getStringExtra("investment_resume"))) }.getOrNull()
+    }
+    private var owner by mutableStateOf<ProductSession?>(null)
+    private var pages by mutableStateOf<InvestmentPages?>(null)
+    private var draftVersion by mutableStateOf<String?>(null)
+    private var submissionId by mutableStateOf<String?>(null)
+    private var savingId: String? = null
+    private var saving by mutableStateOf(false)
+    private var error by mutableStateOf<String?>(null)
+    private var warning by mutableStateOf<String?>(null)
+    private var load: Job? = null
+
+    private fun isOwner(session: ProductSession?) = session != null && session.accountId == intent.getStringExtra("account_id") &&
+        session.subjectId == intent.getStringExtra("account_subject") && session.generation == intent.getLongExtra("account_generation", -1L) &&
+        scene?.let { InvestmentShake.enabled(app, session, it) } == true
+
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        out.putString("submission", submissionId ?: savingId)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        owner = runCatching { app.sessions.active()?.takeIf(::isOwner) }.getOrNull()
+        val active = owner
+        if (active == null) {
+            error = "本次采集已结束，请在当前生活账号重新摇动手机。"
+            return
+        }
+        val kind = requireNotNull(scene)
+        load = lifecycleScope.launch {
+            try {
+                val (draft, submitted) = withContext(Dispatchers.IO) {
+                    val stored = submissionId?.let { storedPages(active, it) }
+                    val draft = if (stored == null) InvestmentDraftStore(app, active, kind).read() else null
+                    draft to stored
+                }
+                check(isOwner(app.sessions.active()))
+                if (submitted == null) submissionId = null
+                draftVersion = draft?.version
+                warning = null
+                val captured = page
+                pages = when {
+                    submitted != null -> submitted
+                    captured == null -> draft?.pages ?: error("这份草稿已结束。")
+                    draft == null -> InvestmentPages(captured)
+                    else -> try { draft.pages.next(captured) }
+                        catch (e: IllegalArgumentException) { warning = e.message; draft.pages }
+                }
+                error = null
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = e.message ?: "未能读取这次采集。" }
+        }
+    }
+
+    override fun onPause() {
+        load?.cancel()
+        owner = null
+        pages = null
+        super.onPause()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        submissionId = savedInstanceState?.getString("submission")
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        enableEdgeToEdge()
+        setContent { BotTheme {
+            val active = owner
+            val capture = pages
+            Surface(Modifier.fillMaxSize()) {
+                Column(Modifier.safeDrawingPadding().fillMaxSize().padding(horizontal = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(onClick = ::finish, enabled = !saving) { Text(if (page == null) "返回" else "返回来源应用") }
+                        if (active != null && draftVersion != null && submissionId == null && capture != null) {
+                            TextButton(enabled = !saving, onClick = { discard(active, capture) }) { Text("取消整次采集") }
+                        }
+                    }
+                    Text(scene?.title ?: "投资列表", style = MaterialTheme.typography.headlineSmall)
+                    if (active != null && capture != null) {
+                        val key = remember(active, capture) { capture.evidence.command(active).first }
+                        val state by remember(active, key) { journal.submission(active, key) }.collectAsState(null)
+                        val status = state
+                        val showDraftActions = submissionId == null && (status == null || draftVersion != null)
+                        val evidence = capture.evidence
+                        Text("${evidence.date} · ${capture.screens.size} 屏 · ${evidence.rows.size} 行", style = MaterialTheme.typography.bodyMedium)
+                        warning?.let { Text("本屏未合并。$it", color = MaterialTheme.colorScheme.error) }
+                        when {
+                            status?.status == JournalStatus.COMMITTED -> TextButton(onClick = { openOriginal(active, key) }) { Text("查看已收存的原资料") }
+                            status?.status == JournalStatus.FAILED -> {
+                                Text(status.message, color = MaterialTheme.colorScheme.error)
+                                OutlinedButton(enabled = !saving, onClick = { work { journal.retry(active, key) } }) { Text("重新同步") }
+                            }
+                            status != null || submissionId != null -> Text("已保存到本机，等待同步到生活资料。")
+                        }
+                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            itemsIndexed(evidence.rows) { index, row ->
+                                Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text("第 ${index + 1} 行", style = MaterialTheme.typography.labelMedium)
+                                        evidence.columns.zip(row).forEach { (label, value) ->
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text(label, Modifier.weight(.45f), style = MaterialTheme.typography.bodySmall)
+                                                Text(value, Modifier.weight(.55f), style = MaterialTheme.typography.bodyMedium)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (submissionId == null) {
+                            OutlinedButton(onClick = { continueOnSource(active, capture) }, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (warning == null) "继续采下一屏" else "返回调整滚动位置")
+                            }
+                        }
+                        if (showDraftActions) Button(onClick = { submit(active, capture) }, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (saving) "正在保存" else "收存这 ${evidence.rows.size} 行")
+                        }
+                    }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        } }
+    }
+
+    private fun work(action: suspend () -> Unit) {
+        if (saving) return
+        saving = true
+        error = null
+        lifecycleScope.launch {
+            try { action() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = e.message ?: "暂时无法保存。" }
+            finally { saving = false; savingId = null }
+        }
+    }
+
+    private fun continueOnSource(active: ProductSession, capture: InvestmentPages) = work {
+        if (warning == null) withContext(Dispatchers.IO) {
+            check(isOwner(app.sessions.active())) { "账号或采集设置已变化。" }
+            InvestmentDraftStore(app, active, capture.evidence.scene).persist(draftVersion, capture)
+        }
+        val opened = if (page == null) runCatching {
+            packageManager.getLaunchIntentForPackage(capture.evidence.scene.pkg)?.let { startActivity(it); true } == true
+        }.getOrDefault(false) else true
+        val hint = if (opened) "草稿已保留。向下浏览时保留上屏末尾两行，再摇一次。"
+            else "草稿已保留。请打开来源应用的原列表，保留上屏末尾两行，再摇一次。"
+        Toast.makeText(this, hint, Toast.LENGTH_LONG).show()
+        finish()
+    }
+
+    private fun discard(active: ProductSession, capture: InvestmentPages) = work {
+        withContext(Dispatchers.IO) { InvestmentDraftStore(app, active, capture.evidence.scene).finish(draftVersion) {} }
+        finish()
+    }
+
+    private suspend fun storedPages(active: ProductSession, key: String): InvestmentPages? {
+        app.checkLifeAccount(active)
+        val row = app.database.commands().command(key) ?: return null
+        check(row.accountId == active.accountId && row.subjectId == active.subjectId && row.capability == "library.capture")
+        val source = JSONObject(app.queue.commandBody(row)).getJSONObject("input").getJSONObject("source").getString("original_text")
+        return InvestmentPages.restore(source).also { check(it.evidence.command(active).first == key && it.evidence.scene == scene) }
+    }
+
+    private fun submit(active: ProductSession, capture: InvestmentPages) = work {
+        val (key, input) = capture.command(active)
+        savingId = key
+        withContext(Dispatchers.IO) {
+            check(isOwner(app.sessions.active())) { "账号或采集设置已变化。" }
+            InvestmentDraftStore(app, active, capture.evidence.scene).finish(draftVersion) {
+                // Different scroll positions can produce the same complete rows. The first sealed receipt wins.
+                val stored = storedPages(active, key)
+                if (stored == null) journal.enqueue(active, key, JournalCommand("library.capture", input))
+                else check(stored.evidence == capture.evidence) { "资料内容发生变化，请重新打开。" }
+            }
+        }
+        submissionId = key
+        draftVersion = null
+        warning = null
+    }
+
+    private fun openOriginal(active: ProductSession, key: String) = work {
+        val target = journal.committedTarget(active, key)
+        check(target?.kind == "library_item" && owner == active && isOwner(app.sessions.active())) { "无法打开这份资料，请在生活资料中按名称搜索。" }
+        startActivity(LifeReferenceActivity.forAccount(this, requireNotNull(target).id, active.accountId, active.subjectId))
+    }
+}

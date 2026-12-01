@@ -7,6 +7,8 @@ import com.shadow.bot.ApiFailure
 import com.shadow.bot.NativeLoginConfig
 import com.shadow.life.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -14,7 +16,11 @@ import org.json.JSONObject
 import java.net.URI
 import java.util.UUID
 
+internal data class FoliantGrant(val generation: String, val ledger: String)
+
 internal object FoliantClient {
+    private val changes = MutableStateFlow(0L)
+    val identityChanges = changes.asStateFlow()
     const val redirect = "com.shadow.app:/foliant/oauth2redirect"
     const val scope = "openid profile offline_access portfolio.read"
     private const val file = "foliant-session"
@@ -32,8 +38,10 @@ internal object FoliantClient {
 
     fun ledgerScope(store: SecureStateStore): String? = grant(store)?.optString("ledger")?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
 
+    fun activeGrant(store: SecureStateStore) = grant(store)?.let { FoliantGrant(it.getString("generation"), it.getString("ledger")) }
+
     suspend fun logout(store: SecureStateStore) = withContext(Dispatchers.IO) {
-        mutex.withLock { store.writePrivate(file, "{}"); store.writePrivate("foliant-login", "{}") }
+        mutex.withLock { store.writePrivate(file, "{}"); changes.value++; store.writePrivate("foliant-login", "{}") }
     }
 
     suspend fun config(): NativeLoginConfig {
@@ -61,18 +69,31 @@ internal object FoliantClient {
             check(store.readPrivate("foliant-login")?.let(::JSONObject)?.optString("id") == attempt)
             store.writePrivate(file, JSONObject().put("binding", binding).put("generation", UUID.randomUUID().toString())
                 .put("sub", me.getString("sub")).put("ledger", ledger).put("auth", auth).toString())
+            changes.value++
         }
     }
 
     suspend fun read(context: Context, path: String, generation: String, query: String = ""): JSONObject = withContext(Dispatchers.IO) {
         val store = SecureStateStore(context)
-        val (bearer, ledger) = mutex.withLock {
-            val saved = grant(store)?.takeIf { it.getString("generation") == generation } ?: throw ApiFailure(401, "请重新授权投资读取。")
-            val fresh = freshTokens(context, saved.getString("auth"))
-            if (fresh.authState != saved.getString("auth")) store.writePrivate(file, saved.put("auth", fresh.authState).toString())
-            fresh.token to saved.getString("ledger")
+        try {
+            val (bearer, ledger) = mutex.withLock {
+                val saved = grant(store)?.takeIf { it.getString("generation") == generation } ?: throw ApiFailure(401, "请重新授权投资读取。")
+                val fresh = freshTokens(context, saved.getString("auth"))
+                if (fresh.authState != saved.getString("auth")) store.writePrivate(file, saved.put("auth", fresh.authState).toString())
+                fresh.token to saved.getString("ledger")
+            }
+            get(path, bearer, query, ledger).also {
+                if (grant(store)?.getString("generation") != generation) throw ApiFailure(401, "投资账号已切换。")
+            }
+        } catch (denied: ApiFailure) {
+            if (denied.status == 401 || denied.status == 403) mutex.withLock {
+                if (grant(store)?.getString("generation") == generation) {
+                    store.writePrivate(file, "{}")
+                    changes.value++
+                }
+            }
+            throw denied
         }
-        get(path, bearer, query, ledger).also { check(grant(store)?.getString("generation") == generation) { "投资账号已切换。" } }
     }
 
     fun generation(store: SecureStateStore) = grant(store)?.getString("generation")
@@ -80,8 +101,8 @@ internal object FoliantClient {
     private suspend fun get(path: String, bearer: String? = null, query: String = "", ledger: String? = null): JSONObject = withContext(Dispatchers.IO) {
         val root = URI(base)
         require(root.scheme == "https" && root.host != null && root.rawUserInfo == null && root.query == null && root.fragment == null)
-        require(path in setOf("config", "me", "portfolio", "trades") ||
-            path.matches(Regex("trades/[1-9][0-9]{0,18}|trades[?]cursor=v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")))
+        require(path in setOf("config", "me", "portfolio", "trades", "snapshots", "funds", "fund-plans", "intraday", "market-briefing") ||
+            path.matches(Regex("funds/[0-9]{6}/history|trades/[1-9][0-9]{0,18}|trades[?]cursor=v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")))
         require(query.length <= 120 && (query.isEmpty() || path.substringBefore('?') == "trades"))
         val address = "$base/api/mobile/v1/$path".toUri().buildUpon().apply { if (query.isNotBlank()) appendQueryParameter("q", query.trim()) }.build()
         val connection = OidcConnections.openConnection(address)
@@ -92,7 +113,7 @@ internal object FoliantClient {
             if (status != 200) throw ApiFailure(status, when (status) {
                 401 -> "投资授权已过期，请重新登录。"
                 403 -> "此身份未获本人账本读取权限。"
-                404 -> "找不到这笔投资记录。"
+                404 -> if (path.startsWith("trades/")) "找不到这笔投资记录。" else "当前投资服务尚未提供这一页。"
                 else -> "暂时无法读取投资服务。"
             })
             if (ledger != null && connection.getHeaderField("X-Foliant-Source") != ledger)

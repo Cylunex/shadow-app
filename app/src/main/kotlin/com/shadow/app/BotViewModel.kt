@@ -23,6 +23,8 @@ import java.util.UUID
 
 sealed interface Destination {
     data object Investments : Destination
+    data class InvestmentTrade(val id: Long, val ledger: String) : Destination
+    data class InvestmentHolding(val code: String, val ledger: String) : Destination
     data object Ecosystem : Destination
     data object ResourcePicker : Destination
     data class Project(val id: String, val picking: Boolean = false) : Destination

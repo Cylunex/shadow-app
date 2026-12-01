@@ -28,7 +28,7 @@
   </queries>
   <application>
     <service android:name="com.shadow.life.LifeScreenCaptureService" android:foregroundServiceType="specialUse" android:label="@string/life_screen_capture_name" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled shake gesture detection for payment bill capture while another payment app is visible"/>
+      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled shake gesture detection for collecting visible bills, orders and investment lists in selected apps"/>
       <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
       <meta-data android:name="android.accessibilityservice" android:resource="@xml/life_screen_capture"/>
     </service>

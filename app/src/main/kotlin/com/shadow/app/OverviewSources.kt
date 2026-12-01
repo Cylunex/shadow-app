@@ -24,7 +24,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.shadow.app.life.*
-import com.shadow.bot.ResourceRef
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import java.time.LocalDate
@@ -136,7 +135,8 @@ private data class OverviewRow(val title: String, val subtitle: String, val open
 @Composable internal fun InvestmentOverview(query: String, vm: BotViewModel) {
     val context = LocalContext.current
     val store = remember(context) { SecureStateStore(context) }
-    SourceRows(query, store, "投资", "没有匹配的持仓或成交") {
+    val identityRevision by FoliantClient.identityChanges.collectAsState()
+    SourceRows(query, store to identityRevision, "投资", "没有匹配的持仓或成交") {
         val generation = withContext(Dispatchers.IO) { FoliantClient.generation(store) }
             ?: throw OverviewAuthorization("授权后可查看投资账本。")
         val scope = withContext(Dispatchers.IO) { FoliantClient.ledgerScope(store) }
@@ -154,7 +154,7 @@ private data class OverviewRow(val title: String, val subtitle: String, val open
                 it.optString("name").contains(query, true) || it.optString("code").contains(query, true)
             }.take(3).map { row ->
                 OverviewRow("持仓 · ${row.getString("name")} · ${row.getString("code")}", "数量 ${row.get("quantity")}") {
-                    vm.navigate(Destination.Investments)
+                    vm.navigate(Destination.InvestmentHolding(row.getString("code"), scope))
                 }
             }
         }
@@ -162,9 +162,9 @@ private data class OverviewRow(val title: String, val subtitle: String, val open
         val limit = if (query.isEmpty()) 1 else 3
         summary + (0 until minOf(limit, trades.length())).map { i ->
             val row = trades.getJSONObject(i)
-            val ref = ResourceRef("foliant.trade", "${row.getLong("id")}_$scope")
+            val target = Destination.InvestmentTrade(row.getLong("id"), scope)
             OverviewRow("${row.getString("name")} · ${row.getString("code")}", "${row.getString("trade_type")} · ${row.getString("trade_time")}") {
-                vm.openResource(ref)
+                vm.navigate(target)
             }
         }
     }
