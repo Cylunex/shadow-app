@@ -146,10 +146,15 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     internal fun finishLife(hasCard: Boolean, data: Intent?) {
         val ticket = LifeReturn.read(savedNavigation[lifeResultKey])
         if (ticket == null) { if (hasCard) shareError("无法恢复原会话，请从生活页重新选择资料卡。"); return }
+        val project = data?.getStringExtra(com.shadow.app.life.LIFE_HOST_PROJECT).takeIf { hasCard }
         val result = runCatching {
             if (!hasCard) null else {
                 require(ticket.gateway != null && data?.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION) == ticket.gateway)
-                ResourceRef(requireNotNull(data?.getStringExtra(LifeWorkspaceActivity.CARD_KIND)),
+                if (project != null) {
+                    require(com.shadow.app.life.lifeHostProjectIds.containsValue(project) && data?.hasExtra(LifeWorkspaceActivity.CARD_KIND) != true)
+                    require(!data?.getStringExtra(LifeWorkspaceActivity.CARD_SCOPE).isNullOrBlank())
+                    null
+                } else ResourceRef(requireNotNull(data?.getStringExtra(LifeWorkspaceActivity.CARD_KIND)),
                     requireNotNull(data?.getStringExtra(LifeWorkspaceActivity.CARD_ID)),
                     requireNotNull(data?.getStringExtra(LifeWorkspaceActivity.CARD_SCOPE)), data.getStringExtra(LifeWorkspaceActivity.CARD_PARENT))
             }
@@ -159,7 +164,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             shareError("生活资料来源已变化，请重新打开。")
             return
         }
-        val returned = ticket.copy(returned = true, card = result.getOrNull())
+        val returned = ticket.copy(returned = true, card = result.getOrNull(), project = project, projectScope = data?.getStringExtra(LifeWorkspaceActivity.CARD_SCOPE).takeIf { project != null })
         savedNavigation[lifeResultKey] = returned.bundle()
         consumeLife(returned)
     }
@@ -193,6 +198,18 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 }
                 check(navigationEpoch == startingEpoch && activeGatewayId == ticket.gateway)
                 if (state.value.destination != ticket.back) navigate(ticket.back)
+                ticket.project?.let { id ->
+                    val current=state.value
+                    val directory=requireNotNull(current.bot.projectDirectory)
+                    check(current.bot.connected && !current.connecting && !current.bot.offline && !current.bot.needsLogin && current.bot.syncIssue==null)
+                    check(directory.nativeResources && directory.projects.any { it.id==id && (it.preview!=null || it.weightTrend) })
+                    val epoch=navigationEpoch
+                    val owner=matchedLifeOwner(directory)
+                    check(owner.cardScope()==ticket.projectScope && activeGatewayId==ticket.gateway && state.value.bot.projectDirectory==directory &&
+                        navigationEpoch==epoch && ticket.accepts(state.value,ticket.back))
+                    navigate(Destination.Project(id,picking=ticket.entry!=null))
+                    return@launch
+                }
                 val card = ticket.card ?: return@launch
                 val directory = requireNotNull(state.value.bot.projectDirectory)
                 val returnEpoch = navigationEpoch
@@ -218,6 +235,27 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         }
     }
 
+    fun openProjectResource(directory: ProjectDirectory, ref: ResourceRef) {
+        val current=state.value
+        if(current.connecting || current.bot.projectDirectory!=directory)return
+        if(ref!=ResourceRef.weightTrend || DATED_WEIGHT_TREND !in current.bot.capabilities) {
+            openResource(ref)
+            return
+        }
+        val epoch=navigationEpoch
+        val through=java.time.LocalDate.now()
+        val repo=repository ?: return
+        viewModelScope.launch {
+            try {
+                val scope=repo.readLifeSource(directory)
+                val target=ResourceRef.weightTrendEnding(through).copy(lifeSourceScope=scope)
+                if(repository===repo && navigationEpoch==epoch && !state.value.connecting &&
+                    state.value.bot.projectDirectory==directory && target.supportsLifeCard(state.value.bot.capabilities))
+                    openResource(target)
+            } catch(cancel:CancellationException){throw cancel}
+            catch(_:Exception){if(navigationEpoch==epoch)shareError("无法核对体重趋势的生活账号，请重新读取。")}
+        }
+    }
     fun openResource(ref: ResourceRef) {
         val origin = mutable.value.destination
         if (origin !is Destination.Resource) navigate(Destination.Resource(ref, origin))
@@ -226,6 +264,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         val state = mutable.value
         if (state.connecting || state.bot.needsLogin || !canDiscuss()) return
         if ("nativeResources" !in state.bot.capabilities) { shareError("当前服务尚未支持项目卡片。"); return }
+        if (!ref.supportsLifeCard(state.bot.capabilities)) { shareError("当前连接无法核对这张生活卡片。"); return }
         val card = ResourceDraft(ref, title.take(160))
         val origin = (state.destination as? Destination.Resource)?.origin ?: state.destination
         val fromChat = origin == Destination.ResourcePicker || origin is Destination.Project && origin.picking ||

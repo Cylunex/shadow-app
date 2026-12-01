@@ -15,6 +15,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import android.content.Intent
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import android.os.SystemClock
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Composable
@@ -51,6 +62,7 @@ internal fun rememberLifeIntentLauncher(vm: BotViewModel, state: ScreenState, di
             "lifeSource" in bot.capabilities && bot.projectDirectory?.nativeResources == true &&
             (!state.directGateway || "chat" in bot.capabilities)) {
             intent.putExtra(LifeWorkspaceActivity.GATEWAY_SESSION, vm.activeGatewayId)
+            intent.putStringArrayListExtra(LIFE_HOST_PROJECTS, ArrayList(bot.projectDirectory?.projects.orEmpty().filter { it.preview != null || it.weightTrend }.map { it.id }))
             intent.putStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES, ArrayList(bot.capabilities))
             intent.putExtra(LifeWorkspaceActivity.RECORD_CARDS, "lifeRecordCards" in bot.capabilities)
         }
@@ -76,6 +88,7 @@ internal fun rememberLifeChildLauncher(host: ComponentActivity): (Intent) -> Uni
     return { intent ->
         if (gateway == null) host.startActivity(intent)
         else child.launch(intent.putExtra(LifeWorkspaceActivity.GATEWAY_SESSION, gateway)
+            .putStringArrayListExtra(LIFE_HOST_PROJECTS, host.intent.getStringArrayListExtra(LIFE_HOST_PROJECTS))
             .putStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES, host.intent.getStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES))
             .putExtra(LifeWorkspaceActivity.RECORD_CARDS, host.intent.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false)))
     }
@@ -96,6 +109,27 @@ internal suspend fun verifiedLifeCardScope(host: ComponentActivity, owner: Produ
         source.takeIf { it == owner.cardScope() && store.read().session?.id == gateway }
     }
 
+/** Many visible rows share one source check. Selecting a card always checks both sessions again. */
+internal class LifeCardAvailability : ViewModel() {
+    private var cachedKey: List<Any>? = null
+    private var expires = 0L
+    private var inFlight: Deferred<String?>? = null
+
+    suspend fun check(host: ComponentActivity, owner: ProductSession, gateway: String): String? {
+        val key = listOf(owner.accountId, owner.subjectId, owner.generation, gateway)
+        val now = SystemClock.elapsedRealtime()
+        val previous = inFlight
+        if (cachedKey == key && previous != null && (previous.isActive || now < expires)) return previous.await()
+        cachedKey = key
+        expires = now + 10_000
+        return viewModelScope.async {
+            try { verifiedLifeCardScope(host,owner,gateway) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        }.also { inFlight = it }.await()
+    }
+}
+
 @Composable
 internal fun LifeRecordDiscussion(
     host: ComponentActivity, owner: ProductSession, ref: ResourceRef,
@@ -103,15 +137,29 @@ internal fun LifeRecordDiscussion(
     val gateway = host.intent.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION) ?: return
     if (!host.intent.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false) || host.callingActivity?.packageName != host.packageName) return
     if (ref.workflowCapability?.let { it !in host.intent.getStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES).orEmpty() } == true) return
-    val verified by produceState<String?>(null, owner, gateway, ref) {
-        value = try { verifiedLifeCardScope(host, owner, gateway) }
+    val availability = remember(host) { ViewModelProvider(host)[LifeCardAvailability::class.java] }
+    val jobs = rememberCoroutineScope()
+    var selecting by remember(ref,owner,gateway) { mutableStateOf(false) }
+    var invalid by remember(ref,owner,gateway) { mutableStateOf(false) }
+    val verified by produceState<String?>(null, owner, gateway) {
+        value = try { availability.check(host, owner, gateway) }
         catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { null }
     }
+    if (invalid) { Text("生活来源已变化，请返回后重新打开。"); return }
     verified?.let { scope ->
-        FilledTonalButton(onClick = {
-            host.setResult(Activity.RESULT_OK, lifeCardResult(ref, scope, gateway))
-            host.finish()
+        FilledTonalButton(enabled = !selecting,onClick = {
+            selecting = true
+            jobs.launch {
+                try {
+                    if (verifiedLifeCardScope(host,owner,gateway)==scope) {
+                        host.setResult(Activity.RESULT_OK, lifeCardResult(ref,scope,gateway))
+                        host.finish()
+                    } else invalid = true
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_:Exception) { invalid = true }
+                finally { selecting = false }
+            }
         }) { Text("发送到对话") }
     }
 }
@@ -119,6 +167,7 @@ internal fun LifeRecordDiscussion(
 internal fun DayRecordTarget.cardRef(): ResourceRef? {
     if (path == null) return null
     val parent = when (kind) {
+        "library_annotation","service_card_use","interval_occurrence","assistant_message", "amount_evidence", "import_candidate", "day_plan", "track", "connection", "diary", "checklist", "version", "run",
         "visit", "reservation", "trip_segment", "owned_item_event", "action_completion", "meal_plan_entry", "shopping_item" -> parentId
         else -> null
     }

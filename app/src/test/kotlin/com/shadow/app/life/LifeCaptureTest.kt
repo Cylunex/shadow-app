@@ -1,0 +1,140 @@
+package com.shadow.app.life
+
+import android.os.Looper
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketException
+import java.time.Duration
+import kotlin.concurrent.thread
+import org.junit.Rule
+import org.robolectric.Shadows.shadowOf
+import com.shadow.app.TestLifeEncryptedPreferences
+import com.shadow.app.TestLifeMasterKeys
+import com.shadow.life.ShadowApp
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+import java.time.ZoneId
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[34],application=ShadowApp::class,instrumentedPackages=["androidx.security.crypto","com.shadow.life"],
+    shadows=[TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
+class LifeCaptureTest {
+    @get:Rule val compose=createEmptyComposeRule()
+    private val day=LocalDate.of(2026,11,30)
+    private val zone=ZoneId.of("UTC")
+    private fun sample():JSONObject{
+        val lines=JSONArray()
+        for((i,speaker) in listOf("甲","乙").withIndex())lines.put(JSONObject().put("start_ms",i*4000).put("end_ms",i*4000+3000).put("text","原转写$i").put("speaker",speaker))
+        return JSONObject().put("id","recording_fixture").put("revision",4).put("started_at","2026-11-30T11:12:00Z")
+            .put("ended_at","2026-11-30T11:12:09Z").put("state","completed").put("spans",lines)
+    }
+    @Test fun exactRecordingAndEditedSegmentPreserveOriginalTimingSpeakerOtherSpansAndRevision(){
+        val row=sample();val page=CapturePage("recording",row.getString("id"))
+        val envelope=JSONObject().put("kind","recording").put("record",row)
+        assertEquals(row,page.read(envelope));assertEquals(9000,recordingDuration(row))
+        assertThrows(IllegalStateException::class.java){CapturePage("recording","recording_other").read(envelope)}
+        val fields=JSONObject().put("index",1).put("start",4000).put("end",7000).put("revision",4).put("text","纠正文字")
+        val command=captureBody(CaptureEdit.Transcript,row,fields,day,zone)
+        assertEquals("life.revise_transcript",command.capability);assertEquals(4,command.input.getInt("expected_revision"))
+        val spans=command.input.travelRows("spans")
+        assertEquals("原转写0",spans[0].getString("text"));assertEquals("乙",spans[1].getString("speaker"))
+        assertEquals(4000,spans[1].getInt("start_ms"));assertEquals("纠正文字",spans[1].getString("text"))
+        assertEquals("原转写1",row.travelRows("spans")[1].getString("text"))
+        row.put("revision",5);assertThrows(IllegalStateException::class.java){captureBody(CaptureEdit.Transcript,row,fields,day,zone)}
+        row.travelRows("spans")[1].put("end_ms",10000);assertThrows(IllegalStateException::class.java){page.read(envelope)}
+    }
+    @Test fun orderCardsHaveExactUniqueSourcesAndRulesBindToTheVerifiedLogin(){
+        val o=JSONObject().put("id","capture_order_test").put("source_count",2).put("source_ids",JSONArray(listOf("source_test_one","source_test_two")))
+        val envelope=JSONObject().put("kind","capture_order").put("record",o)
+        val target=CapturePage("capture_order","capture_order_test");assertEquals(o,target.read(envelope))
+        o.getJSONArray("source_ids").put(1,"source_test_one");assertThrows(IllegalStateException::class.java){target.read(envelope)}
+        val app=RuntimeEnvironment.getApplication() as ShadowApp
+        val owner=testLifeSession(app,"capture-owner")
+        val rule=JSONObject().put("revision",2).put("app_package","com.tencent.mm").put("platform","wechat").put("source_account","个人").put("enabled",true).put("auto_accounting",true)
+        val cmd=captureBody(CaptureEdit.Rule,null,rule,day,zone)
+        assertEquals(2,cmd.input.getInt("expected_revision"))
+        com.shadow.life.CaptureAppPermissions.save(app,owner,"com.tencent.mm",true,true)
+        assertTrue(com.shadow.life.CaptureAppPermissions.screen(app,owner,"com.tencent.mm"))
+        captureSetLocalAuto(app,owner,rule,true);assertTrue(captureLocalAuto(app,owner,"com.tencent.mm"))
+        val other=owner.copy(subjectId="other-subject");app.sessions.save(other)
+        assertFalse(com.shadow.life.CaptureAppPermissions.shake(app,other,"com.tencent.mm"))
+        assertFalse(com.shadow.life.CaptureAppPermissions.screen(app,other,"com.tencent.mm"))
+        assertFalse(captureLocalAuto(app,other,"com.tencent.mm"));assertThrows(IllegalStateException::class.java){captureSetLocalAuto(app,owner,rule,true)}
+        val invalid=JSONObject(rule.toString()).put("enabled",false)
+        assertThrows(IllegalArgumentException::class.java){captureBody(CaptureEdit.Rule,null,invalid,day,zone)}
+        val intent=LifeCaptureActivity.intent(app,other,"capture_order","capture_order_test",day)
+        assertEquals(other.subjectId,intent.getStringExtra("subject"));assertEquals(day.toString(),intent.getStringExtra("day"))
+    }
+    @Test fun originalRecordingCardRestoresSameIdAndClearsPrivateAudioAndTextOnRemap(){
+        val app=RuntimeEnvironment.getApplication() as ShadowApp
+        val fixture=sample().put("title","会议合成录音").put("audio_available",true).put("protected",false).put("asset_version_id","asset_audio_fixture")
+        fun awaitText(label:String){
+            compose.waitUntil(7000){shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(24))
+                compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()}
+        }
+        ServerSocket(0,8,InetAddress.getByName("127.0.0.1")).use{server->
+            val owner=testLifeSession(app,"audio-fixture").copy(apiBase="http://127.0.0.1:${server.localPort}");app.sessions.save(owner)
+            val worker=thread(isDaemon=true){
+                try{while(!server.isClosed)server.accept().use{connection->
+                    val input=connection.getInputStream().bufferedReader()
+                    val path=input.readLine().substringAfter(' ').substringBefore(' ')
+                    val headers=generateSequence{input.readLine()?.takeIf(String::isNotEmpty)}.toList()
+                    val result=if(headers.none{it.equals("Authorization: Bearer sample-token",true)})null else when(path){
+                        "/api/capabilities"->JSONObject().put("subject_id",owner.subjectId).put("capabilities",JSONArray(listOf("life.capture_record","life.revise_transcript").map{JSONObject().put("name",it)}))
+                        "/api/life/capture-records/recording/recording_fixture"->JSONObject().put("kind","recording").put("record",fixture)
+                        else->null
+                    }
+                    val bytes=(result?.toString()?:"{}").toByteArray()
+                    connection.getOutputStream().apply{write("HTTP/1.1 ${if(result==null)"404 Not Found" else "200 OK"}\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray());write(bytes);flush()}
+                }}catch(closed:SocketException){if(!server.isClosed)throw closed}
+            }
+            ActivityScenario.launch<LifeCaptureActivity>(LifeCaptureActivity.intent(app,owner,"recording","recording_fixture")).use{scenario->
+                awaitText("会议合成录音");awaitText("播放选段")
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("原转写1"))
+                compose.onNodeWithText("原转写1").assertIsDisplayed()
+                scenario.recreate()
+                compose.waitUntil(7000){shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(24))
+                    compose.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().isNotEmpty()}
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("会议合成录音"))
+                compose.onNodeWithText("会议合成录音").assertIsDisplayed()
+                app.sessions.save(owner.copy(subjectId="other-person"));scenario.recreate();awaitText("生活账号已切换，请重新打开采集。")
+                compose.onNodeWithText("会议合成录音").assertDoesNotExist()
+                compose.onNodeWithText("播放选段").assertDoesNotExist()
+            }
+            server.close();worker.join(1000)
+        }
+    }
+
+    @Test fun roadRoutesUseOnlyCoordinatesPreserveLegBoundariesAndDistinguishOfflineLayers(){
+        val a=TravelPoint(38.5,-120.2);val b=TravelPoint(40.7,-120.95);val c=TravelPoint(43.252,-126.453)
+        val body=travelRoadBody(listOf(a,b,c))
+        assertEquals(a.lat,body.getJSONObject("origin").getJSONObject("location").getJSONObject("latLng").getDouble("latitude"),0.0)
+        assertEquals("DRIVE",body.getString("travelMode"));assertEquals(1,body.getJSONArray("intermediates").length())
+        val route=JSONObject().put("distanceMeters",1250).put("duration","80.5s").put("polyline",JSONObject().put("encodedPolyline","_p~iF~ps|U_ulLnnqC_mqNvxq`@"))
+        val response=JSONObject().put("routes",JSONArray().put(route))
+        assertEquals(TravelRoad(listOf(a,b,c),1250,81),parseTravelRoads(response).single())
+        val directions=travelDirections(a,b);assertEquals("com.google.android.apps.maps",directions.`package`);assertEquals("40.7,-120.95",directions.data!!.getQueryParameter("destination"))
+        assertFalse(body.has("computeAlternativeRoutes"));assertTrue(travelRoadBody(listOf(a,b)).getBoolean("computeAlternativeRoutes"))
+        val alternatives=JSONArray().put(JSONObject(route.toString()).put("distanceMeters",1800).put("routeLabels",JSONArray().put("DEFAULT_ROUTE_ALTERNATE")))
+            .put(JSONObject(route.toString()).put("routeLabels",JSONArray().put("DEFAULT_ROUTE")))
+        assertEquals(listOf(1250,1800),parseTravelRoads(JSONObject().put("routes",alternatives)).map{it.meters})
+        route.getJSONObject("polyline").put("encodedPolyline","___");assertThrows(IllegalArgumentException::class.java){parseTravelRoads(response).single()}
+        val many=(0..41).map{TravelPoint(0.0,it.toDouble())}
+        val parts=roadSections(listOf(many,listOf(a,b)));assertEquals(3,parts.size);assertEquals(parts[0].last(),parts[1].first())
+        assertEquals(listOf(a,b),parts[2]);assertEquals(listOf(TravelProvider.Offline),travelProviders(false,"configured","configured"))
+        assertEquals(listOf(TravelProvider.Offline,TravelProvider.Google),travelProviders(true,"configured",""))
+        val layer=TravelLayer(listOf(TravelPin("place","p","候选",a,null),TravelPin("visit","v","到访",b,"t")),listOf(listOf(a,b)),listOf(listOf(b,c)))
+        val filtered=travelFilter(layer,places=false,visits=true,tracks=true,stops=false)
+        assertEquals(listOf("v"),filtered.pins.map{it.id});assertEquals(1,filtered.tracks.size);assertTrue(filtered.plans.isEmpty())
+    }
+}

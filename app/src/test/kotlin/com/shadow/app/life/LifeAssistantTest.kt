@@ -1,0 +1,94 @@
+package com.shadow.app.life
+
+import android.os.Looper
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import com.shadow.app.TestLifeEncryptedPreferences
+import com.shadow.app.TestLifeMasterKeys
+import com.shadow.life.ShadowApp
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketException
+import java.time.Duration
+import kotlin.concurrent.thread
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[34],application=ShadowApp::class,instrumentedPackages=["androidx.security.crypto","com.shadow.life"],
+    shadows=[TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
+class LifeAssistantTest {
+    @get:Rule val compose=createEmptyComposeRule()
+    private val t="thread_existing"
+    private val r="run_original"
+    private val sub="subject_original"
+    private fun result()=JSONObject("""{"protocol":"shadow.execution-result","status":"committed","capability":"money.record_entry","execution_id":"exec_example","command_id":"cmd_example","resources":[{"type":"money_entry","id":"money_example","revision":1}],"actual_values":{}}""")
+    private fun committed(subject:String=sub)=JSONObject().put("type","operation.committed").put("authority","executor").put("run_id",r).put("execution_id","exec_example")
+        .put("capability","money.record_entry").put("command_id","cmd_example").put("result",result()).put("subject_id",subject)
+    private fun page(event:JSONObject)=JSONObject().put("run",JSONObject().put("id",r).put("thread_id",t).put("status","completed").put("last_sequence",1))
+        .put("events",JSONArray().put(JSONObject().put("sequence",1).put("payload",event))).put("next_after",1).put("has_more",false)
+    @Test fun durableSequenceIdentityAndExecutorMustAgreeBeforeALinkCanAppear(){
+        val start=AssistantRun(r,t,"running")
+        val good=start.page(page(committed()),sub)
+        assertEquals("money_example",good.operations.single().targets().single().id)
+        assertTrue(start.page(page(committed("subject_other")),sub).operations.isEmpty())
+        assertTrue(start.page(page(committed().put("authority","model")),sub).operations.isEmpty())
+        assertTrue(start.page(page(committed().put("command_id","cmd_other")),sub).operations.isEmpty())
+        assertTrue(runCatching{start.page(page(committed().put("run_id","run_other")),sub)}.isFailure)
+        assertTrue(runCatching{good.page(page(committed()),sub)}.isFailure)
+        assertTrue(runCatching{start.copy(thread="thread_other").page(page(committed()),sub)}.isFailure)
+        val fake=result().put("resources",JSONArray().put(JSONObject().put("type","money_entry").put("id","money_other").put("revision",1)))
+        assertFalse(good.operations.single().matches(AssistantOperation.read(fake)))
+    }
+    @Test fun foundationEditsRetainEvidenceAndProtectLeaseRevisionAndLearning(){
+        val base=assistantForm("tasks",null,"checkpoint_key").put("title","本周复盘").put("object_refs",JSONArray().put(JSONObject().put("kind","meal").put("id","meal_example").put("revision",3)))
+            .put("id","agent_task_example").put("revision",4)
+        val f=assistantForm("tasks",base,"unused").put("reason","更新进展").put("state","running")
+        val lease=JSONObject().put("active",true).put("token",JSONObject.NULL)
+        assertTrue(runCatching{assistantCommand("tasks",f,lease)}.isFailure)
+        val c=assistantCommand("tasks",f,lease.put("token","lease_current"))
+        assertEquals(4,c.input.getInt("expected_revision"));assertEquals("lease_current",c.input.getString("lease_token"))
+        assertEquals("meal_example",c.input.getJSONArray("object_refs").getJSONObject(0).getString("id"))
+        val l=assistantForm("learning",null,"observed_key").put("statement","回读流程").put("environment","本机").put("workflow_revision","v1").put("limitations","仅限本次")
+        assertTrue(runCatching{assistantCommand("learning",l)}.isFailure)
+        l.put("operation_ids",JSONArray().put("exec_example"));assertEquals("agent.save_learning",assistantCommand("learning",l).capability)
+    }
+    private fun awaitText(label:String){
+        val until=System.nanoTime()+12_000_000_000L
+        do{shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16));if(compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty())return;Thread.sleep(10)}while(System.nanoTime()<until)
+        fail("缺少 $label "+compose.onRoot().printToString())
+    }
+    @Test fun reopenedConversationReadsItsOriginalRunAndDropsItsHistoryOnIdentitySwitch(){
+        val app=RuntimeEnvironment.getApplication() as ShadowApp
+        val msg=JSONObject().put("items",JSONArray().put(JSONObject().put("id","message_example").put("role","user").put("content","核对水果支出"))).put("next_cursor",JSONObject.NULL)
+        ServerSocket(0,8,InetAddress.getByName("127.0.0.1")).use{server->
+            val owner=testLifeSession(app,"assistant-fixture").copy(apiBase="http://127.0.0.1:${server.localPort}");app.sessions.save(owner)
+            val runPage=page(committed(owner.subjectId));val runs=JSONObject().put("items",JSONArray().put(runPage.getJSONObject("run")))
+            val worker=thread(isDaemon=true){
+                try{while(!server.isClosed)server.accept().use{c->
+                    val input=c.getInputStream().bufferedReader();val path=input.readLine().substringAfter(' ').substringBefore(' ')
+                    while(!input.readLine().isNullOrEmpty())Unit
+                    val body=when(path){"/api/threads/$t/messages?limit=30"->msg;"/api/threads/$t/runs"->runs;"/api/runs/$r?after=0&limit=100"->runPage;else->null}
+                    val bytes=(body?.toString()?:"{}").toByteArray()
+                    c.getOutputStream().apply{write("HTTP/1.1 ${if(body==null)"404 Not Found" else "200 OK"}\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray());write(bytes);flush()}
+                }}catch(closed:SocketException){if(!server.isClosed)throw closed}
+            }
+            ActivityScenario.launch<LifeAssistantActivity>(LifeAssistantActivity.intent(app,owner,threadId=t)).use{scenario->
+                awaitText("核对水果支出");awaitText("查看已保存的回执 · money.record_entry")
+                scenario.recreate();awaitText("查看已保存的回执 · money.record_entry")
+                testLifeSession(app,"assistant-switched");scenario.recreate();awaitText("生活账号已切换，请从当前账号重新打开。")
+                compose.onNodeWithText("核对水果支出").assertDoesNotExist()
+            }
+            server.close();worker.join(1000)
+        }
+    }
+}

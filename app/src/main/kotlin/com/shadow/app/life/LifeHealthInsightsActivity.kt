@@ -1,0 +1,167 @@
+package com.shadow.app.life
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
+import com.shadow.app.BotTheme
+import com.shadow.life.ProductSession
+import com.shadow.life.ShadowApp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Locale
+
+class LifeHealthInsightsActivity:ComponentActivity() {
+    companion object {
+        internal fun intent(context:Context,owner:ProductSession,tab:String="body",day:LocalDate=LocalDate.now(),mealId:String?=null):Intent=
+            destination(context,owner.accountId,owner.subjectId,owner.generation,tab,day,mealId)
+        internal fun destination(context:Context,account:String,subject:String,generation:Long,tab:String,day:LocalDate,mealId:String?):Intent {
+            require(tab in insightTabs && (mealId==null || tab=="diet"))
+            return Intent(context,LifeHealthInsightsActivity::class.java).putExtra("owner",account).putExtra("subject",subject)
+                .putExtra("generation",generation).putExtra("tab",tab).putExtra("date",day.toString()).putExtra("meal",mealId?.let(::reviewId))
+        }
+    }
+    private var visible by mutableIntStateOf(0)
+    override fun onResume(){super.onResume();visible=kotlin.math.abs(visible)+1}
+    override fun onPause(){visible=-kotlin.math.abs(visible);super.onPause()}
+    override fun onCreate(savedInstanceState:Bundle?) {
+        super.onCreate(savedInstanceState);enableEdgeToEdge();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val app=application as ShadowApp
+        setContent { BotTheme {
+            val child=rememberLifeChildLauncher(this)
+            val retained=rememberSaveableStateHolder()
+            var owner by remember(visible){mutableStateOf<ProductSession?>(null)}
+            var failure by remember(visible){mutableStateOf<String?>(null)}
+            LaunchedEffect(visible) {
+                if(visible<=0)return@LaunchedEffect
+                try{
+                    val s=withContext(Dispatchers.IO){app.sessions.active()}
+                    check(s!=null && s.accountId==intent.getStringExtra("owner") && s.subjectId==intent.getStringExtra("subject") &&
+                        s.generation==intent.getLongExtra("generation",-1)){"生活账号已切换，请从当前账号重新打开。"}
+                    owner=s
+                }catch(c:CancellationException){throw c}catch(e:Exception){failure=e.message ?: "无法读取生活账号。"}
+            }
+            Surface(Modifier.fillMaxSize()){Column(Modifier.safeDrawingPadding().fillMaxSize().padding(horizontal=16.dp)){
+                TextButton(onClick=::finish){Text("返回")}
+                val s=owner
+                if(s==null){if(failure==null)LinearProgressIndicator(Modifier.fillMaxWidth()) else Text(failure.orEmpty())}
+                else retained.SaveableStateProvider(libraryOwnerKey(s,"insights")){
+                    val store=remember(s){LifeInsightStore(app,s)}
+                    fun open(i:Intent){try {app.checkLifeAccount(s);child(i)} catch(e:IllegalStateException){owner=null;failure=e.message}}
+                    val meal=intent.getStringExtra("meal")
+                    var tab by rememberSaveable{mutableStateOf(intent.getStringExtra("tab")?.takeIf{it in insightTabs} ?: "body")}
+                    var date by rememberSaveable{mutableStateOf(intent.getStringExtra("date") ?: LocalDate.now().toString())}
+                    val day=LocalDate.parse(date)
+                    Text(if(meal==null)"健康与饮食" else "单餐营养复盘",style=MaterialTheme.typography.headlineSmall)
+                    if(meal==null){
+                        InsightChoices(insightTabs,tab){tab=it}
+                        if(tab!="labs")JournalDateSelector(day,{date=it.toString()})
+                    }
+                    val record:(String,String)->Unit={kind,id->open(LifeDayDetailActivity.intent(this@LifeHealthInsightsActivity,s,DayRecordTarget("health",kind,id,null)))}
+                    key(tab) { when(tab){
+                        "body"->InsightRead(s,{withContext(Dispatchers.IO){HomeHealthPreferences(app,s).read()}}){prefs->
+                            BodyTrends(store,prefs,day,record={record("weight_sample",it)},configure={k,u->
+                                open(LifeHomeHealthSettingsActivity.intent(this@LifeHealthInsightsActivity,s,k,u))
+                            })
+                        }
+                        "activity","sleep"->InsightDaily(store,day,tab=="sleep",record,training={
+                            open(LifeTrainingActivity.intent(this@LifeHealthInsightsActivity,s,date=day))
+                        },recovery={open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Recovery,date=day))})
+                        "diet"->if(meal!=null)InsightRead(meal,{store.meal(meal)}){MealNutritionRead(it)}
+                            else DietPeriodRead(store,day,ZoneId.systemDefault(),{base,refresh->DietDiaryActions(app,s,base,refresh)}){id->
+                                open(intent(this@LifeHealthInsightsActivity,s,"diet",day,id))
+                            }
+                        "labs"->LabArchiveRead(store,{id->open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Labs,id))},
+                            {open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Labs))})
+                    } }
+                }
+            }}
+        }}
+    }
+}
+
+@Composable internal fun <T:Any> InsightRead(identity:Any,load:suspend ()->T,ready:@Composable (T)->Unit){
+    var retry by remember(identity){mutableIntStateOf(0)}
+    var value by remember(identity,retry){mutableStateOf<T?>(null)}
+    var error by remember(identity,retry){mutableStateOf<String?>(null)}
+    LaunchedEffect(identity,retry){
+        try{value=load()}catch(c:CancellationException){throw c}catch(e:Exception){error=e.message ?: "读取失败，请重试。"}
+    }
+    val data=value
+    if(data!=null)ready(data) else if(error!=null)JournalError(error.orEmpty()){retry++}
+    else LinearProgressIndicator(Modifier.fillMaxWidth())
+}
+@Composable internal fun InsightChoices(labels:Map<String,String>,selected:String,pick:(String)->Unit){
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp)){
+        labels.forEach{(k,title)->FilterChip(selected==k,{pick(k)},label={Text(title)})}
+    }
+}
+@Composable internal fun InsightWindow(days:Int,options:List<Int>,pick:(Int)->Unit){
+    InsightChoices(options.associate{it.toString() to if(it==1)"当天" else "$it 天"},days.toString()){pick(it.toInt())}
+}
+internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value).trimEnd('0').trimEnd('.')
+@Composable internal fun InsightChart(values:List<Pair<LocalDate,Double>>){
+    if(values.isEmpty())return
+    val ink=MaterialTheme.colorScheme.primary
+    val base=MaterialTheme.colorScheme.outlineVariant
+    Canvas(Modifier.fillMaxWidth().height(104.dp).padding(8.dp)){
+        val start=values.minOf{it.first.toEpochDay()};val span=values.maxOf{it.first.toEpochDay()}-start
+        val low=values.minOf{it.second};val high=values.maxOf{it.second}
+        drawLine(base,Offset(0f,size.height),Offset(size.width,size.height),1.dp.toPx())
+        val pts=values.map{(day,v)->Offset(if(span==0L)size.width/2 else ((day.toEpochDay()-start).toFloat()/span)*size.width,
+            if(high==low)size.height/2 else ((high-v)/(high-low)*size.height).toFloat())}
+        pts.zipWithNext().forEach{(a,b)->drawLine(ink,a,b,2.dp.toPx())}
+        pts.forEach{drawCircle(ink,2.5.dp.toPx(),it)}
+    }
+}
+@Composable private fun BodyTrends(store:LifeInsightStore,prefs:HomeHealthSettings,day:LocalDate,record:(String)->Unit,configure:(String?,String?)->Unit){
+    val visible=bodyMetrics.filterKeys{it !in prefs.hidden}
+    var chosen by rememberSaveable{mutableStateOf("weight")}
+    var days by rememberSaveable{mutableIntStateOf(30)}
+    val metric=chosen.takeIf{it in visible} ?: visible.keys.firstOrNull()
+    TextButton(onClick={configure(null,null)}){Text("选择显示指标与参考范围")}
+    if(metric==null){Text("当前已隐藏全部身体指标。");return}
+    InsightChoices(visible,metric){chosen=it}
+    InsightWindow(days,listOf(7,30,90)){days=it}
+    InsightRead(Triple(metric,day,days),{store.trend(metric,day,days)}){trend->
+        val strips=trend.series.filter{it.key !in prefs.hidden}
+        LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=18.dp)){
+            if(strips.isEmpty())item{Text("本期没有可显示的${visible[metric]}记录。")}
+            if(trend.truncated)item{Text("本期记录超过 1000 次，仅显示最近 1000 次。")}
+            for(series in strips){
+                val p=series.points
+                item {
+                    Text("${series.label} · ${series.unit}",style=MaterialTheme.typography.titleLarge)
+                    Text("${p.first().day} 至 ${p.last().day} · ${p.size} 次")
+                    InsightChart(p.map{it.day to it.value})
+                    Text("最低 ${insightNumber(p.minOf{it.value})} · 平均 ${insightNumber(p.map{it.value}.average())} · 最高 ${insightNumber(p.maxOf{it.value})} ${series.unit}")
+                    prefs.annotation(series.key,p.last().value,series.unit)?.let{Text("最近一次 $it")}
+                    TextButton(onClick={configure(series.key,series.unit)}){Text("调整此项参考范围")}
+                }
+                items(p.asReversed()){point->
+                    ReviewRow("${point.text} ${series.unit}","${point.day} · ${lifeRecordLabel(point.source) ?: point.source}"){record(point.id)}
+                    point.otherId?.let{id->TextButton(onClick={record(id)}){Text("查看另一项原测量")}}
+                }
+            }
+        }
+    }
+}

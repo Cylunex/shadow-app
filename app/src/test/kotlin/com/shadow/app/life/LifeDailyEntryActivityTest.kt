@@ -40,6 +40,21 @@ class LifeDailyEntryActivityTest {
         }
     }
 
+    @Test fun visitFromAnItineraryKeepsEditablePlaceAndRecordsOnlyTheSelectedTrip() {
+        val app=RuntimeEnvironment.getApplication() as ShadowApp
+        val owner=testLifeSession(app,"visit-planned")
+        val trip="trip_native_harbor"
+        ActivityScenario.launch<LifeDailyEntryActivity>(LifeDailyEntryActivity.intent(app,owner,DailyEntry.Visit,trip,zone="Asia/Shanghai",visitPlaceTitle="临海站")).use{scene->
+            awaitText("临海站");scene.recreate();awaitText("临海站")
+            compose.onNodeWithText("临海站").performTextReplacement("临海站南口")
+            compose.onNode(hasScrollAction()).performScrollToNode(hasText("保存记录"));compose.onNodeWithText("保存记录").performClick()
+            val stored=runBlocking{val receipt=AndroidLifeJournalStore(app).submissions(owner).first{it.isNotEmpty()}.single();requireNotNull(app.database.commands().command(receipt.commandId))}
+            val row=JSONObject(app.queue.commandBody(stored)).getJSONObject("input")
+            assertEquals("临海站南口",row.getString("place_name"));assertEquals(trip,row.getString("trip_id"))
+            assertFalse(row.has("latitude"));assertFalse(row.has("place_id"));assertEquals("private",row.getString("visibility"))
+        }
+    }
+
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun purchaseKeepsTheSelectedDayAndOpensOnlyItsConfirmedReceiptAfterRotation() {
         val app = RuntimeEnvironment.getApplication() as ShadowApp

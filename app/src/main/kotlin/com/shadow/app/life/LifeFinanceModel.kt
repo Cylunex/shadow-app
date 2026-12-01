@@ -1,0 +1,112 @@
+package com.shadow.app.life
+
+import android.app.Application
+import androidx.compose.runtime.*
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import com.shadow.life.ProductSession
+import com.shadow.life.ShadowApp
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.catch
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.util.UUID
+
+internal class FinanceModel(application:Application,private val saved:SavedStateHandle):AndroidViewModel(application){
+    private val app=application as ShadowApp
+    private val queue=AndroidLifeJournalStore(app)
+    val section=LifeFinanceSection.valueOf(requireNotNull(saved.get<String>("section")))
+    val zone=ZoneId.of(saved.get<String>("zone")?:ZoneId.systemDefault().id).also {saved["zone"]=it.id}
+    var id by mutableStateOf(saved.get<String>("id"));private set
+    var period by mutableStateOf(YearMonth.from(LocalDate.parse(saved.get<String>("date")?:LocalDate.now(zone).toString())));private set
+    var owner by mutableStateOf<ProductSession?>(null);private set
+    var busy by mutableStateOf(true);private set
+    var error by mutableStateOf<String?>(null);private set
+    var page by mutableStateOf<FinancePage?>(null);private set
+    var receipt by mutableStateOf<JournalSubmission?>(null);private set
+    var edit by mutableStateOf(saved.get<String>("edit")?.let(FinanceEdit::valueOf));private set
+    var draft by mutableStateOf(saved.get<String>("draft")?.let(::JSONObject));private set
+    var query by mutableStateOf((saved.get<String>("query")?:saved.get<String>("parent").takeIf{section==LifeFinanceSection.Prices}).orEmpty());private set
+    var category by mutableStateOf(saved.get<String>("category"));private set
+    var stats by mutableStateOf(FinanceStatsOptions(saved.get<Int>("months")?:3,saved.get<String>("scene").orEmpty(),
+        saved.get<String>("merchantRank")?:"orders",saved.get<String>("itemRank")?:"purchased_orders"));private set
+    fun stats(value:FinanceStatsOptions){
+        stats=value;saved["months"]=value.months;saved["scene"]=value.scene;saved["merchantRank"]=value.merchants;saved["itemRank"]=value.items;more(null)
+    }
+    val locked get()=saved.get<String>("envelope")!=null
+    val previous get()=saved.get<String>("cursor")!=null
+    private val command get()=requireNotNull(saved.get<String>("command"))
+    private var work: Job?=null
+    private var observation:Job?=null
+    private fun fail(e:Exception){error=e.message?:"请检查连接后重试。";busy=false}
+
+    fun reload(){
+        work?.cancel();observation?.cancel();owner=null;page=null;receipt=null;error=null;busy=true
+        work=viewModelScope.launch { try {
+            val session=withContext(Dispatchers.IO){queue.active()}
+            check(session!=null&&session.accountId==saved.get<String>("owner")&&session.subjectId==saved.get<String>("subject")&&session.generation==saved.get<Long>("generation")){"生活账号已切换，请从当前账号重新打开账本。"}
+            owner=session
+            if(edit!=null)observe(session) else{
+                val data=FinanceStore(app,session).read(section,period,zone,id,query,saved.get<String>("cursor"),saved.get<String>("before"),saved.get<String>("parent"),category,stats)
+                page=data
+                if(id!=null)data.period?.let{period=it;saved["date"]=it.atDay(1).toString()}
+                busy=false
+            }
+        } catch(c:CancellationException){throw c}catch(e:Exception){fail(e)} }
+    }
+    fun month(n:YearMonth){period=n;saved["date"]=n.atDay(1).toString();more(null)}
+    fun search(text:String,newCategory:String?=category){query=text.trim();saved["query"]=query;category=newCategory;saved["category"]=category;more(null)}
+    fun more(cursor:String?,day:String?=null){saved["cursor"]=cursor;saved["before"]=day;reload()}
+    fun start(mode:FinanceEdit,record:JSONObject?=null,use:JSONObject?=null){
+        if(busy||edit!=null||owner==null)return
+        val today=LocalDate.now(zone)
+        val date=if(YearMonth.from(today)==period)today else period.atDay(1)
+        val data=financeDraft(mode,period,date,zone,record,use)
+        if(mode==FinanceEdit.Occurrence)page?.body?.reviewRows("recurring_plans")?.firstOrNull {it.getString("id")==record?.getString("plan_id")}?.let{data.put("time_zone",it.getString("time_zone"))}
+        edit=mode;saved["edit"]=mode.name;draft=data;saved["draft"]=data.toString();saved["command"]=journalCommandId(UUID.randomUUID().toString())
+        observe(requireNotNull(owner))
+    }
+    fun change(key:String,value:Any?){
+        if(busy||locked||receipt!=null)return
+        draft=JSONObject(requireNotNull(draft).toString()).apply{if(value==null)remove(key) else put(key,value)}
+        saved["draft"]=draft.toString();error=null
+    }
+    private fun observe(session:ProductSession){
+        observation?.cancel();busy=true
+        observation=viewModelScope.launch{queue.submission(session,command).catch{fail(IllegalStateException("暂时无法读取本机回执。"))}
+            .collect{receipt=it;busy=false}}
+    }
+    fun save(){
+        val current=owner?:return;val mode=edit?:return
+        if(busy||receipt!=null)return
+        val payload=try{saved.get<String>("envelope")?.let{JournalCommand(mode.capability,JSONObject(it).getJSONObject("input"))}
+            ?:financeCommand(mode,requireNotNull(draft)).also{saved["envelope"]=it.envelope(command).toString()}}
+            catch(e:Exception){fail(e);return}
+        busy=true;error=null
+        work=viewModelScope.launch{try{queue.enqueue(current,command,payload);observe(current)}
+            catch(c:CancellationException){throw c}catch(e:Exception){fail(e)}}
+    }
+    fun discard(){observation?.cancel();listOf("edit","draft","command","envelope").forEach{saved.remove<String>(it)};edit=null;draft=null;receipt=null;reload()}
+    fun retry(){val current=owner?:return;if(busy)return;busy=true
+        work=viewModelScope.launch{try{queue.retry(current,command);observe(current)}catch(c:CancellationException){throw c}catch(e:Exception){fail(e)}}}
+    fun verify(){
+        val current=owner?:return;val mode=edit?:return;if(busy||receipt?.status!=JournalStatus.COMMITTED)return
+        busy=true;error=null
+        work=viewModelScope.launch{try{
+            val (target,revision)=withContext(Dispatchers.IO){
+                app.checkLifeAccount(current)
+                val row=requireNotNull(app.database.commands().command(command))
+                check(row.accountId==current.accountId&&row.subjectId==current.subjectId&&row.state=="committed"&&row.capability==mode.capability)
+                financeReceipt(mode,command,requireNotNull(draft),JSONObject(app.queue.receiptBody(row)))
+            }
+            val result=FinanceStore(app,current).read(section,period,zone,target)
+            if(mode==FinanceEdit.Allocation||mode==FinanceEdit.Settlement) foreignReadback(mode,requireNotNull(draft),result.rows.single(),revision)
+            else check(result.rows.single().getInt("revision")>=revision){"已保存，暂未读到对应修订。"}
+            id=target;saved["id"]=target;saved.remove<String>("cursor");saved.remove<String>("before")
+            discard()
+        }catch(c:CancellationException){throw c}catch(e:Exception){fail(e)}}
+    }
+}

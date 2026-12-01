@@ -124,7 +124,11 @@ class DeviceSettingsActivity : ComponentActivity() {
                         }
                     }
                     val devices by flow.collectAsStateWithLifecycle(initialValue = DeviceSyncStatus())
+                    val launch = rememberLifeChildLauncher(this@DeviceSettingsActivity)
                     DevicePanel(current, devices, hasScaleKey, bodyProfile, notice, ::finish,
+                        captureSettings = { LifeCaptureDeviceControls(current, app, onNotice = { notice = it }, open = { session ->
+                            launch(LifeCaptureActivity.intent(this@DeviceSettingsActivity, session))
+                        }) },
                         onProfile = { profile -> saveBodyProfile(current, profile) },
                         recovering = recovering, onRecover = { capture -> recover(current, capture) },
                         onControl = { capture, stop ->
@@ -306,7 +310,7 @@ class DeviceSettingsActivity : ComponentActivity() {
     owner: DeviceOwner, devices: DeviceSyncStatus, hasScaleKey: Boolean?, bodyProfile: ScaleProfileSettings?, notice: String?, onBack: () -> Unit,
     onProfile: (ScaleProfileSettings) -> Boolean, recovering: Boolean, onRecover: (DeviceCapture) -> Unit,
     onControl: (DeviceCapture, Boolean) -> Unit, onKey: (String) -> Boolean, healthAvailable: Boolean, onHealth: () -> Unit,
-    samsungAvailable: Boolean, onSamsung: (Boolean) -> Unit,
+    samsungAvailable: Boolean, onSamsung: (Boolean) -> Unit, captureSettings: @Composable () -> Unit,
 ) {
     var editingKey by remember { mutableStateOf(false) }
     var keyInput by remember { mutableStateOf("") }
@@ -372,6 +376,7 @@ class DeviceSettingsActivity : ComponentActivity() {
                     }
                 }
             }
+            item { DeviceSection("应用与付款采集") { captureSettings() } }
             if (healthAvailable) item {
                 DeviceSection("Health Connect") {
                     OutlinedButton(onClick = onHealth) { Text("授权并同步") }

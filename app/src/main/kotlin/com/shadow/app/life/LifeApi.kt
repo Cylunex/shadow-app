@@ -21,8 +21,11 @@ internal fun ShadowApp.checkLifeAccount(expected: ProductSession) {
     }
 }
 
+internal class LifeHttpFailure(val status:Int, message:String):IllegalStateException(message)
+
 internal suspend fun <T> readLifeApi(
-    app: ShadowApp, session: ProductSession, path: String, read: (InputStream) -> T
+    app: ShadowApp, session: ProductSession, path: String, body: JSONObject? = null,
+    onHeaders: ((length: Long, etag: String?) -> Unit)? = null, read: (InputStream) -> T
 ): T = withContext(Dispatchers.IO) {
     require(path.startsWith("/api/"))
     app.checkLifeAccount(session)
@@ -38,13 +41,22 @@ internal suspend fun <T> readLifeApi(
         connection.connectTimeout = 10_000
         connection.readTimeout = 30_000
         connection.setRequestProperty("Authorization", "Bearer ${fresh.accessToken}")
+        if (body != null) {
+            val bytes = body.toString().toByteArray(Charsets.UTF_8)
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.setFixedLengthStreamingMode(bytes.size)
+            connection.outputStream.use { it.write(bytes) }
+        }
         when (val code = connection.responseCode) {
             in 200..299 -> Unit
             401 -> error("生活会话已失效，请重新登录。")
-            403 -> error("当前生活账号无权查看这条记录。")
-            404 -> error("这条生活记录已不存在。")
+            403 -> throw LifeHttpFailure(code,"当前生活账号无权查看这条记录。")
+            404 -> throw LifeHttpFailure(code,"这条生活记录已不存在。")
             else -> error("生活服务暂时无法提供记录（HTTP $code）。")
         }
+        onHeaders?.invoke(connection.contentLengthLong, connection.getHeaderField("ETag"))
         connection.inputStream.use(read).also { app.checkLifeAccount(session) }
     } catch (_: IOException) {
         error("读取中断，请检查连接后重试。")

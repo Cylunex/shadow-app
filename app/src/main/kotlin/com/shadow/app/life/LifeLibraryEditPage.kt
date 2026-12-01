@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.ResourceRef
@@ -22,7 +23,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun LifeLibraryPage(
     host: ComponentActivity, owner: ProductSession, id: String, article: LifeArticle, editor: LifeLibraryEditor,
-    openOriginal: (String) -> Unit, refresh: () -> Unit,
+    openOriginal: (String, Int) -> Unit, reportPage: Int? = null, refresh: () -> Unit,
 ) {
     val ownerKey = libraryOwnerKey(owner, id)
     var ready by remember(ownerKey) { mutableStateOf(false) }
@@ -44,6 +45,8 @@ internal fun LifeLibraryPage(
     val parts = remember(article.text) { libraryParts(article.text.orEmpty()) }
     val list = rememberLazyListState()
     val uiScope = rememberCoroutineScope()
+    val focus = host.intent.getStringExtra("focusAnnotation")
+    var located by rememberSaveable(focus,id) { mutableStateOf(false) }
     val request = editor.commandId
     val draft = editor.draft
     val canNote = LibraryAction.Note.capability in capabilities
@@ -70,6 +73,9 @@ internal fun LifeLibraryPage(
                 !checked || editor.busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 else -> {
                     Text("本机没有这次请求的记录。")
+                    if (draft?.revision == article.revision && draft.action.capability in capabilities) Button(onClick = {
+                        editor.recover(owner,id,article,capabilities)
+                    }) { Text("继续提交原请求") }
                     OutlinedButton(onClick = review) { Text("重新打开资料") }
                 }
             }
@@ -85,12 +91,25 @@ internal fun LifeLibraryPage(
                 Text("这条资料已更新到修订 ${article.revision}。")
                 TextButton(onClick = review) { Text("查看当前内容") }
             }
+        } else if (draft.action == LibraryAction.Recognize) {
+            LibraryRecognitionForm(host,owner,article,editor,draft,capabilities,id)
         } else {
             LibraryWriteForm(draft, editor::change, editor::reset, {
                 editor.submit(owner, id, article, capabilities, draft)
             }, editor.error, draft.action.capability in capabilities)
         }
         return
+    }
+    LaunchedEffect(focus,article.revision) {
+        val note=article.notes.find { it.id==focus }
+        if (!located && note!=null) {
+            located=true
+            val pdf=note.pdf
+            val part=note.textPart(article,parts)
+            if(pdf!=null && note.revision==article.revision && article.originals.any { it.id==pdf.asset && it.mime=="application/pdf" })
+                openOriginal(pdf.asset,pdf.page)
+            else if(part!=null) list.scrollToItem(part+1)
+        }
     }
     LazyColumn(Modifier.safeDrawingPadding().fillMaxSize(), state = list, contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -99,22 +118,34 @@ internal fun LifeLibraryPage(
                 TextButton(onClick = host::finish) { Text("返回") }
                 Text("生活资料 · 修订 ${article.revision}", style = MaterialTheme.typography.labelLarge)
                 Text(article.title, style = MaterialTheme.typography.headlineMedium)
+                if(focus!=null) {
+                    val selected=article.notes.find { it.id==focus }
+                    Text(selected?.let { "所选批注 · "+it.text } ?: "该批注已无法读取。")
+                }
                 LifeRecordDiscussion(host, owner, ResourceRef("life.library_item", id))
                 article.url?.let { SelectionContainer { Text(it) } }
+                listOfNotNull(article.documentDate,article.category,article.tags?.takeIf{it.isNotEmpty()}?.joinToString("、")).takeIf{it.isNotEmpty()}?.let{Text(it.joinToString(" · "))}
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (LibraryAction.Revise.capability in capabilities && article.tags != null) OutlinedButton(onClick = {
                         editor.change(LibraryEdit(LibraryAction.Revise, article.revision, title = article.title,
-                            text = article.text.orEmpty(), url = article.url.orEmpty()))
+                            text = article.text.orEmpty(), url = article.url.orEmpty(),category=article.category.orEmpty(),
+                            documentDate=article.documentDate.orEmpty(),tagLines=article.tags.joinToString("\n")))
                     }) { Text("修订资料") }
                     if (canNote) TextButton(onClick = { editor.change(LibraryEdit(LibraryAction.Note, article.revision)) }) { Text("写笔记") }
                 }
                 article.reading?.let { position ->
                     Text("已读 ${position.percent}% · 修订 ${position.revision}", style = MaterialTheme.typography.bodySmall)
-                    if (position.revision == article.revision && parts.isNotEmpty()) {
+                    if (position.revision == article.revision && position.pdf?.let { pdf -> article.originals.any { it.id == pdf.asset && it.mime == "application/pdf" } } == true) {
+                        val pdf = requireNotNull(position.pdf)
+                        TextButton(onClick = { openOriginal(pdf.asset,pdf.page) }) { Text("继续阅读 PDF 第 ${pdf.page} 页") }
+                    } else if (position.revision == article.revision && position.pdf == null && parts.isNotEmpty()) {
                         val offset = position.offset ?: (article.text.orEmpty().length * position.progress).toInt()
                         val index = parts.indexOfLast { it.offset <= offset }.coerceAtLeast(0)
                         TextButton(onClick = { uiScope.launch { list.scrollToItem(index + 1) } }) { Text("继续阅读") }
                     }
+                }
+                if (LibraryAction.Recognize.capability in capabilities && article.originals.any { it.id == article.primaryOriginal && it.mime in visionFormats }) {
+                    OutlinedButton(onClick = { editor.change(LibraryEdit(LibraryAction.Recognize,article.revision)) }) { Text("识别原件") }
                 }
                 if (canMark && parts.isEmpty()) TextButton(onClick = {
                     editor.submit(owner, id, article, capabilities, LibraryEdit(LibraryAction.Position, article.revision))
@@ -137,8 +168,34 @@ internal fun LifeLibraryPage(
             }
         }
         items(article.originals, key = { "asset-${it.id}" }) { asset ->
-            OutlinedButton(onClick = { openOriginal(asset.id) }) {
+            if (asset.mime == "application/pdf" && reportPage != null) TextButton(onClick = { openOriginal(asset.id, reportPage) }) {
+                Text("查看报告原件第 ${reportPage} 页")
+            }
+            OutlinedButton(onClick = { openOriginal(asset.id, 1) }) {
                 Text("查看原件 · ${asset.mime} · ${(asset.bytes + 1023) / 1024} KB")
+            }
+        }
+        if (article.sources.isNotEmpty()) item { Text("原始来源", style = MaterialTheme.typography.titleMedium) }
+        itemsIndexed(article.sources) { _, source ->
+            Column {
+                val kind = mapOf("text" to "文字","link" to "链接","image" to "图片","file" to "文件","import" to "导入","manual" to "手动记录")[source.kind] ?: source.kind
+                Text(listOfNotNull(kind,source.date,source.zone).joinToString(" · "))
+                source.text?.let { SelectionContainer { Text(it) } }
+            }
+        }
+        if (article.snippets.isNotEmpty()) item { Text("可检索的原件内容", style = MaterialTheme.typography.titleMedium) }
+        itemsIndexed(article.snippets) { _, snippet ->
+            Column { Text("修订 ${snippet.revision}",style=MaterialTheme.typography.labelMedium); SelectionContainer { Text(snippet.text) } }
+        }
+        if (article.jobs.isNotEmpty()) item { Text("原件处理", style = MaterialTheme.typography.titleMedium) }
+        items(article.jobs,key = { "job-${it.id}" }) { job ->
+            Column {
+                val state = mapOf("queued" to "等待处理","running" to "处理中","completed" to "已完成","failed" to "失败")[job.state] ?: job.state
+                Text("${job.processor} · $state · 已尝试 ${job.tries} 次")
+                job.error?.let { Text(it) }
+                if (job.state == "failed" && LibraryAction.Retry.capability in capabilities) TextButton(onClick = {
+                    editor.submit(owner,id,article,capabilities,LibraryEdit(LibraryAction.Retry,article.revision,job=job.id))
+                }) { Text("重新处理") }
             }
         }
         if (article.notes.isNotEmpty()) item { Text("阅读笔记", style = MaterialTheme.typography.titleMedium) }
@@ -146,6 +203,13 @@ internal fun LifeLibraryPage(
             Column {
                 note.revision?.let { Text("修订 $it", style = MaterialTheme.typography.labelMedium) }
                 SelectionContainer { Text(note.text) }
+                LifeRecordDiscussion(host,owner,ResourceRef("life.library_annotation",note.id,parentId=id))
+                note.textPart(article, parts)?.let { index ->
+                    TextButton(onClick = { uiScope.launch { list.scrollToItem(index + 1) } }) { Text("定位到批注段落") }
+                }
+                note.pdf?.takeIf { pdf -> note.revision == article.revision && article.originals.any { it.id == pdf.asset && it.mime == "application/pdf" } }?.let { pdf ->
+                    TextButton(onClick = { openOriginal(pdf.asset,pdf.page) }) { Text("定位到原件第 ${pdf.page} 页") }
+                }
             }
         }
     }
@@ -161,14 +225,51 @@ private fun LibraryWriteForm(
         item { TextButton(onClick = back) { Text("返回资料") } }
         item { Text(draft.action.title, style = MaterialTheme.typography.headlineMedium) }
         item { Text("修订 ${draft.revision}", style = MaterialTheme.typography.labelMedium) }
+        draft.pdf?.let { item { Text("原件第 ${it.page} / ${draft.pages} 页") } }
         if (draft.action == LibraryAction.Revise) {
             item { OutlinedTextField(draft.title, { change(draft.copy(title = it)) }, Modifier.fillMaxWidth(), label = { Text("标题") }, singleLine = true) }
             item { OutlinedTextField(draft.text, { change(draft.copy(text = it)) }, Modifier.fillMaxWidth(), label = { Text("正文") }, minLines = 4, maxLines = 12) }
+            item { OutlinedTextField(draft.category.orEmpty(),{change(draft.copy(category=it.take(80)))},Modifier.fillMaxWidth(),label={Text("分类")},singleLine=true) }
+            item { OutlinedTextField(draft.documentDate.orEmpty(),{change(draft.copy(documentDate=it.take(10)))},Modifier.fillMaxWidth(),label={Text("资料日期（年-月-日）")},singleLine=true) }
+            item { OutlinedTextField(draft.tagLines.orEmpty(),{change(draft.copy(tagLines=it.take(1980)))},Modifier.fillMaxWidth(),label={Text("标签（每行一个）")},maxLines=5) }
             item { OutlinedTextField(draft.url, { change(draft.copy(url = it)) }, Modifier.fillMaxWidth(), label = { Text("链接") }, singleLine = true) }
         }
-        item { OutlinedTextField(draft.note, { change(draft.copy(note = it)) }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 8,
+        if (draft.action != LibraryAction.Position) item { OutlinedTextField(draft.note, { change(draft.copy(note = it)) }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 8,
             label = { Text(if (draft.action == LibraryAction.Revise) "修订说明（选填）" else "笔记内容") }) }
         error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
         item { Button(onClick = save, enabled = enabled) { Text("保存") } }
+    }
+}
+
+@Composable
+private fun LibraryRecognitionForm(host:ComponentActivity,owner:ProductSession,article:LifeArticle,editor:LifeLibraryEditor,
+    draft:LibraryEdit,capabilities:Set<String>,id:String) {
+    var models by remember(owner) { mutableStateOf<List<Pair<String,String>>?>(null) }
+    var error by remember(owner) { mutableStateOf<String?>(null) }
+    var retry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(owner,retry) {
+        error=null
+        try {
+            val zone = java.time.ZoneId.systemDefault()
+            val day = java.time.LocalDate.now(zone)
+            models=readLifeApi(host.application as ShadowApp,owner,"/api/life/capture-workspace?date=$day&time_zone=${android.net.Uri.encode(zone.id)}") { input ->
+                input.readLifeJson().reviewRows("screenshot_models").map { it.getString("id") to it.getString("name") }
+            }
+        } catch(cancel:CancellationException) { throw cancel } catch(e:Exception) { error=e.message ?: "识别模型暂时不可用。" }
+    }
+    LazyColumn(Modifier.fillMaxSize().safeDrawingPadding(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        item { TextButton(onClick=editor::reset){Text("返回资料")};Text("识别原件",style=MaterialTheme.typography.headlineSmall)
+            Text("所选模型将收到这份原件，用于识别正文。") }
+        if(models==null && error==null)item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        error?.let { item { JournalError(it) { retry++ } } }
+        if(models?.isEmpty()==true)item { Text("当前账号没有可用的原件识别模型。") }
+        items(models.orEmpty(),key={it.first}) { (key,name) ->
+            FilterChip(selected=draft.processor==key,onClick={editor.change(draft.copy(processor=key))},label={Text(name)})
+        }
+        item {
+            editor.error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
+            Button(enabled=models.orEmpty().any{it.first==draft.processor} && draft.action.capability in capabilities,
+                onClick={editor.submit(owner,id,article,capabilities,draft)}) { Text("交给所选模型识别") }
+        }
     }
 }

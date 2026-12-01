@@ -18,6 +18,7 @@ import java.time.format.DateTimeFormatter
 
 internal enum class TripFile(val title: String, val ext: String, val mime: String, val wire: String) {
     Text("文本行程单", "txt", "text/plain", "bundle"),
+    Html("离线 HTML 行程单", "html", "text/html", "bundle"),
     Calendar("日历 ICS", "ics", "text/calendar", "ics"),
     Track("轨迹 GPX", "gpx", "application/gpx+xml", "gpx")
 }
@@ -151,6 +152,31 @@ internal suspend fun tripExportBytes(id: String, format: TripFile, fetch: suspen
     val root = "/api/travel/trips/$id/export?format="
     val content = when (format) {
         TripFile.Text -> itinerary(verifiedTrip(id, fetch(root + "bundle")))
+        TripFile.Html -> {
+            val bundle=verifiedTrip(id,fetch(root+"bundle"))
+            val workspace=fetch("/api/travel/workspace?trip_id=$id")
+            check(workspace.getString("selected_trip_id")==id)
+            val checklist=workspace.optJSONObject("checklist")
+            if(checklist!=null)check(checklist.getString("trip_id")==id)
+            val title=bundle.getJSONObject("trip").getString("title")
+            val escapedTitle=android.text.TextUtils.htmlEncode(title)
+            val plan=itinerary(bundle).substringAfter('\n')
+            val states=mapOf("needed" to "待准备","packed" to "已备好","skipped" to "跳过")
+            buildString {
+                append("<!doctype html><html lang=zh-CN><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>")
+                append("<title>").append(escapedTitle).append("</title><style>body{max-width:48em;margin:auto;padding:1.5em;font:1.05em/1.6 sans-serif}pre{font:inherit;white-space:pre-wrap}h1,h2{line-height:1.25}</style><main><h1>")
+                append(escapedTitle).append("</h1><pre>").append(android.text.TextUtils.htmlEncode(plan)).append("</pre>")
+                if(checklist!=null){
+                    append("<h2>行李清单</h2><ul>")
+                    for(item in checklist.rows("items")){
+                        val line=listOfNotNull(states.getValue(item.getString("state")),item.getString("title"),item.value("note")).joinToString(" · ")
+                        append("<li>").append(android.text.TextUtils.htmlEncode(line)).append("</li>")
+                    }
+                    append("</ul>")
+                }
+                append("</main></html>")
+            }
+        }
         TripFile.Calendar -> checkedContent(fetch(root + "ics"),id,"ics",format.mime,format.ext).also { calendar ->
             val lines = calendar.split("\r\n")
             if (lines.firstOrNull() != "BEGIN:VCALENDAR" || lines.takeLast(2) != listOf("END:VCALENDAR","") ||

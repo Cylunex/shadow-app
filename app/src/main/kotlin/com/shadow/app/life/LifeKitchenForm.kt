@@ -61,22 +61,22 @@ import java.time.LocalDate
             }
             KitchenAction.Recipe -> {
                 item { field("title","食谱名称") }; item { field("servings","基准份数") }
-                if (draft.baseId != null) {
-                    val rows = model.record?.kRows("items").orEmpty()
-                    item { Text("已有食材",style = MaterialTheme.typography.titleMedium) }
-                    itemsIndexed(rows) { _,item ->
-                        val snap = item.getJSONObject("snapshot")
-                        Text(listOfNotNull(snap.kText("name"),snap.kText("quantity")?.kitchenQuantity(),snap.kText("unit")).joinToString(" "))
-                    }
+                if (draft.baseId == null) item { RecipeImportBox(draft,model::change) }
+                else {
+                    item { ImportChoice("食谱状态",draft.value("state"),mapOf("active" to "使用中","archived" to "归档")) { change("state",it) } }
+                    item { field("reason","修订说明（选填）") }
                 }
             }
             KitchenAction.Item -> item { Text("购物项 · ${shoppingStates[draft.value("state")]}") }
         }
         if (adding) {
-            itemsIndexed(draft.ingredients) { index,ingredient -> Row {
-                Text(listOf(ingredient.name,ingredient.quantity,ingredient.unit).filter(String::isNotBlank).joinToString(" "),Modifier.weight(1f))
-                TextButton(onClick = { model.change(draft.copy(ingredients = draft.ingredients.filterIndexed { i,_ -> i != index })) }) { Text("移除") }
-            } }
+            itemsIndexed(draft.ingredients) { index,ingredient ->
+                if (draft.action == KitchenAction.Recipe) RecipeIngredientEditor(draft,index,ingredient,model::change)
+                else Row {
+                    Text(listOf(ingredient.name,ingredient.quantity,ingredient.unit).filter(String::isNotBlank).joinToString(" "),Modifier.weight(1f))
+                    TextButton(onClick = { model.change(draft.copy(ingredients = draft.ingredients.filterIndexed { i,_ -> i != index })) }) { Text("移除") }
+                }
+            }
             item { field("ingredient",if (draft.action == KitchenAction.Build) "购买品名" else "食材名称") }
             item { field("ingredientQty","数量（选填）") }; item { field("ingredientUnit","单位（随数量填写）") }
             item { OutlinedButton(onClick = model::addIngredient) { Text(if (draft.action == KitchenAction.Build) "加入购物项" else "加入食材") } }

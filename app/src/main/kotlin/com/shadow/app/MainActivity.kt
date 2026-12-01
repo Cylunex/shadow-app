@@ -5,6 +5,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.shadow.app.life.LocalLifeLaunch
 import android.os.Bundle
 import android.net.Uri
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import com.shadow.app.life.MealPhotoVault
+import com.shadow.life.ShadowApp
 import androidx.lifecycle.ViewModelProvider
 import androidx.compose.ui.text.style.TextOverflow
 import android.view.WindowManager
@@ -97,6 +101,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        (application as? ShadowApp)?.let { life -> lifecycleScope.launch { MealPhotoVault.recoverActive(life) } }
         pendingCollection = savedInstanceState?.getString("pending-library-text")
         if (savedInstanceState == null) receiveShare(intent)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)

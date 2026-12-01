@@ -1,0 +1,49 @@
+package com.shadow.app.life
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import org.json.JSONArray
+import org.json.JSONObject
+
+@Composable internal fun ForeignAllocations(m:FinanceModel,d:JSONObject,enabled:Boolean){
+    val rows=d.reviewRows("allocations")
+    Text("分摊人及原币份额",style=MaterialTheme.typography.titleMedium)
+    fun write(updated:List<JSONObject>){m.change("allocations",JSONArray(updated))}
+    rows.forEachIndexed{index,row->
+        fun update(key:String,value:String){write(rows.mapIndexed{i,r->if(i==index)JSONObject(r.toString()).put(key,value) else r})}
+        OutlinedTextField(row.optString("participant_label"),{update("participant_label",it.take(100))},label={Text("分摊人")},enabled=enabled)
+        OutlinedTextField(row.optString("original_amount"),{update("original_amount",it.take(27))},label={Text("原币份额")},enabled=enabled)
+        TextButton(onClick={write(rows.filterIndexed{i,_->i!=index})},enabled=enabled){Text("移除分摊人")}
+    }
+    if(rows.size<20)OutlinedButton(onClick={write(rows+JSONObject().put("participant_label","").put("original_amount",""))},enabled=enabled){Text("添加分摊人")}
+}
+@OptIn(ExperimentalLayoutApi::class)
+@Composable internal fun ForeignRecords(model:FinanceModel,page:FinancePage,open:(String)->Unit,source:(DayRecordTarget)->Unit){
+    if(model.id==null){
+        Button(onClick={model.start(FinanceEdit.Foreign)}){Text("记外币款项")}
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){
+            for((key,label) in mapOf("" to "全部","pending" to "待结算","settled" to "已结算"))FilterChip(model.query==key,{model.search(key)},label={Text(label)})
+        }
+        if(page.rows.isEmpty())Text("没有匹配的外币流水。")
+        page.rows.forEach{r->ReviewRow(r.reviewText("counterparty")?:r.getString("occurred_on"),lifeMoneyText(r.getString("amount"),r.getString("currency"),r.getInt("source_scale"))){open(r.getString("id"))}}
+        if(page.truncated)Text("当前显示最近 100 笔。")
+        return
+    }
+    val r=page.rows.single();Text(r.reviewText("counterparty")?:"原币流水",style=MaterialTheme.typography.headlineSmall)
+    Text(lifeMoneyText(r.getString("amount"),r.getString("currency"),r.getInt("source_scale"))+" · "+r.getString("occurred_on"))
+    r.reviewText("base_amount")?.let{Text("参考换算 $it ${r.getString("base_currency")} · 汇率 ${r.getString("rate")}")
+        r.reviewText("quoted_at")?.let{v->Text("报价时间 $v")};r.reviewText("source_ref")?.let{v->Text("报价来源 $v")}}
+    val settlement=r.optJSONObject("settlement")
+    if(settlement!=null){Text("实际结算 ${moneyLine(settlement,"amount")} · ${settlement.getString("settled_on")}");settlement.reviewText("source_ref")?.let{Text("账单来源 $it")}}
+    else if(r.getString("currency")!="CNY")OutlinedButton(onClick={model.start(FinanceEdit.Settlement,r)}){Text("补银行实际结算")}
+    OutlinedButton(onClick={source(DayRecordTarget("money","money_entry",r.getString("id"),null))}){Text("打开原收支记录与卡片")}
+    r.reviewText("trip_id")?.let{trip->TextButton(onClick={source(DayRecordTarget("travel","trip",trip,null))}){Text("查看关联旅程")}}
+    for(a in r.reviewRows("allocations")){
+        val state=a.getString("state")
+        ReviewRow(a.getString("participant_label"),a.getString("original_amount")+" "+r.getString("currency")+" · "+when(state){"settled"->"已结清";"waived"->"已免除";else->"待结清"})
+        if(state=="unsettled")TextButton(onClick={model.start(FinanceEdit.Allocation,r,a)}){Text("更新分摊状态")}
+    }
+}

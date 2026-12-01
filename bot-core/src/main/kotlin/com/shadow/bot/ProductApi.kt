@@ -221,9 +221,11 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         return parseResourceList(project, request(path))
     }
 
-    override suspend fun resource(ref: ResourceRef): ResourcePage =
-        parseResourcePage(ref, request("resource?kind=${encode(ref.kind)}&id=${encode(ref.id)}" +
+    override suspend fun resource(ref: ResourceRef): ResourcePage {
+        require(ref.weightThrough == null || ref.lifeSourceScope != null) { "体重趋势卡缺少生活账号来源。" }
+        return parseResourcePage(ref, request("resource?kind=${encode(ref.kind)}&id=${encode(ref.id)}" +
             ref.lifeSourceScope?.let { "&lifeSourceScope=$it" }.orEmpty() + ref.parentId?.let { "&parentId=${encode(it)}" }.orEmpty()))
+    }
 
     override suspend fun projectPreview(project: EcosystemProject): ProjectPreview {
         requireNotNull(project.preview) { "项目未提供数据预览。" }

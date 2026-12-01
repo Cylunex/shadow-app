@@ -16,6 +16,14 @@ import org.robolectric.annotation.Config
 class LifeCollectionTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun libraryFiltersIncludeHistoricalItemAliasesOnEveryPageAndKeepTheBatchAndThumbnail() {
+        val uri=android.net.Uri.parse(LifeCollection.Library.path("海边","cursor/2",libraryType="image"))
+        assertEquals("image,photo,screenshot",uri.getQueryParameter("item_types"))
+        assertEquals("海边",uri.getQueryParameter("q"));assertEquals("cursor/2",uri.getQueryParameter("cursor"))
+        val page=LifeCollection.Library.page(JSONObject("""{"items":[{"id":"library_image1","kind":"library_item","title":"相片","batch_id":"upload_1","library_preview":{"source":"album","image_version_id":"asset_image1"}}]}"""),"")
+        val row=page.rows.single();assertEquals("upload_1",row.batch);assertEquals("asset_image1",row.thumbnail);assertTrue(row.library)
+    }
+
     @Test fun searchAndPagingKeepAuthorityInDeclaredDomain() {
         val path = LifeCollection.Money.path("票 & 茶", "next/?")
         val uri = android.net.Uri.parse(path)

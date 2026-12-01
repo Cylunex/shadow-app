@@ -3,6 +3,9 @@ package com.shadow.app.life
 import android.net.Uri
 import org.json.JSONObject
 
+internal val libraryTypes = mapOf("image" to ("图片" to "image,photo,screenshot"),"document" to ("文件" to "document,file"),
+    "link" to ("链接" to "link,web,url"),"note" to ("笔记" to "note"),"ticket" to ("票券" to "ticket,receipt"))
+
 internal enum class LifeCollection(val title: String, val domain: String, val description: String) {
     Search("跨分类搜索", "search", "在餐食、账本、健康、行程和资料中查找"),
     Money("账本与购买", "money", "收支、退款与购买记录"),
@@ -12,8 +15,9 @@ internal enum class LifeCollection(val title: String, val domain: String, val de
     Items("我的物品", "items", "位置、保修与持有记录"),
     Plans("生活项目", "plans", "目标、里程碑与行动");
 
-    fun path(query: String, cursor: String?, expensesOnly: Boolean = false): String {
+    fun path(query: String, cursor: String?, expensesOnly: Boolean = false, libraryType: String? = null): String {
         require(!expensesOnly || this == Money)
+        require(libraryType == null || (this == Library && libraryType in libraryTypes))
         val base = when (this) {
             Search -> "/api/search?view=facts&limit=50"
             Items -> "/api/life/owned-items?limit=100"
@@ -21,12 +25,12 @@ internal enum class LifeCollection(val title: String, val domain: String, val de
             else -> "/api/$domain?limit=50"
         }
         return base + (if (expensesOnly) "&entry_type=expense" else "") + (if (query.isNotBlank() && this != Plans) "&q=${Uri.encode(query)}" else "") +
-            (cursor?.let { "&cursor=${Uri.encode(it)}" } ?: "")
+            (libraryType?.let { "&item_types=" + Uri.encode(libraryTypes.getValue(it).second) }.orEmpty()) + (cursor?.let { "&cursor=${Uri.encode(it)}" } ?: "")
     }
 }
 
 internal data class CollectionRow(
-    val id: String, val title: String, val subtitle: String, val target: DayRecordTarget?, val library: Boolean,
+    val id: String, val title: String, val subtitle: String, val target: DayRecordTarget?, val library: Boolean, val batch: String? = null, val thumbnail:String?=null,
 ) { val key get() = (target?.domain ?: "library") + "/" + (target?.kind ?: "library_item") + "/" + id }
 internal data class CollectionPage(val rows: List<CollectionRow>, val next: String?, val limited: Boolean)
 private fun JSONObject.stringOrNull(key: String) = if (isNull(key)) null else getString(key).trim().takeIf(String::isNotEmpty)
@@ -56,11 +60,12 @@ internal fun LifeCollection.page(data: JSONObject, query: String): CollectionPag
                 item.stringOrNull("amount")?.let { amount ->
                     item.stringOrNull("currency")?.let { currency -> lifeMoneyText(amount, currency, item.optInt("source_scale", -1)) }
                 },
-                preview?.stringOrNull("excerpt"))
+                preview?.stringOrNull("source"),preview?.stringOrNull("excerpt"))
         }.filterNotNull().distinct().joinToString(" · ")
         if (this == LifeCollection.Plans && !title.contains(query, true) && !details.contains(query, true)) return@mapNotNull null
         CollectionRow(id, title, details, target.takeIf { it.path != null },
-            sourceDomain == "library" && kind == "library_item" && id.matches(Regex("library_[a-zA-Z0-9_-]{1,120}")))
+            sourceDomain == "library" && kind == "library_item" && id.matches(Regex("library_[a-zA-Z0-9_-]{1,120}")), item.stringOrNull("batch_id"),
+            preview?.stringOrNull("image_version_id")?.takeIf { it.matches(Regex("[a-z][a-z0-9_]{7,127}")) })
     }
     val next = data.stringOrNull("next_cursor")
     require(next == null || next.length <= 1000)

@@ -138,7 +138,7 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
     private fun openEditor(edit: ManagedEdit, source: JSONObject?, selected: JSONObject?, session: ProductSession) {
         val packed = if (source == null) null else JSONObject().apply {
             // Large event logs, document bodies and other actions never enter the saved draft.
-            val keys = if (collection == LifeCollection.Items) listOf("id","revision","name","location","location_path","ownership_state","started_on","return_by","warranty_ends_on")
+            val keys = if (collection == LifeCollection.Items) listOf("id","revision","name","location","location_path","ownership_state","started_on","return_by","warranty_ends_on","documents")
                 else listOf("id","revision","title","goal","state","starts_on","ends_on","milestones")
             for (k in keys) if (source.has(k)) put(k, source.get(k))
         }

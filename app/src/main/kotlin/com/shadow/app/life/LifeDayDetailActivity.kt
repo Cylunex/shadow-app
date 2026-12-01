@@ -28,6 +28,32 @@ class LifeDayDetailActivity : ComponentActivity() {
     companion object {
         internal fun intent(context: Context, owner: ProductSession, target: DayRecordTarget): Intent {
             require(target.path != null)
+            if (target.domain=="assistant") return when(target.kind) {
+                "assistant_thread" -> LifeAssistantActivity.intent(context,owner,threadId=target.id)
+                "assistant_message" -> LifeAssistantActivity.intent(context,owner,threadId=target.parentId).putExtra("focusMessage",target.id)
+                else -> LifeAssistantActivity.intent(context,owner,when(target.kind){
+                    "assistant_task" -> "tasks"; "assistant_learning" -> "learning"; else -> "intentions"
+                }).putExtra("entryId",target.id)
+            }
+            if (target.kind == "amount_evidence") return LifeAmountEvidenceActivity.intent(context,owner,requireNotNull(target.parentId),target.id)
+            if (target.domain == "finance") return LifeFinanceActivity.intent(context,owner,LifeFinanceSection.entries.single { it.kind == target.kind },target.id)
+            if (target.kind == "activity_capture") return LifeCaptureActivity.intent(context,owner,target.kind,target.id)
+            if (target.domain == "captures") return LifeCaptureActivity.intent(context,owner,target.kind,target.id)
+            if (target.kind == "dish_preference") return LifeDiningActivity.intent(context,owner,prefId = target.id)
+            if (target.kind == "merchant_dish") return LifeDiningActivity.intent(context,owner,foodId = target.id)
+            if (target.domain == "personal") return LifePersonalActivity.record(context,owner,target.kind,target.id)
+            when (target.kind) {
+                "import_batch" -> return LifeImportActivity.intent(context, owner, batchId = target.id)
+                "import_candidate" -> return LifeImportActivity.intent(context, owner, batchId = target.parentId, candidateId = target.id)
+                "import_file" -> return LifeImportActivity.intent(context, owner, fileId = target.id)
+                "review" -> return LifeReviewActivity.intent(context, owner, LifeReviewSection.Reviews, target.id)
+                "interval_event" -> return LifeReviewActivity.intent(context, owner, LifeReviewSection.Intervals, target.id)
+                "health_episode" -> return LifeReviewActivity.intent(context, owner, LifeReviewSection.Episodes, target.id)
+                "lab_result" -> return LifeReviewActivity.intent(context, owner, LifeReviewSection.Labs, target.id)
+                "trip" -> return LifeTravelActivity.intent(context, owner, tripId = target.id)
+                "place", "travel_map", "day_plan", "track", "connection", "diary", "checklist", "version", "run" ->
+                    return LifeTravelActivity.intent(context, owner, target.parentId, target.kind, target.id)
+            }
             if (target.domain == "kitchen") return LifeKitchenActivity.intent(context, owner, target.kind, target.id, target.parentId)
             if (target.kind == "workout_session") return LifeTrainingActivity.intent(context, owner, sessionId = target.id)
             if (target.kind == "workout_plan") return LifeTrainingActivity.intent(context, owner, planId = target.id)
@@ -56,6 +82,8 @@ class LifeDayDetailActivity : ComponentActivity() {
             val launchChild = rememberLifeChildLauncher(this@LifeDayDetailActivity)
             var attempt by remember { mutableIntStateOf(0) }
             var detail by remember(visibility, attempt) { mutableStateOf<DayRecordDetail?>(null) }
+            var canVoid by remember(visibility,attempt){mutableStateOf(false)}
+            var sleepFact by remember(visibility,attempt) { mutableStateOf<org.json.JSONObject?>(null) }
             var purchaseRecordId by remember(visibility, attempt) { mutableStateOf<String?>(null) }
             var selectedTarget by remember(visibility, attempt) { mutableStateOf(target) }
             var owner by remember(visibility, attempt) { mutableStateOf<ProductSession?>(null) }
@@ -74,8 +102,10 @@ class LifeDayDetailActivity : ComponentActivity() {
                         check(kind == "measurement" || kind == "observation") { "这次测量的来源已变化。" }
                         target.copy(kind = kind)
                     } else target
+                    canVoid = target.kind in setOf("purchase","money_entry") && record.optString("state")=="confirmed"
                     var value = canonical.readDetail(record)
                     selectedTarget = canonical
+                    if (target.kind == "money_entry") purchaseRecordId = record.getString("record_id")
                     if (target.kind == "purchase") {
                         val recordId = record.getString("record_id")
                         purchaseRecordId = recordId
@@ -100,6 +130,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                             date = intent.getStringExtra("refundDate")?.let(java.time.LocalDate::parse))
                         else -> null
                     }
+                    if (canonical.kind=="sleep_session") sleepFact=record.getJSONObject("fact")
                     if (route == null) detail = value
                     else {
                         if (callingActivity?.packageName == packageName) {
@@ -129,6 +160,13 @@ class LifeDayDetailActivity : ComponentActivity() {
                         item { Text(record.title, style = MaterialTheme.typography.headlineSmall) }
                         val session = owner
                         if (session != null) {
+                            if (target.kind in setOf("money_entry","purchase")) purchaseRecordId?.let { source -> item {
+                                TextButton(onClick={launchChild(LifeAmountEvidenceActivity.intent(this@LifeDayDetailActivity,session,source))}) { Text("核对金额依据") }
+                            } }
+                            if(target.kind=="library_annotation") item {
+                                OutlinedButton(onClick={ launchChild(LifeReferenceActivity.forAccount(this@LifeDayDetailActivity,
+                                    requireNotNull(target.parentId),session.accountId,session.subjectId).putExtra("focusAnnotation",target.id)) }) { Text("在原资料中定位批注") }
+                            }
                             selectedTarget.cardRef()?.let { ref -> item { LifeRecordDiscussion(this@LifeDayDetailActivity, session, ref) } }
                             if (target.kind == "owned_item" || target.kind == "project") item {
                                 val section = if (target.domain == "items") LifeCollection.Items else LifeCollection.Plans
@@ -136,7 +174,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                                     launchChild(LifeManagedActivity.intent(this@LifeDayDetailActivity, session, section, target.id))
                                 }) { Text(if (section == LifeCollection.Items) "管理物品" else "管理项目") }
                             }
-                            purchaseRecordId?.let { recordId -> item {
+                            purchaseRecordId?.takeIf { target.kind=="purchase" }?.let { recordId -> item {
                                 OutlinedButton(onClick = { launchChild(LifeAfterSaleActivity.intent(this@LifeDayDetailActivity, session, recordId = recordId)) }) {
                                     Text("查看商品与售后")
                                 }
@@ -145,6 +183,10 @@ class LifeDayDetailActivity : ComponentActivity() {
                                 OutlinedButton(onClick = { launchChild(LifeMoneyCorrectionActivity.intent(this@LifeDayDetailActivity, session, target.id)) }) {
                                     Text("更正收支")
                                 }
+                            }
+                            if (canVoid) item {
+                                val type=if(target.kind=="purchase")VoidKind.Purchase else VoidKind.Money
+                                TextButton(onClick={startActivity(LifeRecordVoidActivity.intent(this@LifeDayDetailActivity,type,target.id,session.accountId,session.subjectId,session.generation))}){Text("作废这条${type.title}记录")}
                             }
                             if (record.refundable != null) item {
                                 DailyEntryButton(DailyEntry.Refund, session, record.refundable.id, record.refundable.currency, open = launchChild)
@@ -165,6 +207,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                                 TextButton(onClick = { launchChild(LifeDayDetailActivity.intent(this@LifeDayDetailActivity, session, next)) }) { Text(label) }
                             }
                         }
+                        sleepFact?.let { fact -> item { LifeHealthSleepFacts(fact) } }
                         items(record.fields) { (label, value) ->
                             Column {
                                 Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

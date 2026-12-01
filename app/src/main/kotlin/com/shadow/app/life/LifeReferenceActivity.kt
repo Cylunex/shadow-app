@@ -27,60 +27,18 @@ import android.webkit.MimeTypeMap
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-internal data class LifeLibraryLink(val id: String, val revision: Long?) {
-    companion object {
-        private val link = Regex("""shadow://life/library/(library_[A-Za-z0-9_-]{1,120})(?:\?revision=([1-9][0-9]{0,9}))?""")
-        fun parse(uri: Uri?): LifeLibraryLink? {
-            val match = link.matchEntire(uri?.toString().orEmpty()) ?: return null
-            return LifeLibraryLink(match.groupValues[1], match.groups[2]?.value?.toLong())
-        }
-    }
-}
-
-internal data class LifeOriginal(val id: String, val mime: String, val bytes: Long, val digest: String)
-internal data class LifeArticle(
-    val title: String, val revision: Long, val text: String?, val url: String?, val originals: List<LifeOriginal>,
-    val tags: List<String>?, val notes: List<LibraryNote>, val reading: LibraryPosition?,
-)
-
-internal class LibraryRevisionChanged(val latest: Long, expected: Long) :
-    IllegalStateException("这条引用指向修订 $expected，资料已更新到修订 $latest。")
-
-internal fun LifeLibraryLink.resolve(data: JSONObject): LifeArticle {
-    val item = data.getJSONObject("item")
-    check(item.getString("id") == id && item.getString("state") == "active") { "这条资料已无法读取。" }
-    val current = item.getLong("current_revision")
-    if (revision != null && current != revision) throw LibraryRevisionChanged(current, revision)
-    val revisions = data.getJSONArray("revisions")
-    val snapshot = (0 until revisions.length()).map(revisions::getJSONObject)
-        .firstOrNull { it.getString("item_id") == id && it.getLong("revision") == current }
-        ?: error("当前修订的正文暂时不可用。")
-    val sources = data.getJSONArray("sources")
-    val assets = (0 until sources.length()).mapNotNull { index ->
-        val asset = sources.getJSONObject(index).optJSONObject("asset") ?: return@mapNotNull null
-        LifeOriginal(asset.getString("id"), asset.getString("media_type"), asset.getLong("byte_size"), asset.getString("sha256"))
-    }.distinctBy { it.id }
-    fun field(key: String) = if (snapshot.isNull(key)) null else snapshot.getString(key).takeIf(String::isNotBlank)
-    val tags = snapshot.optJSONArray("tags")?.let { values -> (0 until values.length()).map(values::getString) }
-    val notes = data.optJSONArray("annotations")?.let { rows -> (0 until rows.length()).map(rows::getJSONObject) }.orEmpty().map { row ->
-        check(row.getString("item_id") == id) { "批注与资料不一致。" }
-        val anchor = row.optJSONObject("anchor")
-        LibraryNote(row.getString("id"), row.getString("note"), anchor?.optLong("item_revision")?.takeIf { it > 0 })
-    }
-    val reading = data.optJSONObject("reading_state")?.let { LibraryPosition.read(id, it) }
-    return LifeArticle(item.getString("title"), current, field("text"), field("url"), assets, tags, notes, reading)
-}
-
 class LifeReferenceActivity : ComponentActivity() {
     companion object {
         private const val EXPECTED_ACCOUNT = "com.shadow.app.life.REFERENCE_ACCOUNT"
 
-        fun forAccount(context: Context, itemId: String, accountId: String, subjectId: String? = null): Intent {
+        fun forAccount(context: Context, itemId: String, accountId: String, subjectId: String? = null, revision: Long? = null, page: Int? = null): Intent {
             require(accountId.isNotBlank())
-            val uri = Uri.Builder().scheme("shadow").authority("life").appendPath("library").appendPath(itemId).build()
+            require(page == null || (page > 0 && revision != null))
+            val uri = Uri.Builder().scheme("shadow").authority("life").appendPath("library").appendPath(itemId)
+                .apply { revision?.let { appendQueryParameter("revision", it.toString()) } }.build()
             require(LifeLibraryLink.parse(uri) != null)
             return Intent(context, LifeReferenceActivity::class.java).setAction(Intent.ACTION_VIEW).setData(uri)
-                .putExtra(EXPECTED_ACCOUNT, accountId).putExtra("subject", subjectId)
+                .putExtra(EXPECTED_ACCOUNT, accountId).putExtra("subject", subjectId).putExtra("pdfPage",page ?: 0)
         }
     }
 
@@ -109,6 +67,8 @@ class LifeReferenceActivity : ComponentActivity() {
             var error by remember(generation) { mutableStateOf<String?>(null) }
             var login by remember(generation) { mutableStateOf(false) }
             var openOriginal by rememberSaveable { mutableStateOf<String?>(null) }
+            var initialPage by rememberSaveable { mutableIntStateOf(1) }
+            var originalRevision by rememberSaveable { mutableLongStateOf(-1) }
             var exportOwner by rememberSaveable { mutableStateOf<String?>(null) }
             var exportGeneration by rememberSaveable { mutableLongStateOf(-1) }
             var exportId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -148,7 +108,7 @@ class LifeReferenceActivity : ComponentActivity() {
                 catch (_: Exception) { error = "无法读取生活资料，请重新打开。" }
             }
             Surface(Modifier.fillMaxSize()) {
-                val original = article?.originals?.find { it.id == openOriginal }
+                val original = article?.takeIf { it.revision == originalRevision }?.originals?.find { it.id == openOriginal }
                 val owner = session
                 if (original != null && owner != null) {
                     Column(Modifier.fillMaxSize()) {
@@ -161,11 +121,20 @@ class LifeReferenceActivity : ComponentActivity() {
                                 val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(original.mime) ?: "bin"
                                 exporter.launch("生活资料-${original.id}.$ext")
                             }
-                        }, onBack = { openOriginal = null })
+                        }, onBack = { openOriginal = null }, initialPage = initialPage,
+                            onReadPage = { action, page, count ->
+                                val current = requireNotNull(article)
+                                editor.bind(libraryOwnerKey(owner,requireNotNull(link).id))
+                                editor.change(LibraryEdit(action,current.revision,pdf = LibraryPdfPlace(original.id,page),pages = count))
+                                openOriginal = null
+                            })
                     }
                 } else if (article != null && owner != null && link != null) {
                     LifeLibraryPage(this@LifeReferenceActivity, owner, link.id, requireNotNull(article), editor,
-                        openOriginal = { openOriginal = it }, refresh = { generation++ })
+                        openOriginal = { asset, page ->
+                            originalRevision = requireNotNull(article).revision
+                            initialPage = page; openOriginal = asset
+                        }, reportPage = intent.getIntExtra("pdfPage",0).takeIf { it > 0 && !readLatest && link.revision == article?.revision }, refresh = { generation++ })
                 } else LazyColumn(Modifier.safeDrawingPadding().fillMaxSize(), contentPadding = PaddingValues(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item { TextButton(onClick = { finish() }) { Text("返回") } }

@@ -1,0 +1,263 @@
+package com.shadow.app.life
+
+import android.app.Application
+import android.net.Uri
+import androidx.compose.runtime.*
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import com.shadow.life.ProductSession
+import com.shadow.life.ShadowApp
+import kotlinx.coroutines.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+import java.util.UUID
+
+internal class LifeAssistantModel(application: Application,private val saved: SavedStateHandle): AndroidViewModel(application) {
+    private val app=application as ShadowApp
+    private val store=AndroidLifeJournalStore(app)
+    val section=saved.get<String>("page") ?: "threads"
+    val thread: String?=saved["thread"]
+    var owner by mutableStateOf<ProductSession?>(null);private set
+    var focusedMessage by mutableStateOf<JSONObject?>(null)
+        private set
+    var focusedEntry by mutableStateOf<JSONObject?>(null)
+        private set
+    var threads by mutableStateOf(emptyList<JSONObject>());private set
+    var messages by mutableStateOf(emptyList<JSONObject>());private set
+    var earlier by mutableStateOf<String?>(null);private set
+    var runs by mutableStateOf(emptyList<JSONObject>());private set
+    var run by mutableStateOf<AssistantRun?>(null);private set
+    var uncertain by mutableStateOf(saved.get<Boolean>("attempt")==true);private set
+    var items by mutableStateOf(emptyList<JSONObject>());private set
+    var next by mutableStateOf<Int?>(null);private set
+    var all by mutableStateOf(saved.get<Boolean>("all")==true);private set
+    var on by mutableStateOf(saved.get<String>("day") ?: LocalDate.now().toString());private set
+    var form by mutableStateOf(saved.get<String>("editor")?.let(::JSONObject));private set
+    var evidence by mutableStateOf(emptyList<JSONObject>());private set
+    var submission by mutableStateOf<JournalSubmission?>(null);private set
+    var known by mutableStateOf(false);private set
+    var verified by mutableStateOf(false);private set
+    var busy by mutableStateOf(false);private set
+    var error by mutableStateOf<String?>(null);private set
+    var selectedReceipt by mutableStateOf<AssistantOperation?>(null);private set
+    private var work: Job?=null
+    private var observer: Job?=null
+    private var queue: Job?=null
+    private suspend fun get(o: ProductSession,path: String)=readLifeApi(app,o,path) { it.readLifeJson(12*1024*1024) }
+    private suspend fun post(o: ProductSession,name: String,body: JSONObject)=assistantPost(app,o,"/api/agent/foundation/$name",body)
+    private fun issue(e: Exception)=if(e is IllegalStateException || e is IllegalArgumentException) e.localizedMessage ?: "助手记录暂不可用。" else "连接中断，请重新读取会话或资料。"
+    private fun action(work: suspend (ProductSession)->Unit) {
+        val o=owner ?: return
+        if(busy) return
+        busy=true;error=null
+        this.work=viewModelScope.launch {
+            try { withContext(Dispatchers.IO){app.checkLifeAccount(o)};work(o) }
+            catch(c: CancellationException){throw c}
+            catch(e: Exception){if(still(o)) error=issue(e) else owner=null}
+            finally { busy=false }
+        }
+    }
+    private suspend fun still(o: ProductSession)=withContext(Dispatchers.IO){runCatching { app.checkLifeAccount(o) }.isSuccess}
+    fun pause(){observer?.cancel()}
+    fun resume() {
+        observer?.cancel();queue?.cancel();work?.cancel();owner=null;focusedEntry=null;focusedMessage=null;run=null;items=emptyList();threads=emptyList();messages=emptyList();runs=emptyList()
+        evidence=emptyList();selectedReceipt=null;earlier=null;next=null;known=false;submission=null;verified=false;busy=true;error=null
+        work=viewModelScope.launch {
+            try {
+                val o=withContext(Dispatchers.IO){store.active()}
+                require(o!=null && o.accountId==saved.get<String>("owner") && o.subjectId==saved.get<String>("subject") && o.generation==saved.get<Long>("generation")) { "生活账号已切换，请从当前账号重新打开。" }
+                require(section in assistantSections && (thread==null || section=="threads"));owner=o
+                when {
+                    section!="threads" && saved.get<String>("entryId")!=null -> {
+                        val id=assistantId(requireNotNull(saved.get<String>("entryId")))
+                        val args=JSONObject().put("id",id).put("limit",1)
+                        if(section=="tasks") args.put("include_terminal",true)
+                        else args.put("include_inactive",true).put("on",LocalDate.now().toString())
+                        focusedEntry=post(o,section,args).children("items").singleOrNull()?.takeIf{it.getString("id")==id}
+                            ?: error("这条助手记录已不可用。")
+                        if(form!=null)watchQueue(o)
+                    }
+                    section!="threads" -> {
+                        if (section=="learning" && form==null && saved.get<Boolean>("usedEvidence")!=true) saved.get<String>("evidence")?.let { id ->
+                            val op=AssistantOperation.read(get(o,"/api/operations/"+assistantId(id)));require(op.id==id)
+                            storeForm(assistantForm(section,null,UUID.randomUUID().toString()).put("operation_ids",JSONArray().put(op.id)))
+                            saved["cmd"]=journalCommandId(UUID.randomUUID().toString());saved["usedEvidence"]=true
+                        }
+                        if(form!=null) watchQueue(o);loadItems(o,0)
+                    }
+                    thread==null -> threads=get(o,"/api/threads").children("items")
+                    else -> { assistantId(thread);history(o,null);readRuns(o)
+                        saved.get<String>("focusMessage")?.let{key->
+                            val message=assistantId(key)
+                            val focus=get(o,"/api/life/assistant-records/assistant_message/$message?thread_id=$thread")
+                            check(focus.getString("id")==message && focus.getString("kind")=="assistant_message" && focus.getString("thread_id")==thread)
+                            focusedMessage=focus
+                        } }
+                }
+            } catch(c:CancellationException){throw c}
+            catch(e:Exception){ error=issue(e) }
+            finally{ busy=false }
+        }
+    }
+    private suspend fun history(o:ProductSession,cursor:String?) {
+        val page=get(o,"/api/threads/${assistantId(requireNotNull(thread))}/messages?limit=30"+(cursor?.let{"&cursor=${Uri.encode(it)}"} ?: ""))
+        val rows=page.children("items"); rows.forEach{ assistantId(it.getString("id"));require(it.getString("role") in listOf("user","assistant")) }
+        messages=(rows + (if(cursor==null) emptyList() else messages)).distinctBy{it.getString("id")}
+        earlier=page.importText("next_cursor").also{require(it==null || it!=cursor)}
+    }
+    fun moreMessages()=action{ o->earlier?.let{history(o,it)} }
+    private suspend fun readRuns(o:ProductSession) {
+        val t=assistantId(requireNotNull(thread))
+        runs=get(o,"/api/threads/$t/runs").children("items").onEach{require(it.getString("thread_id")==t);assistantId(it.getString("id"))}
+        val selected=saved.get<String>("run")
+        val id=selected ?: runs.firstOrNull()?.getString("id")
+        id?.let{observeRun(o,it)}
+    }
+    private fun observeRun(o:ProductSession,id:String) {
+        val t=assistantId(requireNotNull(thread));assistantId(id)
+        observer?.cancel();saved["run"]=id
+        observer=viewModelScope.launch {
+            var current=AssistantRun(id,t,"running");var sawRunning=false;var replayed=false
+            try {
+                do {
+                    val page=get(o,"/api/runs/$id?after=${current.sequence}&limit=100")
+                    current=current.page(page,o.subjectId)
+                    if(owner!=o || saved.get<String>("run")!=id) return@launch
+                    run=current
+                    if(current.status=="running") sawRunning=true
+                    if(current.status!="running" && !current.more && sawRunning && !replayed) { replayed=true;current=AssistantRun(id,t,"running");continue }
+                    if(!current.more && current.status!="running") { if(sawRunning) history(o,null);break }
+                    if(!current.more) delay(1250)
+                } while(isActive)
+            } catch(c:CancellationException){throw c}
+            catch(e:Exception){ if(still(o))error=issue(e) else owner=null }
+        }
+    }
+    fun selectRun(id:String) { val o=owner ?:return; if(runs.any{it.getString("id")==id})observeRun(o,id) }
+    fun create(title:String,open:(String)->Unit)=action{o->
+        val body=JSONObject();if(title.isNotBlank())body.put("title",title.trim().take(500))
+        check(!uncertain){"请先核对会话列表。"}
+        uncertain=true;saved["attempt"]=true
+        try {
+            val id=assistantId(assistantPost(app,o,"/api/threads",body).getString("id"))
+            uncertain=false;saved["attempt"]=false;open(id)
+        } catch(e:AssistantHttpError) {
+            if(e.status in listOf(401,403,404,409,422,503)){uncertain=false;saved["attempt"]=false}
+            throw e
+        }
+    }
+    fun send(text:String,done:()->Unit)=action{o->
+        require(text.isNotBlank() && text.length<=100_000){"请填写 1 至 10 万字的消息。"}
+        check(!uncertain){"请先核对刚才的发送。"}
+        val t=assistantId(requireNotNull(thread))
+        val current=get(o,"/api/threads/$t/runs").children("items")
+        check(current.all{it.getString("thread_id")==t && it.getString("status")!="running"}){"此会话仍有运行，请等它结束或先中断。"}
+        uncertain=true;saved["attempt"]=true
+        try {
+            val id=assistantPost(app,o,"/api/threads/$t/runs",JSONObject().put("text",text.trim()),runHeader=true).getString("id")
+            uncertain=false;saved["attempt"]=false;done();observeRun(o,id);history(o,null)
+            runs=get(o,"/api/threads/$t/runs").children("items").onEach { require(it.getString("thread_id")==t) }
+        } catch(e:AssistantHttpError) {
+            if(e.status in listOf(401,403,404,409,422,503)){uncertain=false;saved["attempt"]=false}
+            throw e
+        }
+    }
+    fun checkAttempt(){resume()}
+    fun newAttempt(){uncertain=false;saved["attempt"]=false}
+    fun stop()=action{o->
+        val active=requireNotNull(run);require(active.status=="running")
+        val ref=get(o,"/api/runs/${active.id}?limit=1").getJSONObject("run")
+        check(ref.getString("id")==active.id && ref.getString("thread_id")==thread)
+        val result=assistantPost(app,o,"/api/runs/${active.id}/stop",JSONObject())
+        require(result.getString("run_id")==active.id); observeRun(o,active.id)
+    }
+    fun receipt(op:AssistantOperation)=action{o->
+        val fresh=AssistantOperation.read(get(o,"/api/operations/${assistantId(op.id)}"))
+        check(op.matches(fresh)){"回执与当前运行不一致。"};selectedReceipt=fresh
+    }
+    fun closeReceipt(){selectedReceipt=null}
+    private suspend fun loadItems(o:ProductSession,offset:Int) {
+        val body=JSONObject().put("limit",25).put("offset",offset)
+        val query=when {
+            section=="learning" && all -> {body.put("section","learning").put("on",on);"export"}
+            section=="tasks" -> {body.put("include_terminal",all);section}
+            else -> {body.put("on",on);if(section=="intentions")body.put("include_inactive",all);section}
+        }
+        val data=post(o,query,body)
+        val rows=data.children("items");rows.forEach{assistantId(it.getString("id"));require(it.getInt("revision")>=1)}
+        items=((if(offset==0)emptyList()else items)+rows).distinctBy{it.getString("id")}
+        next=if(data.isNull("next_offset"))null else data.getInt("next_offset").also{check(it>offset)}
+    }
+    fun filter(day:String,include:Boolean)=action{o->
+        require(runCatching{LocalDate.parse(day)}.isSuccess){"请输入有效日期。"};on=day;all=include;saved["day"]=day;saved["all"]=include;loadItems(o,0)
+    }
+    fun moreItems()=action{o->next?.let{loadItems(o,it)}}
+    private fun storeForm(f:JSONObject?) {form=f;saved["editor"]=f?.toString()}
+    fun edit(row:JSONObject?) {
+        val o=owner?:return
+        val value=assistantForm(section,row,UUID.randomUUID().toString())
+        storeForm(value);saved["cmd"]=journalCommandId(UUID.randomUUID().toString());error=null;watchQueue(o)
+    }
+    fun field(k:String,v:Any?) {
+        val f=form?:return;if(!known || submission!=null || busy)return
+        val next=JSONObject(f.toString());if(v==null)next.remove(k)else next.put(k,v)
+        storeForm(next);error=null
+    }
+    fun cancelForm(){
+        if(busy || !known || submission?.let{!verified && !it.canCorrect && !it.conflict}==true)return
+        queue?.cancel();storeForm(null);saved.remove<String>("cmd");resume()
+    }
+    fun search(q:String)=action{o->
+        require(q.isNotBlank() && q.trim().length<=200){"请填写来源关键词。"}
+        val result=post(o,"objects",JSONObject().put("query",q.trim()).put("limit",20).put("depth",0))
+        evidence=result.children("nodes").filterNot{it.getJSONObject("ref").getString("kind").startsWith("agent_")}
+    }
+    fun addOperation(id:String)=action{o->
+        val f=requireNotNull(form)
+        val op=AssistantOperation.read(get(o,"/api/operations/${assistantId(id.trim())}"));check(op.id==id.trim())
+        val copy=JSONObject(f.toString());val ids=copy.getJSONArray("operation_ids")
+        if((0 until ids.length()).none{ids.getString(it)==op.id}){require(ids.length()<30);ids.put(op.id)}
+        storeForm(copy)
+    }
+    fun save()=action{o->
+        check(known && submission==null)
+        val f=requireNotNull(form);val id=saved.get<String>("cmd") ?: error("请重新打开表单。")
+        var lease:JSONObject?=null
+        if(section=="tasks" && f.has("id")) {
+            val data=post(o,"tasks",JSONObject().put("id",f.getString("id")).put("include_terminal",true))
+            val row=data.children("items").singleOrNull{it.getString("id")==f.getString("id") && it.getInt("revision")==f.getInt("expected_revision")}
+            require(row!=null){"任务已变化，请从最新版本重新编辑。"};lease=row.optJSONObject("lease")
+        }
+        store.enqueue(o,id,assistantCommand(section,f,lease));watchQueue(o)
+    }
+    fun retrySave()=action{o->
+        val id=requireNotNull(saved.get<String>("cmd"));if(submission?.status!=JournalStatus.COMMITTED)store.retry(o,id);watchQueue(o)
+    }
+    private fun watchQueue(o:ProductSession) {
+        queue?.cancel();known=false;submission=null;verified=false
+        val id=requireNotNull(saved.get<String>("cmd"));val f=requireNotNull(form)
+        queue=viewModelScope.launch {
+            try {store.submission(o,id).collect { row->
+                if(owner!=o || saved.get<String>("cmd")!=id)return@collect
+                known=true;submission=row
+                if(row?.status==JournalStatus.COMMITTED){
+                    val op=withContext(Dispatchers.IO){
+                        app.checkLifeAccount(o)
+                        val stored=requireNotNull(app.database.commands().command(id));require(stored.accountId==o.accountId && stored.subjectId==o.subjectId)
+                        AssistantOperation.read(JSONObject(app.queue.receiptBody(stored)))
+                    }
+                    val required=assistantKind(section)
+                    require(op.command==id && op.capability==assistantCapability(section))
+                    val ref=op.resources.single{it.first==required};require(ref.second==op.actual.getString("id") && ref.third==op.actual.getInt("revision") && ref.third==f.optInt("expected_revision",0)+1 &&
+                        (!f.has("id") || f.getString("id")==ref.second))
+                    val data=post(o,"objects",JSONObject().put("object_refs",JSONArray().put(JSONObject().put("kind",required).put("id",ref.second).put("revision",ref.third))).put("depth",0))
+                    val target=data.children("nodes").singleOrNull{it.getJSONObject("ref").let{r->r.getString("kind")==required && r.getString("id")==ref.second && r.getInt("revision")>=ref.third}}
+                    check(target!=null){"服务端已保存，当前资料版本暂时无法读取。"}; verified=true
+                }
+            }}catch(c:CancellationException){throw c}
+            catch(e:Exception){if(still(o))error=issue(e) else owner=null}
+        }
+    }
+}

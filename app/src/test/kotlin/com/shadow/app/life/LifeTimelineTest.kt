@@ -28,6 +28,58 @@ class LifeTimelineTest {
             .put("next_cursor", cursor ?: JSONObject.NULL).put("total", 3).put("as_of", "snapshot")
     }
 
+    @Test fun filteredTimelineAndSearchKeepBusinessDaysCursorAndParentIdentities() {
+        val filter=LifeBrowseFilter(true,"money",BrowsePeriod.Week,date,zone)
+        val search=android.net.Uri.parse(filter.path("餐费 & 车费","a+:/"))
+        assertEquals("/api/search",search.path)
+        assertNull(search.getQueryParameter("time_zone"))
+        assertEquals("money",search.getQueryParameter("types"))
+        assertEquals("facts",search.getQueryParameter("view"))
+        assertEquals("餐费 & 车费",search.getQueryParameter("q"))
+        assertEquals("2026-11-15",search.getQueryParameter("from_on"))
+        assertEquals("2026-11-22",search.getQueryParameter("to_on_exclusive"))
+        val timeline=android.net.Uri.parse(filter.path("","a+:/"))
+        assertEquals("/api/timeline",timeline.path)
+        assertEquals(zone.id,timeline.getQueryParameter("time_zone"))
+        assertEquals("money",timeline.getQueryParameter("domains"))
+        assertEquals("a+:/",timeline.getQueryParameter("cursor"))
+        val body=page(listOf("money_record_a","money_record_b"),"next_fixture")
+        val rows=body.getJSONArray("items")
+        rows.getJSONObject(0).put("happened_at","2026-11-14T16:05:00Z").put("batch_id","source_batch")
+        rows.getJSONObject(1).put("happened_on","2026-11-14")
+        val result=filter.page(body,"")
+        assertEquals("next_fixture",result.next)
+        assertEquals("money_record_a",result.rows.single().target?.id)
+        assertEquals("source_batch",result.rows.single().batch)
+        assertTrue(result.rows.single().subtitle.contains("2026-11-15"))
+    }
+
+    @Test fun utcDaysFromOlderServersUseLocalMidnightForObservedInstantsAndKeepOriginalCalendarFacts() {
+        val body=page(listOf("capture_fixture","meal_fixture_1"),null)
+        val rows=body.getJSONArray("items")
+        rows.getJSONObject(0).put("domain","library").put("kind","activity_capture")
+            .put("happened_at","2026-11-20T16:30:00Z").put("happened_on","2026-11-20")
+        rows.getJSONObject(1).put("domain","meals").put("kind","meal")
+            .put("happened_at","2026-11-20T16:30:00Z").put("happened_on","2026-11-20")
+        val filter=LifeBrowseFilter(true,"",BrowsePeriod.Today,date,zone)
+        val capture=filter.page(body,"").rows.single()
+        assertEquals("capture_fixture",capture.id)
+        assertTrue(capture.subtitle.contains("2026-11-21"))
+        assertEquals("meal_fixture_1",filter.copy(today=date.minusDays(1)).page(body,"").rows.single().id)
+    }
+
+    @Test fun anniversaryRowsRetainParentAndHideRevokedDomains() {
+        val json=page(listOf("reservation_fixture","meal_hidden"),null)
+        json.put("authorized_domains",JSONArray(listOf("travel")))
+        json.getJSONArray("items").getJSONObject(0).put("domain","travel").put("kind","reservation")
+            .put("record_id","trip_fixture").put("years_ago",2)
+        json.getJSONArray("items").getJSONObject(1).put("domain","meals").put("years_ago",1)
+        val (age,row)=readLifeMemories(json,date,zone).single()
+        assertEquals(2,age)
+        assertEquals(DayRecordTarget("travel","reservation","reservation_fixture","trip_fixture"),row.detail)
+        assertTrue(dayPath(date,zone,null,true).contains("view=facts"))
+    }
+
     @Test fun paginationPreservesOriginalCurrencyAndOnlyShowsAuthorizedFieldsAndRealTimes() {
         val first = readDaySlice(page(listOf("a", "b"), "a+:/"), date, zone)
         val next = readDaySlice(page(listOf("b", "c"), null), date, zone)

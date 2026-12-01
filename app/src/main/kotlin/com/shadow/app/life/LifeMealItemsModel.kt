@@ -8,6 +8,10 @@ import androidx.lifecycle.viewModelScope
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.*
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.catch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,6 +22,8 @@ import java.util.UUID
 internal class MealItemsModel(app: Application, private val saved: SavedStateHandle) : AndroidViewModel(app) {
     private val life = app as ShadowApp
     private val store = AndroidLifeJournalStore(app)
+    private val photos = MealPhotoVault(life)
+    private var readingPhoto: Job? = null
     val mealId: String? = saved["mealId"]
     private val day = saved.get<String>("day") ?: LocalDate.now().toString()
     private var commandId = saved.get<String>("command") ?: newId()
@@ -54,6 +60,7 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
     private fun initialDraft(): JSONObject {
         val names = saved.get<ArrayList<String>>("names").orEmpty()
         val rows = if (names.isEmpty()) JSONArray().put(JSONObject()) else JSONArray(names.map { JSONObject().put("name", it) })
+        saved.get<String>("initialFood")?.takeIf { names.size == 1 }?.let { rows.getJSONObject(0).put("food_ref_id",mealIdValue(it)) }
         return JSONObject().put("date", day).put("zone", ZoneId.systemDefault().id).put("type", saved.get<String>("initialType") ?: "lunch")
             .put("note", saved.get<String>("initialNote").orEmpty()).put("paymentDate", day).put("photoDate", day).put("foods", rows)
     }
@@ -73,10 +80,30 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
                 check(account != null && account.accountId == saved.get<String>("owner") && account.subjectId == saved.get<String>("subject")
                     && account.generation == saved.get<Long>("generation")) { "生活账号已切换，请从当前账号重新打开。" }
                 owner = account
+                val handoff = saved.get<String>("handoffDraft")
+                if (handoff != null && saved.get<Boolean>("handoffApplied") != true) {
+                    val (group,sourceMeal) = withContext(Dispatchers.IO) {
+                        val candidate=resumedHandoff(life,account,handoff)
+                        val source=recoveredTarget(candidate.scope)?.let { target ->
+                            readLifeApi(life,account,requireNotNull(target.path)){input->MealDetails.read(target.id,input.readLifeJson())}
+                        }
+                        candidate to source
+                    }
+                    life.checkLifeAccount(account)
+                    commandId = group.command(account)
+                    saved["command"] = commandId
+                    persistDraft(group.mealDraft(initialDraft(),sourceMeal))
+                    saved["handoffApplied"] = true
+                }
+                withContext(Dispatchers.IO) { photos.recover(account) }
                 visible = true
+                consumePhoto()
                 if (mode != null) observe(account) else loadDetails(account)
             } catch (cancel: CancellationException) { throw cancel }
-            catch (failure: Exception) { message = publicError(failure) }
+            catch (failure: Exception) {
+                if (owner == null) clearCamera()
+                message = publicError(failure)
+            }
         }
     }
 
@@ -91,7 +118,18 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         ready = false
         receipt = null
         observing = viewModelScope.launch {
-            store.submission(account, commandId).catch { message = "无法读取同步状态，请重试。"; ready = false }.collect {
+            val id = commandId
+            val rows = store.submission(account,id)
+            val statuses = if (draft.mealText("localPhoto") == null) rows else rows.combine(
+                WorkManager.getInstance(life).getWorkInfosForUniqueWorkFlow("meal-photo-$id").onStart { emit(emptyList()) }
+            ) { row, jobs ->
+                row ?: if (withContext(Dispatchers.IO) { photos.staged(account,id) }) {
+                    val failed = jobs.any { it.state == WorkInfo.State.FAILED } && jobs.none { !it.state.isFinished }
+                    JournalSubmission(id,if (failed) JournalStatus.FAILED else JournalStatus.QUEUED,
+                        if (failed) "餐照仍在手机加密队列中，可重试上传。" else "餐照与表单已加密保存，联网后按本次提交同步。")
+                } else null
+            }
+            statuses.catch { message = "无法读取同步状态，请重试。"; ready = false }.collect {
                 receipt = it
                 ready = true
                 if (it?.status == JournalStatus.COMMITTED && mode == MealAction.Create) {
@@ -156,7 +194,10 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         val account = owner ?: return
         val action = mode ?: return
         if (busy || !ready || receipt != null) return
-        val built = try { mealItemsCommand(action, draft) } catch (failure: Exception) {
+        val local = draft.mealText("localPhoto")
+        val frozen = JSONObject(draft.toString())
+        if (local != null) frozen.put("asset","assetv_pending_photo")
+        val built = try { mealItemsCommand(action, frozen) } catch (failure: Exception) {
             message = (failure as? IllegalArgumentException)?.message ?: "请补齐餐食信息。"
             return
         }
@@ -164,7 +205,11 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         message = null
         viewModelScope.launch {
             try {
-                store.enqueue(account, commandId, built)
+                if (local == null) store.enqueue(account, commandId, built)
+                else withContext(Dispatchers.IO) {
+                    photos.prepare(account,commandId,local,built)
+                    MealPhotoVault.schedule(life,account,commandId)
+                }
                 if (account == owner) observe(account)
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { message = "未能存入本机，请重试。" }
@@ -177,7 +222,11 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         if (busy) return
         busy = true
         viewModelScope.launch {
-            try { store.retry(account, commandId); message = null }
+            try {
+                if (withContext(Dispatchers.IO) { photos.staged(account,commandId) }) MealPhotoVault.schedule(life,account,commandId)
+                else store.retry(account, commandId)
+                message = null
+            }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { message = "暂时无法重新同步。" }
             finally { busy = false }
@@ -199,7 +248,7 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         // The stale expense selection is invalid after a revision conflict. Select it again explicitly.
         if (receipt?.conflict == true) {
             val next = JSONObject(draft.toString())
-            for (key in listOf("recordId","recordRevision","recordLabel","asset","assetLabel")) next.remove(key)
+            for (key in listOf("recordId","recordRevision","recordLabel","asset","assetLabel","localPhoto")) next.remove(key)
             persistDraft(next)
         }
         commandId = newId()
@@ -235,12 +284,61 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         val link = LifeLibraryLink(mealIdValue(row.id), null)
         return readLifeApi(life, account, "/api/library/items/${link.id}") { link.resolve(it.readLifeJson()).originals.filter { asset -> asset.mime.startsWith("image/") } }
     }
-    fun chooseImage(row: CollectionRow, image: LifeOriginal) =
+    fun chooseImage(row: CollectionRow, image: LifeOriginal) {
+        clearImage()
         persistDraft(JSONObject(draft.toString()).put("asset", mealIdValue(image.id)).put("assetLabel", row.title))
+    }
+    fun cameraUri(): android.net.Uri {
+        val o = requireNotNull(owner)
+        life.checkLifeAccount(o); clearCamera()
+        val name = UUID.randomUUID().toString();saved["camera"]=name
+        return MealPhotoVault.camera(life,name)
+    }
+    fun cameraResult(success:Boolean){
+        if (!success) { clearCamera();return }
+        val name=saved.get<String>("camera") ?: return
+        saved["selectedCamera"]=name;consumePhoto()
+    }
+    fun galleryResult(uri:android.net.Uri?) {
+        if (uri?.scheme != "content") return
+        runCatching { life.contentResolver.takePersistableUriPermission(uri,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        saved["selectedImage"]=uri.toString();consumePhoto()
+    }
+    fun cameraUnavailable() {clearCamera();message="无法打开相机，请从相册选择照片。"}
+    private fun clearCamera(){ saved.remove<String>("camera")?.let { MealPhotoVault.cameraFile(life,it).delete() };saved.remove<String>("selectedCamera") }
+    private fun consumePhoto() {
+        val o=owner ?: return
+        val cam=saved.get<String>("selectedCamera");val image=saved.get<String>("selectedImage")
+        if ((cam==null && image==null) || readingPhoto?.isActive==true) return
+        val id=commandId
+        busy=true
+        readingPhoto=viewModelScope.launch {
+            try {
+                val local=withContext(Dispatchers.IO){
+                    life.checkLifeAccount(o)
+                    val data=if(cam!=null) MealPhotoVault.cameraFile(life,cam).inputStream()
+                        else requireNotNull(life.contentResolver.openInputStream(android.net.Uri.parse(image)))
+                    photos.store(o,data)
+                }
+                if(owner==o && commandId==id && receipt==null && mode in setOf(MealAction.Create,MealAction.Photo)){
+                    clearImage();persistDraft(JSONObject(draft.toString()).put("localPhoto",local).put("assetLabel",if(cam!=null)"刚拍摄的餐照" else "相册中的餐照"))
+                }else photos.removeDraft(o,local)
+            }catch(c:CancellationException){throw c}
+            catch(e:Exception){message=(e as? IllegalArgumentException)?.message ?: (e as? IllegalStateException)?.message ?: "无法读取所选餐照，请重新选择。"}
+            finally{
+                if(cam!=null) clearCamera()
+                if(image!=null) {saved.remove<String>("selectedImage");runCatching { life.contentResolver.releasePersistableUriPermission(android.net.Uri.parse(image),android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }}
+                busy=false
+            }
+        }
+    }
     fun clearImage() {
         val next = JSONObject(draft.toString())
         next.remove("asset")
         next.remove("assetLabel")
+        val local=next.mealText("localPhoto")
+        if(local!=null) owner?.let{ if(!photos.staged(it,commandId)) photos.removeDraft(it,local) }
+        next.remove("localPhoto")
         persistDraft(next)
     }
     suspend fun preview(imageId: String): android.graphics.Bitmap {

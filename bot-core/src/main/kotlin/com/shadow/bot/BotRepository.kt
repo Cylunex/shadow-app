@@ -793,7 +793,9 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         check(directory.nativeResources && directory.projects.any { it.provides(ref) }) { "当前服务未提供这项记录。" }
         check(ref.supportsLifeCard(mutable.value.capabilities)) { "当前连接未支持这张生活资料卡。" }
         check(ref.lifeSourceScope == null || "lifeSource" in mutable.value.capabilities) { "当前连接无法核对这张生活卡片的来源。" }
-        return readFromDirectory(directory) { api.resource(ref) }
+        return readFromDirectory(directory) { api.resource(ref) }.also {
+            check(ref.supportsLifeCard(mutable.value.capabilities)) { "原卡片的读取权限已变化。" }
+        }
     }
 
     private suspend fun <T> readFromDirectory(directory: ProjectDirectory, read: suspend () -> T): T {

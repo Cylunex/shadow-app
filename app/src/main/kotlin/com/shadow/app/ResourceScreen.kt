@@ -36,7 +36,7 @@ import java.text.NumberFormat
 @Composable internal fun ResourceScreen(state: ScreenState, vm: BotViewModel, ref: ResourceRef, invalidateList: () -> Unit = {}) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val directory = state.bot.projectDirectory
-    val allowed = directory?.nativeResources == true && directory.projects.any { it.provides(ref) }
+    val allowed = directory?.nativeResources == true && directory.projects.any { it.provides(ref) } && ref.supportsLifeCard(state.bot.capabilities)
     val online = state.bot.connected && !state.connecting && !state.bot.needsLogin && !state.bot.offline && state.bot.syncIssue == null
     val readable = allowed && online && lifecycle.isAtLeast(Lifecycle.State.STARTED)
     var revision by remember(ref) { mutableIntStateOf(0) }
@@ -98,7 +98,7 @@ import java.text.NumberFormat
 
 internal fun ResourcePage.workspaceIntent(context: Context, owner: ProductSession): Intent {
     require(ref.lifeSourceScope != null && ref.lifeSourceScope == owner.cardScope())
-    if (ref.isWeightTrend) return LifeWorkspaceActivity.weightIntent(context, owner)
+    if (ref.isWeightTrend) return LifeWorkspaceActivity.weightIntent(context, owner, ref.weightThrough)
     if (ref.kind == "life.library_item")
         return com.shadow.app.life.LifeReferenceActivity.forAccount(context, ref.id, owner.accountId, owner.subjectId)
     if (ref.isLifeRecordCard) {

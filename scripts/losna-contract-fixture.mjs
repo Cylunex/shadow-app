@@ -51,6 +51,9 @@ if (process.argv[3]) {
     }
     if (req.url === '/api/capabilities?include_schemas=true') {
       const properties = {
+        'money.import_file_status': {file_id:{type:'string'}},
+        'health.episodes': {id:{type:'string'},limit:{type:'integer'}},
+        'travel.get_record': {id:{type:'string'},kind:{type:'string'},trip_id:{type:'string'}},
         'life.kitchen_record': { kind: { type: 'string' }, id: { type: 'string' } },
         'health.records': { id: { type: 'string' }, query:{type:'string'}, limit: { type: 'integer' } },
         'money.return_cases': { case_id: { type: 'string' }, limit: { type: 'integer' } },
@@ -61,6 +64,21 @@ if (process.argv[3]) {
       };
       res.end(JSON.stringify({ capabilities: Object.entries(properties).map(([name, properties]) => ({ name, description: name,
         input_schema: { type: 'object', properties, additionalProperties: false } })) }));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/money/import-files/file_fixture') {
+      res.end(JSON.stringify({file_id:'file_fixture',asset_version_id:'asset_fixture',sha256:'0'.repeat(64),source_name:'十二月账单.csv',
+        revision:1,status:'completed',total:1,confirmed:1,pending:0,ignored:0,pending_reasons:[],batches:[],created_at:'2026-12-01T00:00:00Z'}));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/health/episodes' && url.searchParams.get('id') === 'episode_fixture') {
+      res.end(JSON.stringify({items:[{id:'episode_fixture',revision:2,title:'晨间记录',started_on:'2026-11-30',time_zone:'Asia/Shanghai',
+        started_at:null,ended_at:null,ended_on:null,points:[],note:null,duration_minutes:null}],next_offset:null}));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/travel/records/day_plan/day_fixture' && url.searchParams.get('trip_id') === 'trip_fixture') {
+      res.end(JSON.stringify({kind:'day_plan',trip_id:'trip_fixture',record:{id:'day_fixture',trip_id:'trip_fixture',
+        plan_date:'2026-12-01',items:[],revision:2,created_at:'2026-11-30T00:00:00Z'}}));
       return;
     }
     if (req.method === 'GET' && url.pathname === '/api/life/kitchen-records/food_stock_lot/stock_fixture') {

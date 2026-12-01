@@ -1,0 +1,95 @@
+package com.shadow.app.life
+
+import android.net.Uri
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
+internal enum class BrowsePeriod(val title: String) { All("全部日期"), Today("今天"), Week("近七天"), Month("本月") }
+private val browseDomains=mapOf("" to "全部分类","meals" to "饮食","money" to "收支","health" to "健康","travel" to "旅行","library" to "资料")
+
+internal data class LifeBrowseFilter(val facts: Boolean, val domain: String, val period: BrowsePeriod,
+    val today: LocalDate = LocalDate.now(), val zone: ZoneId = ZoneId.systemDefault()) {
+    init { require(domain in browseDomains) }
+    private val start get() = when(period) {
+        BrowsePeriod.Today -> today
+        BrowsePeriod.Week -> today.minusDays(6)
+        BrowsePeriod.Month -> today.withDayOfMonth(1)
+        BrowsePeriod.All -> null
+    }
+    private val end get() = if(period == BrowsePeriod.Month) today.withDayOfMonth(1).plusMonths(1) else today.plusDays(1)
+
+    fun path(term:String,cursor:String?):String {
+        require(term.length <= 200)
+        val builder=Uri.parse(if(term.isBlank()) "/api/timeline" else "/api/search").buildUpon()
+            .appendQueryParameter("view",if(facts) "facts" else "events")
+            .appendQueryParameter("limit","50")
+        if(domain.isNotEmpty()) builder.appendQueryParameter(if(term.isBlank()) "domains" else "types",domain)
+        if(term.isBlank()) builder.appendQueryParameter("time_zone",zone.id)
+        else {
+            builder.appendQueryParameter("q",term)
+            start?.let { builder.appendQueryParameter("from_on",it.toString()).appendQueryParameter("to_on_exclusive",end.toString()) }
+        }
+        cursor?.let { builder.appendQueryParameter("cursor",it) }
+        return builder.build().toString()
+    }
+
+    fun page(json: JSONObject,term:String):CollectionPage {
+        val selected=JSONArray()
+        val rows=json.getJSONArray("items")
+        for(i in 0 until rows.length()) {
+            val row=rows.getJSONObject(i)
+            if(domain.isNotBlank() && row.getString("domain")!=domain) continue
+            val suppliedDate=row.opt("happened_on") as? String
+            // Servers predating time_zone return UTC days for captured instants. Diary and document
+            // dates can be recorded without a clock time and must retain their original calendar day.
+            val timed=term.isBlank() && !row.isNull("happened_at") && when(row.getString("kind")) {
+                "activity_capture","action_completion" -> true
+                "reservation","trip_segment" -> suppliedDate != null  // chronological fallback may be the creation time
+                else -> false
+            }
+            val date=when {
+                timed -> Instant.parse(row.getString("happened_at")).atZone(zone).toLocalDate()
+                suppliedDate != null -> LocalDate.parse(suppliedDate)
+                !row.isNull("happened_at") -> Instant.parse(row.getString("happened_at")).atZone(zone).toLocalDate()
+                else -> null
+            }
+            val from=start
+            if(from!=null && (date==null || date<from || date>=end)) continue
+            if (date!=null && date.toString()!=suppliedDate) selected.put(JSONObject(row.toString()).put("happened_on",date.toString()))
+            else selected.put(row)
+        }
+        return LifeCollection.Search.page(JSONObject().put("items",selected).put("next_cursor",json.opt("next_cursor")),term)
+    }
+}
+
+@Composable internal fun LifeBrowseControls(facts:Boolean,domain:String,period:BrowsePeriod,
+    view:(Boolean)->Unit,category:(String)->Unit,range:(BrowsePeriod)->Unit) {
+    Row(Modifier.padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+        BrowseMenu(if(facts) "全部数据" else "生活事件",listOf("生活事件","全部数据")) { view(it==1) }
+        BrowseMenu(browseDomains.getValue(domain),browseDomains.values.toList()) { category(browseDomains.keys.elementAt(it)) }
+        BrowseMenu(period.title,BrowsePeriod.entries.map { it.title }) { range(BrowsePeriod.entries[it]) }
+    }
+}
+
+@Composable private fun BrowseMenu(label:String,options:List<String>,select:(Int)->Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
+        TextButton(onClick={ expanded=true }) { Text(label) }
+        DropdownMenu(expanded=expanded,onDismissRequest={ expanded=false }) {
+            options.forEachIndexed { index,title -> DropdownMenuItem(text={ Text(title) }, onClick={ select(index); expanded=false }) }
+        }
+    }
+}

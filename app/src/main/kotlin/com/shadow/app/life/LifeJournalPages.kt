@@ -121,7 +121,7 @@ internal fun LazyListScope.mealList(state: LifeJournalState, onRefresh: () -> Un
 }
 
 internal fun LazyListScope.mealDetail(meal: JournalMeal, date: LocalDate, onDiscuss: ((ResourceRef, String) -> Unit)?,
-    onEdit: (() -> Unit)? = null, onManage: (() -> Unit)? = null) {
+    onEdit: (() -> Unit)? = null, onManage: (() -> Unit)? = null, onVoid:(()->Unit)?=null, onDiet:(()->Unit)?=null) {
     val label = mealLabels[meal.mealType] ?: "餐食"
     item {
         Text(date.format(calendarDate), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -145,13 +145,16 @@ internal fun LazyListScope.mealDetail(meal: JournalMeal, date: LocalDate, onDisc
         Button(onClick = { onDiscuss(ref, "${date} ${label}") }) { Text("发送到对话") }
     }
     if (onEdit != null) item { OutlinedButton(onClick = onEdit) { Text("更正餐别或备注") } }
+    if (onDiet != null) item { OutlinedButton(onClick=onDiet) { Text("这餐的营养复盘") } }
     if (onManage != null) item { OutlinedButton(onClick = onManage) { Text("菜品、营养与付款") } }
+    if (onVoid!=null) item { TextButton(onClick=onVoid){Text("作废这条餐食记录")} }
 }
 
 internal fun LazyListScope.weightHistory(
     state: LifeJournalState, onRefresh: () -> Unit, onRecord: () -> Unit,
     onDiscuss: ((ResourceRef, String) -> Unit)?,
     onSample: ((JournalWeight) -> Unit)? = null,
+    datedWeightTrend: Boolean = false,
 ) {
     item { Text("${state.date.minusDays(29)} 至 ${state.date}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
     item { FilledTonalButton(onClick = onRecord) { Text("记体重") } }
@@ -170,8 +173,14 @@ internal fun LazyListScope.weightHistory(
             }
             if (state.weightOtherUnits > 0) item { Text("另有 ${state.weightOtherUnits} 条测量使用了其他单位。") }
             if (state.weightsTruncated) item { Text("来源仅返回了部分测量。") }
-            if (onDiscuss != null && state.date == LocalDate.now() && state.weights.isNotEmpty()) item {
-                Button(onClick = { onDiscuss(ResourceRef.weightTrend, "近 30 天体重趋势") }) { Text("发送到对话") }
+            val ref=when {
+                datedWeightTrend -> runCatching { ResourceRef.weightTrendEnding(state.date) }.getOrNull()
+                state.date==LocalDate.now() -> ResourceRef.weightTrend
+                else -> null
+            }
+            if (onDiscuss != null && ref!=null && state.weights.isNotEmpty()) item {
+                val title=if(datedWeightTrend) "截至 ${state.date} 的 30 天体重趋势" else "近 30 天体重趋势"
+                Button(onClick = { onDiscuss(ref, title) }) { Text("发送到对话") }
             }
             item { TextButton(onClick = onRefresh, enabled = !state.loading) { Text("刷新测量") } }
             if (state.measurements.isNotEmpty()) item { Text("测量明细", style = MaterialTheme.typography.titleMedium) }

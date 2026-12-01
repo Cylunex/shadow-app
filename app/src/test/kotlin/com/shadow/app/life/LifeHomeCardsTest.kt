@@ -1,0 +1,54 @@
+package com.shadow.app.life
+
+import android.content.Context
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+import java.util.UUID
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[34])
+class LifeHomeCardsTest {
+    private val date=LocalDate.parse("2026-11-30")
+    @Test fun originalCurrenciesAndDueSourceAreIndependentOfDeniedDomains(){
+        val data=JSONObject("""{"date":"2026-11-30","domains":{"money":{"entries":2,"totals":[{"currency":"USD","net_spending":"1.36","income":"0"},{"currency":"CNY","net_spending":"11.50","income":"4"}],"due_items":[{"id":"occurrence_bill_1","due_on":"2026-11-29","title":"月费","amount":"6.00","currency":"CNY"}]},"travel":{"visits":0,"current_trips":[{"id":"trip_original","title":"出差","starts_on":"2026-11-28","ends_on":"2026-11-30"}]},"library":{"captured":0}}}""")
+        val cards=homeTodayCards(data,date)
+        assertTrue(cards.getValue(HomeSection.Money).summary.contains("1.36 USD"))
+        assertTrue(cards.getValue(HomeSection.Money).summary.contains("11.50 CNY"))
+        assertEquals("/api/money/planning-records/recurring_occurrence/occurrence_bill_1",cards.getValue(HomeSection.Agenda).lines.single().target!!.path)
+        assertEquals("trip_original",cards.getValue(HomeSection.Travel).lines.single().target!!.id)
+        assertTrue(cards.getValue(HomeSection.Meals).summary.contains("未获"))
+        assertTrue(cards.getValue(HomeSection.Library).summary.contains("0 项"))
+        assertTrue(runCatching{homeTodayCards(data,date.plusDays(1))}.isFailure)
+    }
+    @Test fun actualSleepAndNapOpenTheirOwnIdWithZeroStepsKept(){
+        val d=JSONObject("""{"occurred_on":"2026-11-30","result":{"facts":[{"kind":"measurement","id":"measure_fixture","key":"weight","value":"61.5","unit":"kg"}],"activity":{"steps":0,"active_minutes":null},"workouts":[{"session_type":"strength_training","id":"workout_fixture","duration_minutes":20}],"sleep":{"id":"sleep_original","total_minutes":360,"total_day_minutes":400,"naps":[{"id":"sleep_fixture_nap","total_minutes":40}]}}}""")
+        val cards=homeHealthCards(d,date)
+        assertEquals("0 步",cards.getValue(HomeSection.Activity).summary)
+        assertEquals("workout_fixture",cards.getValue(HomeSection.Activity).lines.single().target!!.id)
+        assertEquals(listOf("sleep_original","sleep_fixture_nap"),cards.getValue(HomeSection.Sleep).lines.map{it.target!!.id})
+        assertTrue(cards.getValue(HomeSection.Sleep).summary.contains("400"))
+        assertEquals("/api/health/records/measure_fixture",cards.getValue(HomeSection.Body).lines.single().target!!.path)
+        assertTrue(runCatching{homeHealthCards(d,date.minusDays(1))}.isFailure)
+    }
+    @Test fun handedOffCardOrderVisibilityAndDensityDoNotReplaceAnExistingLayout(){
+        val ctx:Context=RuntimeEnvironment.getApplication()
+        val login="synthetic-"+UUID.randomUUID()
+        val mine=LifeHomeLayout(ctx,login,"owner-a")
+        assertTrue(mine.applyLegacy("sleep,money,quick_capture,travel_map","sleep,quick_capture"))
+        val tiles=mine.read()
+        assertEquals(listOf(HomeSection.Sleep,HomeSection.Money,HomeSection.Entries,HomeSection.TravelMap),tiles.take(4).map{it.section})
+        assertTrue(tiles[0].compact);assertFalse(tiles[2].compact)
+        assertFalse(tiles.single{it.section==HomeSection.Scale}.visible)
+        assertFalse(mine.applyLegacy("meals","meals"))
+        val other=LifeHomeLayout(ctx,login,"owner-b")
+        assertTrue(other.read().single{it.section==HomeSection.Scale}.visible)
+        assertTrue(mine.applyLegacy("meals","meals",replace=true))
+        assertEquals(HomeTile(HomeSection.Meals,true,true),mine.read().first())
+    }
+}

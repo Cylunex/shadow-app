@@ -101,7 +101,7 @@ internal class AndroidLifeJournalStore(private val application: Application) : L
         app.database.withTransaction {
             val row = dao.command(id)
             check(row != null && row.accountId == session.accountId && row.subjectId == session.subjectId &&
-                row.commandId.startsWith("cmd_shadow_journal_")) { "找不到本账号的这次记录。" }
+                (row.commandId.startsWith("cmd_shadow_journal_") || row.capability=="health.record_workout" && row.commandId.matches(Regex("cmd_android_training_[a-f0-9]{32}")))) { "找不到本账号的这次记录。" }
             if (row.state == "failed" || row.state == "blocked") {
                 // Unknown asks the worker to reconcile the original receipt before replaying.
                 dao.setCommandState(id, "unknown")
@@ -131,6 +131,34 @@ private fun journalRecordFromReceipt(capability: String, receipt: JSONObject, in
         "life.link_meal_consumption", "life.attach_meal_source" -> "meal" to "meal"
         "life.save_owned_item" -> "owned_item" to "owned_item"
         "life.record_owned_item_event" -> "owned_item_event" to "owned_item_event"
+        "life.generate_review" -> "life_review" to "review"
+        "library.annotate" -> "library_annotation" to "library_annotation"
+        "money.record_service_card_use" -> "service_card_use" to "service_card_use"
+        "life.record_occurrence" -> "interval_occurrence" to "interval_occurrence"
+        "life.save_interval_event" -> "interval_event" to "interval_event"
+        "health.save_episode" -> "symptom_episode" to "health_episode"
+        "health.save_lab_result" -> "lab_observation" to "lab_result"
+        "library.save_filter" -> "library_saved_filter" to "saved_filter"
+        "life.save_clip" -> "recording_clip" to "recording_clip"
+        "life.save_offline_interval" -> "activity_capture" to "activity_capture"
+        "life.save_container" -> "storage_container" to "container"
+        "life.place_item" -> "owned_item" to "owned_item"
+        "life.save_dish_preference" -> "dish_preference" to "dish_preference"
+        "life.remember_merchant_dish" -> "food" to "merchant_dish"
+        "money.import_file" -> "money_import_file" to "import_file"
+        "money.stage_import" -> "money_import_batch" to "import_batch"
+        "travel.save_place" -> "place" to "place"
+        "travel.save_map" -> "travel_map" to "travel_map"
+        "travel.set_day_plan" -> "trip_day_plan" to "day_plan"
+        "travel.set_checklist" -> "trip_checklist" to "checklist"
+        "travel.save_diary_entry" -> "trip_diary_entry" to "diary"
+        "travel.import_track" -> "trip_track" to "track"
+        "travel.start_run" -> "trip_run" to "run"
+        "money.set_budget" -> "budget" to "budget"
+        "money.set_recurring_plan" -> "recurring_plan" to "recurring_plan"
+        "money.set_spending_intent" -> "spending_intent" to "spending_intent"
+        "money.set_use_cycle" -> "use_cycle" to "use_cycle"
+        "money.save_service_card" -> "service_card" to "service_card"
         "health.set_plan" -> if (input.optString("kind") == "workout") "health_plan" to "workout_plan" else return null
         "money.save_return_case" -> "return_case" to "return_case"
         "life.save_recipe" -> "recipe" to "recipe"
@@ -140,7 +168,7 @@ private fun journalRecordFromReceipt(capability: String, receipt: JSONObject, in
         "life.update_shopping_item" -> "shopping_list_item" to "shopping_item"
         "life.save_project" -> "life_project" to "project"
         "life.save_action_item" -> "action_item" to "action_completion"
-        "library.revise", "library.annotate", "library.set_reading_state" -> "library_item" to "library_item"
+        "library.revise", "library.set_reading_state" -> "library_item" to "library_item"
         "travel.add_reservation", "travel.correct_reservation" -> "reservation" to "reservation"
         else -> return null
     }
@@ -154,10 +182,13 @@ private fun journalRecordFromReceipt(capability: String, receipt: JSONObject, in
             else -> null
         } ?: return null
     val parent = when (kind) {
+        "library_annotation" -> original("item_id")
+        "service_card_use" -> original("card_id")
+        "interval_occurrence" -> original("event_id")
         "owned_item_event" -> original("owned_item_id")
         "action_completion" -> original("project_id")
         "shopping_item" -> original("shopping_list_id")
-        "reservation" -> original("trip_id")
+        "reservation", "day_plan", "checklist", "diary", "track", "run" -> original("trip_id")
         else -> null
     }
     return runCatching { dayRecordForCard(kind, id, parent) }.getOrNull()

@@ -74,17 +74,23 @@ class LifeCollectionsActivity : ComponentActivity() {
                         failure != null -> JournalError(requireNotNull(failure)) { resumed++ }
                         active == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                         section == null -> LazyColumn {
+                            item { ListItem(headlineContent={Text("全部功能")},supportingContent={Text("查找服务、表单或业务记录")},
+                                modifier=Modifier.fillMaxWidth().clickable{launchChild(LifeFeatureDirectoryActivity.intent(this@LifeCollectionsActivity,active))}) }
                             items(LifeCollection.entries.toList()) { item ->
                                 ListItem(headlineContent = { Text(item.title) }, supportingContent = { Text(item.description) },
                                     modifier = Modifier.fillMaxWidth().clickable { domain = item })
                             }
                         }
-                        else -> pages.SaveableStateProvider(active.accountId + "/" + section.name) {
-                            CollectionList(section, actions = {
+                        else -> pages.SaveableStateProvider(active.accountId + "/" + active.subjectId + "/" + section.name) {
+                            CollectionList(section, browse = if (section == LifeCollection.Search) { options, term, cursor ->
+                                readLifeApi(app, active, options.path(term,cursor)) { options.page(it.readLifeJson(),term) }
+                            } else null, actions = {
                                 when {
                                     selectExpense -> Unit
                                     section == LifeCollection.Money -> {
                                         TextButton(onClick = { launchChild(LifeMoneyEntryActivity.intent(this@LifeCollectionsActivity, active)) }) { Text("记收支") }
+                                        TextButton(onClick = { launchChild(LifeFinanceActivity.intent(this@LifeCollectionsActivity, active)) }) { Text("消费规划") }
+                                        TextButton(onClick = { launchChild(LifeImportActivity.intent(this@LifeCollectionsActivity, active)) }) { Text("账单导入") }
                                         DailyEntryButton(DailyEntry.Purchase, active, open = launchChild)
                                         TextButton(onClick = { launchChild(LifeAfterSaleActivity.intent(this@LifeCollectionsActivity, active)) }) { Text("购买售后") }
                                     }
@@ -92,18 +98,23 @@ class LifeCollectionsActivity : ComponentActivity() {
                                         launchChild(LifeManagedActivity.intent(this@LifeCollectionsActivity, active, section))
                                     }) { Text(if (section == LifeCollection.Items) "新建物品" else "新建项目") }
                                     section == LifeCollection.Health -> {
+                                        TextButton(onClick = { launchChild(LifeHealthInsightsActivity.intent(this@LifeCollectionsActivity, active)) }) { Text("健康与饮食趋势") }
+                                        TextButton(onClick = { launchChild(LifeReviewActivity.intent(this@LifeCollectionsActivity, active, LifeReviewSection.Recovery)) }) { Text("健康档案") }
                                         DailyEntryButton(DailyEntry.Measurement, active, open = launchChild)
                                         DailyEntryButton(DailyEntry.Workout, active, open = launchChild)
                                         TextButton(onClick = { launchChild(LifeTrainingActivity.intent(this@LifeCollectionsActivity, active)) }) { Text("训练计划") }
                                     }
                                     section == LifeCollection.Library -> DailyEntryButton(DailyEntry.Library, active, open = launchChild)
                                     section == LifeCollection.Travel -> {
+                                        TextButton(onClick = { launchChild(LifeTravelActivity.intent(this@LifeCollectionsActivity, active)) }) { Text("旅行地图") }
                                         DailyEntryButton(DailyEntry.Trip, active, open = launchChild)
                                         DailyEntryButton(DailyEntry.Visit, active, open = launchChild)
                                     }
                                     else -> Unit
                                 }
-                            }, load = { query, cursor ->
+                            }, filteredLibrary = if(section==LifeCollection.Library) ({ query, cursor, type ->
+                                readLifeApi(app,active,section.path(query,cursor,libraryType=type)){section.page(it.readLifeJson(),query)}
+                            }) else null, thumbnail={id -> LibraryThumbnail(app,active,id)}, load = { query, cursor ->
                                 readLifeApi(app, active, section.path(query, cursor, expensesOnly = selectExpense)) { section.page(it.readLifeJson(), query) }
                             }) { row ->
                                 val target = row.target
@@ -121,10 +132,17 @@ class LifeCollectionsActivity : ComponentActivity() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun CollectionList(section: LifeCollection, actions: (@Composable () -> Unit)? = null, load: suspend (String, String?) -> CollectionPage, open: (CollectionRow) -> Unit) {
+internal fun CollectionList(section: LifeCollection, actions: (@Composable () -> Unit)? = null, browse: (suspend (LifeBrowseFilter,String,String?) -> CollectionPage)? = null, load: suspend (String, String?) -> CollectionPage,
+    filteredLibrary:(suspend (String,String?,String?)->CollectionPage)?=null,
+    thumbnail:(@Composable (String)->Unit)?=null, open: (CollectionRow) -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var revision by remember { mutableIntStateOf(0) }
+    var domain by rememberSaveable { mutableStateOf("") }
+    var period by rememberSaveable { mutableStateOf(BrowsePeriod.All) }
+    var facts by rememberSaveable { mutableStateOf(false) }
+    val filter = LifeBrowseFilter(facts,domain,period)
+    var libraryType by rememberSaveable { mutableStateOf<String?>(null) }
     val search: () -> Unit = { query = text.trim(); revision++ }
     Column(Modifier.fillMaxSize()) {
         if (actions != null) FlowRow(Modifier.padding(horizontal = 12.dp)) { actions() }
@@ -134,11 +152,16 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
             trailingIcon = { TextButton(onClick = search) { Text("查找") } },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { search() }))
-        if (section == LifeCollection.Search && query.isBlank()) {
+        if (section==LifeCollection.Library && filteredLibrary!=null) FlowRow(Modifier.padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+            FilterChip(libraryType==null,{libraryType=null},label={Text("全部")})
+            libraryTypes.forEach{(key,option)->FilterChip(libraryType==key,{libraryType=key},label={Text(option.first)})}
+        }
+        if (browse != null) LifeBrowseControls(facts,domain,period,{ facts=it },{ domain=it },{ period=it })
+        if (browse == null && section == LifeCollection.Search && query.isBlank()) {
             Text("输入关键词查找餐食、收支、健康、行程或资料。", Modifier.padding(16.dp))
             return@Column
         }
-        key(query, revision) {
+        key(query, revision, filter, libraryType) {
             var depth by rememberSaveable { mutableIntStateOf(1) }
             var rows by remember { mutableStateOf(emptyList<CollectionRow>()) }
             var cursor by remember { mutableStateOf<String?>(null) }
@@ -151,14 +174,15 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
                 busy = true
                 error = null
                 try {
-                    var loaded = load(query, cursor)
+                    suspend fun page(after: String?) = browse?.invoke(filter,query,after) ?: filteredLibrary?.invoke(query,after,libraryType) ?: load(query,after)
+                    var loaded = page(cursor)
                     val batch = loaded.rows.toMutableList()
                     if (cursor == null) {
                         var count = 1
                         while (count < depth && loaded.next != null) {
                             val after = requireNotNull(loaded.next)
                             check(visited.add(after)) { "分页未能继续，请刷新记录。" }
-                            loaded = load(query, after)
+                            loaded = page(after)
                             batch.addAll(loaded.rows)
                             count++
                         }
@@ -177,11 +201,19 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
                 } finally { busy = false }
             }
             LazyColumn(state = rememberLazyListState(), contentPadding = PaddingValues(12.dp)) {
-                items(rows, key = { it.key }) { row ->
+                val batches = rows.mapNotNull { it.batch }.groupingBy { it }.eachCount()
+                val shown = mutableSetOf<String>()
+                for (row in rows) {
+                    val batch = row.batch
+                    if (batch != null && (batches[batch] ?: 0)>1 && shown.add(batch)) item(key="batch/$batch") {
+                        Text("同批上传 · ${batches[batch]} 条",Modifier.padding(12.dp),style=MaterialTheme.typography.labelLarge)
+                    }
+                    item(key=row.key) {
                     val modifier = if (row.library || row.target != null) Modifier.clickable { open(row) } else Modifier
                     ListItem(headlineContent = { Text(row.title) },
                         supportingContent = row.subtitle.takeIf(String::isNotEmpty)?.let { { Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis) } },
-                        modifier = modifier.fillMaxWidth())
+                        leadingContent=row.thumbnail?.let{id->thumbnail?.let{draw->{draw(id)}}}, modifier = modifier.fillMaxWidth())
+                    }
                 }
                 item {
                     when {

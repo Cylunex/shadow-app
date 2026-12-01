@@ -45,7 +45,9 @@ class LifeManagedActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent { BotTheme {
             val launchChild = rememberLifeChildLauncher(this@LifeManagedActivity)
-            ManagedScreen(model, ::finish) {
+            ManagedScreen(model, ::finish, openSource = {kind,id,revision->
+                model.owner?.let { managedSourceIntent(this@LifeManagedActivity,it,kind,id,revision) }?.let(launchChild)
+            }) {
                 val session = model.owner ?: return@ManagedScreen
                 val collection = model.collection ?: return@ManagedScreen
                 val id = model.recordId ?: return@ManagedScreen
@@ -57,7 +59,7 @@ class LifeManagedActivity : ComponentActivity() {
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun ManagedScreen(model: LifeManagedModel, exit: () -> Unit, detail: () -> Unit) {
+@Composable private fun ManagedScreen(model: LifeManagedModel, exit: () -> Unit, openSource:(String,String,Int)->Unit, detail: () -> Unit) {
     val edit = model.mode
     val item = model.collection == LifeCollection.Items
     val title = when {
@@ -98,7 +100,7 @@ class LifeManagedActivity : ComponentActivity() {
                         }
                     }
                 } else if (model.ready) {
-                    managedForm(edit, model.fields, model.busy, model::field, model::save)
+                    managedForm(edit, model.fields, model.busy, model::field, model::save, requireNotNull(model.owner))
                 }
             } else {
                 if (model.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -107,7 +109,25 @@ class LifeManagedActivity : ComponentActivity() {
                 model.row?.let { source ->
                     item { Text(source.getString(if (item) "name" else "title"), style = MaterialTheme.typography.headlineSmall) }
                     item { OutlinedButton(onClick = detail) { Text("查看详情") } }
-                    if (item) managedItem(source, model::begin, model.busy) else managedProject(source, model::begin, model.busy)
+                    if (item) {
+                        managedItem(source, model::begin, model.busy)
+                        for (doc in source.reviewRows("documents")) item {
+                            val role = itemDocumentRoles[doc.getString("role")] ?: "资料"
+                            ReviewRow(doc.reviewText("title") ?: role,"$role · 原件第 ${doc.getInt("library_revision")} 版") {
+                                openSource("library_item",doc.getString("library_item_id"),doc.getInt("library_revision"))
+                            }
+                        }
+                    } else {
+                        managedProject(source, model::begin, model.busy)
+                        for (link in source.reviewRows("links")) item {
+                            val kind=link.getString("ref_kind")
+                            val names=mapOf("library_item" to "资料","meal" to "餐食","money_entry" to "收支","recurring_plan" to "周期计划",
+                                "trip" to "行程","owned_item" to "物品","recipe" to "食谱","health_plan" to "健康计划")
+                            val rev=link.getInt("ref_revision")
+                            ReviewRow(names[kind] ?: kind,link.getString("role")+" · 第 $rev 版",
+                                if(kind=="health_plan") null else ({openSource(kind,link.getString("ref_id"),rev)}))
+                        }
+                    }
                 }
             }
         } }
@@ -160,7 +180,7 @@ private fun LazyListScope.managedProject(row: JSONObject, begin: (ManagedEdit, J
 }
 
 private fun LazyListScope.managedForm(edit: ManagedEdit, fields: Map<String,String>, busy: Boolean,
-    change: (String,String) -> Unit, save: () -> Unit) {
+    change: (String,String) -> Unit, save: () -> Unit, owner: ProductSession) {
     fun textField(key: String, label: String, max: Int, multiline: Boolean = false) {
         item(key) { OutlinedTextField(fields[key].orEmpty(), { if (it.length <= max) change(key,it) }, Modifier.fillMaxWidth(),
             label = { Text(label) }, singleLine = !multiline, minLines = if (multiline) 2 else 1, enabled = !busy) }
@@ -179,6 +199,7 @@ private fun LazyListScope.managedForm(edit: ManagedEdit, fields: Map<String,Stri
             dateField("started_on","购入或开始日期")
             dateField("return_by","可退至")
             dateField("warranty_ends_on","保修至")
+            item { ItemDocumentEditor(owner,fields["documents"] ?: "[]",!busy) { change("documents",it) } }
         }
         ManagedEdit.Event -> {
             choices("event_kind","事件",managedEvents)

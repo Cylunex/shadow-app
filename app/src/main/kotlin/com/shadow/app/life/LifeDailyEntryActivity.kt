@@ -51,12 +51,13 @@ class LifeDailyEntryActivity : ComponentActivity() {
         }
 
         internal fun intent(context: Context, owner: ProductSession, form: DailyEntry, parent: String? = null,
-                            currency: String? = null, zone: String? = null, date: LocalDate? = null): Intent {
+                            currency: String? = null, zone: String? = null, date: LocalDate? = null, visitPlaceTitle: String? = null): Intent {
             form.checkOrigin(parent, currency)
+            require(visitPlaceTitle == null || form == DailyEntry.Visit && visitPlaceTitle.trim().length in 1..200)
             return Intent(context, LifeDailyEntryActivity::class.java)
                 .putExtra("owner", owner.accountId).putExtra("subject", owner.subjectId).putExtra("generation", owner.generation)
                 .putExtra("form", form.name).putExtra("parent", parent).putExtra("currency", currency)
-                .putExtra("zone", zone).putExtra("date", date?.toString())
+                .putExtra("zone", zone).putExtra("date", date?.toString()).putExtra("visitPlaceTitle", visitPlaceTitle?.trim())
         }
     }
 
@@ -102,7 +103,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                         active == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                         else -> draftState.SaveableStateProvider(active.generation) {
                             DailyForm(form, active, parent, currency, intent.getStringExtra("zone"), intent.getStringExtra("date"),
-                                intent.getIntExtra("recipeRevision",0), intent.getStringExtra("recipeTitle").orEmpty(),
+                                intent.getIntExtra("recipeRevision",0), intent.getStringExtra("recipeTitle").orEmpty(), intent.getStringExtra("visitPlaceTitle").orEmpty(),
                                 draft, store, onBack = ::finish, open = { target ->
                                     launchChild(LifeDayDetailActivity.intent(this@LifeDailyEntryActivity, active, target))
                                 })
@@ -116,13 +117,13 @@ class LifeDailyEntryActivity : ComponentActivity() {
 
 @Composable private fun DailyForm(
     form: DailyEntry, owner: ProductSession, parent: String?, currency: String?, originZone: String?, originDate: String?,
-    recipeRevision: Int, recipeTitle: String, draft: JournalCommandDraft, store: AndroidLifeJournalStore, onBack: () -> Unit, open: (DayRecordTarget) -> Unit,
+    recipeRevision: Int, recipeTitle: String, visitPlaceTitle: String, draft: JournalCommandDraft, store: AndroidLifeJournalStore, onBack: () -> Unit, open: (DayRecordTarget) -> Unit,
 ) {
     var zone by rememberSaveable { mutableStateOf(originZone ?: ZoneId.systemDefault().id) }
     val initialDate = remember(originZone, originDate) { originDate ?: LocalDate.now(originZone?.let(ZoneId::of) ?: ZoneId.systemDefault()).toString() }
     var date by rememberSaveable { mutableStateOf(initialDate) }
     var end by rememberSaveable { mutableStateOf(initialDate) }
-    var name by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf(if (form == DailyEntry.Visit) visitPlaceTitle else "") }
     var note by rememberSaveable { mutableStateOf("") }
     var lines by rememberSaveable { mutableStateOf("") }
     var amount by rememberSaveable { mutableStateOf(if (form == DailyEntry.RecipeMeal) "100" else "") }

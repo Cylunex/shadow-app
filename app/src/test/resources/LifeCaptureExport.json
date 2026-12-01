@@ -1,0 +1,76 @@
+{
+  "page": {
+    "schema_version": 1,
+    "items": [
+      {
+        "id": "source_f65a44a3a6864a89821e9f5cea493d48",
+        "title": "合成付款截图",
+        "kind": "screen_text",
+        "started_at": "2026-10-30T11:00:00.000Z",
+        "ended_at": "2026-10-30T11:00:00.000Z",
+        "time_zone": "UTC",
+        "app_package": "example.pay",
+        "text": "待核对的付款材料",
+        "latitude": null,
+        "longitude": null,
+        "accuracy_m": null,
+        "behavior": "unknown",
+        "life_domain": "unknown",
+        "classification_origin": "unknown",
+        "revision": 2,
+        "classification_revision": 1,
+        "project_id": null,
+        "project_title": null,
+        "protected": false,
+        "library_item_id": "library_e3702c2bee134ad393ef12cb50b61c4a",
+        "sha256": "78cc2c496d379b1d3e5394dd0ce5db97c5b6c8b39682395d2483fbdb515ca135",
+        "recording": null,
+        "originals": [
+          {
+            "asset_version_id": "assetv_d3af696b9adadccafd7aafdb",
+            "sha256": "4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6",
+            "media_type": "image/png",
+            "bytes": 8
+          }
+        ]
+      },
+      {
+        "id": "source_dfb34f5413504cfd80444e837de2bc6a",
+        "title": "合成读书原音",
+        "kind": "recording",
+        "started_at": "2026-10-30T11:00:00.000Z",
+        "ended_at": "2026-10-30T11:00:10.000Z",
+        "time_zone": "UTC",
+        "app_package": null,
+        "text": "测试片段",
+        "latitude": null,
+        "longitude": null,
+        "accuracy_m": null,
+        "behavior": "unknown",
+        "life_domain": "unknown",
+        "classification_origin": "unknown",
+        "revision": 1,
+        "classification_revision": 1,
+        "project_id": null,
+        "project_title": null,
+        "protected": false,
+        "library_item_id": null,
+        "sha256": "293e42adc8e1c801ffbfa45c3b242b6714636f38fdf53989d692ee6710c05607",
+        "recording": "{\"id\":\"audio_portable_fixture\",\"session_id\":\"recording_portable_fixture\",\"segment_index\":1,\"title\":\"合成读书原音\",\"started_at\":\"2026-10-30T11:00:00.000Z\",\"ended_at\":\"2026-10-30T11:00:10.000Z\",\"time_zone\":\"UTC\",\"asset_version_id\":\"assetv_1417b97a6ff592d087dbb815\",\"spans\":[{\"text\":\"测试片段\",\"end_ms\":4000,\"speaker\":\"甲\",\"start_ms\":2000}],\"revision\":1,\"audio_expired_at\":null}",
+        "originals": [
+          {
+            "asset_version_id": "assetv_1417b97a6ff592d087dbb815",
+            "sha256": "cbebafb4d3c568c30c62e3e472ed180df8a285eced150ea6918380e895de9a11",
+            "media_type": "audio/wav",
+            "bytes": 28
+          }
+        ]
+      }
+    ],
+    "next_before_id": null
+  },
+  "assets": {
+    "assetv_1417b97a6ff592d087dbb815": "c3ludGhldGljIG9yaWdpbmFsIHJlY29yZGluZw==",
+    "assetv_d3af696b9adadccafd7aafdb": "iVBORw0KGgo="
+  }
+}

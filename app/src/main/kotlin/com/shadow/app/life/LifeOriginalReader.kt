@@ -35,7 +35,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** Keep the seekable PDF descriptor private. An interrupted process leaves no named original on disk. */
-private class OriginalFile(context: android.content.Context) : Closeable {
+internal class OriginalFile(context: android.content.Context) : Closeable {
     val contents: RandomAccessFile
     init {
         val path = File.createTempFile("original-", ".part", context.cacheDir)
@@ -100,7 +100,8 @@ private fun renderOriginal(file: OriginalFile, mime: String, page: Int): Origina
     if (mime == "application/pdf") {
         return PdfRenderer(ParcelFileDescriptor.dup(file.contents.fd)).use { pdf ->
             check(pdf.pageCount > 0) { "PDF 没有可显示的页面。" }
-            pdf.openPage(page.coerceIn(0, pdf.pageCount - 1)).use { sheet ->
+            check(page in 0 until pdf.pageCount) { "引用的页码已超出原件范围。" }
+            pdf.openPage(page).use { sheet ->
                 val scale = 1600f / maxOf(sheet.width, sheet.height)
                 val bitmap = Bitmap.createBitmap(maxOf(1, (sheet.width * scale).toInt()),
                     maxOf(1, (sheet.height * scale).toInt()), Bitmap.Config.ARGB_8888)
@@ -121,9 +122,10 @@ private fun renderOriginal(file: OriginalFile, mime: String, page: Int): Origina
 }
 
 @Composable internal fun LifeOriginalReader(app: ShadowApp, owner: ProductSession, asset: LifeOriginal,
-    onExport: () -> Unit, onBack: () -> Unit) {
+    onExport: () -> Unit, onBack: () -> Unit, initialPage: Int = 1,
+    onReadPage: ((LibraryAction, Int, Int) -> Unit)? = null) {
     BackHandler(onBack = onBack)
-    var page by rememberSaveable(asset.id) { mutableIntStateOf(0) }
+    var page by rememberSaveable(asset.id, initialPage) { mutableIntStateOf(initialPage.coerceAtLeast(1) - 1) }
     var output by remember(asset) { mutableStateOf<OriginalPage?>(null) }
     var error by remember(asset) { mutableStateOf<String?>(null) }
     var attempt by remember(asset) { mutableIntStateOf(0) }
@@ -136,6 +138,7 @@ private fun renderOriginal(file: OriginalFile, mime: String, page: Int): Origina
                 loadOriginal(app, owner, asset, file)
                 snapshotFlow { page }.collect { number ->
                     app.checkLifeAccount(owner)
+                    output = null
                     output = withContext(Dispatchers.IO) { renderOriginal(file, asset.mime, number) }
                 }
             }
@@ -168,6 +171,10 @@ private fun renderOriginal(file: OriginalFile, mime: String, page: Int): Origina
                         scaleX = zoom; scaleY = zoom
                         translationX = offset.x; translationY = offset.y
                     })
+                }
+                if (asset.mime == "application/pdf" && onReadPage != null) Row {
+                    TextButton(onClick = { onReadPage(LibraryAction.Position, page + 1, current.pages) }) { Text("保存阅读位置") }
+                    TextButton(onClick = { onReadPage(LibraryAction.Note, page + 1, current.pages) }) { Text("写本页笔记") }
                 }
                 if (current.pages > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { page-- }, enabled = page > 0) { Text("上一页") }

@@ -78,16 +78,18 @@ internal data class KitchenEntry(val date: String, val meal: String, val title: 
     }
 }
 
-internal data class KitchenIngredient(val name: String, val quantity: String, val unit: String) {
+internal data class KitchenIngredient(val name: String, val quantity: String, val unit: String, val snapshot: String? = null) {
     fun json(): JSONObject {
         val text = name.trim()
         require(text.length in 1..200) { "请填写食材名称（最多 200 字）。" }
         val qty = quantity.trim()
         val measure = unit.trim()
         require((qty.isEmpty() && measure.isEmpty()) || (qty.isNotEmpty() && measure.length in 1..32)) { "请同时填写数量和单位，或都留空。" }
-        return JSONObject().put("name",text).apply { if (qty.isNotEmpty()) put("quantity",kitchenAmount(qty,true)).put("unit",measure) }
+        return (snapshot?.let(::JSONObject) ?: JSONObject()).put("name",text).apply {
+            if (qty.isEmpty()) { remove("quantity"); remove("unit") } else put("quantity",kitchenAmount(qty,true)).put("unit",measure)
+        }
     }
-    companion object { fun from(row: JSONObject) = KitchenIngredient(row.getString("name"),row.kText("quantity").orEmpty(),row.kText("unit").orEmpty()) }
+    companion object { fun from(row: JSONObject) = KitchenIngredient(row.getString("name"),row.kText("quantity").orEmpty(),row.kText("unit").orEmpty(),row.toString()) }
 }
 
 private fun kitchenAmount(raw: String, positive: Boolean): String {
@@ -171,14 +173,17 @@ internal fun KitchenDraft.command(row: JSONObject?, zone: ZoneId): JournalComman
             val preserved = if (baseId == null) emptyList() else {
                 val base = original(KitchenKind.Recipe)
                 check(listOf("instructions","source_url","state","items").all(base::has)) { "原食谱字段不完整，无法安全修订。" }
-                out.put("recipe_id",baseId).put("expected_revision",revision).put("state",base.getString("state")).put("reason","用户修改食谱")
-                base.kRows("items").sortedBy { it.getInt("position") }.map { item ->
+                out.put("recipe_id",baseId).put("expected_revision",revision).put("state", value("state").ifEmpty { base.getString("state") }).put("reason",value("reason").trim().ifEmpty { "用户修改食谱" })
+                if (value("ingredientMode") == "full") emptyList() else base.kRows("items").sortedBy { it.getInt("position") }.map { item ->
                     item.getJSONObject("snapshot").also { snap ->
                         check(!(snap.optBoolean("estimate") && snap.kText("evidence_note") == null)) { "旧食谱缺少估算依据，无法无损修订。" }
                     }
                 }
             }
             require((ingredients.size + preserved.size) in 1..100) { "食谱需要 1 至 100 项食材。" }
+            require(ingredients.all { i -> i.json().let { snap ->
+                !snap.optBoolean("estimate") || !snap.kText("evidence_note").isNullOrBlank()
+            } }) { "估算食材需要填写依据。" }
             out.put("title",text("title")).put("servings",kitchenAmount(value("servings"),true))
                 .put("items",JSONArray(preserved + ingredients.map { it.json() }))
             val instructions = value("instructions").trim()
@@ -189,7 +194,7 @@ internal fun KitchenDraft.command(row: JSONObject?, zone: ZoneId): JournalComman
                 val uri = runCatching { java.net.URI(url) }.getOrNull()
                 require(url.length <= 2000 && uri?.scheme in setOf("http","https") && !uri?.rawAuthority.isNullOrBlank()) { "请填写有效的网页链接。" }
                 out.put("source_url",url)
-            }
+            } else if (baseId != null && value("ingredientMode") == "full") out.put("source_url",JSONObject.NULL)
         }
     }
     return JournalCommand(action.capability,out)

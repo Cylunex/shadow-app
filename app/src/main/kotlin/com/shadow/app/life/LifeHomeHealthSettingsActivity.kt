@@ -1,0 +1,108 @@
+package com.shadow.app.life
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.shadow.app.BotTheme
+import com.shadow.life.ProductSession
+import com.shadow.life.ShadowApp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class LifeHomeHealthSettingsActivity:ComponentActivity(){
+    companion object{
+        internal fun intent(context:Context,owner:ProductSession,metric:String?=null,unit:String?=null)=Intent(context,LifeHomeHealthSettingsActivity::class.java)
+            .putExtra("owner",owner.accountId).putExtra("subject",owner.subjectId).putExtra("generation",owner.generation)
+            .putExtra("metric",metric).putExtra("unit",unit)
+    }
+    private var visit by mutableIntStateOf(0)
+    override fun onResume(){super.onResume();visit=kotlin.math.abs(visit)+1}
+    override fun onPause(){visit=-kotlin.math.abs(visit);super.onPause()}
+    override fun onCreate(savedInstanceState:Bundle?){
+        super.onCreate(savedInstanceState);enableEdgeToEdge();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val app=application as ShadowApp
+        setContent{BotTheme{
+            var store by remember(visit){mutableStateOf<HomeHealthPreferences?>(null)}
+            var setting by remember(visit){mutableStateOf<HomeHealthSettings?>(null)}
+            var choice by rememberSaveable{mutableStateOf(intent.getStringExtra("metric"))}
+            var error by remember(visit){mutableStateOf<String?>(null)}
+            var saving by remember{mutableStateOf(false)}
+            val scope=rememberCoroutineScope()
+            LaunchedEffect(visit){if(visit<=0)return@LaunchedEffect
+                try{
+                    val session=withContext(Dispatchers.IO){app.sessions.active()}
+                    check(session!=null && session.accountId==intent.getStringExtra("owner") && session.subjectId==intent.getStringExtra("subject") && session.generation==intent.getLongExtra("generation",-1)){"生活账号已变化，请重新打开设置。"}
+                    val prefs=HomeHealthPreferences(app,session)
+                    val data=withContext(Dispatchers.IO){prefs.read()}
+                    app.checkLifeAccount(session);setting=data;store=prefs
+                }catch(c:CancellationException){throw c}catch(e:Exception){error=e.message ?: "无法读取健康展示偏好。"}
+            }
+            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)){
+                TextButton(onClick={if(choice!=null)choice=null else finish()}){Text("返回")}
+                Text("健康指标与参考目标",style=MaterialTheme.typography.headlineSmall)
+                error?.let{Text(it,color=MaterialTheme.colorScheme.error);TextButton(onClick={visit++}){Text("重新读取")}}
+                val data=setting;val prefs=store
+                if(data==null || prefs==null){if(error==null)LinearProgressIndicator(Modifier.fillMaxWidth())}
+                else key(choice){
+                    val metric=choice
+                    if(metric==null){
+                        var custom by rememberSaveable{mutableStateOf("")}
+                        val all=(bodyMetrics.keys+homeMetricUnits.keys+data.hidden+data.custom.keys).distinct()
+                        LazyColumn(verticalArrangement=Arrangement.spacedBy(6.dp)){
+                            items(all,key={it}){k->OutlinedButton(onClick={choice=k},modifier=Modifier.fillMaxWidth()){
+                                Text((homeMetricLabel(k))+" · "+if(k in data.hidden)"已隐藏" else "显示")
+                            }}
+                            item{OutlinedTextField(custom,{custom=it},Modifier.fillMaxWidth(),label={Text("其他指标编号")})
+                                TextButton(onClick={choice=custom.trim()},enabled=HomeHealthPreferences.metric.matches(custom.trim())){Text("设置此指标")}}
+                        }
+                    }else{
+                        val base=data.reference(metric);val own=data.custom[metric]
+                        var visible by rememberSaveable{mutableStateOf(metric !in data.hidden)}
+                        var low by rememberSaveable{mutableStateOf(own?.low?.toString().orEmpty())}
+                        var high by rememberSaveable{mutableStateOf(own?.high?.toString().orEmpty())}
+                        var unit by rememberSaveable{mutableStateOf(own?.unit ?: intent.getStringExtra("unit").takeIf{intent.getStringExtra("metric")==metric} ?: base?.unit ?: homeMetricUnits[metric].orEmpty())}
+                        val goal=metric in homeGoals
+                        LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            item{Text(homeMetricLabel(metric),style=MaterialTheme.typography.titleLarge)}
+                            item{Row{Checkbox(visible,{visible=it});Text("在健康概览与趋势列表中显示",Modifier.padding(top=12.dp))}}
+                            base?.let{item{Text("当前参考 · "+it.basis+"  "+listOfNotNull(it.low?.let{v->"≥ "+v},it.high?.let{v->(if(it.highExclusive)"< " else "≤ ")+v}).joinToString("，")+" "+it.unit)}}
+                            item{OutlinedTextField(low,{low=it},Modifier.fillMaxWidth(),label={Text(if(goal)"个人目标" else "下限（可留空）")})}
+                            if(!goal)item{OutlinedTextField(high,{high=it},Modifier.fillMaxWidth(),label={Text("上限（可留空）")})}
+                            item{OutlinedTextField(unit,{unit=it},Modifier.fillMaxWidth(),label={Text("原记录使用的单位")})}
+                            item{
+                                fun apply(range:HomeHealthRange?){
+                                    if(saving)return
+                                    saving=true
+                                    scope.launch{try{
+                                        val revised=withContext(Dispatchers.IO){prefs.update(metric,data,visible,range)}
+                                        setting=revised;error=null;choice=null
+                                    }catch(c:CancellationException){throw c}catch(e:Exception){error=e.message}finally{saving=false}}
+                                }
+                                Button(onClick={try{
+                                    val lower=low.trim().takeIf(String::isNotBlank)?.toDouble()
+                                    val upper=if(goal)null else high.trim().takeIf(String::isNotBlank)?.toDouble()
+                                    apply(if(lower==null && upper==null)null else HomeHealthRange(lower,upper,unit.trim(),if(goal)"自定目标" else "自定参考"))
+                                }catch(_:Exception){error="请检查数字、上下限与单位。"}},enabled=!saving){Text("保存")}
+                                TextButton(onClick={apply(null)},enabled=!saving){Text("恢复默认参考")}
+                            }
+                        }
+                    }
+                }
+            }
+        }}
+    }
+}

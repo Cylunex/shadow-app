@@ -67,6 +67,35 @@ class NativeResourceTest {
         }
     }
 
+    @Test fun datedTrendsVerifyDateWindowScopeAndGatewayBeforeReadingOrSending() = runBlocking<Unit> {
+        val scope="e".repeat(64)
+        val cutoff=LocalDate.of(2024,2,29)
+        val ref=ResourceRef.weightTrendEnding(cutoff).copy(lifeSourceScope=scope)
+        val wire=data(ref)
+        assertNull(parseResourceRef(wire))
+        assertEquals(ref,parseResourceRef(wire,scope))
+        for(id in listOf("30d-2026-02-29","30d-2024-2-29","30d-2024-02-29 ","30d-2024-02-29T00:00:00Z","30d-0000-01-01","30d-0001-01-29","30d-10000-01-01")){
+            assertNull(parseResourceRef(data(weight).put("id",id),scope))
+        }
+        assertEquals("30d-0001-01-30", ResourceRef.weightTrendEnding(LocalDate.of(1,1,30)).id)
+        val flags=setOf("nativeResources","chat","lifeSource",DATED_WEIGHT_TREND)
+        val command=PendingCommand("fixture","echo","",1,resource=ResourceDraft(ref,"截至闰日"))
+        assertTrue(command.supportedBy(flags,true))
+        flags.forEach{assertFalse(command.supportedBy(flags-it,true))}
+        val reply=page(ref).put("lifeSourceScope",scope).put("points",JSONArray().put(point("2024-01-31",64.0)).put(point("2024-02-29",63.0)))
+        MockWebServer().use{server->
+            server.enqueue(json(reply))
+            val resource=HttpProductApi.fixture(server.url("/")).resource(ref)
+            assertEquals(listOf(cutoff.minusDays(29),cutoff),resource.points.map{it.date})
+            val request=requireNotNull(server.takeRequest().requestUrl)
+            assertEquals(ref.id,request.queryParameter("id"));assertEquals(scope,request.queryParameter("lifeSourceScope"))
+        }
+        for(date in listOf("2024-01-30","2024-03-01"))assertThrows(IllegalArgumentException::class.java){
+            parseResourcePage(ref,reply.put("points",JSONArray().put(point(date,65))))
+        }
+        assertThrows(IllegalArgumentException::class.java){parseResourcePage(ref,reply.put("lifeSourceScope","a".repeat(64)))}
+    }
+
     @Test fun standaloneVisitKeepsItsOwnSourceAndCannotBeTreatedAsATripChild() {
         val scope = "a".repeat(64)
         val visit = ResourceRef("life.standalone_visit","visit_personal",scope)

@@ -1,0 +1,130 @@
+package com.shadow.app.life
+
+import com.shadow.life.ProductSession
+import com.shadow.life.ShadowApp
+import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
+private val travelIdPattern = Regex("[a-z][a-z0-9_]{7,127}")
+internal fun travelId(value: String) = value.also { require(travelIdPattern.matches(it)) { "旅行记录编号无效。" } }
+internal fun JSONObject.travelText(key: String) = if (isNull(key)) null else getString(key).takeIf(String::isNotBlank)
+internal fun JSONObject.travelRows(key: String) = getJSONArray(key).let { list -> List(list.length(),list::getJSONObject) }
+
+internal data class TravelTarget(val tripId: String?, val kind: String? = null, val id: String? = null) {
+    init {
+        tripId?.let(::travelId); id?.let(::travelId)
+        require((kind == null) == (id == null))
+        if (kind != null) require(kind in sections && (tripId != null || kind in setOf("place","travel_map")))
+    }
+    companion object {
+        val sections = mapOf("place" to "places","travel_map" to "maps","track" to "tracks","day_plan" to "day_plans",
+            "trip_segment" to "segments","reservation" to "reservations","visit" to "visits","diary" to "diary",
+            "connection" to "connections","checklist" to "checklist","version" to "plan_versions","run" to "my_runs")
+    }
+}
+internal data class TravelData(val target: TravelTarget, val workspace: JSONObject, val detail: JSONObject?, val caps: Set<String>,
+    val extras: Map<String,List<JSONObject>> = emptyMap(), val errors: Map<String,String> = emptyMap(), val precise: JSONObject? = null) {
+    val trip get() = detail?.getJSONObject("trip")
+    fun rows(section: String): List<JSONObject> {
+        if (section == "checklist") return listOfNotNull(workspace.optJSONObject(section))
+        extras[section]?.let { return it }
+        val source = if (detail?.has(section) == true && section != "visits") detail else workspace
+        return if (source.has(section)) source.travelRows(section) else emptyList()
+    }
+    fun exact(kind: String,id: String): JSONObject = precise?.takeIf { kind == target.kind && it.getString("id") == id } ?: rows(TravelTarget.sections.getValue(kind)).singleOrNull { it.getString("id") == id }
+        ?: error("当前可见记录中找不到这个条目。")
+    fun day(date: String) = rows("day_plans").singleOrNull { it.getString("plan_date") == date }
+    fun role(subject: String) = rows("members").singleOrNull { it.getString("member_id") == subject }?.getString("role")
+        ?: rows("trips").singleOrNull { it.getString("id") == target.tripId }?.let { if (it.getBoolean("is_owner")) "owner" else it.travelText("role") }
+    val zone: ZoneId get() = trip?.getString("time_zone")?.let(ZoneId::of) ?: ZoneId.systemDefault()
+    fun tripDate(value: String): String = LocalDate.parse(value).toString().also { date ->
+        trip?.let { require(date >= it.getString("starts_on") && date <= it.getString("ends_on")) { "日期超出旅程范围。" } }
+    }
+}
+
+internal fun travelBase(target: TravelTarget,work: JSONObject,detail: JSONObject?,caps: Set<String>): TravelData {
+    check(work.travelText("selected_trip_id") == target.tripId) { "旅程工作台与请求不一致。" }
+    if (target.tripId != null) {
+        check(requireNotNull(detail).getJSONObject("trip").getString("id") == target.tripId)
+        for (key in listOf("visits","tracks","day_plans","segments")) check(work.travelRows(key).all { it.getString("trip_id") == target.tripId })
+        for (key in listOf("visits","reservations","segments","day_plans","plan_versions","my_runs"))
+            check(detail.travelRows(key).all { it.getString("trip_id") == target.tripId })
+        for (key in listOf("checklist","active_run")) work.optJSONObject(key)?.let { check(it.getString("trip_id") == target.tripId) }
+    } else require(detail == null)
+    return TravelData(target,work,detail,caps)
+}
+internal typealias TravelRead = suspend (String) -> JSONObject
+
+internal suspend fun travelLoad(target: TravelTarget,subject: String,fetch: TravelRead): TravelData {
+    val catalog = fetch("/api/capabilities")
+    check(catalog.getString("subject_id") == subject) { "生活账号已变化。" }
+    val caps = catalog.travelRows("capabilities").map { it.getString("name") }.toSet()
+    check("travel.workspace" in caps) { "当前账号无权查看旅行工作台。" }
+    val trip = target.tripId
+    val work = fetch("/api/travel/workspace" + (trip?.let { "?trip_id=$it" } ?: ""))
+    var data = travelBase(target,work,trip?.let { fetch("/api/travel/trips/$it") },caps)
+    if (trip != null) {
+        val result = mutableMapOf<String,List<JSONObject>>()
+        val errors = mutableMapOf<String,String>()
+        suspend fun section(name: String,cap: String,path: String,validate: (JSONObject)->Boolean = { true }) {
+            if (cap !in caps) return
+            try { result[name] = fetch(path).travelRows("items").onEach { check(validate(it)) { "返回了其他旅程的记录。" } } }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (failure: Exception) { errors[name] = travelError(failure) }
+        }
+        section("connections","travel.connections","/api/travel/connections?trip_id=$trip") { row -> data.rows("day_plans").any { it.getString("id") == row.getString("day_plan_id") } }
+        section("destinations","travel.destinations","/api/travel/destinations?trip_id=$trip")
+        section("foreign","money.foreign_entries","/api/money/foreign?trip_id=$trip&limit=100") { it.getString("trip_id") == trip }
+        if ("travel.diary" in caps) {
+            try {
+                val diary = mutableListOf<JSONObject>()
+                var offset = 0
+                // For a reference, follow real pages until that exact entry is found. The overview uses explicit paging.
+                do {
+                    val page = fetch("/api/travel/diary?trip_id=$trip&offset=$offset&limit=50")
+                    val rows = page.travelRows("items")
+                    check(rows.size <= 50)
+                    diary.addAll(rows)
+                    val next = if (page.isNull("next_offset")) null else page.getInt("next_offset").also { check(it == offset + rows.size && rows.isNotEmpty()) }
+                    if (next == null) break
+                    if (target.kind != "diary" || "travel.get_record" in caps) { result["diary_next"] = listOf(JSONObject().put("offset",next)); break }
+                    if (rows.any { it.getString("id") == target.id }) break
+                    offset = next
+                } while (true)
+                result["diary"] = diary
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (failure: Exception) { errors["diary"] = travelError(failure) }
+        }
+        data = data.copy(extras = result,errors = errors)
+    }
+    target.kind?.let { kind ->
+        if ("travel.get_record" in caps && kind !in setOf("reservation","trip_segment","visit")) {
+            val parent = trip?.takeUnless { kind in setOf("place","travel_map") }
+            val result = fetch("/api/travel/records/$kind/${target.id}" + (parent?.let { "?trip_id=$it" } ?: ""))
+            val row = result.getJSONObject("record")
+            check(result.getString("kind") == kind && result.travelText("trip_id") == parent && row.getString("id") == target.id &&
+                (!row.has("trip_id") || row.travelText("trip_id") == parent)) { "旅行条目来源不一致。" }
+            data = data.copy(precise = row)
+        } else data.exact(kind,requireNotNull(target.id))
+    }
+    return data
+}
+internal fun travelError(error: Exception) = error.message?.takeIf { it.any { ch -> ch.code > 127 } } ?: "旅行记录暂时不可用，请重新读取。"
+internal suspend fun travelFetch(app: ShadowApp,owner: ProductSession,path: String) =
+    readLifeApi(app,owner,path) { it.readLifeJson(12*1024*1024) }
+
+internal fun travelDayOf(row: JSONObject,zone: ZoneId): String = row.travelText("occurred_at")?.let {
+    Instant.parse(it).atZone(zone).toLocalDate().toString()
+} ?: row.getString("occurred_on")
+
+internal fun travelPlaceTags(row:JSONObject):List<String> = row.optJSONArray("tags")?.let { tags->List(tags.length(),tags::getString) }.orEmpty()
+internal fun travelPlaceMatches(row:JSONObject,query:String,favorites:Boolean):Boolean {
+    if(favorites && !row.optBoolean("favorite"))return false
+    val terms=query.trim().split(Regex("""\s+""")).filter(String::isNotEmpty)
+    val searchable=(listOfNotNull(row.travelText("name"),row.travelText("address"))+travelPlaceTags(row)).joinToString(" ")
+    return terms.all { searchable.contains(it,ignoreCase=true) }
+}

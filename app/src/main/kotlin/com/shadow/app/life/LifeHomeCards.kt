@@ -1,0 +1,230 @@
+package com.shadow.app.life
+
+import android.net.Uri
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.shadow.life.ProductSession
+import com.shadow.life.ShadowApp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.background
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.ZoneId
+
+internal data class HomeLine(val text:String,val target:DayRecordTarget?=null)
+internal data class HomePoint(val date:LocalDate,val value:Double?,val failed:Boolean=false)
+internal data class HomeCard(val summary:String,val lines:List<HomeLine> = emptyList(),val error:Boolean=false,
+    val history:List<HomePoint> = emptyList(),val unit:String="",val authorized:Boolean=true)
+private val denied=HomeCard("当前账号未获此分类的读取权限。",authorized=false)
+private fun record(text:String,domain:String,kind:String,id:String):HomeLine {
+    val target=DayRecordTarget(domain,kind,id,null)
+    return HomeLine(text,target.takeIf{it.path!=null})
+}
+
+internal fun homeTodayCards(data:JSONObject,day:LocalDate):Map<HomeSection,HomeCard>{
+    check(data.getString("date")==day.toString()){"服务返回的生活日期已变化。"}
+    val domains=data.getJSONObject("domains")
+    val meals=domains.optJSONObject("meals")
+    val money=domains.optJSONObject("money")
+    val travel=domains.optJSONObject("travel")
+    val library=domains.optJSONObject("library")
+    val health=domains.optJSONObject("health")
+    val trips=travel?.getJSONArray("current_trips")?.mealRows().orEmpty().map{r->
+        record(r.getString("title")+" · "+r.getString("starts_on")+" 至 "+r.getString("ends_on"),"travel","trip",r.getString("id"))
+    }
+    val due=money?.getJSONArray("due_items")?.mealRows().orEmpty().map{r->
+        record(listOfNotNull(r.getString("title"),r.getString("due_on"),r.mealText("currency")?.let{r.mealText("amount")?.plus(" "+it)}).joinToString(" · "),"finance","recurring_occurrence",r.getString("id"))
+    }
+    val totals=money?.getJSONArray("totals")?.mealRows().orEmpty().map{r->
+        val currency=r.getString("currency")
+        HomeLine("净支出 "+r.getString("net_spending")+" "+currency+" · 收入 "+r.getString("income")+" "+currency)
+    }
+    val nutrition=meals?.optJSONObject("nutrition")
+    val lines=listOfNotNull(meals?.let{"饮食 "+it.getInt("count")+" 餐"},money?.let{"账本 "+it.getInt("entries")+" 笔"},health?.let{"健康 "+it.getInt("facts")+" 条"},travel?.let{"到访 "+it.getInt("visits")+" 次"},library?.let{"资料 "+it.getInt("captured")+" 项"})
+    return mapOf(
+        HomeSection.Summary to HomeCard(lines.joinToString(" · ").ifBlank{"没有已授权的概览分类。"},trips),
+        HomeSection.Money to (money?.let{HomeCard(if(totals.isEmpty())"当天没有收支记录。" else totals.joinToString("；"){it.text},emptyList())} ?: denied),
+        HomeSection.Agenda to (money?.let{HomeCard(if(due.isEmpty())"截至这天没有到期待办。" else "截至这天的到期期次",due)} ?: denied),
+        HomeSection.Travel to (travel?.let{HomeCard("当天到访 "+it.getInt("visits")+" 次 · 在途旅程 "+trips.size+" 个",trips)} ?: denied),
+        HomeSection.TravelMap to (travel?.let{HomeCard("所选日有 "+it.getInt("visits")+" 次实际到访。",trips)} ?: denied),
+        HomeSection.Library to (library?.let{HomeCard("当天新增 "+it.getInt("captured")+" 项资料。")} ?: denied),
+        HomeSection.Meals to (meals?.let{
+            val known=nutrition?.let{n->listOfNotNull(n.mealText("energy_kcal")?.let{v->"有依据的能量 "+v+" kcal"},
+                if(n.optInt("known_energy_items")<n.optInt("total_items"))"部分菜品缺少热量" else null).joinToString(" · ")}
+            HomeCard(listOfNotNull("当天 "+it.getInt("count")+" 餐",known?.takeIf(String::isNotBlank)).joinToString(" · "))
+        } ?: denied),
+        HomeSection.Devices to (health?.let{h->
+            val issues=h.getJSONArray("sync_issues").mealRows().map{r->HomeLine(r.getString("source_type")+" · "+r.getString("permission_state"))}
+            HomeCard(if(issues.isEmpty())"服务端没有报告设备同步问题。" else "有 "+issues.size+" 个数据源需要检查。",issues)
+        } ?: denied))
+}
+
+internal fun homeHealthCards(data:JSONObject,day:LocalDate,settings:HomeHealthSettings=HomeHealthSettings(emptySet(),emptyMap())):Map<HomeSection,HomeCard>{
+    check(data.getString("occurred_on")==day.toString()){"服务返回的健康日期已变化。"}
+    val r=data.getJSONObject("result")
+    val facts=r.getJSONArray("facts").mealRows().filter{it.getString("key") !in settings.hidden}
+    val lines=facts.map{f->record((lifeRecordLabel(f.getString("key")) ?: f.getString("key"))+" · "+f.getString("value")+" "+f.getString("unit")+settings.annotation(f.getString("key"),f.getString("value").toDoubleOrNull(),f.getString("unit"))?.let{" · "+it}.orEmpty(),
+        "health",f.getString("kind"),f.getString("id"))}
+    val body=facts.zip(lines).filter{(f,_)->f.getString("key") in bodyMetrics || f.getString("key")=="body_fat_pct"}.map{it.second}
+    val activity=r.optJSONObject("activity")
+    fun movementText(field:String,metric:String,unit:String,prefix:String=""):String?{
+        if(metric in settings.hidden || field in settings.hidden)return null
+        val value=activity?.mealText(field) ?:return null
+        val annotation=settings.annotation(metric,value.toDoubleOrNull(),unit)
+        return prefix+value+" "+unit+annotation?.let{" · "+it}.orEmpty()
+    }
+    val movement=listOfNotNull(movementText("steps","steps","步"),movementText("active_minutes","active_minutes","分钟","活跃 "),movementText("calories_kcal","active_calories","kcal")).joinToString(" · ")
+    val workouts=r.getJSONArray("workouts").mealRows().map{w-> record(listOfNotNull(lifeRecordLabel(w.getString("session_type")) ?: w.getString("session_type"),
+        w.mealText("duration_minutes")?.plus(" 分钟")).joinToString(" · "),"health","workout_session",w.getString("id"))}
+    val sleep=r.optJSONObject("sleep")?.takeUnless{"sleep_minutes" in settings.hidden}
+    val sleepRows=sleep?.let{s->listOf(record("主睡眠 "+s.getInt("total_minutes")+" 分钟","health","sleep_session",s.getString("id")))+
+        s.getJSONArray("naps").mealRows().map{nap->record("小睡 "+nap.getInt("total_minutes")+" 分钟","health","sleep_session",nap.getString("id"))}}.orEmpty()
+    return mapOf(HomeSection.Body to HomeCard(if(body.isEmpty())"当天没有身体测量。" else body.first().text,body),
+        HomeSection.Health to HomeCard(if(lines.isEmpty())"当天没有测量指标。" else "当天 "+lines.size+" 项指标",lines),
+        HomeSection.Activity to HomeCard(movement.ifBlank{if(workouts.isEmpty())"当天没有运动汇总。" else "当天 "+workouts.size+" 次训练"},workouts),
+        HomeSection.Sleep to HomeCard(if("sleep_minutes" in settings.hidden)"已在健康设置中隐藏睡眠时长。" else if(sleep!=null)"当天总睡眠 "+sleep.getInt("total_day_minutes")+" 分钟"+settings.annotation("sleep_minutes",sleep.getDouble("total_day_minutes"),"分钟")?.let{" · "+it}.orEmpty() else "当天没有睡眠记录。",sleepRows))
+}
+
+internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalDate,shown:Set<HomeSection>,expanded:Set<HomeSection>,publish:(Map<HomeSection,HomeCard>)->Unit)=coroutineScope {
+    val zone=ZoneId.systemDefault()
+    suspend fun read(path:String)=readLifeApi(app,owner,path){it.readLifeJson()}
+    fun request(sections:Set<HomeSection>,work:suspend()->Map<HomeSection,HomeCard>){
+        if(shown.none(sections::contains))return
+        launch{
+            val values=try{work()}catch(c:CancellationException){throw c}catch(e:Exception){
+                val missing=e is LifeHttpFailure && e.status==404 && sections.contains(HomeSection.Sleep)
+                sections.associateWith{if(missing)HomeCard("当天尚无健康汇总。") else HomeCard(e.message?.takeIf{m->m.any{it.code>127}} ?: "读取失败，可重新加载。",error=true)}
+            }
+            if(runCatching { app.checkLifeAccount(owner) }.isSuccess)publish(values)
+        }
+    }
+    val today=setOf(HomeSection.Summary,HomeSection.Money,HomeSection.Agenda,HomeSection.Travel,HomeSection.TravelMap,HomeSection.Library,HomeSection.Devices,HomeSection.Meals)
+    request(today){
+        val cards=homeTodayCards(read("/api/today?date="+day+"&time_zone="+Uri.encode(zone.id)),day).toMutableMap()
+        app.checkLifeAccount(owner)
+        publish(cards.toMap())
+        if(expanded.any{it in setOf(HomeSection.Money,HomeSection.Library)}){
+            try {
+                val days=readDaySlice(read(dayPath(day,zone,null).replace("view=events","view=facts")),day,zone)
+                for((section,domain) in listOf(HomeSection.Money to "money",HomeSection.Library to "library")){
+                    val card=cards.getValue(section)
+                    if(section !in expanded || !card.authorized || domain !in days.domains)continue
+                    val entries=days.items.mapNotNull{row->
+                        val target=row.detail ?: row.libraryId?.let{DayRecordTarget("library","library_item",it,null)}
+                        target?.takeIf{it.domain==domain}?.let{HomeLine(listOfNotNull(row.title,row.amount).joinToString(" · "),it)}
+                    }
+                    cards[section]=card.copy(lines=card.lines+entries)
+                }
+            }catch(c:CancellationException){throw c}catch(e:Exception){
+                for(section in listOf(HomeSection.Money,HomeSection.Library).filter(expanded::contains)){
+                    val card=cards.getValue(section);if(card.authorized)cards[section]=card.copy(lines=card.lines+HomeLine("原记录暂未能读取。"))
+                }
+            }
+        }
+        cards
+    }
+    val health=setOf(HomeSection.Body,HomeSection.Health,HomeSection.Sleep,HomeSection.Activity)
+    request(health){
+        suspend fun daily(date:LocalDate):JSONObject?=try{read("/api/health/daily/"+date).also{check(it.getString("occurred_on")==date.toString())}}
+            catch(e:LifeHttpFailure){if(e.status==404)null else throw e}
+        val current=daily(day)
+        val settings=withContext(Dispatchers.IO){HomeHealthPreferences(app,owner).read()}
+        val base=current?.let{homeHealthCards(it,day,settings)} ?: health.associateWith{HomeCard("当天尚无健康汇总。")}
+        app.checkLifeAccount(owner)
+        publish(base)
+        val historySections=setOf(HomeSection.Health,HomeSection.Sleep,HomeSection.Activity).intersect(expanded)
+        if(historySections.isEmpty())base else {
+            val gate=Semaphore(3)
+            val days=(6 downTo 0).map{offset->async {
+                val date=day.minusDays(offset.toLong())
+                try{val data=if(offset==0)current else gate.withPermit{daily(date)}
+                    Triple(date,data?.getJSONObject("result"),false)
+                }catch(c:CancellationException){throw c}catch(_:Exception){Triple(date,null,true)}
+            }}.awaitAll()
+            base.mapValues{(section,card)->
+                if(section !in historySections || (if(section==HomeSection.Sleep)"sleep_minutes" else "steps") in settings.hidden)card else {
+                    val sleep=section==HomeSection.Sleep
+                    val points=days.map{(date,result,failed)->
+                        val v=if(sleep)result?.optJSONObject("sleep")?.mealText("total_day_minutes") else result?.optJSONObject("activity")?.mealText("steps")
+                        HomePoint(date,v?.toDoubleOrNull(),failed)
+                    }
+                    card.copy(history=points,unit=if(sleep)"分钟" else "步")
+                }
+            }
+        }
+    }
+    for((section,collection) in listOf(HomeSection.Items to LifeCollection.Items,HomeSection.Plans to LifeCollection.Plans)){
+        request(setOf(section)){
+            val path=if(collection==LifeCollection.Items)"/api/life/owned-items?limit=3" else "/api/life/projects?limit=3"
+            val rows=collection.page(read(path),"").rows.map{HomeLine(listOf(it.title,it.subtitle).filter(String::isNotBlank).joinToString(" · "),it.target)}
+            mapOf(section to HomeCard(if(rows.isEmpty())"还没有"+section.title+"记录。" else "最近的"+section.title,rows))
+        }
+    }
+    request(setOf(HomeSection.Training)){
+        val rows=read("/api/health?q=workout_plan&limit=3").getJSONArray("items").mealRows().filter{it.optString("kind")=="workout_plan"}
+            .map{record(it.getString("title"),"health","workout_plan",it.getString("id"))}
+        mapOf(HomeSection.Training to HomeCard(if(rows.isEmpty())"还没有训练计划。" else "最近的训练计划",rows))
+    }
+    request(setOf(HomeSection.Capture)){
+        val data=read(captureDatePath(day,zone))
+        val clips=data.getJSONArray("recordings").mealRows().map{record(it.getString("title"),"captures","recording",it.getString("id"))}
+        val orders=data.getJSONArray("orders").mealRows().map{record((capturePlatforms[it.getString("platform")]?:it.getString("platform"))+" · "+it.getString("external_id"),"captures","capture_order",it.getString("id"))}
+        val suffix=if(data.optBoolean("truncated") || !data.isNull("recordings_next_before_id"))"（当前页）" else ""
+        mapOf(HomeSection.Capture to HomeCard("录音 "+clips.size+" 段 · 订单 "+orders.size+" 笔"+suffix,clips+orders))
+    }
+    request(setOf(HomeSection.Scale)){
+        val devices=withContext(Dispatchers.IO){app.deviceSync.current(owner.accountId)}
+        val measure=devices.takeIf{it.scaleMeasurementSubject==owner.subjectId}?.scaleLastWeight
+        mapOf(HomeSection.Scale to HomeCard(measure?.let{"本机最近一次读数 "+it+" kg"} ?: "还没有此账号在本机接收的读数。"))
+    }
+}
+
+@Composable internal fun HomeDomainCard(tile:HomeTile,data:HomeCard?,open:(DayRecordTarget?)->Unit,retry:()->Unit){
+    OutlinedCard(onClick={open(null)},modifier=Modifier.fillMaxWidth()){
+        Column(Modifier.padding(horizontal=16.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            Text(tile.section.title,style=MaterialTheme.typography.titleMedium)
+            when {
+                data==null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                data.error -> JournalError(data.summary,retry)
+                else -> {
+                    Text(data.summary)
+                    if(!tile.compact && data.history.isNotEmpty())HomeWeek(data.history,data.unit)
+                    if(!tile.compact) data.lines.take(6).forEach{row->
+                        if(row.target==null) Text(row.text,style=MaterialTheme.typography.bodySmall)
+                        else TextButton(onClick={open(row.target)}){Text(row.text)}
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable private fun HomeWeek(days:List<HomePoint>,unit:String){
+    val max=days.mapNotNull(HomePoint::value).maxOrNull()?.coerceAtLeast(1.0) ?: 1.0
+    Text("近七天 · "+unit,style=MaterialTheme.typography.labelMedium)
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(3.dp)){
+        for(point in days)Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
+            val n=point.value
+            Box(Modifier.height(32.dp),contentAlignment=Alignment.BottomCenter){
+                if(n!=null)Spacer(Modifier.fillMaxWidth(.50f).height((1+30*n/max).toFloat().dp).background(MaterialTheme.colorScheme.primary,MaterialTheme.shapes.extraSmall))
+                else Text(if(point.failed)"?" else "—",style=MaterialTheme.typography.labelSmall)
+            }
+            Text(point.date.dayOfMonth.toString()+"日",style=MaterialTheme.typography.labelSmall)
+            if(n!=null)Text(n.toLong().toString(),style=MaterialTheme.typography.labelSmall)
+        }
+    }
+    if(days.any{it.failed})Text("问号表示该日读取失败。",style=MaterialTheme.typography.bodySmall)
+}

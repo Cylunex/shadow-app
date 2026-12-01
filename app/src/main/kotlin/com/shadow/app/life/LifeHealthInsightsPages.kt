@@ -1,0 +1,157 @@
+package com.shadow.app.life
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import java.time.LocalDate
+import java.time.ZoneId
+import org.json.JSONObject
+
+private fun JSONObject.facts(vararg fields:Triple<String,String,String>):List<String> = fields.mapNotNull{(key,name,unit)->
+    reviewText(key)?.let{"$name $it $unit".trimEnd()}
+}
+private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
+    (0 until arr.length()).joinToString("、"){i-> val k=arr.getString(i);dietGroups[k] ?: k }
+}.orEmpty()
+
+@Composable internal fun InsightDaily(store:LifeInsightStore,day:LocalDate,sleep:Boolean,record:(String,String)->Unit,training:()->Unit,recovery:()->Unit){
+    var metric by rememberSaveable{mutableStateOf("steps")}
+    var days by rememberSaveable{mutableIntStateOf(30)}
+    var retry by remember{mutableIntStateOf(0)}
+    val stats=linkedMapOf("steps" to "步数","active_minutes" to "活动分钟","calories_kcal" to "活动千卡")
+    if(!sleep)InsightChoices(stats,metric){metric=it} else InsightWindow(days,listOf(7,30,90)){days=it}
+    LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=20.dp)){
+        if(sleep)item { InsightRead(day to days,{store.sleep(day,days)}){v->
+            Text("${v.getString("from")} 至 ${v.getString("to")} · 共 ${v.getInt("nights")} 晚",style=MaterialTheme.typography.titleMedium)
+            val summary=v.facts(Triple("average_minutes","平均主睡眠","分钟"),Triple("at_least_seven_hours","满七小时","晚"),
+                Triple("average_efficiency_percent","平均睡眠效率","%"),Triple("efficiency_nights","有效效率记录","晚"),
+                Triple("deep_percent","深睡占比","%"),Triple("rem_percent","快速眼动占比","%"),Triple("average_bedtime","平均入睡",""),
+                Triple("bedtime_variation_minutes","入睡时间波动","分钟"))
+            summary.forEach{Text(it)}
+        }}
+        item{OutlinedButton(onClick=if(sleep)recovery else training){Text(if(sleep)"晨起恢复记录" else "打开训练计划与组次")}}
+        item{InsightRead(day to retry,{store.week(day)}){week->
+            val points=week.mapNotNull{r->
+                val v=if(sleep)r.data?.optJSONObject("sleep")?.let(::asleepMinutes)?.toString() else r.data?.optJSONObject("activity")?.reviewText(metric)
+                v?.toDoubleOrNull()?.let{r.date to it}
+            }
+            Text("近七天 · ${if(sleep)"主睡眠分钟" else stats[metric]}",style=MaterialTheme.typography.titleMedium)
+            InsightChart(points)
+            for(r in week.asReversed()) {
+                HorizontalDivider(Modifier.padding(vertical=8.dp))
+                Text(r.date.toString(),style=MaterialTheme.typography.titleMedium)
+                if(r.error!=null){Text(r.error);TextButton(onClick={retry++}){Text("重读当周")};continue}
+                val data=r.data
+                if(sleep){
+                    val main=data?.optJSONObject("sleep")
+                    if(main==null){Text("没有主睡眠记录");continue}
+                    val window=main.optJSONObject("window")
+                    val zone=window?.reviewText("time_zone")?.let{runCatching{ZoneId.of(it)}.getOrNull()}
+                    fun time(field:String):String?=window?.reviewText(field)?.let {raw->
+                        runCatching{java.time.Instant.parse(raw).atZone(zone ?: return@runCatching raw).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))}.getOrDefault(raw)
+                    }
+                    val details=main.facts(Triple("deep_minutes","深睡","分钟"),Triple("rem_minutes","快速眼动","分钟"),Triple("light_minutes","浅睡","分钟"),
+                        Triple("awake_minutes","清醒","分钟"),Triple("total_day_minutes","含小睡","分钟"))
+                    ReviewRow(asleepMinutes(main)?.let{"主睡眠 $it 分钟"} ?: "睡眠记录 ${main.getInt("total_minutes")} 分钟 · 入睡时长未知",listOfNotNull(listOfNotNull(time("started_at"),time("ended_at")).joinToString(" 至 ").ifBlank{null},details.joinToString(" · ")).joinToString("\n")){record("sleep_session",main.getString("id"))}
+                    for(nap in main.reviewRows("naps"))ReviewRow(asleepMinutes(nap)?.let{"小睡 $it 分钟"} ?: "小睡记录 ${nap.getInt("total_minutes")} 分钟 · 入睡时长未知",nap.getString("source_type")){record("sleep_session",nap.getString("id"))}
+                }else{
+                    val activity=data?.optJSONObject("activity")
+                    val summary=activity?.facts(Triple("steps","步数","步"),Triple("active_minutes","活跃","分钟"),Triple("calories_kcal","活动消耗","kcal")).orEmpty()
+                    Text(summary.takeIf{it.isNotEmpty()}?.joinToString(" · ") ?: "没有活动汇总")
+                    activity?.optJSONObject("steps_reconciliation")?.reviewText("selected_origin")?.let{Text("步数来源 $it")}
+                    activity?.reviewText("calories_source")?.let{Text("能量来源 "+mapOf("device_summary" to "设备汇总","workout_sum" to "训练合计","equal" to "设备与训练合计一致").getOrDefault(it,it))}
+                    for(w in data?.reviewRows("workouts").orEmpty())ReviewRow(lifeRecordLabel(w.getString("session_type")) ?: "训练",w.facts(Triple("duration_minutes","用时","分钟"),Triple("distance_km","距离","km"),Triple("calories_kcal","消耗","kcal")).joinToString(" · ")){record("workout_session",w.getString("id"))}
+                }
+            }
+        }}
+    }
+}
+
+@Composable internal fun MealNutritionRead(meal:JSONObject){
+    LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(bottom=18.dp)){
+        item{
+            Text("${meal.getString("date")} · ${mealLabels[meal.getString("type")] ?: "餐食"}",style=MaterialTheme.typography.titleLarge)
+            Text("餐食第 ${meal.getInt("revision")} 版 · 实吃 ${meal.getInt("consumed_items")} 项")
+            meal.reviewText("known_staple_grams")?.let{Text("已知主食 $it g · ${meal.getInt("staples_with_grams")}/${meal.getInt("staples")} 项有份量")}
+        }
+        items(meal.reviewRows("totals")){r->Text(nutrientSummary(r.getString("nutrient"),r))}
+        items(meal.reviewRows("items")){r->
+            HorizontalDivider()
+            Text(r.getString("name"),style=MaterialTheme.typography.titleMedium)
+            val portion=listOfNotNull(r.reviewText("quantity")?.let{"$it ${r.reviewText("unit").orEmpty()}"},r.reviewText("grams")?.let{"$it g"},
+                r.reviewText("consumed_fraction")?.toDoubleOrNull()?.let{"吃了 ${insightNumber(it*100)}%"},r.labels("groups").ifBlank{null},
+                if(r.getBoolean("staple"))"主食" else null)
+            if(portion.isNotEmpty())Text(portion.joinToString(" · "))
+            Text(listOfNotNull(if(r.getBoolean("estimated"))"含估算" else null,r.reviewText("weight_basis")?.let{if(it=="measured_net")"净重实称" else "由付款折算"},
+                r.reviewText("basis"),r.reviewText("merchant"),r.reviewText("stall")).joinToString(" · "))
+            val data=r.getJSONObject("nutrients")
+            for((k,info) in dietNutrients)data.reviewText(k)?.let{Text("${info.first} $it ${info.second}")}
+        }
+    }
+}
+@Composable internal fun DietPeriodRead(store:LifeInsightStore,day:LocalDate,zone:ZoneId,diary:@Composable (DietDiaryBase,()->Unit)->Unit,meal:(String)->Unit){
+    var days by rememberSaveable{mutableIntStateOf(7)}
+    InsightWindow(days,listOf(1,7,30)){days=it}
+    var refresh by remember {mutableIntStateOf(0)}
+    InsightRead(listOf(day,days,zone,refresh),{store.diet(day,days,zone)}){r->
+        val wellness=r.getJSONObject("wellness")
+        val curr=wellness.getJSONObject("current");val nutrients=curr.getJSONObject("nutrients")
+        val weight=r.optJSONObject("weight")
+        LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(bottom=18.dp)){
+            item{Text("${curr.getString("from")} 至 ${curr.getString("to")}",style=MaterialTheme.typography.titleMedium)
+                Text("已记 ${curr.getInt("meals")} 餐 · 本人确认基本记全 ${r.getInt("recorded_complete_days")} 天 · 热量可比 ${r.getInt("complete_energy_days")} 天")}
+            item { diary(DietDiaryBase.read(day,zone,r)){refresh++} }
+            for((k,_) in dietNutrients)nutrients.optJSONObject(k)?.let{n->item{Text(nutrientSummary(k,n))}}
+            items(r.reviewRows("micronutrients")){n->Text(nutrientSummary(n.getString("nutrient"),n))}
+            item{Text("食物组",style=MaterialTheme.typography.titleMedium)}
+            items(r.reviewRows("food_groups")){g->Text("${dietGroups[g.getString("group")]} · ${g.getInt("days")} 天 · ${g.getInt("lunches")} 顿午餐")}
+            r.optJSONObject("next_meal")?.let{n->item{Text(n.getString("text"));n.optJSONObject("meal")?.let{x->TextButton(onClick={meal(x.getString("id"))}){Text("查看参考午餐")}}}}
+            items(r.reviewRows("lunches").asReversed()){lunch->ReviewRow("${lunch.getString("date")} 午餐",
+                listOfNotNull(lunch.labels("staples").ifBlank{null},lunch.reviewText("energy_kcal")?.let{"已知 $it kcal"},
+                    lunch.reviewText("known_staple_grams")?.let{"主食 $it g"},"${lunch.getInt("estimated_items")} 项估算").joinToString(" · ")){meal(lunch.getString("id"))}}
+            items(r.reviewRows("health_targets")){t->Text("${t.getString("name")} · ${t.getString("target_value")} ${t.getString("unit")}")}
+            val energy=r.getJSONObject("energy")
+            energy.reviewText("reliable_kcal")?.let{v->item{Text("可比较的摄入 $v kcal · "+mapOf("above" to "高于目标","below" to "低于目标","within" to "目标范围内").getOrDefault(energy.getString("status"),"暂无可比目标"))}}
+            r.optJSONObject("weight_followup")?.let{w->item{Text(w.getString("text"))}}
+            if(weight!=null) {
+                for((key,title) in mapOf("morning" to "同秤晨重","evening" to "同秤晚重")){
+                    val points=weight.reviewRows(key).map{LocalDate.parse(it.getString("date")) to it.getDouble("kg")}
+                    if(points.isNotEmpty())item{Text("$title · kg",style=MaterialTheme.typography.titleMedium);InsightChart(points);Text("最近 ${points.last().first} · ${points.last().second} kg")}
+                }
+                items(weight.reviewRows("composition")){v->
+                    val info=listOf("previous" to "前期","current" to "本期").joinToString(" · "){(k,title)->val p=v.getJSONObject(k);"$title ${p.reviewText("mean") ?: "—"} ${v.getString("unit")}（${p.getInt("days")} 天）"}
+                    Text("${bodyMetrics[v.getString("metric")]} · ${if(v.getString("band")=="morning")"晨间" else "晚间"}\n$info")
+                }
+            }
+            r.optJSONObject("background")?.let{bg->item{bg.facts(Triple("median_steps","步数中位","步"),Triple("median_active_minutes","活动时间中位","分钟"),Triple("mean_sleep_minutes","平均主睡眠","分钟")).forEach{Text(it)}}}
+            items(r.reviewRows("diary").asReversed()){d->
+                Text("${d.getString("date")} · "+mapOf("complete" to "已确认基本记全","partial" to "仍有漏记","recheck" to "餐次已变化，需重新核对","unknown" to "尚未确认完整性").getValue(d.getString("state")))
+            }
+        }
+    }
+}
+@Composable internal fun LabArchiveRead(store:LifeInsightStore,open:(String)->Unit,manage:()->Unit){
+    var report by rememberSaveable{mutableStateOf<String?>(null)}
+    var offset by rememberSaveable(report){mutableIntStateOf(0)}
+    TextButton(onClick=manage){Text("录入及更正体检指标")}
+    if(report!=null)TextButton(onClick={report=null}){Text("返回报告列表")}
+    InsightRead(report to offset,{store.labs(report,offset)}){raw->
+        val rows=raw.reviewRows("items")
+        LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(bottom=18.dp)){
+            if(rows.isEmpty())item{Text("暂无结构化检验结果。")}
+            if(report==null)items(rows.groupBy{it.getString("report_id")}.toList()){(id,tests)->
+                val first=tests.first()
+                ReviewRow(first.getString("report_title"),"${first.getString("tested_on")} · 本页 ${tests.size} 项"){report=id}
+            }else items(rows){row->ReviewRow("${row.getString("raw_name")} · ${labValue(row)}","${row.getString("tested_on")} · 原报告第 ${row.getInt("page")} 页"){open(row.getString("id"))}}
+            item{Row{
+                if(offset>0)TextButton(onClick={offset=(offset-40).coerceAtLeast(0)}){Text("上一页")}
+                raw.reviewText("next_offset")?.let{next->TextButton(onClick={offset=next.toInt()}){Text("下一页")}}
+            }}
+        }
+    }
+}

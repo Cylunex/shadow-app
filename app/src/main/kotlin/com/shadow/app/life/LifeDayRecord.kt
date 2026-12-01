@@ -14,8 +14,11 @@ internal data class DayRecordTarget(val domain: String, val kind: String, val id
     val path: String? get() {
         if (!recordIdPattern.matches(id) || parentId != null && !recordIdPattern.matches(parentId)) return null
         return when (domain) {
+            "parts" -> if(kind in setOf("library_annotation","service_card_use","interval_occurrence"))
+                parentId?.let { "/api/life/record-parts/$kind/$it/$id" } else null
             "meals" -> if (kind == "meal") "/api/life/records/$id?sections=meal" else null
             "money" -> when (kind) {
+                "amount_evidence" -> parentId?.let { "/api/life/amount-evidence?record_id=$it&id=$id" }
                 "money_entry" -> "/api/life/records/$id?sections=money"
                 "purchase" -> "/api/life/records/$id?sections=purchase"
                 "return_case" -> "/api/money/return-cases?case_id=$id&limit=1"
@@ -24,6 +27,29 @@ internal data class DayRecordTarget(val domain: String, val kind: String, val id
             "health" -> when (kind) {
                 "workout_plan" -> "/api/health?id=$id&limit=1"
                 in healthKinds, "weight_sample" -> "/api/health/records/$id"
+                else -> null
+            }
+            "assistant" -> when (kind) {
+                "assistant_message" -> parentId?.let { "/api/life/assistant-records/$kind/$id?thread_id=$it" }
+                "assistant_thread","assistant_task","assistant_intention","assistant_learning" -> "/api/life/assistant-records/$kind/$id"
+                else -> null
+            }
+            "captures" -> if (kind in setOf("recording","capture_order")) "/api/life/capture-records/$kind/$id" else null
+            "dining" -> if (kind=="dish_preference") "/api/life/dish-preferences?id=$id&limit=1" else null
+            "personal" -> PersonalSource.find(kind)?.path(id)
+            "finance" -> if (kind == "service_card") "/api/money/service-cards?id=$id&limit=1" else
+                if (kind in setOf("budget","recurring_plan","recurring_occurrence","spending_intent","use_cycle")) "/api/money/planning-records/$kind/$id" else null
+            "imports" -> when (kind) {
+                "import_batch" -> "/api/money/imports/$id"
+                "import_candidate" -> parentId?.let { "/api/money/imports/$it" }
+                "import_file" -> "/api/money/import-files/$id"
+                else -> null
+            }
+            "reviews" -> when (kind) {
+                "review" -> "/api/life/reviews?id=$id&limit=1"
+                "interval_event" -> "/api/life/interval-events?event_id=$id&limit=1&as_of=${LocalDate.now()}"
+                "health_episode" -> "/api/health/episodes?id=$id&limit=1"
+                "lab_result" -> "/api/health/lab-results?id=$id&limit=1"
                 else -> null
             }
             "kitchen" -> when (kind) {
@@ -35,6 +61,9 @@ internal data class DayRecordTarget(val domain: String, val kind: String, val id
             "travel" -> when (kind) {
                 "trip" -> "/api/travel/trips/$id"
                 "visit" -> parentId?.let { "/api/travel/trips/$it" } ?: "/api/travel/visits/$id"
+                "place", "travel_map" -> "/api/travel/records/$kind/$id"
+                "day_plan", "track", "connection", "diary", "checklist", "version", "run" ->
+                    parentId?.let { "/api/travel/records/$kind/$id?trip_id=$it" }
                 "reservation", "trip_segment" -> parentId?.let { "/api/travel/trips/$it" }
                 else -> null
             }
@@ -64,9 +93,18 @@ internal fun dayRecordForCard(kind: String, id: String, parent: String?): DayRec
         return DayRecordTarget("travel", "visit", id, null).also { require(it.path != null) }
     }
     val domain = when (kind) {
+        "library_annotation","service_card_use","interval_occurrence" -> "parts"
         "meal" -> "meals"
-        "money_entry", "purchase" -> "money"
+        "amount_evidence", "money_entry", "purchase" -> "money"
         "return_case" -> "money"
+        "assistant_message","assistant_thread","assistant_task","assistant_intention","assistant_learning" -> "assistant"
+        "dish_preference" -> "dining"
+        "recording", "capture_order" -> "captures"
+        "saved_filter", "merchant_dish", "recording_clip", "container" -> "personal"
+        "budget", "recurring_plan", "recurring_occurrence", "spending_intent", "use_cycle", "service_card" -> "finance"
+        "import_batch", "import_candidate", "import_file" -> "imports"
+        "review", "interval_event", "health_episode", "lab_result" -> "reviews"
+        "place", "travel_map", "day_plan", "track", "connection", "diary", "checklist", "version", "run" -> "travel"
         "workout_plan", in healthKinds -> "health"
         "meal_plan", "shopping_list", "food_stock_lot", "recipe", "meal_plan_entry", "shopping_item" -> "kitchen"
         "trip", "visit", "reservation", "trip_segment" -> "travel"
@@ -131,6 +169,32 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
         return DayRecordDetail("餐食详情", emptyList(), LocalDate.parse(json.getString("occurred_on")))
     }
     val title = when (domain) {
+        "parts" -> {
+            val row=json.getJSONObject("record")
+            check(json.getString("kind")==kind && json.getString("parent_id")==parentId && row.getString("id")==id) { "记录与来源不匹配。" }
+            val parent=requireNotNull(parentId)
+            when(kind) {
+                "library_annotation" -> {
+                    check(row.getString("item_id")==parent)
+                    val anchor=row.optJSONObject("anchor")
+                    add("资料修订",anchor?.field("item_revision"))
+                    LibraryPdfPlace.read(anchor)?.let { add("原件页码",it.page.toString()) }
+                    append(row,"批注" to "note","写于" to "created_at")
+                }
+                "service_card_use" -> {
+                    add("使用量",row.getInt("units").toString()+" "+json.getString("unit_label"))
+                    add("状态",if(row.getString("state")=="voided") "已作废" else "有效")
+                    append(row,"使用日期" to "occurred_on","备注" to "note")
+                    link("打开次卡",dayRecordForCard("service_card",parent,null))
+                }
+                "interval_occurrence" -> {
+                    append(row,"发生日期" to "occurred_on","时刻" to "occurred_at","时区" to "time_zone","距前次（天）" to "interval_days","备注" to "note")
+                    link("打开间隔事项",dayRecordForCard("interval_event",parent,null))
+                }
+                else -> error("不支持的记录。")
+            }
+            json.getString("parent_title")
+        }
         "money" -> if (kind == "purchase") {
             val purchase = json.getJSONObject("purchase")
             val recordId = json.getString("record_id")

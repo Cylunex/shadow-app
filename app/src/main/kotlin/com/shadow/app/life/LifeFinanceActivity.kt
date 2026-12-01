@@ -1,0 +1,155 @@
+package com.shadow.app.life
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.shadow.app.BotTheme
+import com.shadow.bot.ResourceRef
+import com.shadow.life.ProductSession
+import com.shadow.life.ShadowApp
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.YearMonth
+
+class LifeFinanceActivity:ComponentActivity(){
+    companion object {
+        internal fun intent(context:Context,owner:ProductSession,section:LifeFinanceSection=LifeFinanceSection.Overview,id:String?=null,date:LocalDate?=null):Intent{
+            require(id==null||section.kind!=null||section==LifeFinanceSection.Prices)
+            return Intent(context,LifeFinanceActivity::class.java).putExtra("owner",owner.accountId).putExtra("subject",owner.subjectId)
+                .putExtra("generation",owner.generation).putExtra("section",section.name).putExtra("id",id?.let(::reviewId)).putExtra("date",date?.toString())
+        }
+    }
+    private val model by viewModels<FinanceModel>()
+    override fun onResume(){super.onResume();model.reload()}
+    @OptIn(ExperimentalMaterial3Api::class)
+    override fun onCreate(savedInstanceState:Bundle?){
+        super.onCreate(savedInstanceState);enableEdgeToEdge();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        setContent{BotTheme{
+            val launch=rememberLifeChildLauncher(this@LifeFinanceActivity)
+            val back={if(model.owner!=null&&model.edit!=null&&!model.busy)model.discard() else finish()}
+            BackHandler(onBack=back)
+            Scaffold(topBar={TopAppBar(title={Text(model.edit?.title?:model.section.title)},navigationIcon={IconButton(onClick=back){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回")}})}){pad->
+                key(model.id,model.edit,model.period,model.section){Column(Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+                    if(model.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+                    model.error?.let{JournalError(it,model::reload)}
+                    val current=model.owner
+                    if(current!=null&&!model.busy){
+                        val receipt=model.receipt
+                        when{
+                            receipt!=null->{
+                                Text(when(receipt.status){JournalStatus.COMMITTED->"已保存到生活账号";JournalStatus.QUEUED->"已存本机，等待同步";JournalStatus.FAILED->if(receipt.conflict)"原记录已更新" else "保存失败"},style=MaterialTheme.typography.titleLarge)
+                                if(receipt.status==JournalStatus.COMMITTED)Button(onClick=model::verify){Text("查看已保存的记录")}
+                                if(receipt.status==JournalStatus.FAILED){Text(receipt.message);if(receipt.conflict||receipt.canCorrect)
+                                    OutlinedButton(onClick=model::discard){Text("重新读取并填写")} else OutlinedButton(onClick=model::retry){Text("重试同步")}}
+                            }
+                            model.edit!=null->FinanceEditor(model,remember(current){FinanceStore(application as ShadowApp,current)})
+                            model.page!=null->{
+                                FinanceContent(model,requireNotNull(model.page),{section,id,parent->
+                                    launch(intent(this@LifeFinanceActivity,current,section,id,model.period.atDay(1)).putExtra("parent",parent))
+                                },{ target->launch(LifeDayDetailActivity.intent(this@LifeFinanceActivity,current,target)) })
+                                val kind=model.section.kind;val id=model.id
+                                if(kind!=null&&id!=null)LifeRecordDiscussion(this@LifeFinanceActivity,current,ResourceRef("life.$kind",id))
+                            }
+                        }
+                    }
+                }}
+            }
+        }}
+    }
+}
+
+private fun financeMode(section:LifeFinanceSection)=when(section) {
+    LifeFinanceSection.Budgets->FinanceEdit.Budget;LifeFinanceSection.Recurring->FinanceEdit.Recurring
+    LifeFinanceSection.Occurrences->FinanceEdit.Occurrence;LifeFinanceSection.Wishes->FinanceEdit.Wish;LifeFinanceSection.Cards->FinanceEdit.Card
+    LifeFinanceSection.Consumables->FinanceEdit.Supply;LifeFinanceSection.Prices->FinanceEdit.Spec;else->null
+}
+internal val financeStates=mapOf("active" to "使用中","paused" to "已暂停","ended" to "已结束","pending" to "待处理","handled" to "已处理",
+    "reminded" to "已提醒","dismissed" to "已跳过","snoozed" to "已延后","planned" to "计划购买","purchased" to "已购买","cancelled" to "已取消",
+    "closed" to "已关闭","depleted" to "已用完","expired" to "已到期","completed" to "已用完","discarded" to "已弃用","replenished" to "已补货",
+    "in_use" to "已开封","tracking_only" to "仅记录周期","needs_specification" to "缺少规格","monitoring" to "余量跟踪中","replenish_now" to "需要补货",
+    "daily" to "每日","weekly" to "每周","monthly" to "每月","yearly" to "每年","interval" to "间隔天数","voided" to "已撤销")
+internal fun financeLabel(value:String?)=financeStates[value]?:value.orEmpty()
+internal fun moneyLine(row:JSONObject,key:String):String?=row.reviewText(key)?.let{listOfNotNull(it,row.reviewText("currency")).joinToString(" ")}
+internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,String>{
+    val title=when(s){
+        LifeFinanceSection.Budgets->r.reviewText("category")?:"总预算"
+        LifeFinanceSection.Occurrences->"到期 ${r.getString("effective_due_on")}"
+        LifeFinanceSection.Cards->r.getString("name");LifeFinanceSection.Consumables->r.getString("item_name")
+        LifeFinanceSection.Prices->r.getString("product");else->r.getString("title")
+    }
+    val sub=when(s){
+        LifeFinanceSection.Budgets->"已用 ${r.getString("spent")} / ${moneyLine(r,"amount")}"
+        LifeFinanceSection.Recurring->listOfNotNull(financeLabel(r.reviewText("cadence")),"下次 ${r.getString("next_due_on")}",moneyLine(r,"amount"),financeLabel(r.reviewText("state"))).joinToString(" · ")
+        LifeFinanceSection.Occurrences->"${financeLabel(r.reviewText("state"))} · 原定 ${r.getString("original_due_on")}"
+        LifeFinanceSection.Wishes->listOfNotNull(financeLabel(r.reviewText("state")),moneyLine(r,"expected_amount"),r.reviewText("intended_on")).joinToString(" · ")
+        LifeFinanceSection.Cards->"剩余 ${r.getInt("remaining_units")} / ${r.getInt("total_units")} ${r.getString("unit_label")} · ${financeLabel(r.reviewText("balance_status"))}"
+        LifeFinanceSection.Consumables->listOfNotNull(r.reviewText("remaining_quantity")?.let{"记录余量 $it ${r.reviewText("quantity_label")?:r.reviewText("quantity_unit").orEmpty()}"},
+            financeLabel(r.reviewText("balance_status")),r.reviewText("projected_depletion_on")?.let{"预计用尽 $it"}).joinToString(" · ")
+        LifeFinanceSection.Prices->listOfNotNull(r.reviewText("merchant"),r.getString("occurred_on"),r.reviewText("unit_price")?.let{"$it ${r.getString("currency")}/${r.getString("base_unit")}"}?:"尚不可比").joinToString(" · ")
+        else->""
+    }
+    return title to sub
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun FinanceContent(model:FinanceModel,p:FinancePage,open:(LifeFinanceSection,String?,String?)->Unit,source:(DayRecordTarget)->Unit){
+    val s=model.section;val id=model.id;val mode=financeMode(s)
+    if(s==LifeFinanceSection.Foreign){ForeignRecords(model,p,{open(s,it,null)},source);return}
+    if(id==null && s !in listOf(LifeFinanceSection.Cards,LifeFinanceSection.Prices)){
+        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            TextButton(onClick={model.month(model.period.minusMonths(1))}){Text("上月")}
+            JournalDateSelector(model.period.atDay(1),{model.month(YearMonth.from(it))},step=false)
+            TextButton(onClick={model.month(model.period.plusMonths(1))}){Text("下月")}
+        }
+    }
+    if(s==LifeFinanceSection.Overview){
+        for(t in p.body.reviewRows("totals"))ReviewRow(t.getString("currency"),"支出 ${t.getString("gross_expense")} · 退款 ${t.getString("refund")} · 净支出 ${t.getString("net_spending")} · 收入 ${t.getString("income")}")
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){for(k in LifeFinanceSection.entries.filter{it!=s})OutlinedButton(onClick={open(k,null,null)}){Text(k.title)}}
+        val categories=p.body.reviewRows("categories")
+        if(categories.isNotEmpty())Text("按分类的支出原额",style=MaterialTheme.typography.titleMedium)
+        for(c in categories)Text("${c.reviewText("category")?:"未分类"} · ${moneyLine(c,"gross_expense")}")
+        return
+    }
+    if(s in listOf(LifeFinanceSection.Cards,LifeFinanceSection.Prices,LifeFinanceSection.Stats) && id==null){
+        var filter by rememberSaveable(model.query){mutableStateOf(model.query)}
+        OutlinedTextField(filter,{filter=it.take(200)},Modifier.fillMaxWidth(),label={Text(when(s){LifeFinanceSection.Prices->"搜索商品";LifeFinanceSection.Stats->"按商户查看订单";else->"搜索次卡"})},
+            singleLine=true,trailingIcon={TextButton(onClick={model.search(filter)}){Text("查找")}})
+    }
+    if(s==LifeFinanceSection.Stats){
+        FinanceStats(model,p,source){name->open(LifeFinanceSection.Prices,null,name)}
+    }else if(id==null){
+        if(mode!=null && mode !in listOf(FinanceEdit.Occurrence,FinanceEdit.Spec))Button(onClick={model.start(mode)}){Text("新增${when(mode){FinanceEdit.Budget->"预算";FinanceEdit.Recurring->"周期计划";FinanceEdit.Wish->"心愿";FinanceEdit.Card->"次卡";else->"耗材"}}")}
+        if(s==LifeFinanceSection.Recurring)OutlinedButton(onClick={open(LifeFinanceSection.Occurrences,null,null)}){Text("查看本月期次")}
+        if(s==LifeFinanceSection.Prices)p.body.optJSONObject("coverage")?.let{Text("可比 ${it.getInt("comparable")} / ${it.getInt("total")} 行，仅比较同币种、同基准单位的单价。")}
+        for(row in p.rows){
+            val (title,info)=financeCaption(s,row)
+            val parentName=if(s==LifeFinanceSection.Occurrences)p.body.reviewRows("recurring_plans").find{it.getString("id")==row.getString("plan_id")}?.reviewText("title") else null
+            ReviewRow(parentName?:title,if(parentName!=null)"$title · $info" else info){open(s,row.getString("id"),null)}
+        }
+        if(p.rows.isEmpty())Text("没有匹配的记录。")
+        if(p.truncated)Text("本月列表达到服务数量上限。")
+    }else{
+        val row=p.rows.single();val (title,info)=financeCaption(s,row)
+        Text(title,style=MaterialTheme.typography.headlineSmall);Text(info)
+        FinanceDetail(model,row,open,source)
+        if(mode!=null)OutlinedButton(onClick={model.start(mode,row)}){Text(if(mode==FinanceEdit.Occurrence)"更新期次状态" else if(mode==FinanceEdit.Spec)"填写包装与计价规格" else "编辑资料")}
+    }
+    p.next?.let{OutlinedButton(onClick={model.more(it,p.nextDay)}){Text("下一页")}}
+    if(model.previous)TextButton(onClick={model.more(null)}){Text("回到第一页")}
+}

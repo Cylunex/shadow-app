@@ -47,11 +47,12 @@ class LifeWorkspaceScreenTest {
         targetDate: LocalDate? = null,
         targetId: String? = null,
         targetOwner: String? = null,
+        datedTrend: Boolean = false,
     ) {
         BotTheme {
             LifeWorkspaceContent(page, state.value, {}, onLogin, {}, { date ->
                 if (date != state.value.date) state.value = state.value.copy(date = date, meals = emptyList(), weights = emptyList())
-            }, onRefresh, onSaveMeal, onSaveWeight, onRetry, onDiscuss, initialDate = targetDate, initialMealId = targetId, initialAccountId = targetOwner, onQuick = onQuick)
+            }, onRefresh, onSaveMeal, onSaveWeight, onRetry, onDiscuss, initialDate = targetDate, initialMealId = targetId, initialAccountId = targetOwner, onQuick = onQuick, datedWeightTrend = datedTrend)
         }
     }
 
@@ -211,6 +212,19 @@ class LifeWorkspaceScreenTest {
         }
         scrollTo("发送到对话").performClick()
         assertEquals(ResourceRef.weightTrend, ref)
+    }
+
+    @Test fun datedTrendSharesTheSelectedWindowEvenAfterChangingTheDay() {
+        val sample=JournalWeight("sample_fixture",day,62.0)
+        val state=mutableStateOf(signedIn().copy(weights=listOf(sample),measurements=listOf(sample)))
+        var shared:ResourceRef?=null
+        compose.setContent { Screen(state,LifeWorkspacePage.Weight,onDiscuss={ref,_->shared=ref},datedTrend=true) }
+        scrollTo("发送到对话").performClick()
+        assertEquals(day,shared?.weightThrough)
+        val today=LocalDate.now()
+        compose.runOnIdle { state.value=state.value.copy(date=today,weights=listOf(sample.copy(date=today))) }
+        scrollTo("发送到对话").performClick()
+        assertEquals(today,shared?.weightThrough)
     }
 
     @Test fun incomingMealNeverSubstitutesAnotherMealOnTheSameDayOrAnIdenticalIdFromAnotherAccount() {

@@ -1,0 +1,43 @@
+package com.shadow.app.life
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+
+@RunWith(RobolectricTestRunner::class) @Config(sdk=[34])
+class LifeHealthInsightsTest {
+    private val day=LocalDate.parse("2026-11-30")
+    private fun row(i:Int,v:String,unit:String,field:String?=null)=JSONObject().put("id","sample_test_$i")
+        .put("occurred_on",day.toString()).put("value",v).put("unit",unit).put("source_kind","samsung").put("original_field",field)
+    private fun trend(key:String,vararg points:JSONObject)=insightTrend(key,JSONObject().put("metric_key",key)
+        .put("coverage",JSONObject().put("truncated",true)).put("points",JSONArray(points.toList())))
+    @Test fun typeUnitsAndProviderExtremaNeverShareALine(){
+        val t=trend("temperature",row(1,"18.5","°C","skin_temperature"),row(2,"36.5","°C"),
+            row(3,"39","°C","samsung:max_skin_temperature"),row(4,"98.6","°F"))
+        assertEquals(4,t.series.size)
+        assertEquals("39",t.series.single{it.key=="skin_temperature_max"}.points.single().text)
+        assertTrue(t.truncated)
+        assertEquals(2,trend("lab_value",row(1,"13","mg","A"),row(2,"65","mg","B")).series.size)
+    }
+    @Test fun derivedCompositionShowsBothRealInputsAndSkipsAmbiguousWeighInsOrMismatchedUnits(){
+        val weight=trend("weight",row(1,"75","kg"))
+        val body=trend("body_fat",row(2,"20","%"))
+        val p=deriveTrend("fat_mass",weight,body).series.single().points.single()
+        assertEquals("15",p.text);assertEquals("sample_test_1",p.id);assertEquals("sample_test_2",p.otherId)
+        assertTrue(deriveTrend("lean_mass",weight,trend("body_fat",row(2,"20","%"),row(3,"21","%"))).series.isEmpty())
+        assertTrue(deriveTrend("fat_mass",trend("weight",row(4,"160","lb")),body).series.isEmpty())
+    }
+    @Test fun missingNutritionAndSamsungAwakeTimeKeepTheirSemantics(){
+        val missing=JSONObject().put("known_total",JSONObject.NULL).put("known_items",0).put("estimated_items",0)
+        assertTrue(nutrientSummary("sodium_mg",missing).contains("未记录"))
+        assertTrue(nutrientSummary("sodium_mg",missing.put("known_total",0)).contains("0 mg"))
+        val s=JSONObject().put("source_type","samsung").put("total_minutes",500).put("light_minutes",220).put("deep_minutes",105)
+        assertNull(asleepMinutes(s));s.put("rem_minutes",100);assertEquals(425,asleepMinutes(s))
+        assertEquals(500,asleepMinutes(s.put("source_type","health_connect")))
+    }
+}

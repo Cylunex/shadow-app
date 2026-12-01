@@ -42,6 +42,7 @@ internal fun managedFields(mode: ManagedEdit, row: JSONObject?, child: JSONObjec
     return when (mode) {
         ManagedEdit.Event -> mapOf("event_kind" to "note", "occurred_on" to today.toString())
         ManagedEdit.Item -> listOf("name","location","started_on","warranty_ends_on","return_by").associateWith(row::managedText) +
+            ("documents" to (row?.optJSONArray("documents")?.toString() ?: "[]")) +
             ("path" to row?.optJSONArray("location_path")?.let { arr -> (0 until arr.length()).joinToString("\n") { arr.getString(it) } }.orEmpty())
         ManagedEdit.Project -> listOf("title","goal","starts_on","ends_on").associateWith(row::managedText) +
             ("state" to (row?.getString("state") ?: "active"))
@@ -90,6 +91,10 @@ internal fun managedCommand(
                 val path = field("path").lines().map(String::trim).filter(String::isNotEmpty)
                 require(path.size <= 5 && path.all { it.length <= 80 }) { "位置路径最多五层，每层最多 80 个字符。" }
                 input.put("location_path", if (path.isEmpty()) JSONObject.NULL else JSONArray(path))
+            }
+            fields["documents"]?.let { documents ->
+                val baseline = row?.optJSONArray("documents")?.toString() ?: "[]"
+                if (documents != baseline) input.put("documents",itemDocumentPayload(documents))
             }
             if (row != null) { identity("owned_item_id", row); input.put("reason", "更新物品资料") }
         }

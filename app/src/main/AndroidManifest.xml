@@ -3,6 +3,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <queries>
+        <package android:name="com.shadow.life" />
         <package android:name="com.shadow.media" />
         <package android:name="com.shadow.link" />
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
@@ -15,11 +16,16 @@
         <meta-data android:name="com.shadow.life.ACCOUNT_SCALE_PROFILES" android:value="true" />
         <meta-data android:name="com.shadow.life.DEVICE_ACTIVITY" android:value="com.shadow.app.life.DeviceSettingsActivity" />
         <meta-data android:name="com.shadow.life.INBOX_ACTIVITY" android:value="com.shadow.app.life.LifeInboxActivity" />
+        <activity android:name=".life.LifeRecoveredDraftActivity" android:exported="false" />
+        <activity android:name=".life.LifeHomeHealthSettingsActivity" android:exported="false" />
+        <activity android:name=".life.LifeHandoffActivity" android:exported="true" />
         <activity android:name=".life.LifeInboxActivity" android:exported="false" />
         <meta-data android:name="com.shadow.life.WORKSPACE_ACTIVITY" android:value="com.shadow.app.life.LifeWorkspaceActivity" />
         <service android:name=".BotPushService" android:exported="false">
             <intent-filter><action android:name="org.unifiedpush.android.connector.PUSH_EVENT" /></intent-filter>
         </service>
+        <meta-data android:name="com.google.android.geo.API_KEY" android:value="${googleMapsApiKey}" />
+        <meta-data android:name="com.amap.api.v2.apikey" android:value="${amapMapsApiKey}" />
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.results" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/result_paths" />
         </provider>
@@ -31,6 +37,19 @@
             </intent-filter>
         </activity>
         <activity android:name=".life.LifeMealItemsActivity" android:exported="false" />
+        <activity android:name=".life.LifeCaptureActivity" android:exported="false" />
+        <activity android:name=".life.LifeFinanceActivity" android:exported="false" />
+        <activity android:name=".life.LifeAssistantActivity" android:exported="false" />
+        <activity android:name=".life.LifeDiningActivity" android:exported="false" />
+        <activity android:name=".life.LifeAmountEvidenceActivity" android:exported="false" />
+        <activity android:name=".life.LifeHealthInsightsActivity" android:exported="false" />
+        <activity android:name=".life.LifeFeatureDirectoryActivity" android:exported="false" />
+        <activity android:name=".life.LifeProjectDirectoryActivity" android:exported="false" />
+        <activity android:name=".life.LifeRecordVoidActivity" android:exported="false" />
+        <activity android:name=".life.LifePersonalActivity" android:exported="false" />
+        <activity android:name=".life.LifeImportActivity" android:exported="false" />
+        <activity android:name=".life.LifeTravelActivity" android:exported="false" />
+        <activity android:name=".life.LifeReviewActivity" android:exported="false" />
         <activity android:name=".life.LifeKitchenActivity" android:exported="false" />
         <activity android:name=".life.LifeAfterSaleActivity" android:exported="false" />
         <activity android:name=".life.LifeTrainingActivity" android:exported="false" />

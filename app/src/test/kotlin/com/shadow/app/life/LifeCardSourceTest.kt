@@ -39,8 +39,14 @@ class LifeCardSourceTest {
         assertEquals(owner.subjectId, intent.getStringExtra("com.shadow.app.life.SUBJECT"))
         assertThrows(IllegalArgumentException::class.java) { page.workspaceIntent(context, owner.copy(subjectId = "other_subject")) }
         assertThrows(NoSuchElementException::class.java) { page.copy(fields = emptyList()).workspaceIntent(context, owner) }
-        assertEquals("Weight", page.copy(ref = ResourceRef.weightTrend.copy(lifeSourceScope = owner.cardScope()))
-            .workspaceIntent(context, owner).getStringExtra(LifeWorkspaceActivity.PAGE))
+        val rolling=page.copy(ref=ResourceRef.weightTrend.copy(lifeSourceScope=owner.cardScope())).workspaceIntent(context,owner)
+        assertEquals("Weight",rolling.getStringExtra(LifeWorkspaceActivity.PAGE))
+        assertFalse(rolling.hasExtra(LifeWorkspaceActivity.DATE))
+        val dated=ResourceRef.weightTrendEnding(java.time.LocalDate.parse("2024-02-29")).copy(lifeSourceScope=owner.cardScope())
+        val frozen=page.copy(ref=dated,fields=emptyList()).workspaceIntent(context,owner)
+        assertEquals("2024-02-29",frozen.getStringExtra(LifeWorkspaceActivity.DATE))
+        assertEquals(owner.subjectId,frozen.getStringExtra("com.shadow.app.life.SUBJECT"))
+        assertThrows(IllegalArgumentException::class.java){ page.copy(ref=dated).workspaceIntent(context,owner.copy(subjectId="another")) }
     }
 
     @Test fun workflowCardsAndJournalReceiptsOpenTheirExactNativeRecord() {

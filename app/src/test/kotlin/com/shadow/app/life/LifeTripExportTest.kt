@@ -20,6 +20,7 @@ import com.shadow.app.TestLifeEncryptedPreferences
 import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -54,8 +55,10 @@ class LifeTripExportTest {
     }
 
     private fun bundle() = JSONObject(requireNotNull(javaClass.getResourceAsStream("/LifeTripExport.json")).bufferedReader().use { it.readText() })
+    private fun workspace(id:String)=JSONObject().put("selected_trip_id",id).put("checklist",JSONObject().put("trip_id",id).put("items",
+        JSONArray().put(JSONObject().put("title","防雨<&伞").put("state","packed"))))
     private fun read(row: JSONObject, format: TripFile): ByteArray = runBlocking {
-        tripExportBytes(row.getString("id"),format) { route -> row.getJSONObject(route.substringAfterLast('=')) }
+        tripExportBytes(row.getString("id"),format) { route -> if(route.startsWith("/api/travel/workspace?"))workspace(row.getString("id")) else row.getJSONObject(route.substringAfterLast('=')) }
     }
     private fun overwrite(row: JSONObject, key: String, value: String) {
         row.getJSONObject(key).put("content",value).put("sha256",tripFingerprint(value))
@@ -66,6 +69,8 @@ class LifeTripExportTest {
         for (expected in listOf("河畔步道","东站车票","东站 → 西站","合成展馆","2026-11-26 10:00")) assertTrue(body,expected in body)
         assertFalse(body.contains("不属于本旅程的收藏地点"))
         assertFalse(body.contains("EXAMPLE-BOOKING-CODE"))
+        val html=read(row,TripFile.Html).decodeToString()
+        assertTrue("防雨&lt;&amp;伞" in html);assertFalse("EXAMPLE-BOOKING-CODE" in html);assertTrue("合成展馆" in html)
         for (format in listOf(TripFile.Calendar, TripFile.Track))
             assertEquals(row.getJSONObject(format.wire).getString("content"),read(row,format).decodeToString())
 
@@ -121,8 +126,8 @@ class LifeTripExportTest {
                         val path = reader.readLine()?.split(" ")?.getOrNull(1) ?: return@use
                         val headers = generateSequence { reader.readLine() }.takeWhile(String::isNotEmpty).toList()
                         val allowed = !revoked.get() && headers.any { it.equals("Authorization: Bearer sample-token",true) } &&
-                            path.startsWith("/api/travel/trips/$id/export?format=")
-                        val bytes = if (allowed) fixture.getJSONObject(path.substringAfterLast('=')).toString().toByteArray() else ByteArray(0)
+                            (path.startsWith("/api/travel/trips/$id/export?format=") || path=="/api/travel/workspace?trip_id=$id")
+                        val bytes = if (allowed) (if(path.startsWith("/api/travel/workspace?"))workspace(id) else fixture.getJSONObject(path.substringAfterLast('='))).toString().toByteArray() else ByteArray(0)
                         socket.getOutputStream().apply {
                             write("HTTP/1.1 ${if (allowed) "200 OK" else "403 Forbidden"}\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
                             write(bytes); flush()

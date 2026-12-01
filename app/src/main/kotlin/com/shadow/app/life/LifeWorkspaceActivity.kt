@@ -69,6 +69,10 @@ class LifeWorkspaceActivity : ComponentActivity() {
         val timeline = intent.action == TIMELINE
         setContent { BotTheme {
             val state by journal.state.collectAsStateWithLifecycle()
+            LaunchedEffect(state.accountId, state.subjectId, state.sessionGeneration, state.verifyingOwner) {
+                if (!state.verifyingOwner && state.accountId != null) MealPhotoVault.recoverActive(life)
+            }
+            val homeOwner=Triple(state.accountId,state.subjectId,state.sessionGeneration)
             val jobs = rememberCoroutineScope()
             val launchChild = rememberLifeChildLauncher(this@LifeWorkspaceActivity)
             val target = intent.getStringExtra(GATEWAY_SESSION)
@@ -87,6 +91,38 @@ class LifeWorkspaceActivity : ComponentActivity() {
                 if (timeline) key(loginRevision) { LifeTimelineScreen(onExit = ::finish, onLogin = ::login, initialDate = date, open = launchChild) }
                 else LifeWorkspaceScreen(
                     initialPage = page, onExit = ::finish, onLogin = ::login, onLogout = ::logout, model = journal,
+                    onFeatures = {
+                        val owner=life.sessions.active()
+                        if(owner!=null && homeOwner==Triple(owner.accountId,owner.subjectId,owner.generation))
+                            launchChild(LifeFeatureDirectoryActivity.intent(this@LifeWorkspaceActivity,owner))
+                    },
+                    onOpenHome = { section,record ->
+                        val owner=life.sessions.active()
+                        if(owner!=null && homeOwner==Triple(owner.accountId,owner.subjectId,owner.generation)){
+                            val host=this@LifeWorkspaceActivity
+                            val route=if(record!=null)LifeDayDetailActivity.intent(host,owner,record) else when(section){
+                                HomeSection.Capture -> LifeCaptureActivity.intent(host,owner,date=state.date)
+                                HomeSection.Agenda -> LifeFinanceActivity.intent(host,owner,LifeFinanceSection.Occurrences,date=state.date)
+                                HomeSection.Training -> LifeTrainingActivity.intent(host,owner,date=state.date)
+                                HomeSection.Travel -> LifeTravelActivity.intent(host,owner)
+                                HomeSection.TravelMap -> LifeTravelActivity.intent(host,owner).putExtra("mapTab",true)
+                                HomeSection.Scale,HomeSection.Devices -> Intent(host,DeviceSettingsActivity::class.java)
+                                HomeSection.Activity -> LifeHealthInsightsActivity.intent(host,owner,"activity",state.date)
+                                HomeSection.Sleep -> LifeHealthInsightsActivity.intent(host,owner,"sleep",state.date)
+                                HomeSection.Health,HomeSection.Body -> LifeHealthInsightsActivity.intent(host,owner,"body",state.date)
+                                HomeSection.Items,HomeSection.Plans,HomeSection.Library,HomeSection.Money -> {
+                                    val collection=when(section){
+                                        HomeSection.Items->LifeCollection.Items;HomeSection.Plans->LifeCollection.Plans
+                                        HomeSection.Library->LifeCollection.Library;HomeSection.Money->LifeCollection.Money
+                                        else->LifeCollection.Health
+                                    }
+                                    LifeCollectionsActivity.intent(host,owner.accountId,owner.subjectId,collection,date=state.date)
+                                }
+                                else -> Intent(host,LifeWorkspaceActivity::class.java).setAction(TIMELINE).putExtra(DATE,state.date.toString())
+                            }
+                            launchChild(route)
+                        }
+                    },
                     onOpenSubmission = { id ->
                         val expected = state
                         jobs.launch {
@@ -123,6 +159,15 @@ class LifeWorkspaceActivity : ComponentActivity() {
                                 check(owner != null && owner.accountId == selected.accountId && owner.subjectId == selected.subjectId && owner.generation == selected.sessionGeneration)
                                 val host = this@LifeWorkspaceActivity
                                 val route = when (action) {
+                                    LifeQuickAction.Directory -> LifeProjectDirectoryActivity.intent(host,owner)
+                                    LifeQuickAction.Finance -> LifeFinanceActivity.intent(host,owner,date = selected.date)
+                                    LifeQuickAction.Assistant -> LifeAssistantActivity.intent(host,owner)
+                                    LifeQuickAction.Capture -> LifeCaptureActivity.intent(host,owner)
+                                    LifeQuickAction.Dining -> LifeDiningActivity.intent(host,owner,date = selected.date)
+                                    LifeQuickAction.Personal -> LifePersonalActivity.intent(host, owner, selected.date)
+                                    LifeQuickAction.Import -> LifeImportActivity.intent(host, owner)
+                                    LifeQuickAction.Travel -> LifeTravelActivity.intent(host, owner)
+                                    LifeQuickAction.Review -> LifeReviewActivity.intent(host, owner, date = selected.date)
                                     LifeQuickAction.Training -> LifeTrainingActivity.intent(host, owner, date = selected.date)
                                     LifeQuickAction.AfterSale -> LifeAfterSaleActivity.intent(host, owner)
                                     LifeQuickAction.Kitchen -> LifeKitchenActivity.intent(host, owner)
@@ -150,6 +195,7 @@ class LifeWorkspaceActivity : ComponentActivity() {
                     initialSubjectId = intent.getStringExtra(SUBJECT),
                     onTimeline = { day -> launchChild(Intent(this@LifeWorkspaceActivity, LifeWorkspaceActivity::class.java)
                         .setAction(TIMELINE).putExtra(DATE, day.toString())) },
+                    datedWeightTrend = intent.getStringArrayListExtra(CARD_FEATURES)?.contains(com.shadow.bot.DATED_WEIGHT_TREND)==true,
                     onDiscuss = scope?.let { verified -> { ref, _ ->
                         setResult(RESULT_OK, lifeCardResult(ref, verified, requireNotNull(target)))
                         finish()
@@ -223,11 +269,14 @@ class LifeWorkspaceActivity : ComponentActivity() {
         internal fun intent(context: Context, page: LifeWorkspacePage) =
             Intent(context, LifeWorkspaceActivity::class.java).putExtra(PAGE, page.name)
 
-        internal fun weightIntent(context: Context, owner: ProductSession): Intent =
-            intent(context, LifeWorkspacePage.Weight).putExtra(OWNER, owner.accountId).putExtra(SUBJECT, owner.subjectId)
+        internal fun weightIntent(context: Context, owner: ProductSession, through: LocalDate? = null): Intent =
+            intent(context, LifeWorkspacePage.Weight).putExtra(OWNER, owner.accountId).putExtra(SUBJECT, owner.subjectId).apply { through?.let { putExtra(DATE,it.toString()) } }
+
+        internal fun mealsOn(context: Context, date: LocalDate, owner: ProductSession): Intent =
+            intent(context, LifeWorkspacePage.Meals).putExtra(DATE, date.toString())
+                .putExtra(OWNER, owner.accountId).putExtra(SUBJECT, owner.subjectId)
 
         internal fun mealIntent(context: Context, date: LocalDate, mealId: String, owner: ProductSession): Intent =
-            intent(context, LifeWorkspacePage.Meals).putExtra(MEAL, mealId)
-                .putExtra(DATE, date.toString()).putExtra(OWNER, owner.accountId).putExtra(SUBJECT, owner.subjectId)
+            mealsOn(context, date, owner).putExtra(MEAL, mealId)
     }
 }

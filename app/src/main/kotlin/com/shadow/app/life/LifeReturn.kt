@@ -9,7 +9,7 @@ import com.shadow.bot.ResourceRef
 /** Navigation identifiers only. The result never stores readable record data or account credentials. */
 internal data class LifeReturn(
     val gateway: String?, val entry: String?, val from: Destination, val back: Destination,
-    val query: String?, val anchor: MessageRef?, val returned: Boolean = false, val card: ResourceRef? = null
+    val query: String?, val anchor: MessageRef?, val returned: Boolean = false, val card: ResourceRef? = null, val project: String? = null, val projectScope: String? = null
 ) {
     val requiresEntry get() = from.hasChatOrigin()
 
@@ -20,6 +20,7 @@ internal data class LifeReturn(
         putString("gateway", gateway); putString("entry", entry)
         putBundle("from", from.encodeRoute()); putBundle("back", back.encodeRoute())
         putString("query", query); putString("anchorId", anchor?.id); putString("anchorRole", anchor?.role)
+        putString("project", project); putString("projectScope", projectScope)
         putBoolean("returned", returned); putBundle("card", card?.encodeRef())
     }
     companion object {
@@ -36,7 +37,7 @@ internal data class LifeReturn(
             val anchor = data.getString("anchorId")?.let { MessageRef(it, requireNotNull(data.getString("anchorRole"))) }
             LifeReturn(data.getString("gateway"), data.getString("entry"), requireNotNull(data.getBundle("from")).route(),
                 requireNotNull(data.getBundle("back")).route(), data.getString("query"), anchor, data.getBoolean("returned"),
-                data.getBundle("card")?.ref())
+                data.getBundle("card")?.ref(),data.getString("project"),data.getString("projectScope"))
         }.getOrNull()
     }
 }

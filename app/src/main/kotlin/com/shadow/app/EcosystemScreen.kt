@@ -251,7 +251,7 @@ private fun openLocalApp(context: Context, app: LocalShadowApp, commute: Boolean
             if (directory.resourceLists) vm.readResourceList(directory, project, cursor)
             else vm.readProjectPreview(directory, project).let { ResourceListPage(it.projectId, it.title, it.items, null) }
         }, onBack = { vm.navigate(if (picking) Destination.ResourcePicker else Destination.Ecosystem) },
-            onRefreshConnection = vm::refresh, onOpen = { if (current()) vm.openResource(it) },
+            onRefreshConnection = vm::refresh, onOpen = { if (current()) vm.openProjectResource(directory,it) },
             onCollect = { if (current()) vm.collectReference(it) }, onDiscuss = { if (current()) vm.discussInAssistant(it) }, memory = memory)
         }
     }

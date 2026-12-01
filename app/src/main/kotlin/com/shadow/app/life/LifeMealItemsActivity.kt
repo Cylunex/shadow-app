@@ -3,6 +3,9 @@ package com.shadow.app.life
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -46,6 +49,8 @@ class LifeMealItemsActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent { BotTheme {
             val openChild = rememberLifeChildLauncher(this@LifeMealItemsActivity)
+            val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture(),model::cameraResult)
+            val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(),model::galleryResult)
             val receipt = model.receipt
             LaunchedEffect(receipt) {
                 if (receipt != null && receipt.status != JournalStatus.FAILED) setResult(Activity.RESULT_OK)
@@ -72,7 +77,9 @@ class LifeMealItemsActivity : ComponentActivity() {
                             }) { Text("打开这餐") }
                             Button(onClick = back) { Text(if (model.mealId == null) "完成" else "返回这餐") }
                         }
-                        model.mode != null -> key(model.mode) { MealItemsEditor(model) }
+                        model.mode != null -> key(model.mode) { MealItemsEditor(model,
+                            takePhoto={runCatching { camera.launch(model.cameraUri()) }.onFailure{model.cameraUnavailable()}},
+                            pickPhoto={gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))}) }
                         else -> model.details?.let { MealItemsList(it, model::begin, model::preview) { payment ->
                             model.paymentIntent(this@LifeMealItemsActivity, payment)?.let(openChild)
                         } }
@@ -132,12 +139,12 @@ class LifeMealItemsActivity : ComponentActivity() {
                 source.imageId?.let { id -> TextButton(onClick = { selected = id }) { Text("查看图片") } }
             }
         }
-        item { OutlinedButton(onClick = { begin(MealAction.Photo, null) }) { Text("从资料选择餐照") } }
+        item { OutlinedButton(onClick = { begin(MealAction.Photo, null) }) { Text("添加餐照") } }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun MealItemsEditor(model: MealItemsModel) {
+@Composable private fun MealItemsEditor(model: MealItemsModel,takePhoto: ()->Unit,pickPhoto: ()->Unit) {
     var picker by rememberSaveable { mutableStateOf<String?>(null) }
     val mode = model.mode ?: return
     val draft = model.draft
@@ -220,6 +227,10 @@ class LifeMealItemsActivity : ComponentActivity() {
                 Text("照片日期")
                 JournalDateSelector(LocalDate.parse(draft.getString("photoDate")), { model.change("photoDate", it.toString()) }, step = false)
                 TextButton(onClick = model::clearImage, enabled = editable) { Text("移除所选照片") }
+            }
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick=takePhoto,enabled=editable){ Text("拍摄餐照") }
+                OutlinedButton(onClick=pickPhoto,enabled=editable){ Text("从系统相册选择") }
             }
             OutlinedButton(onClick = { picker = "photo" }, enabled = editable) { Text("从资料选择餐照") }
         }

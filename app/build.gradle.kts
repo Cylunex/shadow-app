@@ -12,12 +12,13 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = "com.shadow.app"
+        resValue("string", "life_handoff_peer_sha256", providers.gradleProperty("lifeHandoffLifeSigners").orElse("").get())
         @Suppress("UNCHECKED_CAST")
         manifestPlaceholders.putAll(project.extra["lifeManifestConfig"] as Map<String, String>)
         minSdk = 29
         targetSdk = 36
-        versionCode = 33
-        versionName = "0.23.0"
+        versionCode = 34
+        versionName = "0.24.0"
     }
     buildFeatures { compose = true }
     testOptions { unitTests.isIncludeAndroidResources = true }
@@ -29,6 +30,8 @@ android {
 kotlin { jvmToolchain(17) }
 dependencies {
     implementation(project(":life-runtime"))
+    implementation("com.google.android.gms:play-services-maps:20.0.0")
+    implementation("com.amap.api:3dmap-location-search:11.2.100_loc11.2.100_sea9.8.1")
     implementation("androidx.health.connect:connect-client:1.1.0")
     (project.extra["lifeSamsungAar"] as File?)?.let { implementation(files(it)) }
     implementation("org.unifiedpush.android:connector:3.3.5") {

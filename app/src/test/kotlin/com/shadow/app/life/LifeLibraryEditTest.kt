@@ -67,6 +67,36 @@ class LifeLibraryEditTest {
             text.substring(it.offset,it.offset + it.text.length) == it.text })
     }
 
+    @Test fun pdfNotesAndPositionsRetainTheFixedOriginalRevisionAndOfferOnlyValidSourceAnchors() {
+        val report=data()
+        report.getJSONObject("item").put("source_id","source_synthetic")
+        val asset=JSONObject().put("id","asset_pdf1").put("media_type","application/pdf").put("byte_size",44).put("sha256","f".repeat(64))
+        report.getJSONArray("sources").put(JSONObject().put("asset",asset).put("source",JSONObject()
+            .put("id","source_synthetic").put("asset_version_id","asset_pdf1").put("kind","import").put("captured_on","2026-11-30")))
+        val first=LifeLibraryLink(id,2).resolve(report)
+        val pdf=LibraryPdfPlace("asset_pdf1",3)
+        val note=LibraryEdit(LibraryAction.Note,2,note="页中复核",pdf=pdf,pages=8)
+        assertEquals(note,LibraryEdit.restore(note.persisted()))
+        val anchor=note.command(id,first).input.getJSONObject("anchor")
+        report.getJSONArray("annotations").put(JSONObject().put("item_id",id).put("id","annotation_pdf").put("note","页中复核").put("anchor",anchor))
+        val reading=note.copy(action=LibraryAction.Position).command(id,first).input
+        report.put("reading_state",reading)
+        val restored=LifeLibraryLink(id,2).resolve(report)
+        assertEquals(pdf,restored.notes.single().pdf); assertEquals(pdf,restored.reading?.pdf)
+        assertEquals(37.5,restored.reading!!.progress * 100,0.0)
+        assertEquals("2026-11-30",restored.sources.single().date)
+        assertEquals("asset_pdf1",restored.primaryOriginal)
+        assertEquals("asset_pdf1",LibraryEdit(LibraryAction.Recognize,2,processor="fixture").command(id,restored).input.getString("source_asset_version_id"))
+        assertThrows(IllegalArgumentException::class.java){note.copy(pdf=pdf.copy(asset="asset_foreign")).command(id,first)}
+        assertThrows(IllegalArgumentException::class.java){note.copy(pdf=pdf.copy(page=9)).command(id,first)}
+        val parts=libraryParts(first.text!!)
+        assertEquals(0,LibraryNote("note_bound","这里",2,1,4).textPart(first,parts))
+        assertNull(LibraryNote("note_old","旧内容",1,1,4).textPart(first,parts))
+        assertNull(LibraryNote("note_bad","越界",2,1,99).textPart(first,parts))
+        assertThrows(IllegalStateException::class.java){LifeLibraryLink(id,1).resolve(report)}
+        assertEquals("2",LifeReferenceActivity.forAccount(app,id,"account","subject",2,3).data!!.getQueryParameter("revision"))
+    }
+
     private fun waitText(text: String) {
         val limit = System.nanoTime() + 9_000_000_000L
         do {

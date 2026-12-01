@@ -266,11 +266,8 @@ private fun JSONObject.qty(key: String = "quantity", unit: String = "unit") =
                     Button(onClick = { model.begin(KitchenAction.Plan) }) { Text("用这份食谱排餐") }
                 }
                 if (KitchenAction.Recipe.capability in model.caps) item { TextButton(onClick = { model.begin(KitchenAction.Recipe) }) { Text("修订食谱") } }
-                items(row.kRows("items").sortedBy { it.getInt("position") }) { entry ->
-                    val item = entry.getJSONObject("snapshot"); Text(listOf(item.getString("name"),item.qty()).filter(String::isNotBlank).joinToString(" · "))
-                }
-                row.kText("instructions")?.let { item { Text("做法",style = MaterialTheme.typography.titleMedium); Text(it) } }
-                row.kText("source_url")?.let { item { androidx.compose.foundation.text.selection.SelectionContainer { Text(it) } } }
+                item { RecipeCooking(row) }
+
             }
         }
     }

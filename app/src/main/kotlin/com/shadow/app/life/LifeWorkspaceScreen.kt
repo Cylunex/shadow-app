@@ -28,12 +28,16 @@ internal enum class LifeWorkspacePage(val title: String) {
 }
 
 internal enum class LifeQuickAction(val title: String) {
+    Directory("关联项目"), Finance("消费规划"), Assistant("生活助手"), Capture("采集与归档"), Dining("食堂与饮食偏好"),
+    Personal("个人记录"), Import("账单导入"), Travel("旅行地图"), Review("复盘与健康档案"),
     Training("训练计划"), AfterSale("购买售后"), Kitchen("厨房"),
     Money("记收支"), Purchase("记购买"), Refund("选支出记退款"), Workout("记训练"),
     Trip("新建旅程"), Visit("记录到访"), Measurement("记健康指标"), Library("收存资料"), Item("新建物品"), Project("新建项目")
 }
 
-private val workspaceTools = listOf(LifeQuickAction.Training, LifeQuickAction.AfterSale, LifeQuickAction.Kitchen)
+private val workspaceTools = listOf(LifeQuickAction.Training, LifeQuickAction.AfterSale, LifeQuickAction.Kitchen,
+    LifeQuickAction.Import, LifeQuickAction.Travel, LifeQuickAction.Review, LifeQuickAction.Personal,
+    LifeQuickAction.Finance, LifeQuickAction.Assistant, LifeQuickAction.Capture, LifeQuickAction.Dining, LifeQuickAction.Directory)
 
 internal enum class JournalForm(val title: String) { Meal("记一餐"), Weight("记体重") }
 
@@ -56,6 +60,9 @@ internal fun LifeWorkspaceScreen(
     onQuick: ((LifeQuickAction) -> Unit)? = null,
     onOpenSubmission: ((String) -> Unit)? = null,
     onWeightSample: ((JournalWeight) -> Unit)? = null,
+    onOpenHome: ((HomeSection,DayRecordTarget?) -> Unit)? = null,
+    onFeatures: (() -> Unit)? = null,
+    datedWeightTrend: Boolean = false,
     model: LifeJournalViewModel = viewModel(),
 ) {
     val state by model.state.collectAsStateWithLifecycle()
@@ -68,7 +75,7 @@ internal fun LifeWorkspaceScreen(
         onDispose { lifecycle.removeObserver(observer) }
     }
     LifeWorkspaceContent(initialPage, state, onExit, onLogin, onLogout, model::selectDate,
-        model::refresh, model::saveMeal, model::saveWeight, { model.retrySync(it) }, onDiscuss, onDevices, initialDate, initialMealId, initialAccountId, onTimeline, onInbox, onCollections, initialSubjectId, onSearch, onQuick, onOpenSubmission, onWeightSample)
+        model::refresh, model::saveMeal, model::saveWeight, { model.retrySync(it) }, onDiscuss, onDevices, initialDate, initialMealId, initialAccountId, onTimeline, onInbox, onCollections, initialSubjectId, onSearch, onQuick, onOpenSubmission, onWeightSample, onOpenHome, onFeatures, datedWeightTrend)
 }
 
 @Composable
@@ -96,6 +103,9 @@ internal fun LifeWorkspaceContent(
     onQuick: ((LifeQuickAction) -> Unit)? = null,
     onOpenSubmission: ((String) -> Unit)? = null,
     onWeightSample: ((JournalWeight) -> Unit)? = null,
+    onOpenHome: ((HomeSection,DayRecordTarget?) -> Unit)? = null,
+    onFeatures: (() -> Unit)? = null,
+    datedWeightTrend: Boolean = false,
 ) {
     // An incoming record belongs to the first account that opens it. Signing in to another
     // account later must never replay that link against the new account's records.
@@ -113,6 +123,26 @@ internal fun LifeWorkspaceContent(
         val wrongOwner = sourceOwner != null && state.accountId != null && sourceOwner != state.accountId ||
             initialSubjectId != null && state.subjectId != null && initialSubjectId != state.subjectId
         var accountMenu by remember { mutableStateOf(false) }
+        var editingHome by rememberSaveable { mutableStateOf(false) }
+        val layout = remember(state.accountId,state.subjectId) { LifeHomeLayout(context,state.accountId.orEmpty(),state.subjectId.orEmpty()) }
+        var tiles by remember(layout) { mutableStateOf(layout.read()) }
+        val homeApp=context.applicationContext as? com.shadow.life.ShadowApp
+        val onHome=page==LifeWorkspacePage.Today && mealId==null && form==null && !showQueue && !wrongOwner && !state.verifyingOwner && state.accountId!=null && onOpenHome!=null
+        val activeTiles=tiles.filter(HomeTile::visible).mapTo(mutableSetOf()){it.section}
+        val expandedTiles=tiles.filter{it.visible && !it.compact}.mapTo(mutableSetOf()){it.section}
+        var homeRevision by remember{mutableIntStateOf(0)}
+        val homeCards=remember(state.date,state.accountId,state.subjectId,state.sessionGeneration,state.verifyingOwner,homeRevision){mutableStateMapOf<HomeSection,HomeCard>()}
+        LaunchedEffect(onHome,homeRevision,state.accountId,state.subjectId,state.sessionGeneration,state.date,activeTiles,expandedTiles) {
+            if(!onHome || homeApp==null)return@LaunchedEffect
+            try{
+                val current=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){homeApp.sessions.active()}
+                check(current!=null && current.accountId==state.accountId && current.subjectId==state.subjectId && current.generation==state.sessionGeneration)
+                loadHomeCards(homeApp,current,state.date,activeTiles,expandedTiles){homeCards.putAll(it)}
+            }catch(c:kotlinx.coroutines.CancellationException){throw c}
+            catch(e:Exception){homeCards.putAll(activeTiles.associateWith{HomeCard("无法读取此账号的首页数据。",error=true)})}
+        }
+        LaunchedEffect(layout,state.verifyingOwner){if(!state.verifyingOwner)tiles=layout.read()}
+        if (editingHome && !wrongOwner && state.accountId != null) HomeLayoutEditor(tiles, { tiles = it; layout.save(it) }) { editingHome = false }
 
         LaunchedEffect(state.accountId, state.verifyingOwner) {
             if (hasTarget && !state.verifyingOwner && !targetHandled && !wrongOwner && state.accountId != null) {
@@ -169,6 +199,15 @@ internal fun LifeWorkspaceContent(
                                     Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                                     HorizontalDivider()
                                 }
+                                if(homeApp!=null && onOpenHome!=null)DropdownMenuItem(text={Text("健康指标与参考目标")},onClick={
+                                    accountMenu=false;val current=homeApp.sessions.active()
+                                    if(current!=null && state.accountId==current.accountId && state.subjectId==current.subjectId && state.sessionGeneration==current.generation)context.startActivity(LifeHomeHealthSettingsActivity.intent(context,current))
+                                })
+                                if(onFeatures!=null) DropdownMenuItem(text={Text("查找生活功能")},onClick={accountMenu=false;onFeatures()})
+                                if(onSearch!=null) DropdownMenuItem(text={Text("搜索原始记录")},onClick={accountMenu=false;onSearch()})
+                                if (page == LifeWorkspacePage.Today) DropdownMenuItem(text = { Text("自定义生活首页") }, onClick = {
+                                    accountMenu = false; editingHome = true
+                                })
                                 if (onInbox != null) DropdownMenuItem(text = { Text("提醒收件箱") }, onClick = {
                                     accountMenu = false
                                     onInbox()
@@ -176,6 +215,10 @@ internal fun LifeWorkspaceContent(
                                 if (onDevices != null) DropdownMenuItem(text = { Text("设备与采集") }, onClick = {
                                     accountMenu = false
                                     onDevices()
+                                })
+                                DropdownMenuItem(text = { Text("接收旧 Life 本机数据") }, onClick = {
+                                    accountMenu = false
+                                    context.startActivity(android.content.Intent(context, LifeHandoffActivity::class.java))
                                 })
                                 DropdownMenuItem(text = { Text("提交记录") }, onClick = {
                                     accountMenu = false
@@ -254,7 +297,13 @@ internal fun LifeWorkspaceContent(
                                     val manage = if (state.subjectId != null && state.sessionGeneration != null) ({
                                         context.startActivity(LifeMealItemsActivity.intent(context, state.accountId, state.subjectId, state.sessionGeneration, state.date, meal.id))
                                     }) else null
-                                    mealDetail(meal, state.date, onDiscuss, edit, manage)
+                                    val void=if (state.subjectId!=null && state.sessionGeneration!=null) ({
+                                        context.startActivity(LifeRecordVoidActivity.intent(context,VoidKind.Meal,meal.id,state.accountId,state.subjectId,state.sessionGeneration))
+                                    }) else null
+                                    val diet=if(state.subjectId!=null && state.sessionGeneration!=null) ({
+                                        context.startActivity(LifeHealthInsightsActivity.destination(context,state.accountId,state.subjectId,state.sessionGeneration,"diet",state.date,meal.id))
+                                    }) else null
+                                    mealDetail(meal, state.date, onDiscuss, edit, manage, void, diet)
                                 }
                             }
                         } else {
@@ -264,21 +313,46 @@ internal fun LifeWorkspaceContent(
                             when (page) {
                                 LifeWorkspacePage.Today -> {
                                     item { JournalDateSelector(state.date, onDate) }
-                                    item {
-                                        JournalDaySummary(state, onMeals = { page = LifeWorkspacePage.Meals },
-                                            onWeight = { page = LifeWorkspacePage.Weight })
-                                    }
-                                    item { RecordActions { form = it } }
-                                    if (onQuick != null) item { TextButton(onClick = { page = LifeWorkspacePage.QuickRecord }) { Text("更多记录方式") } }
-                                    if (onTimeline != null) item { OutlinedButton(onClick = { onTimeline(state.date) }) { Text("全天记录") } }
-                                    if (onSearch != null) item { TextButton(onClick = onSearch) { Text("搜索生活记录") } }
-                                    if (onCollections != null) item { OutlinedButton(onClick = onCollections) { Text("浏览全部记录") } }
-                                    if (onQuick != null) item {
-                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            workspaceTools.forEach { tool -> FilledTonalButton(onClick = { onQuick(tool) }) { Text(tool.title) } }
+                                    if(onFeatures!=null || onSearch!=null)item{
+                                        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                            onFeatures?.let{OutlinedButton(onClick=it){Text("查找功能")}}
+                                            onSearch?.let{OutlinedButton(onClick=it){Text("查找记录")}}
                                         }
                                     }
-                                    mealList(state, onRefresh, onMeal = { mealId = it })
+                                    tiles.filter(HomeTile::visible).forEach { tile ->
+                                        when (tile.section) {
+                                            HomeSection.Summary -> item(key="summary") { JournalDaySummary(state,onMeals = { page = LifeWorkspacePage.Meals },
+                                                onWeight = { page = LifeWorkspacePage.Weight })
+                                                if(onOpenHome!=null)HomeDomainCard(tile,homeCards[tile.section],{target->onOpenHome(tile.section,target)},{homeRevision++})
+                                            }
+                                            HomeSection.Entries -> {
+                                                item { RecordActions { form = it } }
+                                                if (onQuick != null) item { TextButton(onClick = { page = LifeWorkspacePage.QuickRecord }) { Text("更多记录方式") } }
+                                            }
+                                            HomeSection.Browse -> {
+                                                if (onTimeline != null) item { OutlinedButton(onClick = { onTimeline(state.date) }) { Text("全天记录") } }
+                                                if (onSearch != null) item { TextButton(onClick = onSearch) { Text("搜索生活记录") } }
+                                                if (onCollections != null) item { OutlinedButton(onClick = onCollections) { Text("浏览全部记录") } }
+                                            }
+                                            HomeSection.Tools -> if (onQuick != null) item {
+                                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    workspaceTools.forEach { tool -> FilledTonalButton(onClick = { onQuick(tool) }) { Text(tool.title) } }
+                                                }
+                                            } else Unit
+                                            HomeSection.Meals -> {
+                                                if(onOpenHome!=null)item(key="meals-summary"){
+                                                    HomeDomainCard(tile,homeCards[tile.section],{page=LifeWorkspacePage.Meals},{homeRevision++})
+                                                }
+                                                if(!tile.compact)mealList(state,onRefresh,onMeal = { mealId = it })
+                                            }
+                                            else -> if(onOpenHome!=null)item(key="home-"+tile.section.name){
+                                                HomeDomainCard(tile,homeCards[tile.section],{target->
+                                                    onOpenHome(tile.section,target)
+                                                },{homeRevision++})
+                                            }
+                                        }
+                                    }
+                                    if (tiles.none(HomeTile::visible)) item { TextButton(onClick = { editingHome=true }) { Text("选择首页内容") } }
                                 }
                                 LifeWorkspacePage.Meals -> {
                                     item { JournalDateSelector(state.date, onDate) }
@@ -290,7 +364,7 @@ internal fun LifeWorkspaceContent(
                                 }
                                 LifeWorkspacePage.Weight -> {
                                     item { JournalDateSelector(state.date, onDate) }
-                                    weightHistory(state, onRefresh, onRecord = { form = JournalForm.Weight }, onDiscuss, onWeightSample)
+                                    weightHistory(state, onRefresh, onRecord = { form = JournalForm.Weight }, onDiscuss, onWeightSample, datedWeightTrend)
                                 }
                                 LifeWorkspacePage.QuickRecord -> {
                                     item { JournalDateSelector(state.date, onDate) }

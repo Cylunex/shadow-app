@@ -40,8 +40,8 @@ private val domainNames = mapOf("meals" to "饮食", "money" to "收支", "healt
 private val stableId = Regex("[a-z][a-z0-9_]{7,127}")
 private val mealNames = mapOf("breakfast" to "早餐", "lunch" to "午餐", "dinner" to "晚餐", "snack" to "加餐", "other" to "其他餐食")
 
-internal fun dayPath(date: LocalDate, zone: ZoneId, cursor: String?): String =
-    "/api/life/day?view=events&date=$date&time_zone=${Uri.encode(zone.id)}&limit=30" +
+internal fun dayPath(date: LocalDate, zone: ZoneId, cursor: String?, facts: Boolean = false): String =
+    "/api/life/day?view=${if (facts) "facts" else "events"}&date=$date&time_zone=${Uri.encode(zone.id)}&limit=30" +
         (cursor?.let { "&cursor=${Uri.encode(it)}" } ?: "")
 
 internal fun readDaySlice(json: JSONObject, date: LocalDate, zone: ZoneId): DaySlice {
@@ -103,6 +103,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     var attempt by remember { mutableIntStateOf(0) }
     var dateText by rememberSaveable { mutableStateOf((initialDate ?: LocalDate.now()).toString()) }
     val date = LocalDate.parse(dateText)
+    var facts by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LifecycleResumeEffect(attempt) {
         epoch++
@@ -135,17 +136,24 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                 !ready -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 identityError -> JournalError("无法读取 Life 的本机账号。") { attempt++ }
                 session == null -> Button(onClick = onLogin, modifier = Modifier.padding(20.dp)) { Text("登录 Life") }
-                else -> key(session.accountId, session.generation, date, epoch) {
-                    DayEventList(date, { dateText = it.toString() }, onOpen = { event ->
+                else -> key(session.accountId,session.subjectId,session.generation,date,facts,epoch) {
+                    val zone=ZoneId.systemDefault()
+                    val openEvent:(DayEvent)->Unit = { event ->
                         val intent = when {
                             event.detail != null -> LifeDayDetailActivity.intent(context, session, event.detail)
                             event.libraryId != null -> LifeReferenceActivity.forAccount(context, event.libraryId, session.accountId, session.subjectId)
                             else -> null
                         }
                         intent?.let { if (open != null) open(it) else context.startActivity(it) }
+                    }
+                    DayEventList(date,{ dateText=it.toString() },openEvent,extras={
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected=!facts,onClick={facts=false},label={Text("生活事件")})
+                            FilterChip(selected=facts,onClick={facts=true},label={Text("全部数据")})
+                        }
+                        LifeMemories(date,zone,openEvent) { path -> readLifeApi(app,session,path) { it.readLifeJson() } }
                     }) { cursor ->
-                        val zone = ZoneId.systemDefault()
-                        val json = readLifeApi(app, session, dayPath(date, zone, cursor)) { it.readLifeJson() }
+                        val json = readLifeApi(app, session, dayPath(date, zone, cursor,facts)) { it.readLifeJson() }
                         readDaySlice(json, date, zone)
                     }
                 }
@@ -154,7 +162,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     }
 }
 
-@Composable internal fun DayEventList(date: LocalDate, selectDate: (LocalDate) -> Unit, onOpen: (DayEvent) -> Unit, load: suspend (String?) -> DaySlice) {
+@Composable internal fun DayEventList(date: LocalDate, selectDate: (LocalDate) -> Unit, onOpen: (DayEvent) -> Unit, extras: (@Composable ()->Unit)? = null, load: suspend (String?) -> DaySlice) {
     var content by remember { mutableStateOf<DaySlice?>(null) }
     var cursor by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -181,6 +189,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             JournalDateSelector(date, selectDate)
+            extras?.invoke()
             TextButton(onClick = ::reload, enabled = !loading) { Text("刷新") }
         }
         if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -213,6 +222,45 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
             if (page.next != null) item {
                 OutlinedButton(enabled = !loading, onClick = { loading = true; cursor = page.next; request++ }) { Text("加载更多") }
             }
+        }
+    }
+}
+
+internal fun readLifeMemories(json:JSONObject,date:LocalDate,zone:ZoneId):List<Pair<Int,DayEvent>> {
+    check(json.getString("date")==date.toString() && json.getString("time_zone")==zone.id) { "返回的往年记录日期或时区已变化。" }
+    val allowed=json.getJSONArray("authorized_domains").let { list -> (0 until list.length()).map(list::getString).toSet() }
+    val rows=json.getJSONArray("items")
+    return buildList {
+        for(i in 0 until rows.length()) {
+            val row=rows.getJSONObject(i)
+            val domain=row.getString("domain")
+            if(domain !in allowed) continue
+            val kind=row.getString("kind")
+            val id=row.getString("id")
+            val target=DayRecordTarget(domain,kind,id,row.opt("record_id") as? String)
+            val title=row.getString("title")
+            add(row.getInt("years_ago") to DayEvent("$domain/$kind/$id",domainNames[domain] ?: domain,
+                if(kind=="meal") mealNames[title] ?: title else title,null,null,emptyList(),target.takeIf { it.path!=null }))
+        }
+    }
+}
+
+@Composable private fun LifeMemories(date:LocalDate,zone:ZoneId,open:(DayEvent)->Unit,load:suspend(String)->JSONObject) {
+    var attempt by remember { mutableIntStateOf(0) }
+    var memories by remember { mutableStateOf<List<Pair<Int,DayEvent>>?>(null) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(attempt,date,zone) {
+        failure=null
+        try { memories=readLifeMemories(load("/api/life/memories?date=$date&time_zone=${Uri.encode(zone.id)}"),date,zone) }
+        catch(e:CancellationException) { throw e }
+        catch(e:Exception) { memories=null; failure=e.message ?: "往年记录读取失败。" }
+    }
+    failure?.let { JournalError(it) { attempt++ } }
+    if(!memories.isNullOrEmpty()) {
+        Text("往年今日",style=MaterialTheme.typography.titleMedium)
+        for((years,row) in memories.orEmpty()) {
+            val label="${years}年前 · ${row.domain} · ${row.title}"
+            if(row.detail==null) Text(label) else TextButton(onClick={open(row)}) { Text(label) }
         }
     }
 }

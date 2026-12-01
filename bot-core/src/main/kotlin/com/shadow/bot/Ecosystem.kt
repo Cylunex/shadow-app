@@ -71,7 +71,7 @@ private fun parseProjectRows(project: EcosystemProject, response: JSONObject, li
             is String -> value.trim().also { require(it.length <= 240) { "项目记录详情超过长度上限。" } }
             else -> throw IllegalArgumentException("项目记录格式无效。")
         }
-        val ref = parseResourceRef(row.optJSONObject("ref"))?.takeIf { it.projectId == project.id && it != ResourceRef.weightTrend }
+        val ref = parseResourceRef(row.optJSONObject("ref"))?.takeIf { it.projectId == project.id && !it.isWeightTrend }
         ProjectRecord(itemTitle, detail, ref)
     }
 }
@@ -82,6 +82,44 @@ private val tradeId = Regex("[1-9][0-9]{0,15}")
 
 private val sourceDigest = Regex("[a-f0-9]{64}")
 private val workflowCardLabels = mapOf(
+    "life.library_annotation" to ("资料批注" to "lifeRecordPartCards"),
+    "life.service_card_use" to ("次卡使用" to "lifeRecordPartCards"),
+    "life.interval_occurrence" to ("间隔事项发生记录" to "lifeRecordPartCards"),
+    "life.assistant_thread" to ("助手会话" to "lifeAssistantCards"),
+    "life.assistant_message" to ("助手消息" to "lifeAssistantCards"),
+    "life.assistant_task" to ("助手任务" to "lifeAssistantCards"),
+    "life.assistant_intention" to ("个人意向" to "lifeAssistantCards"),
+    "life.assistant_learning" to ("助手经验" to "lifeAssistantCards"),
+    "life.amount_evidence" to ("金额依据" to "lifeEvidenceCards"),
+    "life.dish_preference" to ("饮食偏好" to "lifeDishPreferenceCards"),
+    "life.recording" to ("录音" to "lifeCaptureCards"),
+    "life.capture_order" to ("采集订单" to "lifeCaptureCards"),
+    "life.saved_filter" to ("资料筛选" to "lifeFilterCards"),
+    "life.container" to ("收纳位置" to "lifeContainerCards"),
+    "life.recording_clip" to ("精选录音" to "lifeClipCards"),
+    "life.merchant_dish" to ("门店菜品" to "lifeDishCards"),
+    "life.service_card" to ("次卡" to "lifeServiceCards"),
+    "life.budget" to ("预算" to "lifeFinanceRecordCards"),
+    "life.recurring_plan" to ("周期计划" to "lifeFinanceRecordCards"),
+    "life.recurring_occurrence" to ("周期账期" to "lifeFinanceRecordCards"),
+    "life.spending_intent" to ("消费心愿" to "lifeFinanceRecordCards"),
+    "life.use_cycle" to ("耗材" to "lifeFinanceRecordCards"),
+    "life.import_batch" to ("账单批次" to "lifeImportBatchCards"),
+    "life.import_candidate" to ("账单行" to "lifeImportBatchCards"),
+    "life.import_file" to ("账单文件" to "lifeImportFileCards"),
+    "life.review" to ("生活复盘" to "lifeReviewCards"),
+    "life.interval_event" to ("间隔事项" to "lifeIntervalCards"),
+    "life.health_episode" to ("不适记录" to "lifeEpisodeCards"),
+    "life.lab_result" to ("体检指标" to "lifeLabCards"),
+    "life.place" to ("候选地点" to "lifeTravelRecordCards"),
+    "life.travel_map" to ("地图" to "lifeTravelRecordCards"),
+    "life.day_plan" to ("行程日程" to "lifeTravelRecordCards"),
+    "life.track" to ("轨迹" to "lifeTravelRecordCards"),
+    "life.connection" to ("交通衔接" to "lifeTravelRecordCards"),
+    "life.diary" to ("旅途小记" to "lifeTravelRecordCards"),
+    "life.checklist" to ("出行清单" to "lifeTravelRecordCards"),
+    "life.version" to ("行程版本" to "lifeTravelRecordCards"),
+    "life.run" to ("行程执行" to "lifeTravelRecordCards"),
     "life.workout_plan" to ("训练计划" to "lifeTrainingCards"),
     "life.return_case" to ("售后单" to "lifeReturnCards"),
     "life.meal_plan_entry" to ("计划餐次" to "lifeKitchenCards"),
@@ -99,7 +137,17 @@ private val lifeRecordLabels = mapOf(
     "reservation" to "预订", "trip_segment" to "行程路段", "owned_item" to "物品", "owned_item_event" to "物品记录",
     "project" to "生活项目", "action_completion" to "项目行动", "library_item" to "生活资料", "activity_capture" to "采集记录",
 ).mapKeys { "life.${it.key}" } + workflowCardLabels.mapValues { it.value.first }
-private val parentedLifeRecords = setOf("life.meal_plan_entry", "life.shopping_item", "life.visit", "life.reservation", "life.trip_segment", "life.owned_item_event", "life.action_completion")
+private val parentedLifeRecords = setOf("life.library_annotation","life.service_card_use","life.interval_occurrence","life.assistant_message","life.amount_evidence", "life.import_candidate", "life.day_plan", "life.track", "life.connection", "life.diary", "life.checklist", "life.version", "life.run",
+    "life.meal_plan_entry", "life.shopping_item", "life.visit", "life.reservation", "life.trip_segment", "life.owned_item_event", "life.action_completion")
+
+const val DATED_WEIGHT_TREND = "lifeDatedWeightTrend"
+private val earliestWeightThrough = LocalDate.of(1,1,30)
+private val weightDatePattern = Regex("30d-[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+private fun weightEndDate(id: String): LocalDate? {
+    if (!weightDatePattern.matches(id)) return null
+    return runCatching { LocalDate.parse(id.removePrefix("30d-")) }.getOrNull()?.takeIf { it >= earliestWeightThrough }
+}
 
 data class ResourceRef(val kind: String, val id: String, val lifeSourceScope: String? = null, val parentId: String? = null) {
     init {
@@ -110,7 +158,7 @@ data class ResourceRef(val kind: String, val id: String, val lifeSourceScope: St
         require(when (kind) {
             in lifeRecordLabels -> mealId.matches(id)
             "life.meal" -> mealId.matches(id)
-            "life.weightTrend" -> id == "30d"
+            "life.weightTrend" -> id == "30d" || weightEndDate(id) != null
             "novel.book", "mdc.work" -> libraryId.matches(id)
             "foliant.trade" -> tradeId.matches(id) && id.toLong() <= 9007199254740991L
             else -> false
@@ -118,8 +166,12 @@ data class ResourceRef(val kind: String, val id: String, val lifeSourceScope: St
     }
     val isLifeRecordCard get() = kind in lifeRecordLabels
     val workflowCapability get() = workflowCardLabels[kind]?.second
-    fun supportsLifeCard(capabilities: Set<String>): Boolean = !isLifeRecordCard ||
-        (lifeSourceScope != null && "lifeRecordCards" in capabilities && (workflowCapability?.let(capabilities::contains) != false))
+    val weightThrough: LocalDate? get() = if (isWeightTrend) weightEndDate(id) else null
+    fun supportsLifeCard(capabilities: Set<String>): Boolean = when {
+        weightThrough != null -> lifeSourceScope != null && DATED_WEIGHT_TREND in capabilities && "lifeSource" in capabilities
+        isLifeRecordCard -> lifeSourceScope != null && "lifeRecordCards" in capabilities && (workflowCapability?.let(capabilities::contains) != false)
+        else -> true
+    }
     val isWeightTrend get() = kind == "life.weightTrend"
     val projectId get() = kind.substringBefore('.')
     val label get() = lifeRecordLabels[kind] ?: when (kind) {
@@ -129,7 +181,10 @@ data class ResourceRef(val kind: String, val id: String, val lifeSourceScope: St
         "mdc.work" -> "片库作品"
         else -> "成交记录"
     }
-    companion object { val weightTrend = ResourceRef("life.weightTrend", "30d") }
+    companion object {
+        val weightTrend = ResourceRef("life.weightTrend", "30d")
+        fun weightTrendEnding(day: LocalDate) = ResourceRef("life.weightTrend", "30d-"+day.toString())
+    }
 }
 
 fun parseResourceRef(row: JSONObject?, scope: Any? = null): ResourceRef? {
@@ -138,7 +193,7 @@ fun parseResourceRef(row: JSONObject?, scope: Any? = null): ResourceRef? {
     val id = row.opt("id") as? String ?: return null
     if (scope != null && scope !is String) return null
     val parentId = if (row.has("parentId")) row.opt("parentId") as? String ?: return null else null
-    return try { ResourceRef(kind, id, scope as? String, parentId).takeUnless { it.isLifeRecordCard && scope == null } } catch (_: IllegalArgumentException) { null }
+    return try { ResourceRef(kind, id, scope as? String, parentId).takeUnless { (it.isLifeRecordCard || it.weightThrough != null) && scope == null } } catch (_: IllegalArgumentException) { null }
 }
 
 data class ResourceField(val label: String, val value: String)
@@ -173,6 +228,10 @@ internal fun parseResourcePage(ref: ResourceRef, row: JSONObject): ResourcePage 
         ResourcePoint(date, kg)
     }
     require(points.isEmpty() || points.last().date.toEpochDay() - points.first().date.toEpochDay() < 30) { "测量超出了 30 天时间范围。" }
+    ref.weightThrough?.let { end ->
+        val start=end.minusDays(29)
+        require(points.all { it.date in start..end }) { "测量日期不在这张卡片指定的 30 天内。" }
+    }
     val dishes = if (row.has("foods")) row.getJSONArray("foods") else JSONArray()
     require(dishes.length() <= 100 && (dishes.length() == 0 || ref.kind == "life.meal")) { "餐食明细超出范围。" }
     val foods = dishes.objects().map { dish ->

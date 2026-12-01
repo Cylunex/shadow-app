@@ -194,6 +194,11 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
         }
         var next = KitchenDraft(action,fields,baseId = if (action == KitchenAction.Plan) null else current?.getString("id"),
             revision = if (action == KitchenAction.Plan) null else (item ?: current)?.getInt("revision"),itemId = item?.getString("id"))
+        if (action == KitchenAction.Recipe) {
+            val rows = current?.kRows("items").orEmpty().sortedBy { it.getInt("position") }
+            next = next.field("ingredientMode","full").field("state",current?.kText("state") ?: "active")
+                .copy(ingredients=rows.map { KitchenIngredient.from(it.getJSONObject("snapshot")) })
+        }
         if (action == KitchenAction.Plan && target?.kind == KitchenKind.Recipe && current != null && current.kText("state") == "active")
             next = next.field("recipe",current.getString("id")).field("recipeRevision",current.getInt("revision").toString()).field("entryTitle",current.getString("title"))
         clearForm()
