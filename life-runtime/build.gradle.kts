@@ -3,9 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val lifeAndroid = gradle.includedBuild("shadow-life-native").projectDir
-extra["lifeEmbeddedHost"] = true
-apply(from = lifeAndroid.resolve("gradle/life-config.gradle"))
+apply(from = rootProject.file("gradle/life-config.gradle"))
 val samsungSdk = extra["lifeSamsungAar"] as File?
 
 android {
@@ -13,6 +11,7 @@ android {
     compileSdk = 36
     defaultConfig {
         minSdk = 29
+        manifestPlaceholders["appAuthRedirectScheme"] = "com.shadow.app"
         @Suppress("UNCHECKED_CAST")
         val config = project.extra["lifeClientConfig"] as Map<String, String>
         config.forEach { (name, value) ->
@@ -22,7 +21,7 @@ android {
         buildConfigField("boolean", "HEALTH_CONNECT_ENABLED", project.extra["lifeHealthEnabled"] as String)
         buildConfigField("boolean", "SAMSUNG_HEALTH_DATA_AVAILABLE", (samsungSdk != null).toString())
     }
-    sourceSets.getByName("main").res.srcDir(lifeAndroid.resolve("platform-res"))
+    testOptions { unitTests.isIncludeAndroidResources = true }
     buildFeatures { buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -32,30 +31,12 @@ android {
 
 kotlin {
     jvmToolchain(17)
-    sourceSets.named("main") {
-        kotlin.srcDir(lifeAndroid.resolve("app/src/main/java"))
-        // Only platform services, queue/authentication and device protocols belong to this runtime.
-        val files = listOf(
-            "ShadowApp", "LifeRuntime", "SyncWorker", "OfflineReads", "OidcSessions", "JsonFields",
-            "DeviceSyncStatusStore", "NotificationSyncWorker", "ActivityCaptureWorker", "UsageCapture", "CaptureLocalSettings",
-            "HealthConnectSync", "SamsungHealthBridge", "SamsungExerciseMapping", "SamsungReadProgress",
-            "SamsungSyncFingerprint", "ScalePreferences", "ScaleReadingWindow", "ScaleScanService",
-            "LifeRecordingService", "LifeLocationService", "LifeScreenCaptureService", "QuickScreenshot",
-            "BillShake", "BillShakeMonitor", "OrderCaptureControl", "OrderCaptureImages", "OrderImageAlignment",
-            "OrderImageProgress", "OrderNativeTextReader", "OrderCaptureSettings", "PaymentAutoCapture",
-            "TakeoutLayout", "TakeoutNativeText", "TakeoutScroll",
-        )
-        files.forEach { kotlin.include("com/shadow/life/$it.kt") }
-        if (samsungSdk != null) {
-            kotlin.srcDir(lifeAndroid.resolve("app/src/samsung/kotlin"))
-            kotlin.include("com/shadow/life/SamsungSync.kt", "com/shadow/life/SamsungHealthArchive.kt")
-        }
-    }
+    if (samsungSdk != null) sourceSets.named("main") { kotlin.srcDir("src/samsung/kotlin") }
 }
 
 dependencies {
-    api("com.shadow.life:data")
-    implementation("com.shadow.life:devices")
+    api(project(":life:data"))
+    implementation(project(":life:devices"))
     implementation(platform("androidx.compose:compose-bom:2025.10.01"))
     implementation("androidx.compose.runtime:runtime")
     implementation("androidx.savedstate:savedstate:1.3.3")
@@ -68,6 +49,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("androidx.health.connect:connect-client:1.1.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("androidx.test:core:1.7.0")
+    testImplementation("org.robolectric:robolectric:4.17")
+    testImplementation("org.json:json:20240303")
     samsungSdk?.let {
         compileOnly(files(it))
         implementation("com.google.code.gson:gson:2.13.2")

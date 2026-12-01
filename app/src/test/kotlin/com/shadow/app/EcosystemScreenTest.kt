@@ -1,9 +1,7 @@
 package com.shadow.app
 
 import android.app.Application
-import android.content.ComponentName
 import android.content.Intent
-import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import java.io.File
@@ -53,9 +51,9 @@ class EcosystemScreenTest {
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
-    fun localAppsRemainVisibleWhenProjectServiceIsMissingOrWithdrawn() {
+    fun overviewKeepsLifeAvailableAndWithdrawsInvestmentOnDisconnect() {
         val vm = BotViewModel(compose.activity.application)
-        val entry = EcosystemProject("novel", "Novel", "书架", "", "阅读", "我的书架")
+        val entry = EcosystemProject("foliant", "Foliant", "投资", "", "投资", "近期成交")
         val initial = ScreenState(baseUrl = "https://example.com/", bot = BotState(connected = true))
         val state = mutableStateOf(initial)
         compose.setContent {
@@ -64,9 +62,9 @@ class EcosystemScreenTest {
             }
         }
         val list = compose.onAllNodes(hasScrollToIndexAction())[0]
-        list.performScrollToNode(hasText("Life"))
-        compose.onNodeWithText("Life").assertIsDisplayed()
-        for ((label, target) in listOf("进入生活" to LifeWorkspacePage.Today, "快速记录" to LifeWorkspacePage.QuickRecord, "体重趋势" to LifeWorkspacePage.Weight)) {
+        list.performScrollToNode(hasText("Life · 生活"))
+        compose.onNodeWithText("Life · 生活").assertIsDisplayed()
+        for ((label, target) in listOf("进入生活" to LifeWorkspacePage.Today, "体重趋势" to LifeWorkspacePage.Weight)) {
             list.performScrollToNode(hasText(label))
             compose.onNodeWithText(label).performClick()
             val launched = shadowOf(compose.activity).nextStartedActivity
@@ -78,45 +76,24 @@ class EcosystemScreenTest {
         compose.onNodeWithText("当前服务未提供项目目录。").assertIsDisplayed()
         val connected = initial.copy(bot = initial.bot.copy(projectDirectory = ProjectDirectory("host", 0, listOf(entry))))
         compose.runOnIdle { state.value = connected }
-        list.performScrollToNode(hasText("近期记录"))
-        compose.onNodeWithText("近期记录").assertIsDisplayed()
-        list.performScrollToNode(hasText("我的书架"))
-        compose.onNodeWithText("我的书架").assertIsDisplayed().performClick()
+        compose.onNodeWithText("快速记录").assertDoesNotExist()
+        list.performScrollToNode(hasText("近期成交"))
+        compose.onNodeWithText("近期成交").assertIsDisplayed().performClick()
         compose.runOnIdle { state.value = connected.copy(bot = connected.bot.copy(syncIssue = "网络中断")) }
         compose.onNodeWithText("返回项目目录").assertIsDisplayed()
         compose.onNodeWithText("连接恢复后会重新读取项目记录。").assertIsDisplayed()
         compose.runOnIdle { state.value = connected }
-        compose.onNodeWithText("我的书架").assertIsDisplayed()
+        compose.onNodeWithText("近期成交").assertIsDisplayed()
         compose.runOnIdle { state.value = initial.copy(bot = initial.bot.copy(needsLogin = true)) }
         compose.onNodeWithText("当前连接已失效，重新连接后可查看此项目。").assertIsDisplayed()
         compose.onNodeWithText("我的项目").assertDoesNotExist()
         compose.onNodeWithText("返回项目目录").performClick()
         compose.runOnIdle { state.value = initial.copy(bot = initial.bot.copy(offline = true)) }
-        compose.onNodeWithText("查看我的书架").assertDoesNotExist()
-        list.performScrollToNode(hasText("Media"))
-        compose.onNodeWithText("Media").assertIsDisplayed()
+        compose.onNodeWithText("查看近期成交").assertDoesNotExist()
+        list.performScrollToNode(hasText("Losna · 助手"))
+        compose.onNodeWithText("Media").assertDoesNotExist()
         list.performScrollToNode(hasText("暂时无法读取项目目录。"))
         compose.onNodeWithText("暂时无法读取项目目录。").assertIsDisplayed()
-    }
-
-    @Test fun commuteResolvesOnlyToTheInstalledMediaApplication() {
-        val context = compose.activity
-        val packages = shadowOf(context.packageManager)
-        fun register(packageId: String) {
-            val component = ComponentName(packageId, "$packageId.MainActivity")
-            packages.addActivityIfNotPresent(component).exported = true
-            packages.addIntentFilterForActivity(component, IntentFilter(Intent.ACTION_VIEW).apply {
-                addCategory(Intent.CATEGORY_DEFAULT); addCategory(Intent.CATEGORY_BROWSABLE)
-                addDataScheme("shadowmedia"); addDataAuthority("commute", null)
-            })
-        }
-        register("com.example.other")
-        assertNull(LocalShadowApp.Media.launchIntent(context, commute = true))
-        register("com.shadow.media")
-        val intent = requireNotNull(LocalShadowApp.Media.launchIntent(context, commute = true))
-        assertEquals("com.shadow.media", intent.`package`)
-        assertEquals("shadowmedia://commute?minutes=20", intent.dataString)
-        assertNull(intent.extras)
     }
 
     @Test fun onlyTheChosenRecordIsPassedWithItsSourceAndActionsAreExplicit() {
@@ -242,13 +219,16 @@ class EcosystemScreenTest {
         assertNull(calls.last())
     }
 
-    @Test fun catalogWithActivityOpensProjectsThatLackResourceCards() {
+    @Test fun overviewOffersOnlyCurrentSourcesEvenWhenTheServerListsOlderProjects() {
         val vm = BotViewModel(compose.activity.application)
-        val project = EcosystemProject("garden", "Garden", "私人创作", "", "", null)
-        val directory = ProjectDirectory("host", 1, listOf(project), projectActivity = true)
+        val garden = EcosystemProject("garden", "Garden", "私人创作", "", "", null)
+        val directory = ProjectDirectory("host", 1, listOf(garden), projectActivity = true)
         compose.setContent { BotTheme { EcosystemScreen(ScreenState(bot = BotState(connected = true, projectDirectory = directory)), vm) } }
-        compose.onNodeWithText("Garden · 私人创作").performClick()
-        assertEquals(Destination.Project("garden"), vm.state.value.destination)
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("查看助手会话"))
+        compose.onNodeWithText("Garden · 私人创作").assertDoesNotExist()
+        compose.onNodeWithText("查看助手会话").performClick()
+        assertEquals(Destination.Conversations, vm.state.value.destination)
     }
 
     @Test fun lifeDirectoryKeepsBothTheWorkspaceAndActivityOnlyGatewayAccessible() {
@@ -259,8 +239,8 @@ class EcosystemScreenTest {
             EcosystemScreen(ScreenState(bot = BotState(connected = true, projectDirectory = directory)), vm)
         } }
         val list = compose.onAllNodes(hasScrollToIndexAction())[0]
-        list.performScrollToNode(hasText("进入生活工作区"))
-        compose.onNodeWithText("进入生活工作区").performClick()
+        list.performScrollToNode(hasText("进入生活"))
+        compose.onNodeWithText("进入生活").performClick()
         assertEquals(LifeWorkspaceActivity.intent(compose.activity, LifeWorkspacePage.Today).component, shadowOf(compose.activity).nextStartedActivity.component)
         list.performScrollToNode(hasText("项目记录与对话"))
         compose.onNodeWithText("项目记录与对话").performClick()

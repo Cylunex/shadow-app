@@ -64,7 +64,7 @@ Shadow 0.24 的生活入口在「生态 → 进入生活」。账号直接登录
 
 ### 开发与验证
 
-首次检出 Shadow 后执行 `git submodule update --init integrations/shadow-life`。与独立 Life 同时开发时，可向 Gradle 传入 `-PshadowLifeSource=/path/to/shadow-life`。私有 Life 服务配置通过 `-PSHADOW_LIFE_CONFIG_FILE=/path/to/life.properties` 提供。宿主的 Life 默认 OAuth 回调为 `com.shadow.app:/life/oauth2redirect`，助手沿用 `com.shadow.app:/oauth2redirect`。实际登录环境须登记对应客户端与回调。同包两套登录共用 AppAuth 浏览器接收组件，真机验收需分别测试顺序登录和两次登录重叠时的取消恢复。可选 Samsung SDK 通过 `-PSAMSUNG_HEALTH_DATA_AAR=/path/to/sdk.aar` 指定。普通源码检出使用示例服务参数。
+生活客户端模块随 Shadow 源码提供。私有 Life 服务配置通过 `-PSHADOW_LIFE_CONFIG_FILE=/path/to/life.properties` 提供。宿主的 Life 默认 OAuth 回调为 `com.shadow.app:/life/oauth2redirect`，助手沿用 `com.shadow.app:/oauth2redirect`。实际登录环境须登记对应客户端与回调。同包两套登录共用 AppAuth 浏览器接收组件，真机验收需分别测试顺序登录和两次登录重叠时的取消恢复。可选 Samsung SDK 通过 `-PSAMSUNG_HEALTH_DATA_AAR=/path/to/sdk.aar` 指定。普通源码检出使用示例服务参数。
 
 宿主专用的示例包含服务根地址、公开客户端 ID、资源标识与回调。按实际 Life 环境填写后再进行账号验收。[Shadow 配置示例](../config/life.example.properties)
 

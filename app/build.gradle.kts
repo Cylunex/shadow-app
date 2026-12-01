@@ -3,9 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
-// Use the same settings as the native domain library, including its AppAuth callback.
-extra["lifeEmbeddedHost"] = true
-apply(from = gradle.includedBuild("shadow-life-native").projectDir.resolve("gradle/life-config.gradle"))
+apply(from = rootProject.file("gradle/life-config.gradle"))
 
 android {
     namespace = "com.shadow.app"

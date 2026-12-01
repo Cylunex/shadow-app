@@ -42,6 +42,21 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     var remove by remember { mutableStateOf<PersonalNote?>(null) }
     var excerpt by remember { mutableStateOf<String?>(null) }
 
+    var sites by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    if (sites && draft == null && incomingText == null) {
+        fun closeSites() {
+            sites = false
+            vm.load()
+        }
+        androidx.activity.compose.BackHandler { closeSites() }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+            TextButton(onClick = ::closeSites) { Text("返回笔记") }
+            PersonalSites(vm::showNotice)
+            vm.notice?.let { Text(it) }
+        }
+        return
+    }
+
     val toRemove = remove
     if (toRemove != null) AlertDialog(onDismissRequest = { remove = null }, title = { Text("移除笔记？") },
         text = { Text("“${toRemove.title}”将从本机资料库移除。") },
@@ -80,6 +95,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
                         Box {
                             IconButton(onClick = { menu = true }, enabled = !vm.busy) { Icon(Icons.Outlined.MoreVert, "资料文件") }
                             DropdownMenu(menu, { menu = false }) {
+                                DropdownMenuItem(text = { Text("我的站点") }, onClick = { menu = false; sites = true })
                                 DropdownMenuItem(text = { Text("导入 JSON 文件") }, onClick = {
                                     menu = false; importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
                                 })

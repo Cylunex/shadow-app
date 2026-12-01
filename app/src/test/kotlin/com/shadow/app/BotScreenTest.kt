@@ -44,10 +44,25 @@ class BotScreenTest {
         }
     }
 
+    @Test fun appearanceSelectionPersistsAcrossSettingsAndChangesTheOverview() {
+        val vm = model()
+        compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value.copy(bot = bot), vm) } }
+        for ((label, mode) in listOf("浅色" to com.shadow.life.Appearance.Light, "深色" to com.shadow.life.Appearance.Dark)) {
+            compose.onNodeWithContentDescription("连接设置").performClick()
+            compose.onNodeWithText(label).performClick().assertIsSelected()
+            compose.runOnIdle { assertEquals(mode, appearance(compose.activity)) }
+            compose.onNodeWithContentDescription("返回").performClick()
+            compose.onNodeWithText("Life · 生活").assertIsDisplayed()
+            compose.onNodeWithText("Foliant · 投资").assertIsDisplayed()
+            compose.onNodeWithText("Losna · 助手").assertIsDisplayed()
+            screenshot("overview-" + mode.name.lowercase())
+        }
+    }
+
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi") fun personalWorkspaceOpensWithoutAnAssistantAndReturnsToTheOriginOfSettings() {
         val vm = model()
         compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
-        compose.onNodeWithText("我的生态").assertIsDisplayed()
+        compose.onNodeWithText("个人概览").assertIsDisplayed()
         screenshot("ecosystem-offline-320")
         compose.onNodeWithText("资料").performClick()
         compose.onNodeWithText("我的资料").assertIsDisplayed()
@@ -91,7 +106,7 @@ class BotScreenTest {
         }
         compose.onNodeWithText("阅读笔记\n\n带给伙伴的片段").assertIsDisplayed()
         compose.onNodeWithText("存入我的资料").assertDoesNotExist()
-        compose.onNodeWithText("生态").performClick()
+        compose.onNodeWithText("概览").performClick()
         compose.runOnIdle { assertNull(vm.state.value.sharedText) }
     }
 

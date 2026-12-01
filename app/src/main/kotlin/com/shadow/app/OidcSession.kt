@@ -1,4 +1,5 @@
 package com.shadow.app
+import com.shadow.auth.strictAuthConfiguration
 
 import android.content.Context
 import com.shadow.bot.*

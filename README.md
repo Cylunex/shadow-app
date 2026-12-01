@@ -9,11 +9,10 @@ Shadow 是查看个人生活和投资信息的 Android 入口。可以从记录�
 
 ## 开发
 
-Android Kotlin / Compose，JDK 17、Android SDK 36。`app` 提供原生界面和本地加密存储，`bot-core` 提供协议与同步逻辑。生活界面和导航在 Shadow 内实现。`life-runtime` 从固定版本的 Life 子模块编译账号、队列、同步和设备服务。将 `ANDROID_HOME` 指向本机 SDK，供两个构建共同使用。
+Android Kotlin / Compose，JDK 17、Android SDK 36。`app` 提供原生界面和本地加密存储，`bot-core` 提供协议与同步逻辑。生活界面和导航在 `app`，账号、队列与后台服务在 `life-runtime`，模型、数据库和设备协议在 `life/`。将 `ANDROID_HOME` 指向本机 SDK 后，单独检出本仓即可开发。
 
 ```sh
-git submodule update --init integrations/shadow-life
-./gradlew :bot-core:test :app:testDebugUnitTest :app:compileDebugKotlin :app:lintDebug
+./gradlew :bot-core:test testDebugUnitTest :app:compileDebugKotlin :app:lintDebug
 ```
 
 现有助手使用连接设置中的 Losna / DSH 模式。兼容 Shadow Product API v1 的独立网关可以使用自己的 HTTPS 接口根地址和网关令牌。实际地址、凭据和签名资料由使用者自行配置。

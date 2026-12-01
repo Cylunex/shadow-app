@@ -1,4 +1,6 @@
 package com.shadow.app
+import com.shadow.auth.OidcConnections
+import com.shadow.auth.strictAuthConfiguration
 
 import android.app.Activity
 import android.content.Intent
@@ -22,12 +24,13 @@ class OidcLoginActivity : Activity() {
     private lateinit var status: TextView
     private var attemptId = ""
     override fun onCreate(savedInstanceState: Bundle?) {
+        applyShadowTheme()
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         store = SecureStateStore(this); service = AuthorizationService(this, strictAuthConfiguration())
-        status = TextView(this).apply { text = "正在打开统一登录…"; setPadding(32, 48, 32, 32); setTextColor(android.graphics.Color.WHITE) }
+        status = TextView(this).apply { text = "正在打开统一登录…"; setPadding(32, 48, 32, 32) }
         setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(android.graphics.Color.rgb(16, 16, 16)); addView(status)
+            orientation = LinearLayout.VERTICAL; addView(status)
             addView(Button(this@OidcLoginActivity).apply { text = "返回"; setOnClickListener { cancelAttempt(); finish() } })
         })
         attemptId = savedInstanceState?.getString("attempt").orEmpty()

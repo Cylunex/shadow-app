@@ -1,9 +1,5 @@
 package com.shadow.app
 
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.Intent
-import androidx.core.net.toUri
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Arrangement
@@ -15,15 +11,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -36,20 +29,6 @@ import com.shadow.bot.ResourceListPage
 import com.shadow.app.life.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
-
-internal enum class LocalShadowApp(val label: String, val purpose: String, val packageId: String) {
-    Media("Media", "阅读、观看与收听", "com.shadow.media"),
-    Link("Link", "网络与私有连接", "com.shadow.link");
-
-    fun launchIntent(context: Context, commute: Boolean = false): Intent? {
-        if (commute) {
-            require(this == Media)
-            return Intent(Intent.ACTION_VIEW, "shadowmedia://commute?minutes=20".toUri())
-                .setPackage(packageId).takeIf { it.resolveActivity(context.packageManager) != null }
-        }
-        return context.packageManager.getLaunchIntentForPackage(packageId)
-    }
-}
 
 internal class ProjectBrowseMemory {
     var list = LazyListState()
@@ -109,126 +88,113 @@ internal class ProjectBrowseMemory {
         }
         return
     }
-    val context = LocalContext.current
     val launchLife = rememberLifeLauncher(vm, state)
-    val previews = directory?.projects.orEmpty().filter(::hasContent)
-    val entries = if (picking) previews else directory?.projects.orEmpty()
-    var query by remember(state.baseUrl, directory?.connectionId, picking) { mutableStateOf("") }
-    fun open(entry: EcosystemProject) { vm.navigate(Destination.Project(entry.id, picking)) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (!picking) item { LifeWorkspace(launchLife) }
-        if (picking && readable && native && "lifeRecordCards" in bot.capabilities) item {
-            OutlinedButton(onClick = { launchLife(LifeWorkspacePage.Today) }) { Text("从生活记录选择卡片") }
-        }
-        if (!picking && previews.isNotEmpty()) item {
-            Text("近期记录", style = MaterialTheme.typography.titleLarge)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(previews, key = { it.id }) { entry ->
-                    AssistChip(onClick = { open(entry) }, label = { Text(entry.preview ?: "体重趋势") })
-                }
+    val entries = directory?.projects.orEmpty().filter { it.id in setOf("life", "foliant", "losna") }
+    val unavailable = when {
+        bot.needsLogin || state.baseUrl.isEmpty() -> "连接助手服务后可读取。"
+        bot.offline || bot.syncIssue != null || !bot.connected && bot.error != null -> "暂时无法读取项目目录。"
+        !bot.connected || state.connecting -> "正在连接助手服务。"
+        else -> "当前服务未提供项目目录。"
+    }
+    if (picking) {
+        val projects = entries.filter(::hasContent)
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item { Text("选择来源项目", style = MaterialTheme.typography.titleLarge) }
+            if (readable && native && "lifeRecordCards" in bot.capabilities) item {
+                OutlinedButton(onClick = { launchLife(LifeWorkspacePage.Today) }) { Text("从生活记录选择卡片") }
             }
-        }
-        item { Text(if (picking) "选择来源项目" else "我的项目", style = MaterialTheme.typography.titleLarge) }
-        if (picking && !native && bot.connected && !bot.offline && bot.syncIssue == null) {
-            item { Text("当前服务尚未开放可分享的项目记录。") }
-        } else if (directory == null) {
-            item {
-                val message = when {
-                    bot.needsLogin || state.baseUrl.isEmpty() -> "连接助手服务后，可查看服务提供的项目和数据。"
-                    bot.offline || bot.syncIssue != null || !bot.connected && bot.error != null -> "暂时无法读取项目目录。"
-                    !bot.connected || state.connecting -> "正在连接助手服务。"
-                    else -> "当前服务未提供项目目录。"
-                }
-                Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (bot.needsLogin || state.baseUrl.isEmpty()) TextButton(onClick = { vm.navigate(Destination.Settings) }) { Text("连接设置") }
-                else TextButton(onClick = vm::refresh, enabled = !state.connecting && !bot.busy) { Text("重新读取") }
-            }
-        } else if (entries.isEmpty()) {
-            item { Text(if (picking) "服务尚未提供可分享的项目记录。" else "服务尚未列出项目。") }
-        } else {
-            item {
-                OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
-                    label = { Text("搜索项目") }, modifier = Modifier.fillMaxWidth())
-            }
-            val matches = entries.filter { entry ->
-                listOf(entry.name, entry.title, entry.description, entry.category, entry.preview.orEmpty())
-                    .any { it.contains(query.trim(), ignoreCase = true) }
-            }
-            if (matches.isEmpty()) item { Text("没有匹配的项目。") }
-            items(matches.sortedByDescending(::hasContent), key = { it.id }) { entry ->
-                val row: @Composable () -> Unit = {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(listOf(entry.name, entry.title).filter(String::isNotBlank).distinct().joinToString(" · "),
-                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        if (entry.description.isNotBlank()) Text(entry.description, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (!picking && entry.id == "life") {
-                            Text("进入生活工作区", style = MaterialTheme.typography.labelMedium)
-                            if (canEnter(entry)) {
-                                TextButton(onClick = { open(entry) }) {
-                                    Text(if (catalog?.projectActivity == true) "项目记录与对话" else "查看项目记录")
-                                }
-                            }
-                        }
-                        else if (entry.preview != null) Text("查看${entry.preview}", style = MaterialTheme.typography.labelMedium)
-                        else if (canEnter(entry)) Text("项目对话与事项", style = MaterialTheme.typography.labelMedium)
+            when {
+                directory == null -> item { Text(unavailable) }
+                !native || projects.isEmpty() -> item { Text("服务尚未提供可分享的项目记录。") }
+                else -> items(projects, key = { it.id }) { entry ->
+                    OutlinedButton(onClick = { vm.navigate(Destination.Project(entry.id, true)) }) {
+                        Text("查看${entry.preview ?: "体重趋势"}")
                     }
                 }
-                if (!picking && entry.id == "life") Surface(onClick = { launchLife(LifeWorkspacePage.Today) }, shape = MaterialTheme.shapes.medium, content = row)
-                else if (canEnter(entry)) Surface(onClick = { open(entry) }, shape = MaterialTheme.shapes.medium, content = row)
-                else Surface(shape = MaterialTheme.shapes.medium, content = row)
             }
         }
-        if (!picking) {
-            item { PersonalSites(vm::shareError) }
-            item { Text("本机应用", style = MaterialTheme.typography.titleLarge) }
-            item { LocalApplications(context, visible, vm::shareError) }
+        return
+    }
+    val life = entries.firstOrNull { it.id == "life" && canEnter(it) }
+    val foliant = entries.firstOrNull { it.id == "foliant" && canEnter(it) }
+    val colors = MaterialTheme.colorScheme
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            OverviewCard("Life · 生活", colors.primaryContainer) {
+                RecentProjectRecord(directory, life, vm)
+                TextButton(onClick = { launchLife(LifeWorkspacePage.Today) }) { Text("进入生活") }
+                TextButton(onClick = { launchLife(LifeWorkspacePage.Weight) }) { Text("体重趋势") }
+                if (life != null) TextButton(onClick = { vm.navigate(Destination.Project(life.id)) }) {
+                    Text(if (directory?.projectActivity == true) "项目记录与对话" else "查看项目记录")
+                }
+            }
         }
+        item {
+            OverviewCard("Foliant · 投资", colors.secondaryContainer) {
+                if (foliant != null) Text("来自助手连接", style = MaterialTheme.typography.labelMedium)
+                RecentProjectRecord(directory, foliant, vm)
+                if (foliant != null) TextButton(onClick = { vm.navigate(Destination.Project(foliant.id)) }) {
+                    Text(foliant.preview ?: "项目对话与事项")
+                } else {
+                    Text(if (directory == null) unavailable else "当前连接未开放投资记录。")
+                    if (bot.needsLogin || state.baseUrl.isEmpty()) TextButton(onClick = { vm.navigate(Destination.Settings) }) { Text("连接设置") }
+                    else TextButton(onClick = vm::refresh, enabled = !state.connecting && !bot.busy) { Text("重新读取") }
+                }
+            }
+        }
+        item {
+            OverviewCard("Losna · 助手", colors.tertiaryContainer) {
+                val roles = bot.roles.filterNot { it.archived }
+                if (readable && !state.connecting && !bot.needsLogin && roles.isNotEmpty()) {
+                    Text("进行中的事项 · ${roles.sumOf { it.activeWorks }}")
+                }
+                TextButton(onClick = { vm.navigate(Destination.Conversations) }) { Text("查看助手会话") }
+            }
+        }
+    }
+}
+
+@Composable private fun RecentProjectRecord(directory: ProjectDirectory?, project: EcosystemProject?, vm: BotViewModel) {
+    if (directory == null || project?.preview == null) return
+    var attempt by remember(directory, project) { mutableIntStateOf(0) }
+    var record by remember(directory, project, attempt) { mutableStateOf<ProjectRecord?>(null) }
+    var status by remember(directory, project, attempt) { mutableStateOf("正在读取近期记录…") }
+    var failed by remember(directory, project, attempt) { mutableStateOf(false) }
+    LaunchedEffect(directory, project, attempt) {
+        try {
+            val rows = if (directory.resourceLists) vm.readResourceList(directory, project, null).items
+                else vm.readProjectPreview(directory, project).items
+            record = rows.firstOrNull()
+            status = if (record == null) "暂无近期记录" else ""
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (failure: Exception) {
+            status = domainReadError(failure)
+            failed = true
+        }
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        record?.let { row ->
+            val ref = row.ref?.takeIf { directory.nativeResources }
+            if (ref != null) TextButton(onClick = { vm.openProjectResource(directory, ref) }) { Text(row.title) }
+            else Text(row.title, style = MaterialTheme.typography.titleMedium)
+            if (row.detail.isNotBlank()) Text(row.detail, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
+        if (failed) TextButton(onClick = { attempt++ }) { Text("重试摘要") }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun LifeWorkspace(launchLife: (LifeWorkspacePage) -> Unit) {
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+@Composable private fun OverviewCard(title: String, color: Color, actions: @Composable () -> Unit) {
+    Surface(shape = MaterialTheme.shapes.large, color = color) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Life", style = MaterialTheme.typography.titleLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { launchLife(LifeWorkspacePage.Today) }) { Text("进入生活") }
-                OutlinedButton(onClick = { launchLife(LifeWorkspacePage.QuickRecord) }) { Text("快速记录") }
-                TextButton(onClick = { launchLife(LifeWorkspacePage.Weight) }) { Text("体重趋势") }
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                actions()
             }
         }
     }
-}
-
-@Composable private fun LocalApplications(context: Context, visible: Boolean, onError: (String) -> Unit) {
-    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            LocalShadowApp.entries.forEach { app ->
-                val installed = remember(context, visible, app) { app.launchIntent(context) != null }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                        Text(app.label, style = MaterialTheme.typography.titleMedium)
-                        Text(app.purpose, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    TextButton(onClick = { openLocalApp(context, app, false, onError) }, enabled = installed) {
-                        Text(if (installed) "打开" else "不可用")
-                    }
-                }
-                if (app == LocalShadowApp.Media && installed) {
-                    val hasCommute = remember(context, visible) { app.launchIntent(context, commute = true) != null }
-                    if (hasCommute) TextButton(onClick = { openLocalApp(context, app, true, onError) }) { Text("通勤听 20 分钟") }
-                }
-            }
-        }
-    }
-}
-
-private fun openLocalApp(context: Context, app: LocalShadowApp, commute: Boolean, report: (String) -> Unit) {
-    try {
-        val intent = app.launchIntent(context, commute) ?: throw ActivityNotFoundException()
-        context.startActivity(intent)
-    } catch (_: ActivityNotFoundException) { report("当前手机无法打开 ${app.label}。") }
-    catch (_: SecurityException) { report("当前手机无法打开 ${app.label}。") }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

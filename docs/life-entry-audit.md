@@ -1,6 +1,6 @@
 # Life 原生入口核对
 
-按原 Life Android 导航注册的路由名逐项核对，**33 个入口均有 Shadow 原生工作流**。在「全部功能」搜索功能名称、常用说法或记录内容，可以分别打开原生操作页和有权限的原记录。个人记录涵盖同一份业务清单中的 10 个分组、37 个操作。下表以路由为计数单位，真机验收另列。[原导航](../integrations/shadow-life/client/android/app/src/main/java/com/shadow/life/LifeNavigation.kt) · [功能目录](../app/src/main/kotlin/com/shadow/app/life/LifeFeatureDirectory.kt) · [个人记录清单](../app/src/main/assets/life-personal-records.json)
+按原 Life Android 导航注册的路由名逐项核对，**33 个入口均有 Shadow 原生工作流**。在「全部功能」搜索功能名称、常用说法或记录内容，可以分别打开原生操作页和有权限的原记录。个人记录涵盖同一份业务清单中的 10 个分组、37 个操作。下表以路由为计数单位，真机验收另列。[原导航](https://github.com/Cylunex/shadow-life/blob/8ce9fe39c47ce90034bdae5bdcf4a4aeb291b62c/client/android/app/src/main/java/com/shadow/life/LifeNavigation.kt) · [功能目录](../app/src/main/kotlin/com/shadow/app/life/LifeFeatureDirectory.kt) · [个人记录清单](../app/src/main/assets/life-personal-records.json)
 
 | 原版路由 | 在 Shadow 打开 | 具体可核对的操作 |
 | --- | --- | --- |

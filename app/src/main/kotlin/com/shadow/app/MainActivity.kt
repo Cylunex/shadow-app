@@ -16,7 +16,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.SystemBarStyle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.List
@@ -100,13 +99,13 @@ class MainActivity : ComponentActivity() {
         outState.putString("pending-library-text", pendingCollection)
     }
     override fun onCreate(savedInstanceState: Bundle?) {
+        applyShadowTheme()
         super.onCreate(savedInstanceState)
         (application as? ShadowApp)?.let { life -> lifecycleScope.launch { MealPhotoVault.recoverActive(life) } }
         pendingCollection = savedInstanceState?.getString("pending-library-text")
         if (savedInstanceState == null) receiveShare(intent)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        enableEdgeToEdge()
         setContent {
             CompositionLocalProvider(LocalLifeLaunch provides ::openLife) { BotTheme { BotApp(model, pendingCollection) { pendingCollection = null } } }
         }
@@ -178,7 +177,7 @@ class MainActivity : ComponentActivity() {
             is Destination.Project -> state.bot.projectDirectory?.projects?.find { it.id == destination.id }?.title?.ifBlank { destination.id } ?: "项目内容"
             is Destination.Resource -> destination.ref.label
             Destination.ResourcePicker -> "选择项目卡片"
-            Destination.Ecosystem -> "我的生态"
+            Destination.Ecosystem -> "个人概览"
             Destination.Library -> "我的资料"
             Destination.Conversations -> "我的助手"
             Destination.Chat -> role?.name ?: "聊天"
@@ -255,7 +254,7 @@ class MainActivity : ComponentActivity() {
 @Composable private fun ShadowNavigation(selected: Destination, navigate: (Destination) -> Unit) {
     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
         listOf(
-            Triple(Destination.Ecosystem, "生态", Icons.Outlined.Home),
+            Triple(Destination.Ecosystem, "概览", Icons.Outlined.Home),
             Triple(Destination.Library, "资料", Icons.AutoMirrored.Outlined.List),
             Triple(Destination.Conversations, "助手", Icons.Outlined.Face),
         ).forEach { (tab, name, symbol) ->
@@ -289,6 +288,7 @@ class MainActivity : ComponentActivity() {
     var address by remember(state.baseUrl, direct) { mutableStateOf(if (direct == state.directGateway) state.baseUrl else "") }
     var token by remember(direct) { mutableStateOf("") }
     LazyColumn(contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item { AppearanceSettings() }
         item { Text("连接我的助手", style = MaterialTheme.typography.headlineSmall) }
         item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = !direct, onClick = { direct = false }, label = { Text("Losna / DSH") }, enabled = !state.connecting)

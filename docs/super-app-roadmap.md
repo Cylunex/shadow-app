@@ -27,9 +27,9 @@ Shadow 完成交接后，`shadow-app` 是整个项目体系唯一维护和发布
 
 ### Life 过渡依赖与退出条件
 
-1. **以当前构建为迁移基线。** Shadow 当前通过 Gradle 组合构建引入 Life 的数据和设备模块，`life-runtime` 还从 Life 子模块读取 Kotlin 文件、平台资源、可选三星适配及构建配置。这些都是需要迁走的 Android 依赖。[组合构建](../settings.gradle.kts) · [运行时源码与资源](../life-runtime/build.gradle.kts) · [宿主配置](../app/build.gradle.kts)
-2. **分批将所需实现和相应测试移入 Shadow。** 优先收进账号与队列、Room 迁移、同步与设备服务，再接管资源、主题和可选 SDK 配置。沿用已发行包的数据库版本、密钥别名、组件名和工作编号；旧 Life 到 Shadow 的跨包数据传递走已有签名交接。每批完成后，同一份 Android 实现只在 Shadow 继续开发。
-3. **用干净检出证明构建独立。** 只检出 `shadow-app`，不初始化 Life 源码子模块、不指定兄弟仓路径、不安装由领域仓发布的 Android AAR，使用文档列明的 Android SDK 和可选第三方 SDK 即可通过编译、单测和 Lint。App 的构建、测试与发布均应能独立完成；领域服务的 CI 只需验证自身业务与 API。
+1. **客户端源码已归入 Shadow。** 以 Life 修订 `8ce9fe39` 为迁移基线，模型、Room 与设备协议在 [life](../life)，账号、离线队列、设备服务、安卓资源和可选 Samsung 适配在 [life-runtime](../life-runtime)。模块通过 [宿主 Gradle 工程](../settings.gradle.kts) 编译。
+2. **保留升级路径。** 本次迁移保留数据库版本和历史 schema、密钥别名、组件名及工作编号。旧 Life 到 Shadow 的跨包传递继续走已有签名交接。
+3. **独立构建。** [开发入口](../README.md#开发)列出单仓验证命令；可选三星 SDK 由开发者单独提供。
 4. **验收后结束旧 App 维护。** 核对本人账号、旧草稿和待发附件、来源授权、通知和后台任务，实测升级、断线恢复与回退。默认客户端切换时只有一个采集方和通知方。验收通过后冻结旧客户端的功能、构建任务与发版入口，保留可追溯的最终版本和回退资料。删除旧源码、卸载应用及清理数据另行决定。[旧包交接与真机验收](life-replacement.md#旧客户端与新客户端的交接)
 
 Novel、MDC、Media 等到实际排期时采用同一归属。其余项目退出手机功能排期；停止维护旧 App 不要求在 Shadow 重做这些项目的页面。
@@ -47,7 +47,7 @@ Novel、MDC、Media 等到实际排期时采用同一归属。其余项目退出
 
 ## 页面视觉与主题
 
-以 Life Android 的配色和组件为依据。浅色用淡鼠尾草绿做页底、白色承载正文；深色用墨绿底和逐层提亮的深绿卡片。首页第一眼要分得出生活、投资和助手进展，读一条长记录时仍以清楚的正文为主。外观提供跟随系统、浅色、深色。新安装默认跟随系统；已有 Shadow 安装首次升级沿用深色，手动选择作用于所有页面及弹窗。[Life 深浅主题](../integrations/shadow-life/client/android/core/designsystem/src/main/java/com/shadow/life/LifeTheme.kt) · [Life 分类色和列表组件](../integrations/shadow-life/client/android/core/designsystem/src/main/java/com/shadow/life/LifeComponents.kt)
+以 Life Android 的配色和组件为依据。浅色用淡鼠尾草绿做页底、白色承载正文；深色用墨绿底和逐层提亮的深绿卡片。首页第一眼要分得出生活、投资和助手进展，读一条长记录时仍以清楚的正文为主。外观提供跟随系统、浅色、深色。新安装默认跟随系统；已有 Shadow 安装首次升级沿用深色，手动选择作用于所有页面及弹窗。[Life 深浅主题](https://github.com/Cylunex/shadow-life/blob/8ce9fe39c47ce90034bdae5bdcf4a4aeb291b62c/client/android/core/designsystem/src/main/java/com/shadow/life/LifeTheme.kt) · [Life 分类色和列表组件](https://github.com/Cylunex/shadow-life/blob/8ce9fe39c47ce90034bdae5bdcf4a4aeb291b62c/client/android/core/designsystem/src/main/java/com/shadow/life/LifeComponents.kt)
 
 ![四张手机设计稿。左上是浅色首页，右上是深色 Life 收支详情，左下是深色 Foliant 组合，右下是浅色 Losna 回执。](assets/mobile-pages-life.png)
 
