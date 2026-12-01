@@ -2,6 +2,8 @@
 
 替换成功的判断是，用户只打开 Shadow，就能继续查自己的记录、完成原有操作，锁屏后仍能收到通知和同步设备，换助手后还能打开原来的记录。本表以独立 Life Android 2.1.72（94）为功能基线，对应源码 `8cc7ea09af7919ef9c0a75d864c397ecd109b0c1`。它记录原生实现的范围和切换验收条件。真机验收结果需要随实际发布单独记录。[Life 客户端说明](https://github.com/Cylunex/shadow-life/blob/8cc7ea09af7919ef9c0a75d864c397ecd109b0c1/client/README.md)
 
+本清单用于维护已有 Life 能力和旧包交接。新首页的信息优先级与 Agent 操作方式以[当前产品设计](super-app-roadmap.md)为准。
+
 ## 日常使用范围
 
 Shadow 0.24 的生活入口在「生态 → 进入生活」。账号直接登录 Life。普通记录、系统文件选择器、相机、地图、后台服务和回执分别使用各自的 Android 原生入口。切换助手后，业务记录继续使用 Life 的原编号。
