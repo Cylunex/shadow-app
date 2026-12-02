@@ -109,12 +109,16 @@ internal fun recipeFromJsonLd(raw:String,url:String):KitchenDraft {
             Row{TextButton(onClick={step--}){Text(if(step==0)"食材" else "上一步")};Button(onClick={step=if(step==steps.lastIndex)-1 else step+1}){Text(if(step==steps.lastIndex)"完成烹饪" else "下一步")}}
         }else{
             OutlinedTextField(servings,{servings=it.take(25)},Modifier.fillMaxWidth(),label={Text("想做几份")},singleLine=true)
-            if(recipePortion("1",original,servings)==null)Text("请输入大于零的份数，最多六位小数。")
-            for(ingredient in row.kRows("items").sortedBy{it.getInt("position")}){
+            val validScale = recipePortion("1",original,servings) != null
+            if(!validScale)Text("请输入大于零的份数，最多六位小数。")
+            val ingredients = row.kRows("items").sortedBy { it.getInt("position") }
+            if (ingredients.isNotEmpty()) Text("食材 · ${ingredients.size} 项", style = MaterialTheme.typography.titleMedium)
+            for(ingredient in ingredients){
                 val snap=ingredient.getJSONObject("snapshot")
                 val quantity=recipePortion(snap.kText("quantity"),original,servings)?.let{"$it ${snap.kText("unit").orEmpty()}"}
                 val grams=recipePortion(snap.kText("amount_g"),original,servings)?.let{"净重 $it g"}
-                Text(listOfNotNull(snap.getString("name"),quantity,grams).joinToString(" · "))
+                ValueFacts(listOf(snap.getString("name") to listOfNotNull(quantity,grams).joinToString(" · ").ifBlank { if (validScale) "用量未记录" else "等待填写份数" }))
+                HorizontalDivider()
             }
             if(steps.isNotEmpty()) {
                 Button(onClick={step=0}){Text("开始逐步烹饪")};steps.forEachIndexed{i,text->Text("${i+1}. $text")}

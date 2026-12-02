@@ -133,13 +133,19 @@ class LifeTrainingActivity : ComponentActivity() {
                 finally { loading = false }
             }
             LazyColumn(Modifier.fillMaxSize(),verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(rows,key = { it.getString("id") }) { row ->
+                for ((group, groupRows) in rows.groupBy { row ->
+                    if (history) row.mealText("happened_on") ?: "日期未记录"
+                    else trainingStates[row.mealText("state")] ?: "训练计划"
+                }) {
+                item { Text(group, style = MaterialTheme.typography.titleMedium) }
+                items(groupRows,key = { it.getString("id") }) { row ->
                     OutlinedButton(onClick = { model.navigate(if (history) TrainingScreen.Fact else TrainingScreen.Plan,row.getString("id")) },modifier = Modifier.fillMaxWidth()) {
                         Column {
                             Text(row.getString("title"))
-                            (if (history) row.mealText("happened_on") else trainingStates[row.mealText("state")])?.let { Text(it) }
+                            row.mealText("summary")?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         }
                     }
+                }
                 }
                 item {
                     when {
@@ -171,7 +177,9 @@ class LifeTrainingActivity : ComponentActivity() {
             Text(trainingStates[plan.state] ?: plan.state)
             plan.note?.let { Text(it) }
             menu?.getJSONArray("days")?.mealRows()?.let { days ->
-                Text(days.sortedBy { it.getInt("weekday") }.joinToString(" · ") { "周${trainingWeek[it.getInt("weekday")-1]} ${trainingFocus[it.getString("focus")]}" })
+                LifeMetricGrid(days.sortedBy { it.getInt("weekday") }.map {
+                    "周${trainingWeek[it.getInt("weekday")-1]}" to (trainingFocus[it.getString("focus")] ?: it.getString("focus"))
+                })
             }
         }
         if (plan.state == "active") item {
@@ -207,10 +215,12 @@ private fun trainingType(value: String) = if (value == "strength_training") "力
                 DayRecordTarget("health", "workout_session", fact.getString("id"), null)
                     .readDetail(JSONObject().put("kind", "workout_session").put("fact", fact))
             }
-            general.fields.forEach { (label, value) -> Text("$label · $value") }
+            val readings = fact.readings(Triple("duration_minutes","运动时长","分钟"), Triple("distance_km","距离","公里"),
+                Triple("calories_kcal","运动热量","千卡"), Triple("heart_rate_avg","平均心率","次/分"), Triple("rpe","主观强度",""))
+            LifeMetricGrid(readings)
+            general.fields.filterNot { (label, _) -> label in setOf("运动时长（分钟）","距离（公里）","运动热量（千卡）") }
+                .forEach { (label, value) -> Text("$label · $value") }
             fact.mealText("time_zone")?.let { Text("时区 · $it") }
-            fact.mealText("heart_rate_avg")?.let { Text("平均心率 · $it") }
-            fact.mealText("rpe")?.let { Text("主观强度 · $it") }
             (detail?.mealText("notes") ?: detail?.mealText("note"))?.let { Text(it) }
             detail?.mealText("custom_title")?.let { Text(it) }
         }
@@ -223,7 +233,7 @@ private fun trainingType(value: String) = if (value == "strength_training") "力
             items(it.getJSONArray("exercises").mealRows()) { row ->
                 Column {
                     TrainingExerciseInfo(row.getJSONObject("exercise"))
-                    row.getJSONArray("sets").mealRows().forEachIndexed { index,set -> Text("第 ${index+1} 组 · ${trainingSetText(set)}") }
+                    TrainingSetTable(row.getJSONArray("sets").mealRows())
                 }
             }
         }

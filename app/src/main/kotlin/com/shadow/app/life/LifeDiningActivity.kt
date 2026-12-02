@@ -135,13 +135,24 @@ class LifeDiningActivity : ComponentActivity() {
                             Text(price.getString("stall")+" · "+price.getString("price_name")+"　¥"+terms.getString("price_cny")+
                                 (if (terms.getString("mode")=="by_weight") " / "+terms.getString("per_grams")+" 克" else " / 份")+"　主食 ¥"+terms.getString("staple_fee_cny"))
                         } }
-                        body?.optJSONObject("statistics")?.let { stats -> item { Text("${stats.getString("from")} 至 ${stats.getString("to")} · ${stats.getInt("meals")} 餐 · ${stats.getInt("dishes")} 道菜") } }
-                        items(rows) { record ->
+                        body?.optJSONObject("statistics")?.let { stats -> item { ValuePanel("${stats.getString("from")} 至 ${stats.getString("to")}", "${stats.getInt("meals")} 餐") {
+                            Text("共 ${stats.getInt("dishes")} 道菜", style = MaterialTheme.typography.titleMedium)
+                        } } }
+                        val groups = when (page) {
+                            "prefs" -> rows.groupBy { it.getString("preference") }
+                            "menu" -> rows.groupBy { it.optJSONObject("profile")?.diningText("stall").orEmpty() }
+                            else -> mapOf("" to rows)
+                        }
+                        for ((preference, group) in groups) {
+                         if (preference.isNotEmpty()) item { Text(diningPreferences[preference] ?: preference, style = MaterialTheme.typography.titleMedium) }
+                         items(group) { record ->
                             OutlinedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
                                 when(page){
                                     "prefs" -> TextButton(onClick={open("pref",pref=record.getString("id"))}) { Text(record.getString("shop_name")+" · "+record.getString("dish_name")+" · "+diningPreferences[record.getString("preference")]) }
                                     "stats" -> {
-                                        Text(record.getString("name")+" · "+record.getInt("meals")+" 餐")
+                                        Text(record.getString("name"),style=MaterialTheme.typography.titleMedium)
+                                        Text("吃过 ${record.getInt("meals")} 餐")
+                                        ValueBar(valueFraction(record.getInt("meals").toBigDecimal(), body?.optJSONObject("statistics")?.optInt("meals")?.toBigDecimal()))
                                         val meal = record.getString("meal_id")
                                         TextButton(onClick={launch(LifeDayDetailActivity.intent(this@LifeDiningActivity,active,dayRecordForCard("meal",meal,null)))}) { Text("最近一次 · "+record.getString("last_eaten_on")) }
                                         (record.opt("food_id") as? String)?.let { TextButton(onClick={open("dish",food=it)}) { Text("菜品档案") } }
@@ -149,6 +160,7 @@ class LifeDiningActivity : ComponentActivity() {
                                     else -> TextButton(onClick={open("dish",food=record.getString("id"))}) { Text(record.getString("dish")) }
                                 }
                             } }
+                        }
                         }
                         if(body!=null && rows.isEmpty()) item { Text("当前条件下没有记录。") }
                         if(next.isNotEmpty()) item { OutlinedButton(onClick={scope.launch { read(active,true) }},enabled=!loading) { Text("下一页") } }

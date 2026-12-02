@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.ApiFailure
 import org.json.JSONObject
+import java.math.BigDecimal
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -66,17 +67,22 @@ private fun JSONObject.quotePercent(): String {
                     when (section) {
                         "指数" -> {
                             val rows = data.quoteRows("indices")
+                            val max = rows.mapNotNull { it.folioNumber("change_pct")?.abs() }.maxOrNull()
                             if (rows.isEmpty()) item { Text("这份晨报没有指数行情。") }
                             items(rows) { row ->
                                 QuoteCard(row.quoteLabel("name").orEmpty()) {
                                     Text(row.folioNumber("value").investmentText(), style = MaterialTheme.typography.headlineSmall)
-                                    Text("涨跌幅 ${row.quotePercent()}")
+                                    Text("涨跌幅 ${row.quotePercent()}", style = MaterialTheme.typography.labelLarge)
+                                    PercentBar(row.folioNumber("change_pct"), max)
                                 }
                             }
                         }
                         "板块" -> {
-                            sectorQuotes("涨幅居前", data.quoteRows("sectors_up"))
-                            sectorQuotes("涨幅靠后", data.quoteRows("sectors_down"))
+                            val up = data.quoteRows("sectors_up")
+                            val down = data.quoteRows("sectors_down")
+                            val max = (up + down).mapNotNull { it.folioNumber("change_pct")?.abs() }.maxOrNull()
+                            sectorQuotes("涨幅居前", up, max)
+                            sectorQuotes("涨幅靠后", down, max)
                         }
                         "候选股" -> {
                             val rows = data.quoteRows("candidates")
@@ -85,10 +91,16 @@ private fun JSONObject.quotePercent(): String {
                                 val code = row.quoteLabel("code").orEmpty()
                                 val name = row.quoteLabel("name")
                                 val rank = row.folioNumber("rank")?.investmentText()
-                                QuoteCard(listOfNotNull(rank?.let { "第${it}名" }, name ?: code).joinToString(" · ")) {
-                                    if (name != null) Text(code, style = MaterialTheme.typography.bodyMedium)
-                                    Text("综合分 ${row.folioNumber("score").investmentText()}")
-                                    Text("记录价格（元） ${row.folioNumber("price").investmentText()}")
+                                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            rank?.let { FolioBadge("第${it}名", rank == "1") }
+                                            Text(name ?: code, style = MaterialTheme.typography.titleMedium)
+                                        }
+                                        if (name != null) Text(code, style = MaterialTheme.typography.bodySmall)
+                                        Text("综合分 ${row.folioNumber("score").investmentText()}", style = MaterialTheme.typography.titleLarge)
+                                        Text("记录价格（元） ${row.folioNumber("price").investmentText()}", style = MaterialTheme.typography.bodyMedium)
+                                    }
                                 }
                             }
                         }
@@ -100,12 +112,13 @@ private fun JSONObject.quotePercent(): String {
     }
 }
 
-private fun LazyListScope.sectorQuotes(title: String, rows: List<JSONObject>) {
+private fun LazyListScope.sectorQuotes(title: String, rows: List<JSONObject>, max: BigDecimal?) {
     item { Text(title, style = MaterialTheme.typography.titleMedium) }
     if (rows.isEmpty()) item { Text("未记录板块行情。") }
     items(rows) { row ->
         QuoteCard(row.quoteLabel("name").orEmpty()) {
-            Text("涨跌幅 ${row.quotePercent()}")
+            Text("涨跌幅 ${row.quotePercent()}", style = MaterialTheme.typography.titleMedium)
+            PercentBar(row.folioNumber("change_pct"), max)
             row.quoteLabel("leader")?.let { Text("领涨股 · $it") }
         }
     }

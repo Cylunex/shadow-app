@@ -52,7 +52,7 @@ class EcosystemScreenTest {
         compose.onNodeWithText("90").assertIsDisplayed()
         compose.runOnIdle { value.value = org.json.JSONObject("""{"total_cost":80,"valuation":null}""") }
         compose.onNodeWithText("暂无估值").assertIsDisplayed()
-        compose.onNodeWithText("持仓成本 · 80 元").assertIsDisplayed()
+        compose.onNodeWithText("当前持仓成本 · 80 元").assertIsDisplayed()
         compose.onNodeWithText("90").assertDoesNotExist()
     }
 

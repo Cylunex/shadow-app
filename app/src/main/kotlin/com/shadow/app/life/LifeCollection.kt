@@ -31,7 +31,10 @@ internal enum class LifeCollection(val title: String, val domain: String, val de
 
 internal data class CollectionRow(
     val id: String, val title: String, val subtitle: String, val target: DayRecordTarget?, val library: Boolean, val batch: String? = null, val thumbnail:String?=null,
-) { val key get() = (target?.domain ?: "library") + "/" + (target?.kind ?: "library_item") + "/" + id }
+    val previewData: CollectionPreview? = null, val date: String? = null, val state: String? = null,
+    val kindLabel: String? = null, val supporting: String? = null,
+    val key: String = (target?.domain ?: "library") + "/" + (target?.kind ?: "library_item") + "/" + id,
+)
 internal data class CollectionPage(val rows: List<CollectionRow>, val next: String?, val limited: Boolean, val cachedAt: Long? = null)
 
 internal suspend fun readBrowseCollection(
@@ -73,9 +76,29 @@ internal fun LifeCollection.page(data: JSONObject, query: String): CollectionPag
                 preview?.stringOrNull("source"),preview?.stringOrNull("excerpt"))
         }.filterNotNull().distinct().joinToString(" · ")
         if (this == LifeCollection.Plans && !title.contains(query, true) && !details.contains(query, true)) return@mapNotNull null
+        val date = item.stringOrNull("happened_on") ?: if (this == LifeCollection.Plans) item.stringOrNull("ends_on") else null
+        val rawState = item.stringOrNull("ownership_state") ?: item.stringOrNull("state")
+        val supporting = item.stringOrNull("supporting")?.takeUnless { it == date || it == rawState }
+        val kindLabel = recordKindTitle(kind) ?: LifeCollection.entries.find { it.domain == sourceDomain }?.title
+        val previewData = when {
+            sourceDomain == "money" -> CollectionPreview.Money(
+                item.stringOrNull("currency")?.let { code -> item.stringOrNull("amount")?.let { lifeMoneyText(it, code, item.optInt("source_scale", -1)) } },
+                lifeRecordLabel(item.stringOrNull("entry_type")))
+            this == LifeCollection.Plans -> CollectionPreview.Project(item.stringOrNull("goal"), item.lifeProgress("actions"), item.lifeProgress("milestones"))
+            this == LifeCollection.Items -> CollectionPreview.Item(item.optJSONArray("location_path")?.let { path ->
+                (0 until path.length()).map { path.getString(it) }.joinToString(" › ").ifBlank { null }
+            } ?: item.stringOrNull("location"), item.stringOrNull("return_by"), item.stringOrNull("warranty_ends_on"))
+            kind == "library_item" -> {
+                val type = preview?.stringOrNull("item_type")
+                val typeName = libraryTypes.values.find { type in it.second.split(',') }?.first ?: type ?: "资料"
+                CollectionPreview.Library(typeName, preview?.stringOrNull("source"), preview?.stringOrNull("excerpt"))
+            }
+            else -> CollectionPreview.Event(sourceDomain)
+        }
         CollectionRow(id, title, details, target.takeIf { it.path != null },
             sourceDomain == "library" && kind == "library_item" && id.matches(Regex("library_[a-zA-Z0-9_-]{1,120}")), item.stringOrNull("batch_id"),
-            preview?.stringOrNull("image_version_id")?.takeIf { it.matches(Regex("[a-z][a-z0-9_]{7,127}")) })
+            preview?.stringOrNull("image_version_id")?.takeIf { it.matches(Regex("[a-z][a-z0-9_]{7,127}")) },
+            previewData, date, lifeRecordLabel(rawState), kindLabel, supporting, "$sourceDomain/$kind/$id")
     }
     val next = data.stringOrNull("next_cursor")
     require(next == null || next.length <= 1000)

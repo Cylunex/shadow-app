@@ -66,7 +66,7 @@ internal data class InboxPending(val id: String, val receipt: ReadReceipt, val i
 internal data class LifeNotice(
     val id: String, val title: String, val body: String, val scheduled: String,
     val isRead: Boolean, val target: NoticeDestination?, val receipt: ReadReceipt? = null, val commandId: String? = null,
-    val action: NoticeAction = NoticeAction.Read, val snoozed: Boolean = false,
+    val action: NoticeAction = NoticeAction.Read, val snoozed: Boolean = false, val day: LocalDate? = null,
 )
 internal data class LifeNoticePage(val items: List<LifeNotice>, val next: String?,
     val preferences: InboxPreferences? = null, val preferencePending: InboxPending? = null)
@@ -78,9 +78,10 @@ internal fun lifeNoticePage(json: JSONObject): LifeNoticePage {
         val row = items.getJSONObject(index)
         val target = noticeDestination(row.optJSONObject("target"))
         val time = row.getString("scheduled_at")
-        val displayTime = runCatching { Instant.parse(time).atZone(ZoneId.systemDefault()).format(inboxTime) }.getOrDefault(time)
+        val local = runCatching { Instant.parse(time).atZone(ZoneId.systemDefault()) }.getOrNull()
+        val displayTime = local?.format(inboxTime) ?: time
         LifeNotice(row.getString("id"), row.getString("title"), row.getString("body"), displayTime,
-            row.getString("read_state") == "read", target, snoozed = row.optString("delivery_state") == "snoozed")
+            row.getString("read_state") == "read", target, snoozed = row.optString("delivery_state") == "snoozed", day = local?.toLocalDate())
     }
     return LifeNoticePage(rows, if (json.isNull("next_cursor")) null else json.getString("next_cursor").takeIf { it.isNotBlank() },
         json.optJSONObject("preferences")?.let(InboxPreferences::parse))

@@ -131,6 +131,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f).clickable(enabled = !busy, onClick = onEdit).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (address != null) Text(address.host, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Text(note.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(note.body, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }

@@ -78,7 +78,7 @@ class LifePersonalActivity : ComponentActivity() {
                                     model.error != null -> JournalError(requireNotNull(model.error),model::checkOwner)
                                     row == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                                     else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        personalFields(row).forEach { Text(it) }
+                                        PersonalRecordFacts(row)
                                         if (model.source == PersonalSource.Clip) LifeClipPlayback(application as com.shadow.life.ShadowApp,owner,row)
                                         TextButton(onClick = model::useSource) { Text("使用这条记录") }
                                         LifeRecordDiscussion(this@LifePersonalActivity,owner,ResourceRef("life.${requireNotNull(model.source).kind}",requireNotNull(model.sourceId)))
@@ -123,7 +123,7 @@ class LifePersonalActivity : ComponentActivity() {
                                 items(model.rows) { row ->
                                     OutlinedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp),verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                         Text(personalRowTitle(row),style = MaterialTheme.typography.titleMedium)
-                                        personalFields(row).forEach { Text(it,style = MaterialTheme.typography.bodyMedium) }
+                                        PersonalRecordFacts(row)
                                         val target = step.target(row,model.values)
                                         if (target != null) {
                                             TextButton(onClick = { launch(LifeDayDetailActivity.intent(this@LifePersonalActivity,owner,target)) }) { Text("打开原记录") }
@@ -187,14 +187,38 @@ private val recordLabels = mapOf(
     "raw_name" to "原始名称","raw_amount" to "原额","amount" to "金额","currency" to "币种","remaining" to "待退款",
     "merchant" to "商户","unit_price" to "单价","base_unit" to "单位","paid_amount" to "实付","line_amount" to "商品金额",
     "report_title" to "报告","page" to "页码","value" to "结果","unit" to "单位","reference" to "参考范围",
-    "station_from" to "出发站","station_to" to "到达站","revision" to "修订","note" to "备注"
+    "station_from" to "出发站","station_to" to "到达站","origin" to "出发地","destination" to "目的地",
+    "service_number" to "班次","confirmation_code" to "确认码","printed_fare" to "票面价格","starts_at" to "出发时间",
+    "wake_date" to "起床日","sleep_minutes" to "次晨睡眠（分钟）","duration_minutes" to "用时（分钟）",
+    "minutes_per_km" to "配速（分钟/公里）","heart_rate_avg" to "平均心率（次/分）","rpe" to "主观运动强度",
+    "source_name" to "来源","external_id" to "外部编号","revision" to "修订","note" to "备注"
 )
-internal fun personalFields(row:JSONObject): List<String> = buildList {
-    recordLabels.forEach { (key,label) ->
+@Composable private fun PersonalRecordFacts(row: JSONObject) {
+    val metrics = mutableListOf<Pair<String,String>>()
+    val details = mutableListOf<Pair<String,String>>()
+    val measured = setOf("value", "raw_amount", "amount", "remaining", "paid_amount", "line_amount", "unit_price", "distance_km", "duration_seconds",
+        "duration_minutes", "heart_rate_avg", "minutes_per_km", "sleep_minutes", "rpe", "printed_fare", "origin", "destination")
+    for ((key, label) in recordLabels) {
         val value = row.opt(key)
-        if (value is String && value.isNotBlank() || value is Number) add("$label　$value")
+        if (value !is Number && (value !is String || value.isBlank())) continue
+        if (key in measured) {
+            val unit = when (key) {
+                "value" -> row.reviewText("unit")
+                "amount", "remaining", "paid_amount", "line_amount" -> row.reviewText("currency")
+                else -> null
+            }
+            metrics += label to listOfNotNull(value.toString(), unit).joinToString(" ")
+        } else details += label to value.toString()
     }
-    row.optJSONArray("path")?.let { path ->
-        if (path.length()>0) add("位置　" + List(path.length(),path::getString).joinToString(" / "))
+    row.optJSONArray("path")?.takeIf { it.length()>0 }?.let { path ->
+        details += "位置" to List(path.length(), path::getString).joinToString(" › ")
     }
+    row.reviewText("duration_basis")?.let { basis -> details += "用时口径" to (mapOf("elapsed" to "经过时间", "moving" to "移动时间", "unknown" to "未知")[basis] ?: basis) }
+    row.reviewText("relation")?.let { relation -> details += "关联情况" to (mapOf("linked" to "已关联", "suspected_duplicate" to "疑似重复", "order_conflict" to "订单冲突")[relation] ?: relation) }
+    row.reviewText("group")?.let { group -> details += "记录分组" to (mapOf("evening" to "晚间训练", "rest" to "休息日", "other" to "其他", "unknown" to "未知")[group] ?: group) }
+    row.optJSONArray("workouts")?.let { metrics += "当天训练" to "${it.length()} 次" }
+    row.reviewText("serving_amount")?.let { amount -> metrics += "每份" to listOfNotNull(amount, row.reviewText("serving_unit")).joinToString(" ") }
+    row.reviewRows("matched").forEach { match -> match.reviewText("title")?.let { details += "对应预订" to it } }
+    LifeMetricGrid(metrics)
+    details.forEach { (label, value) -> LabelValue(label, value) }
 }

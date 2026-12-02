@@ -23,7 +23,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
 import com.shadow.life.ProductSession
@@ -31,6 +30,7 @@ import com.shadow.life.ShadowApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
 
 class LifeCollectionsActivity : ComponentActivity() {
     companion object {
@@ -117,7 +117,7 @@ class LifeCollectionsActivity : ComponentActivity() {
                                 }
                             }, filteredLibrary = if(section==LifeCollection.Library) ({ query, cursor, type ->
                                 readBrowseCollection(app,active,section.path(query,cursor,libraryType=type)){section.page(it,query)}
-                            }) else null, thumbnail={id -> LibraryThumbnail(app,active,id)}, load = { query, cursor ->
+                            }) else null, thumbnail={id, size -> LibraryThumbnail(app,active,id,size)}, load = { query, cursor ->
                                 val path = section.path(query, cursor, expensesOnly = selectExpense)
                                 if (selectExpense) readLifeApi(app, active, path) { section.page(it.readLifeJson(), query) }
                                 else readBrowseCollection(app, active, path) { section.page(it, query) }
@@ -139,7 +139,7 @@ class LifeCollectionsActivity : ComponentActivity() {
 @Composable
 internal fun CollectionList(section: LifeCollection, actions: (@Composable () -> Unit)? = null, browse: (suspend (LifeBrowseFilter,String,String?) -> CollectionPage)? = null, load: suspend (String, String?) -> CollectionPage,
     filteredLibrary:(suspend (String,String?,String?)->CollectionPage)?=null,
-    thumbnail:(@Composable (String)->Unit)?=null, open: (CollectionRow) -> Unit) {
+    thumbnail:(@Composable (String,Modifier)->Unit)?=null, open: (CollectionRow) -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var revision by rememberSaveable { mutableIntStateOf(0) }
@@ -168,6 +168,11 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
         var error by remember { mutableStateOf<String?>(null) }
         var anchor by rememberSaveable { mutableIntStateOf(-1) }
         var offset by rememberSaveable { mutableIntStateOf(0) }
+        var firstKey by rememberSaveable { mutableStateOf<String?>(null) }
+        var openedKey by rememberSaveable { mutableStateOf<String?>(null) }
+        var openedWidth by rememberSaveable { mutableIntStateOf(0) }
+        var openedScale by rememberSaveable { mutableFloatStateOf(1f) }
+        var restore by remember { mutableStateOf(false) }
         val list = rememberLazyListState()
 
         LaunchedEffect(requestedDepth, retry) {
@@ -188,10 +193,7 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
                     limited = page.limited
                     next = page.next
                 }
-                if (anchor >= 0) {
-                    list.scrollToItem(anchor, offset)
-                    anchor = -1
-                }
+                restore = anchor >= 0
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (problem: Exception) {
@@ -208,6 +210,36 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
             }
         }
 
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val width = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
+        val galleryColumns = if (with(density) { width.toDp() } >= 320.dp && density.fontScale <= 1.4f) 2 else 1
+        val imageOnly = section == LifeCollection.Library && libraryType == "image"
+        val columns = if (imageOnly) galleryColumns else 1
+        val content = remember(rows, section, columns) { collectionLayout(section, rows, columns == 2) }
+        val showTypes = section == LifeCollection.Library && filteredLibrary != null
+        val showActions = actions != null && cachedAt == null && !busy && error == null
+        val prefix = listOfNotNull("search", "filters".takeIf { browse != null }, "types".takeIf { showTypes },
+            "offline".takeIf { cachedAt != null }, "actions".takeIf { showActions })
+        if (restore && !busy && anchor >= 0) LaunchedEffect(content, columns) {
+            val changed = width != openedWidth || density.fontScale != openedScale
+            val key = if (changed) openedKey else firstKey
+            val band = content.indexOfFirst { it.key == key || it.rows.any { record -> record.key == key } }
+            val index = if (band >= 0) prefix.size + band else prefix.indexOf(key).takeIf { it >= 0 } ?: anchor
+            val expectedSize = prefix.size + content.size + 1
+            snapshotFlow { list.layoutInfo.totalItemsCount }.first { it == expectedSize }
+            list.scrollToItem(index.coerceIn(0, expectedSize - 1), if (changed) 0 else offset)
+            anchor = -1
+            restore = false
+        }
+        fun openRecord(row: CollectionRow) {
+            anchor = list.firstVisibleItemIndex
+            firstKey = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == anchor }?.key as? String
+            openedKey = row.key
+            openedWidth = width
+            openedScale = density.fontScale
+            offset = list.firstVisibleItemScrollOffset
+            open(row)
+        }
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
             item(key = "search") {
                 OutlinedTextField(value = text, onValueChange = { text = it.take(200) },
@@ -220,7 +252,7 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
             if (browse != null) item(key = "filters") {
                 LifeBrowseControls(facts, domain, period, { facts = it }, { domain = it }, { period = it })
             }
-            if (section == LifeCollection.Library && filteredLibrary != null) item(key = "types") {
+            if (showTypes) item(key = "types") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     FilterChip(libraryType == null, { libraryType = null }, label = { Text("全部") })
                     libraryTypes.forEach { (key, option) ->
@@ -234,24 +266,21 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
                     TextButton(onClick = { revision++ }) { Text("重新联网读取") }
                 }
             }
-            if (actions != null && cachedAt == null && !busy && error == null) item(key = "actions") { FlowRow { actions() } }
-            val batches = rows.mapNotNull { it.batch }.groupingBy { it }.eachCount()
-            val shown = mutableSetOf<String>()
-            for (row in rows) {
-                val batch = row.batch
-                if (batch != null && (batches[batch] ?: 0) > 1 && shown.add(batch)) item(key = "batch/$batch") {
-                    Text("同批上传 · ${batches[batch]} 条", Modifier.padding(12.dp), style = MaterialTheme.typography.labelLarge)
-                }
-                item(key = row.key) {
-                    val modifier = if (row.library || row.target != null) Modifier.clickable {
-                        anchor = list.firstVisibleItemIndex
-                        offset = list.firstVisibleItemScrollOffset
-                        open(row)
-                    } else Modifier
-                    ListItem(headlineContent = { Text(row.title) },
-                        supportingContent = row.subtitle.takeIf(String::isNotEmpty)?.let { { Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis) } },
-                        leadingContent = row.thumbnail?.takeIf { cachedAt == null }?.let { id -> thumbnail?.let { draw -> { draw(id) } } },
-                        modifier = modifier.fillMaxWidth())
+            if (showActions) item(key = "actions") { FlowRow { actions?.invoke() } }
+            items(content, key = { it.key }) { band ->
+                if (band.heading != null) {
+                    Text(band.heading, Modifier.padding(top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.titleMedium)
+                } else if (imageOnly) Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (photo in band.rows) Box(Modifier.weight(1f)) {
+                        LibraryImageTile(photo, if (cachedAt == null) thumbnail else null,
+                            if (photo.library || photo.target != null) ({ openRecord(photo) }) else null)
+                    }
+                    if (band.rows.size < columns) Spacer(Modifier.weight(1f))
+                } else {
+                    val row = band.rows.single()
+                    CollectionRecord(row,
+                        preview = row.thumbnail?.takeIf { cachedAt == null }?.let { id -> thumbnail?.let { draw -> { draw(id, Modifier.size(56.dp)) } } },
+                        open = if (row.library || row.target != null) ({ openRecord(row) }) else null)
                 }
             }
             item(key = "status") {

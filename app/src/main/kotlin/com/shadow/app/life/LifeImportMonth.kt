@@ -49,11 +49,9 @@ internal fun importMonthSummary(body: JSONObject, month: YearMonth): MoneyImport
         InsightRead(owner to month, { load(owner, month) }) { data ->
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
                 item {
-                    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
-                        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                            Text("待核对 ${data.unconfirmed} 笔", style = MaterialTheme.typography.titleLarge)
-                            Text("疑似重复 ${data.duplicates} · 未分类 ${data.uncategorized} · 退款待关联 ${data.refundsUnlinked}")
-                        }
+                    ValuePanel("本月核账","待核对 ${data.unconfirmed} 笔") {
+                        ValueFacts(listOf("疑似重复" to "${data.duplicates} 笔", "未分类" to "${data.uncategorized} 笔",
+                            "退款待关联" to "${data.refundsUnlinked} 笔"))
                     }
                 }
                 if (data.truncated) item { Text("本月明细较多，仅显示部分批次和候选。可从导入历史查看全部批次。") }
@@ -67,7 +65,8 @@ internal fun importMonthSummary(body: JSONObject, month: YearMonth): MoneyImport
                 if (data.batches.isEmpty()) item { Text("本月没有导入批次。") }
                 else item { Text("本月批次", style = MaterialTheme.typography.titleMedium) }
                 items(data.batches, key = { "batch/" + it.id }) { batch ->
-                    ReviewRow(batch.name, "共 ${batch.total} 笔 · 待核对 ${batch.unconfirmed} 笔") { open(batch.id, null) }
+                    ValueEntry(batch.name, "待核对 ${batch.unconfirmed} 笔", "共 ${batch.total} 笔",
+                        valueFraction(batch.unconfirmed.toBigDecimal(),batch.total.toBigDecimal())) { open(batch.id, null) }
                 }
             }
         }

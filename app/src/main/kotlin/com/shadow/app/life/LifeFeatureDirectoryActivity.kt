@@ -160,13 +160,10 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
                     }
                     items(rows, key = { "record/${it.key}" }) { row ->
                         val navigable = row.library || row.target != null
-                        ListItem(headlineContent = { Text(row.title) },
-                            supportingContent = row.subtitle.takeIf(String::isNotEmpty)?.let { { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) } },
-                            trailingContent = if (navigable) ({ Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null) }) else null,
-                            modifier = if (!navigable) Modifier else Modifier.clickable {
-                                if (row.library) open(LifeReferenceActivity.forAccount(context, row.id, session.accountId, session.subjectId))
-                                else row.target?.let { open(LifeDayDetailActivity.intent(context, session, it)) }
-                            })
+                        CollectionRecord(row, preview = null, open = if (!navigable) null else ({
+                            if (row.library) open(LifeReferenceActivity.forAccount(context, row.id, session.accountId, session.subjectId))
+                            else row.target?.let { open(LifeDayDetailActivity.intent(context, session, it)) }
+                        }))
                     }
                     item {
                         when {

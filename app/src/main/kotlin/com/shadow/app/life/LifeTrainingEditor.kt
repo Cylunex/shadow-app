@@ -239,7 +239,8 @@ import java.time.LocalDate
         else -> data.orEmpty().forEachIndexed { index,actual ->
             if(index==0 && reuse!=null && actual.getJSONArray("sets").length() in 1..30)
                 TextButton(onClick={reuse(actual.getJSONArray("sets"))}){Text("沿用上次组次")}
-            Text(actual.getString("occurred_on") + " · " + actual.getJSONArray("sets").mealRows().joinToString("，",transform=::trainingSetText))
+            Text(actual.getString("occurred_on"), style = MaterialTheme.typography.titleSmall)
+            TrainingSetTable(actual.getJSONArray("sets").mealRows())
         }
     }
 }

@@ -100,6 +100,23 @@ internal fun LifeLibraryPage(
         }
         return
     }
+    val investment = remember(owner, article) { libraryInvestment(article, owner) }
+    var readBody by rememberSaveable(id, article.revision, focus) { mutableStateOf(focus != null) }
+    if (investment != null && !readBody) {
+        val evidence = investment.evidence
+        LazyColumn(Modifier.safeDrawingPadding().fillMaxSize(), contentPadding = PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                TextButton(onClick = host::finish) { Text("返回") }
+                Text(article.title, style = MaterialTheme.typography.headlineSmall)
+                Text("${evidence.date} · ${investment.screens.size} 屏 · ${evidence.rows.size} 行", style = MaterialTheme.typography.titleSmall)
+                TextButton(onClick = { readBody = true }) { Text("查看正文、笔记与原始来源") }
+                LifeRecordDiscussion(host, owner, ResourceRef("life.library_item", id))
+            }
+            itemsIndexed(evidence.rows) { index, row -> InvestmentEvidenceRow(evidence.scene, evidence.columns.zip(row), index) }
+        }
+        return
+    }
     LaunchedEffect(focus,article.revision) {
         val note=article.notes.find { it.id==focus }
         if (!located && note!=null) {
@@ -118,6 +135,7 @@ internal fun LifeLibraryPage(
                 TextButton(onClick = host::finish) { Text("返回") }
                 Text("生活资料 · 修订 ${article.revision}", style = MaterialTheme.typography.labelLarge)
                 Text(article.title, style = MaterialTheme.typography.headlineMedium)
+                if(investment!=null) TextButton(onClick = { readBody = false }) { Text("按投资列表查看") }
                 if(focus!=null) {
                     val selected=article.notes.find { it.id==focus }
                     Text(selected?.let { "所选批注 · "+it.text } ?: "该批注已无法读取。")

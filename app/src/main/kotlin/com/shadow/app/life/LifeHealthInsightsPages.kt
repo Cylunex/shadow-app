@@ -1,6 +1,7 @@
 package com.shadow.app.life
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -20,6 +21,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
 }.orEmpty()
 
 @Composable internal fun InsightDaily(store:LifeInsightStore,day:LocalDate,sleep:Boolean,record:(String,String)->Unit,training:()->Unit,recovery:()->Unit){
+    var selected by rememberSaveable(day) { mutableStateOf(day.toString()) }
     var metric by rememberSaveable{mutableStateOf("steps")}
     var days by rememberSaveable{mutableIntStateOf(30)}
     var retry by remember{mutableIntStateOf(0)}
@@ -28,11 +30,11 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
     LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=20.dp)){
         if(sleep)item { InsightRead(day to days,{store.sleep(day,days)}){v->
             Text("${v.getString("from")} 至 ${v.getString("to")} · 共 ${v.getInt("nights")} 晚",style=MaterialTheme.typography.titleMedium)
-            val summary=v.facts(Triple("average_minutes","平均主睡眠","分钟"),Triple("at_least_seven_hours","满七小时","晚"),
+            val summary=v.readings(Triple("average_minutes","平均主睡眠","分钟"),Triple("at_least_seven_hours","满七小时","晚"),
                 Triple("average_efficiency_percent","平均睡眠效率","%"),Triple("efficiency_nights","有效效率记录","晚"),
                 Triple("deep_percent","深睡占比","%"),Triple("rem_percent","快速眼动占比","%"),Triple("average_bedtime","平均入睡",""),
                 Triple("bedtime_variation_minutes","入睡时间波动","分钟"))
-            summary.forEach{Text(it)}
+            LifeMetricGrid(summary)
         }}
         item{OutlinedButton(onClick=if(sleep)recovery else training){Text(if(sleep)"晨起恢复记录" else "打开训练计划与组次")}}
         item{InsightRead(day to retry,{store.week(day)}){week->
@@ -41,8 +43,14 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
                 v?.toDoubleOrNull()?.let{r.date to it}
             }
             Text("近七天 · ${if(sleep)"主睡眠分钟" else stats[metric]}",style=MaterialTheme.typography.titleMedium)
-            InsightChart(points)
-            for(r in week.asReversed()) {
+            InsightChart(points, daily = true)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                items(week.asReversed(), key = { it.date.toString() }) { date ->
+                    FilterChip(selected == date.date.toString(), { selected = date.date.toString() },
+                        label = { Text("${date.date.monthValue}/${date.date.dayOfMonth}") })
+                }
+            }
+            for(r in week.filter { it.date.toString() == selected }) {
                 HorizontalDivider(Modifier.padding(vertical=8.dp))
                 Text(r.date.toString(),style=MaterialTheme.typography.titleMedium)
                 if(r.error!=null){Text(r.error);TextButton(onClick={retry++}){Text("重读当周")};continue}
@@ -61,8 +69,8 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
                     for(nap in main.reviewRows("naps"))ReviewRow(asleepMinutes(nap)?.let{"小睡 $it 分钟"} ?: "小睡记录 ${nap.getInt("total_minutes")} 分钟 · 入睡时长未知",nap.getString("source_type")){record("sleep_session",nap.getString("id"))}
                 }else{
                     val activity=data?.optJSONObject("activity")
-                    val summary=activity?.facts(Triple("steps","步数","步"),Triple("active_minutes","活跃","分钟"),Triple("calories_kcal","活动消耗","kcal")).orEmpty()
-                    Text(summary.takeIf{it.isNotEmpty()}?.joinToString(" · ") ?: "没有活动汇总")
+                    val summary=activity?.readings(Triple("steps","步数","步"),Triple("active_minutes","活跃","分钟"),Triple("calories_kcal","活动消耗","kcal")).orEmpty()
+                    if (summary.isEmpty()) Text("没有活动汇总") else LifeMetricGrid(summary)
                     activity?.optJSONObject("steps_reconciliation")?.reviewText("selected_origin")?.let{Text("步数来源 $it")}
                     activity?.reviewText("calories_source")?.let{Text("能量来源 "+mapOf("device_summary" to "设备汇总","workout_sum" to "训练合计","equal" to "设备与训练合计一致").getOrDefault(it,it))}
                     for(w in data?.reviewRows("workouts").orEmpty())ReviewRow(lifeRecordLabel(w.getString("session_type")) ?: "训练",w.facts(Triple("duration_minutes","用时","分钟"),Triple("distance_km","距离","km"),Triple("calories_kcal","消耗","kcal")).joinToString(" · ")){record("workout_session",w.getString("id"))}
@@ -79,7 +87,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
             Text("餐食第 ${meal.getInt("revision")} 版 · 实吃 ${meal.getInt("consumed_items")} 项")
             meal.reviewText("known_staple_grams")?.let{Text("已知主食 $it g · ${meal.getInt("staples_with_grams")}/${meal.getInt("staples")} 项有份量")}
         }
-        items(meal.reviewRows("totals")){r->Text(nutrientSummary(r.getString("nutrient"),r))}
+        items(meal.reviewRows("totals")){r->NutrientReading(r.getString("nutrient"),r)}
         items(meal.reviewRows("items")){r->
             HorizontalDivider()
             Text(r.getString("name"),style=MaterialTheme.typography.titleMedium)
@@ -90,7 +98,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
             Text(listOfNotNull(if(r.getBoolean("estimated"))"含估算" else null,r.reviewText("weight_basis")?.let{if(it=="measured_net")"净重实称" else "由付款折算"},
                 r.reviewText("basis"),r.reviewText("merchant"),r.reviewText("stall")).joinToString(" · "))
             val data=r.getJSONObject("nutrients")
-            for((k,info) in dietNutrients)data.reviewText(k)?.let{Text("${info.first} $it ${info.second}")}
+            LifeMetricGrid(dietNutrients.mapNotNull { (k, info) -> data.reviewText(k)?.let { info.first to "$it ${info.second}" } })
         }
     }
 }
@@ -106,8 +114,8 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
             item{Text("${curr.getString("from")} 至 ${curr.getString("to")}",style=MaterialTheme.typography.titleMedium)
                 Text("已记 ${curr.getInt("meals")} 餐 · 本人确认基本记全 ${r.getInt("recorded_complete_days")} 天 · 热量可比 ${r.getInt("complete_energy_days")} 天")}
             item { diary(DietDiaryBase.read(day,zone,r)){refresh++} }
-            for((k,_) in dietNutrients)nutrients.optJSONObject(k)?.let{n->item{Text(nutrientSummary(k,n))}}
-            items(r.reviewRows("micronutrients")){n->Text(nutrientSummary(n.getString("nutrient"),n))}
+            for((k,_) in dietNutrients)nutrients.optJSONObject(k)?.let{n->item{NutrientReading(k,n)}}
+            items(r.reviewRows("micronutrients")){n->NutrientReading(n.getString("nutrient"),n)}
             item{Text("食物组",style=MaterialTheme.typography.titleMedium)}
             items(r.reviewRows("food_groups")){g->Text("${dietGroups[g.getString("group")]} · ${g.getInt("days")} 天 · ${g.getInt("lunches")} 顿午餐")}
             r.optJSONObject("next_meal")?.let{n->item{Text(n.getString("text"));n.optJSONObject("meal")?.let{x->TextButton(onClick={meal(x.getString("id"))}){Text("查看参考午餐")}}}}
@@ -128,7 +136,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
                     Text("${bodyMetrics[v.getString("metric")]} · ${if(v.getString("band")=="morning")"晨间" else "晚间"}\n$info")
                 }
             }
-            r.optJSONObject("background")?.let{bg->item{bg.facts(Triple("median_steps","步数中位","步"),Triple("median_active_minutes","活动时间中位","分钟"),Triple("mean_sleep_minutes","平均主睡眠","分钟")).forEach{Text(it)}}}
+            r.optJSONObject("background")?.let{bg->item{LifeMetricGrid(bg.readings(Triple("median_steps","步数中位","步"),Triple("median_active_minutes","活动时间中位","分钟"),Triple("mean_sleep_minutes","平均主睡眠","分钟")))}}
             items(r.reviewRows("diary").asReversed()){d->
                 Text("${d.getString("date")} · "+mapOf("complete" to "已确认基本记全","partial" to "仍有漏记","recheck" to "餐次已变化，需重新核对","unknown" to "尚未确认完整性").getValue(d.getString("state")))
             }
@@ -147,7 +155,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
             if(report==null)items(rows.groupBy{it.getString("report_id")}.toList()){(id,tests)->
                 val first=tests.first()
                 ReviewRow(first.getString("report_title"),"${first.getString("tested_on")} · 本页 ${tests.size} 项"){report=id}
-            }else items(rows){row->ReviewRow("${row.getString("raw_name")} · ${labValue(row)}","${row.getString("tested_on")} · 原报告第 ${row.getInt("page")} 页"){open(row.getString("id"))}}
+            }else items(rows){row->LabReading(row, "${row.getString("tested_on")} · 第 ${row.getInt("page")} 页"){open(row.getString("id"))}}
             item{Row{
                 if(offset>0)TextButton(onClick={offset=(offset-40).coerceAtLeast(0)}){Text("上一页")}
                 raw.reviewText("next_offset")?.let{next->TextButton(onClick={offset=next.toInt()}){Text("下一页")}}

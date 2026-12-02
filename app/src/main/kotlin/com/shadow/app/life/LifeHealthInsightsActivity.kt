@@ -19,6 +19,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
 import com.shadow.life.ProductSession
@@ -119,18 +121,44 @@ class LifeHealthInsightsActivity:ComponentActivity() {
     InsightChoices(options.associate{it.toString() to if(it==1)"当天" else "$it 天"},days.toString()){pick(it.toInt())}
 }
 internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value).trimEnd('0').trimEnd('.')
-@Composable internal fun InsightChart(values:List<Pair<LocalDate,Double>>){
-    if(values.isEmpty())return
-    val ink=MaterialTheme.colorScheme.primary
-    val base=MaterialTheme.colorScheme.outlineVariant
-    Canvas(Modifier.fillMaxWidth().height(104.dp).padding(8.dp)){
-        val start=values.minOf{it.first.toEpochDay()};val span=values.maxOf{it.first.toEpochDay()}-start
-        val low=values.minOf{it.second};val high=values.maxOf{it.second}
-        drawLine(base,Offset(0f,size.height),Offset(size.width,size.height),1.dp.toPx())
-        val pts=values.map{(day,v)->Offset(if(span==0L)size.width/2 else ((day.toEpochDay()-start).toFloat()/span)*size.width,
-            if(high==low)size.height/2 else ((high-v)/(high-low)*size.height).toFloat())}
-        pts.zipWithNext().forEach{(a,b)->drawLine(ink,a,b,2.dp.toPx())}
-        pts.forEach{drawCircle(ink,2.5.dp.toPx(),it)}
+@Composable internal fun InsightChart(values: List<Pair<LocalDate, Double>>, daily: Boolean = false) {
+    if (values.isEmpty()) return
+    val first = values.minOf { it.first }
+    val last = values.maxOf { it.first }
+    val low = values.minOf { it.second }
+    val high = values.maxOf { it.second }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val ink = MaterialTheme.colorScheme.primary
+    val rule = MaterialTheme.colorScheme.outlineVariant
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(Modifier.height(96.dp), verticalArrangement = if (low == high) Arrangement.Center else Arrangement.SpaceBetween) {
+            Text(insightNumber(high), style = MaterialTheme.typography.labelSmall, color = muted)
+            if (high != low) Text(insightNumber(low), style = MaterialTheme.typography.labelSmall, color = muted)
+        }
+        Column(Modifier.weight(1f)) {
+            Canvas(Modifier.fillMaxWidth().height(96.dp).padding(horizontal = 3.dp, vertical = 7.dp)
+                .semantics { contentDescription = "趋势图，${values.size} 个观测值" }) {
+                if (low == high) {
+                    drawLine(rule, Offset(0f,center.y), Offset(size.width,center.y), 1.dp.toPx())
+                } else {
+                    drawLine(rule, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx())
+                    drawLine(rule, Offset(0f,size.height), Offset(size.width,size.height), 1.dp.toPx())
+                }
+                val start = first.toEpochDay()
+                val span = last.toEpochDay() - start
+                val pts = values.map { (day, value) -> Offset(
+                    if (span == 0L) size.width / 2 else (day.toEpochDay()-start).toFloat()/span*size.width,
+                    if (high == low) size.height / 2 else ((high-value)/(high-low)*size.height).toFloat()) }
+                pts.zipWithNext().forEachIndexed { index, (a,b) ->
+                    if (!daily || values[index].first.plusDays(1)==values[index+1].first) drawLine(ink,a,b,2.dp.toPx())
+                }
+                pts.forEach { drawCircle(ink,2.5.dp.toPx(),it) }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = if (first == last) Arrangement.Center else Arrangement.SpaceBetween) {
+                Text(first.toString(), style = MaterialTheme.typography.labelSmall, color = muted)
+                if (first != last) Text(last.toString(), style = MaterialTheme.typography.labelSmall, color = muted)
+            }
+        }
     }
 }
 @Composable private fun BodyTrends(store:LifeInsightStore,prefs:HomeHealthSettings,day:LocalDate,record:(String)->Unit,configure:(String?,String?)->Unit){
@@ -153,7 +181,8 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
                     Text("${series.label} · ${series.unit}",style=MaterialTheme.typography.titleLarge)
                     Text("${p.first().day} 至 ${p.last().day} · ${p.size} 次")
                     InsightChart(p.map{it.day to it.value})
-                    Text("最低 ${insightNumber(p.minOf{it.value})} · 平均 ${insightNumber(p.map{it.value}.average())} · 最高 ${insightNumber(p.maxOf{it.value})} ${series.unit}")
+                    LifeMetricGrid(listOf("最近" to "${p.last().text} ${series.unit}", "平均" to "${insightNumber(p.map{it.value}.average())} ${series.unit}",
+                        "最低" to "${insightNumber(p.minOf{it.value})} ${series.unit}", "最高" to "${insightNumber(p.maxOf{it.value})} ${series.unit}"))
                     prefs.annotation(series.key,p.last().value,series.unit)?.let{Text("最近一次 $it")}
                     TextButton(onClick={configure(series.key,series.unit)}){Text("调整此项参考范围")}
                 }

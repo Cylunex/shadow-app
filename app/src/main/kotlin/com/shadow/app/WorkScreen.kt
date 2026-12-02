@@ -63,20 +63,29 @@ import com.shadow.bot.BotState
                     else if (bot.works.isEmpty()) "还没有事项，在聊天里交代就好。" else "这里暂时没有事项。",
                     Modifier.padding(vertical = 32.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            items(works, key = { it.id }) { work ->
-                Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier.fillMaxWidth().clickable(enabled = "workDetails" in bot.capabilities) { vm.openWork(work.id) }) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            StatusPill(if (work.paused) "已暂停" else workState(work.state))
-                            Spacer(Modifier.weight(1f))
-                            if ("workDetails" in bot.capabilities) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "查看事项", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            val board = if (browser.query.isNotBlank()) mapOf(null to works) else works.groupBy {
+                if (it.paused) "已暂停" else workState(it.state)
+            }
+            for ((boardState, group) in board) {
+                if (boardState != null) item {
+                    Text("$boardState · 已载入 ${group.size} 项", style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary)
+                }
+                items(group, key = { it.id }) { work ->
+                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth().clickable(enabled = "workDetails" in bot.capabilities) { vm.openWork(work.id) }) {
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (boardState == null) StatusPill(if (work.paused) "已暂停" else workState(work.state))
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(work.goal, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                if ("workDetails" in bot.capabilities) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "查看事项", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            val summary = if (work.isOngoing()) work.nextStep.ifBlank { work.result } else work.result.ifBlank { work.nextStep }
+                            if (summary.isNotBlank() && (!browsing || browser.query.isEmpty())) Text(summary, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (browsing && work.match.isNotBlank()) SearchMessageText(work.match, browser.query)
                         }
-                        Text(work.goal, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        val summary = if (work.isOngoing()) work.nextStep.ifBlank { work.result } else work.result.ifBlank { work.nextStep }
-                        if (summary.isNotBlank() && (!browsing || browser.query.isEmpty())) Text(summary, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (browsing && work.match.isNotBlank()) SearchMessageText(work.match, browser.query)
                     }
                 }
             }
@@ -156,7 +165,12 @@ import com.shadow.bot.BotState
                 }
             }
         }
-        if (detail.plan.isNotEmpty()) item { SectionTitle("当前计划 · ${detail.plan.count { it.status == "completed" }} / ${detail.plan.size}") }
+        if (detail.plan.isNotEmpty()) item {
+            val finished = detail.plan.count { it.status == "completed" }
+            val label = if (detail.planTruncated) "已展示的计划步骤" else "当前计划"
+            SectionTitle("$label · $finished / ${detail.plan.size}")
+            LinearProgressIndicator(progress = { finished.toFloat() / detail.plan.size }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+        }
         items(detail.plan.size) { index ->
             val step = detail.plan[index]
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
@@ -208,8 +222,9 @@ import com.shadow.bot.BotState
         if (runsExpanded) items(detail.runs, key = { it.id }) { run ->
             Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${time(run.startedAt)} · ${workState(run.state)}", style = MaterialTheme.typography.titleSmall)
-                    if (run.finishedAt > 0) Text("结束于 ${time(run.finishedAt)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    StatusPill(workState(run.state))
+                    if (run.startedAt > 0) Text("开始 · ${time(run.startedAt)}", style = MaterialTheme.typography.bodyMedium)
+                    if (run.finishedAt > 0) Text("结束 · ${time(run.finishedAt)}", style = MaterialTheme.typography.bodyMedium)
                     if (run.result.isNotBlank()) Text(run.result)
                     if (run.truncated) Text("本次结果已截短。", style = MaterialTheme.typography.labelSmall)
                 }

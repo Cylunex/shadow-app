@@ -89,6 +89,23 @@ class FoliantHistoryTest {
         assertTrue(calls.filter { !it.first.startsWith("trades/") }.all { it.second == "000001" })
     }
 
+    @Test fun dailyTotalsSeparateLoadedSidesAndKeepMissingAmountsUnknown() {
+        var opened: Long? = null
+        val orders = JSONArray().put(trade(33).put("amount", 1200)).put(trade(32).put("trade_type", "卖出").put("amount", JSONObject.NULL))
+        ui.setContent { CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.55f)) {
+            BotTheme { FoliantTradesBrowser("", { _, _ -> JSONObject().put("records", orders) },
+                { opened = it }, { fail(it.message) }) }
+        } }
+        ui.onNodeWithText("买入 1 笔 · 1,200 元").assertIsDisplayed()
+        ui.onNodeWithText("卖出 1 笔 · 金额未完整").assertIsDisplayed()
+        ui.onNodeWithText("示例股票 33").assertDoesNotExist()
+        capture("按日成交汇总")
+        ui.onNodeWithText("查看逐笔明细").performClick()
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("示例股票 32"))
+        ui.onNodeWithText("示例股票 32").performClick()
+        assertEquals(32L, opened)
+    }
+
     @Test fun aDeniedContinuationRetractsTheListAndMismatchedDetailCannotBeShared() {
         var denied = false
         var detail by mutableStateOf(false)

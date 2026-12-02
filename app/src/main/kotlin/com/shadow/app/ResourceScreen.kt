@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.shadow.bot.ResourceField
 import com.shadow.bot.ResourcePage
 import com.shadow.bot.ResourcePoint
 import com.shadow.bot.ResourceRef
@@ -159,19 +160,27 @@ internal fun ResourcePage.librarySummary(): String = buildList {
             if (page.points.isEmpty()) Text("近 30 天暂无体重测量。", color = MaterialTheme.colorScheme.onSurfaceVariant)
             else WeightTrendChart(page.points)
         }
-        items(page.fields) { field ->
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(field.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                SelectionContainer { Text(field.value) }
-                HorizontalDivider(Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        val sections = page.fields.groupBy { classifyCardField(page.ref.kind, it.label) }
+        for ((section, fields) in sections) {
+            if (sections.size > 1) item { Text(section, style = MaterialTheme.typography.titleMedium) }
+            if (section == "来源与备注") {
+                items(fields) { EvidenceExcerpt(it.label, it.value) }
+            } else {
+                item { CardFacts(fields) }
             }
         }
         if (page.foods.isNotEmpty()) {
             item { Text("食物明细 · ${page.foods.size}", style = MaterialTheme.typography.titleMedium) }
             items(page.foods) { food ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SelectionContainer { Text(food.name, style = MaterialTheme.typography.titleSmall) }
-                    if (food.detail.isNotBlank()) SelectionContainer { Text(food.detail, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SelectionContainer { Text(food.name, style = MaterialTheme.typography.titleMedium) }
+                        if (food.detail.isNotBlank()) SelectionContainer {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                food.detail.split(" · ").forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -181,6 +190,51 @@ internal fun ResourcePage.librarySummary(): String = buildList {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(point.date.toString(), Modifier.weight(1f))
                     Text("${point.weightText()} kg")
+                }
+            }
+        }
+    }
+}
+
+private fun classifyCardField(kind: String, label: String): String = when {
+    kind == "foliant.trade" && label in setOf("方向", "数量", "成交金额", "成交价") -> "成交量价"
+    kind == "foliant.trade" && label in setOf("佣金", "税费") -> "交易费用"
+    else -> when (label) {
+        "金额", "币种", "费用", "收支类型", "已分摊到账", "应退", "待退差额", "方向", "成交金额", "成交价", "佣金", "税费" -> "收支与金额"
+        "单位", "数量", "份数", "测量值", "参考范围", "指标", "结果", "最新体重", "记录天数",
+        "睡眠（分钟）", "时长（分钟）", "持续分钟", "步数", "距离（公里）" -> "测量与结果"
+        "日期", "交易日期", "起床日期", "开始日期", "结束日期", "截止日期", "检查日期", "到访日期", "寄回日期",
+        "开始时间", "结束时间", "计划时间", "到访时间", "成交时间", "开始", "结束", "时区", "保修到期", "退货截止" -> "时间"
+        "原文", "简介", "备注", "说明", "用餐备注", "显示范围", "核对", "采样范围", "关联记录", "关联记录（续）" -> "来源与备注"
+        else -> "记录信息"
+    }
+}
+
+@Composable private fun CardFacts(fields: List<ResourceField>) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val measure = androidx.compose.ui.text.rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelMedium
+    val valueStyle = MaterialTheme.typography.bodyLarge
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columnWidth = with(density) { ((maxWidth - 6.dp) / 2 - 20.dp).roundToPx() }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (pair in fields.chunked(2)) {
+                val fits = pair.all { field ->
+                    !field.value.contains('\n') && measure.measure(field.label, labelStyle, maxLines = 1).size.width <= columnWidth &&
+                        measure.measure(field.value, valueStyle, maxLines = 1).size.width <= columnWidth
+                }
+                val groups = if (fits) listOf(pair) else pair.map(::listOf)
+                for (group in groups) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (field in group) {
+                            Surface(Modifier.weight(1f), shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(field.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    SelectionContainer { Text(field.value, style = MaterialTheme.typography.bodyLarge) }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

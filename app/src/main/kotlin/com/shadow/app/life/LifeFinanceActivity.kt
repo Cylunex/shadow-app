@@ -14,6 +14,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -112,18 +114,29 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
     val s=model.section;val id=model.id;val mode=financeMode(s)
     if(s==LifeFinanceSection.Foreign){ForeignRecords(model,p,{open(s,it,null)},source);return}
     if(id==null && s !in listOf(LifeFinanceSection.Cards,LifeFinanceSection.Prices)){
-        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-            TextButton(onClick={model.month(model.period.minusMonths(1))}){Text("上月")}
-            JournalDateSelector(model.period.atDay(1),{model.month(YearMonth.from(it))},step=false)
-            TextButton(onClick={model.month(model.period.plusMonths(1))}){Text("下月")}
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            IconButton(onClick={model.month(model.period.minusMonths(1))}){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"上月")}
+            Box(Modifier.weight(1f),contentAlignment=Alignment.Center) {
+                JournalDateSelector(model.period.atDay(1),{model.month(YearMonth.from(it))},step=false)
+            }
+            IconButton(onClick={model.month(model.period.plusMonths(1))}){Icon(Icons.AutoMirrored.Outlined.ArrowForward,"下月")}
         }
     }
     if(s==LifeFinanceSection.Overview){
-        for(t in p.body.reviewRows("totals"))ReviewRow(t.getString("currency"),"支出 ${t.getString("gross_expense")} · 退款 ${t.getString("refund")} · 净支出 ${t.getString("net_spending")} · 收入 ${t.getString("income")}")
-        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){for(k in LifeFinanceSection.entries.filter{it!=s})OutlinedButton(onClick={open(k,null,null)}){Text(k.title)}}
-        val categories=p.body.reviewRows("categories")
-        if(categories.isNotEmpty())Text("按分类的支出原额",style=MaterialTheme.typography.titleMedium)
-        for(c in categories)Text("${c.reviewText("category")?:"未分类"} · ${moneyLine(c,"gross_expense")}")
+        LedgerOverview(p.body) {
+            var expanded by remember { mutableStateOf(false) }
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                val primary = listOf(LifeFinanceSection.Budgets, LifeFinanceSection.Stats)
+                for (tool in primary) OutlinedButton(onClick = { open(tool,null,null) }) { Text(tool.title) }
+                Box {
+                    TextButton(onClick = { expanded = true }) { Text("更多") }
+                    DropdownMenu(expanded,onDismissRequest = { expanded = false }) {
+                        for (tool in LifeFinanceSection.entries.filter { it != s && it !in primary })
+                            DropdownMenuItem(text = { Text(tool.title) },onClick = { expanded = false; open(tool,null,null) })
+                    }
+                }
+            }
+        }
         return
     }
     if(s in listOf(LifeFinanceSection.Cards,LifeFinanceSection.Prices,LifeFinanceSection.Stats) && id==null){
@@ -137,16 +150,12 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
         if(mode!=null && mode !in listOf(FinanceEdit.Occurrence,FinanceEdit.Spec))Button(onClick={model.start(mode)}){Text("新增${when(mode){FinanceEdit.Budget->"预算";FinanceEdit.Recurring->"周期计划";FinanceEdit.Wish->"心愿";FinanceEdit.Card->"次卡";else->"耗材"}}")}
         if(s==LifeFinanceSection.Recurring)OutlinedButton(onClick={open(LifeFinanceSection.Occurrences,null,null)}){Text("查看本月期次")}
         if(s==LifeFinanceSection.Prices)p.body.optJSONObject("coverage")?.let{Text("可比 ${it.getInt("comparable")} / ${it.getInt("total")} 行，仅比较同币种、同基准单位的单价。")}
-        for(row in p.rows){
-            val (title,info)=financeCaption(s,row)
-            val parentName=if(s==LifeFinanceSection.Occurrences)p.body.reviewRows("recurring_plans").find{it.getString("id")==row.getString("plan_id")}?.reviewText("title") else null
-            ReviewRow(parentName?:title,if(parentName!=null)"$title · $info" else info){open(s,row.getString("id"),null)}
-        }
+        FinanceRecordList(s,p) { open(s,it,null) }
         if(p.rows.isEmpty())Text("没有匹配的记录。")
         if(p.truncated)Text("本月列表达到服务数量上限。")
     }else{
-        val row=p.rows.single();val (title,info)=financeCaption(s,row)
-        Text(title,style=MaterialTheme.typography.headlineSmall);Text(info)
+        val row=p.rows.single()
+        FinanceRecordValue(s,row)
         FinanceDetail(model,row,open,source)
         if(mode!=null)OutlinedButton(onClick={model.start(mode,row)}){Text(if(mode==FinanceEdit.Occurrence)"更新期次状态" else if(mode==FinanceEdit.Spec)"填写包装与计价规格" else "编辑资料")}
     }

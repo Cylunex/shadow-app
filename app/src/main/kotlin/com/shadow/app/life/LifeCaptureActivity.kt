@@ -183,8 +183,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                 item { OutlinedButton(onClick = devices) { Text("录音与设备") } }
                 if(w.travelRows("recordings").isEmpty())item{Text("当天没有录音片段。")}
                 items(w.travelRows("recordings"), key = { "recording/" + it.getString("id") }) { r ->
-                    CaptureSourceRow(r.getString("title"), listOfNotNull(captureState[r.getString("state")], clockRange(model,r)).joinToString(" · "),
-                        Icons.Outlined.PlayArrow) { open("recording",r.getString("id")) }
+                    CaptureIntervalCard(r, model.zone, captureState[r.getString("state")]) { open("recording",r.getString("id")) }
                 }
                 if(w.travelText("recordings_next_before_id")!=null)item{TravelButton("更多录音"){model.more(true)}}
                 model.policy?.let{p->item{val settings=p.getJSONObject("policy")
@@ -209,8 +208,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     item{Text("应用使用 ${a.getLong("usage_seconds")/60} 分钟 · 共 ${a.getInt("total")} 条已采集活动")}
                     if (a.travelRows("items").isEmpty()) item { Text("当天没有已采集的活动。") }
                     items(a.travelRows("items"), key = { "activity/" + it.getString("id") }) { r ->
-                        CaptureSourceRow(r.getString("title"), listOfNotNull(activityKinds[r.getString("kind")], clockRange(model,r)).joinToString(" · "),
-                            Icons.AutoMirrored.Outlined.List) { open("activity_capture",r.getString("id")) }
+                        CaptureIntervalCard(r, model.zone, activityKinds[r.getString("kind")]) { open("activity_capture",r.getString("id")) }
                     }
                     if(a.travelText("next_before_id")!=null)item{TravelButton("更多活动"){model.more(false)}}
                 }
@@ -228,11 +226,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     Text(if (orders.isEmpty()) "当天没有订单材料。" else "当天没有符合筛选条件的订单。")
                 }
                 items(shown, key = { "order/" + it.getString("id") }) { r ->
-                    val fields = r.optJSONObject("fields") ?: r.travelText("fields")?.let { runCatching { JSONObject(it) }.getOrNull() }
-                    val title = fields?.travelText("merchant") ?: fields?.travelText("product") ?: r.getString("external_id")
-                    val info = listOfNotNull(capturePlatforms[r.getString("platform")], captureState[r.getString("status")],
-                        fields?.travelText("paid_amount")?.let { "实付 $it" }, if (r.optBoolean("conflict")) "来源有冲突" else null)
-                    CaptureSourceRow(title, info.joinToString(" · "), Icons.Outlined.ShoppingCart) { open("capture_order", r.getString("id")) }
+                    CaptureOrderCard(r) { open("capture_order", r.getString("id")) }
                 }
                 val editable=CaptureEdit.Rule.cap in caps && "life.capture_record" in caps
                 item{TravelHeading("应用采集规则");if(editable)TravelButton("添加应用规则"){rule(null)}}

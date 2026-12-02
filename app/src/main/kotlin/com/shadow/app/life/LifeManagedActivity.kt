@@ -161,9 +161,11 @@ private fun LazyListScope.managedProject(row: JSONObject, begin: (ManagedEdit, J
     for ((group, edit, states) in listOf(Triple("milestones",ManagedEdit.Milestone,milestoneStates),Triple("actions",ManagedEdit.Action,actionStates))) {
         val children = row.children(group)
         item {
+            val progress = row.lifeProgress(group)
+            if (progress != null && progress.total > 0) LifeProgressMeter(edit.label, progress)
             Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Text("${edit.label} · ${children.count { it.getString("state") == "completed" }}/${children.size}",
-                    Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                if (progress == null || progress.total == 0) Text(edit.label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                else Spacer(Modifier.weight(1f))
                 TextButton(onClick = { begin(edit, null) },enabled = !busy) { Text("新增${edit.label}") }
             }
         }

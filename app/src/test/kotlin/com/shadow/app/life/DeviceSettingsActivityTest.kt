@@ -38,7 +38,7 @@ class DeviceSettingsActivityTest {
         val source = deviceSources(json, java.time.ZoneOffset.UTC).single()
         assertEquals("Health Connect · 手机", source.title)
         assertEquals("已授权 · 第 3 轮", source.state)
-        assertEquals("步数 · 手表 · 有效 · 已有同步位置 · 第 3 轮 · 2026-12-01 00:02", source.checkpoints.single())
+        assertEquals(DeviceCheckpoint("步数","手表","有效","已有同步位置",3,"2026-12-01 00:02"), source.checkpoints.single())
         assertFalse(source.toString().contains("sensitive"))
     }
 

@@ -28,10 +28,17 @@ internal fun outcome(value:String?)=when(value) { "completed"->"已完成"; "not
         val fact=metrics.optJSONObject(domain) ?: continue
         Text(title,style=MaterialTheme.typography.titleMedium)
         val c=coverage.optJSONObject(domain)
-        if (c!=null) Text("覆盖 ${c.getInt("days_recorded")} / ${c.getInt("period_days")} 天 · ${c.getInt("records")} 条")
+        if (c!=null) {
+            Text("覆盖 ${c.getInt("days_recorded")} / ${c.getInt("period_days")} 天 · ${c.getInt("records")} 条")
+            if (c.getInt("period_days") > 0) LinearProgressIndicator(progress = { (c.getInt("days_recorded").toFloat() / c.getInt("period_days")).coerceIn(0f,1f) },
+                modifier = Modifier.fillMaxWidth())
+        }
         when(domain) {
-            "money" -> for (totals in fact.reviewRows("totals")) Text("${totals.getString("currency")} 支出 ${totals.getString("gross_expense")} · 退款 ${totals.getString("refund")} · 收入 ${totals.getString("income")}")
-            "health" -> Text("${fact.optInt("measurements")} 次测量 · ${fact.optInt("workouts")} 次训练")
+            "money" -> for (totals in fact.reviewRows("totals")) {
+                val currency=totals.getString("currency")
+                LifeMetricGrid(totals.readings(Triple("gross_expense","支出",currency),Triple("refund","退款",currency),Triple("income","收入",currency)))
+            }
+            "health" -> LifeMetricGrid(fact.readings(Triple("measurements","测量","次"),Triple("workouts","训练","次")))
             "meals" -> Text("共 ${fact.optInt("records")} 餐")
             "items" -> Text("闲置持有物品 ${fact.optInt("idle_owned")} 件")
             "library" -> Text("收录 ${fact.optInt("captured")} 项 · 阅读活动 ${fact.optInt("reading_activity")} 次")
@@ -39,18 +46,27 @@ internal fun outcome(value:String?)=when(value) { "completed"->"已完成"; "not
     }
     limitations(row).forEach { Text(it,style=MaterialTheme.typography.bodySmall) }
 }
-internal fun wellnessLines(r:JSONObject):List<String> = buildList {
-    add("餐食 ${r.getInt("meals")} 餐 · 有记录 ${r.getInt("meal_days")} 天")
-    val nutrition=r.getJSONObject("nutrients")
-    val fields=mapOf("energy_kcal" to ("能量" to "kcal"),"protein_g" to ("蛋白质" to "g"),"fat_g" to ("脂肪" to "g"),
-        "carb_g" to ("碳水" to "g"),"fiber_g" to ("膳食纤维" to "g"),"sodium_mg" to ("钠" to "mg"))
-    for ((key,unit) in fields) {
-        val n=nutrition.getJSONObject(key); val avg=n.reviewText("average_on_complete_days") ?: continue
-        add("${unit.first}日均 $avg ${unit.second} · 完整 ${n.getInt("complete_days")} 天 · 含 ${n.getInt("estimated_items")} 项估算")
+internal fun wellnessReadings(period: JSONObject): Map<String, String> = buildMap {
+    put("餐食", "${period.getInt("meals")} 餐 · ${period.getInt("meal_days")} 天")
+    put("平均体重", period.reviewText("average_weight_kg")?.let { "$it kg · ${period.getInt("weight_days")} 天" } ?: "未记录")
+    put("日均睡眠", period.reviewText("average_sleep_minutes")?.let { "$it 分钟 · ${period.getInt("sleep_days")} 天" } ?: "未记录")
+    put("训练", "${period.getInt("workout_sessions")} 次" + (period.reviewText("workout_minutes")?.let { " · 已知 $it 分钟" } ?: ""))
+    for ((key, info) in dietNutrients) {
+        val value = period.getJSONObject("nutrients").optJSONObject(key) ?: continue
+        val mean = value.reviewText("average_on_complete_days") ?: continue
+        put("${info.first}日均","$mean ${info.second} · 完整 ${value.getInt("complete_days")} 天 · ${value.getInt("estimated_items")} 项估算")
     }
-    add(r.reviewText("average_weight_kg")?.let {"体重均值 $it kg · ${r.getInt("weight_days")} 天"} ?: "体重缺少记录")
-    add(r.reviewText("average_sleep_minutes")?.let {"睡眠日均 $it 分钟 · ${r.getInt("sleep_days")} 天"} ?: "睡眠缺少记录")
-    add("训练 ${r.getInt("workout_sessions")} 次"+(r.reviewText("workout_minutes")?.let{" · 已知时长 $it 分钟"} ?: ""))
+}
+
+@Composable internal fun WellnessComparison(current: JSONObject, previous: JSONObject) {
+    val left = wellnessReadings(current)
+    val right = wellnessReadings(previous)
+    Text("本期 ${current.getString("from")} 至 ${current.getString("to")}", style = MaterialTheme.typography.titleSmall)
+    Text("前一期 ${previous.getString("from")} 至 ${previous.getString("to")}", style = MaterialTheme.typography.bodyMedium)
+    for (name in left.keys + right.keys) {
+        Text(name, style = MaterialTheme.typography.titleMedium)
+        LifeMetricGrid(listOf("本期" to (left[name] ?: "未记录"), "前一期" to (right[name] ?: "未记录")))
+    }
 }
 
 internal fun agendaProject(row:JSONObject):DayRecordTarget? {
@@ -76,7 +92,9 @@ internal fun agendaProject(row:JSONObject):DayRecordTarget? {
     error?.let { JournalError(it) { retries++ } }
     data?.let {
         if(it.reviewRows("items").isEmpty()) Text("本周没有到期安排。")
-        for(row in it.reviewRows("items")) {
+        for((day, rows) in it.reviewRows("items").groupBy { entry -> entry.getString("due_on") }.toSortedMap()) {
+            Text(day, style = MaterialTheme.typography.titleMedium)
+            for (row in rows) {
             val state=when(row.getString("state")){
                 "open","pending"->"待办";"completed","handled"->"已完成";"reminded"->"已提醒";"snoozed"->"已延后"
                 "dismissed"->"已忽略";"cancelled"->"已取消";else->"不适用"
@@ -84,7 +102,8 @@ internal fun agendaProject(row:JSONObject):DayRecordTarget? {
             val target=agendaProject(row)
             val kind=row.getJSONObject("target").getString("kind")
             val navigate:(()->Unit)?=if(kind=="money_occurrence") ({occurrence(row.getJSONObject("target").getString("id"))}) else target?.let { dest->{ open(dest) } }
-            ReviewRow(row.getString("title"),"${row.getString("due_on")} · $state",navigate)
+            ItineraryLine(null,state,row.getString("title"),null,navigate)
+            }
         }
         if(it.optBoolean("truncated")) Text("本周日程超过 200 条，仅显示前 200 条。")
     }

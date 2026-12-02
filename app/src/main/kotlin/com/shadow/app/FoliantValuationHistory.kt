@@ -68,9 +68,8 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                 else {
                     val point = history[index]
                     item { SnapshotHeader(point) }
-                    item { InvestmentFact("持仓成本（元）", point.cost.investmentText()) }
-                    item { InvestmentFact("持仓盈亏率", point.percent) }
-                    item { InvestmentFact("持仓股票数", point.count.investmentText()) }
+                    item { FolioMetrics("持仓成本（元）" to point.cost.investmentText(),
+                        "持仓盈亏率" to point.percent, "持仓股票数" to point.count.investmentText()) }
                     if (index > 0 && point.valueChange != null) item {
                         InvestmentFact("快照记录的市值变动（元）", point.valueChange.investmentText())
                         Text("${history[index - 1].day} 至 ${point.day}", style = MaterialTheme.typography.bodySmall)
@@ -92,7 +91,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                             FilterChip(selected = days == period, onClick = { days = period }, label = { Text(label) })
                         }
                     }
-                    SnapshotChart(visible)
+                    DatedInvestmentChart(visible.map { it.day to it.marketValue }, "市值", " 元")
                 }
                 item(key = "header") {
                     Text("估值记录 · ${visible.size} 份", style = MaterialTheme.typography.titleMedium)
@@ -103,6 +102,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(point.day.toString(), style = MaterialTheme.typography.titleSmall)
                             Text("市值 ${point.marketValue.investmentText()} 元", style = MaterialTheme.typography.bodyLarge)
+                            Text("持仓盈亏率 ${point.percent}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -122,36 +122,42 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
     }
 }
 
-@Composable private fun SnapshotChart(points: List<FoliantSnapshot>) {
-    val values = points.mapNotNull { it.marketValue }
-    if (values.isEmpty()) { Text("所选区间没有可绘制的市值。"); return }
+@Composable internal fun DatedInvestmentChart(points: List<Pair<LocalDate, BigDecimal?>>, label: String, unit: String) {
+    val values = points.mapNotNull { it.second }
+    if (values.isEmpty()) { Text("所选区间没有可绘制的${label}。"); return }
     val low = values.minOrNull()!!
     val high = values.maxOrNull()!!
     val span = high - low
-    val first = points.first().day.toEpochDay()
-    val last = points.last().day.toEpochDay()
+    val first = points.first().first.toEpochDay()
+    val last = points.last().first.toEpochDay()
     val color = MaterialTheme.colorScheme.primary
     val grid = MaterialTheme.colorScheme.outlineVariant
-    val description = "市值趋势，${points.first().day} 至 ${points.last().day}，最低 ${low.investmentText()} 元，最高 ${high.investmentText()} 元。"
-    Text("区间最高 ${high.investmentText()} 元", style = MaterialTheme.typography.labelSmall)
+    val hasGaps = points.any { it.second == null } || points.zipWithNext().any { (a, b) -> b.first.toEpochDay() - a.first.toEpochDay() > 1 }
+    val gapNote = if (hasGaps) "未记录的日期留白。" else ""
+    val description = "${label}趋势，${points.first().first} 至 ${points.last().first}，最低 ${low.investmentText()}${unit}，最高 ${high.investmentText()}${unit}。$gapNote"
+    Text("区间最高 ${high.investmentText()}${unit}", style = MaterialTheme.typography.labelSmall)
     Canvas(Modifier.fillMaxWidth().height(120.dp).padding(4.dp).semantics { contentDescription = description }) {
         for (y in listOf(0f, size.height / 2, size.height))
             drawLine(grid, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
         var previous: Offset? = null
+        var previousDay: Long? = null
         for (sample in points) {
-            val value = sample.marketValue
+            val day = sample.first.toEpochDay()
+            val value = sample.second
             if (value == null) {
                 previous = null
                 continue
             }
-            val x = if (first == last) .5f else (sample.day.toEpochDay() - first).toFloat() / (last - first)
+            val x = if (first == last) .5f else (sample.first.toEpochDay() - first).toFloat() / (last - first)
             val y = if (span.signum() == 0) .5f else (high - value).divide(span, MathContext.DECIMAL64).toFloat()
             val pos = Offset(x * size.width, y * size.height)
-            previous?.let { drawLine(color, it, pos, 2.dp.toPx(), StrokeCap.Round) }
+            if (previousDay == day - 1) previous?.let { drawLine(color, it, pos, 2.dp.toPx(), StrokeCap.Round) }
             drawCircle(color, if (points.size <= 30) 2.7.dp.toPx() else 1.2.dp.toPx(), pos)
             previous = pos
+            previousDay = day
         }
     }
-    Text("区间最低 ${low.investmentText()} 元", style = MaterialTheme.typography.labelSmall)
-    Text("${points.first().day} 至 ${points.last().day}", style = MaterialTheme.typography.bodySmall)
+    Text("区间最低 ${low.investmentText()}${unit}", style = MaterialTheme.typography.labelSmall)
+    Text("${points.first().first} 至 ${points.last().first}", style = MaterialTheme.typography.bodySmall)
+    if (hasGaps) Text(gapNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

@@ -3,6 +3,7 @@ package com.shadow.app.life
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
@@ -64,6 +65,10 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
         Text(title,style=MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){for((value,label) in choices)FilterChip(key==value,{update(value)},label={Text(label)})}
     }
+    var showFilters by rememberSaveable { mutableStateOf(false) }
+    var report by rememberSaveable { mutableStateOf("merchants") }
+    OutlinedButton(onClick = { showFilters = !showFilters }) { Text(if (showFilters) "收起统计条件" else "统计条件") }
+    if (showFilters) {
     select("截至所选月份",listOf(1,3,6,12).associate{it.toString() to "$it 个月"},settings.months.toString()){m.stats(settings.copy(months=it.toInt()))}
     select("消费场景",financeScenes,settings.scene){m.stats(settings.copy(scene=it))}
     select("商户排序",merchantRanks,settings.merchants){m.stats(settings.copy(merchants=it))}
@@ -73,8 +78,15 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
         FilterChip(selected=m.category==null,onClick={m.search(m.query,null)},label={Text("全部")})
         for((key,label) in financeCategories)FilterChip(selected=m.category==key,onClick={m.search(m.query,key)},label={Text(label)})
     }
-    val body=p.body;val coverage=body.getJSONObject("coverage")
-    Text("覆盖 ${coverage.getInt("orders")} 笔订单 · ${coverage.getInt("merchant_known")} 笔有商户 · ${coverage.getInt("payment_known")} 笔有金额")
+    }
+    val body = p.body
+    val coverage = body.getJSONObject("coverage")
+    val from = m.period.minusMonths(settings.months - 1L)
+    ValuePanel(if (from == m.period) "$from · 消费覆盖" else "$from 至 ${m.period} · 消费覆盖",
+        "${coverage.getInt("orders")} 笔订单") {
+        ValueFacts(listOf("有商户" to "${coverage.getInt("merchant_known")} 笔") + if (coverage.optBoolean("money_authorized",true))
+            listOf("有金额" to "${coverage.getInt("payment_known")} 笔") else emptyList())
+    }
     val orders=body.optJSONObject("order_page")
     if(orders!=null){
         Text("订单明细 · ${orders.getInt("total")} 笔",style=MaterialTheme.typography.titleMedium)
@@ -82,14 +94,49 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
             source(DayRecordTarget("money","purchase",r.getString("record_id"),null))
         }
     }
-    Text("商户排行",style=MaterialTheme.typography.titleLarge)
-    for(r in body.reviewRows("merchants")){
-        val name=r.getString("canonical_name");val net=r.reviewRows("spend").mapNotNull{t->moneyLine(t,"net")}
-        ReviewRow(name,(listOf("${r.getInt("orders")} 笔订单")+net).joinToString(" · ")){m.search(name)}
+    val reports = linkedMapOf("merchants" to "商户排行", "items" to "商品排行")
+    if (body.has("time_distribution")) reports["time_distribution"] = "时段"
+    if (body.has("monthly")) reports["monthly"] = "月份"
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for ((key,label) in reports) FilterChip(selected = report == key,onClick = { report = key },label = { Text(label) })
     }
-    Text("商品排行",style=MaterialTheme.typography.titleLarge)
-    for(r in body.reviewRows("items")){
-        val spend=r.reviewRows("line_spend").mapNotNull{t->moneyLine(t,"amount")}
-        ReviewRow(r.getString("canonical_name"),(listOf("${r.getInt("purchased_orders")} 笔购买","${r.getInt("confirmed_consumptions")} 次确认摄入")+spend).joinToString(" · ")){product(r.getString("canonical_name"))}
+    val scope = listOfNotNull(financeScenes[settings.scene].takeIf { settings.scene.isNotEmpty() }, m.category?.let(financeCategories::get), m.query.takeIf(String::isNotBlank))
+    val ordering = when (report) { "merchants" -> merchantRanks[settings.merchants]; "items" -> itemRanks[settings.items]; else -> null }
+    if (ordering != null || scope.isNotEmpty()) Text((scope + listOfNotNull(ordering?.let { "按${it}排序" })).joinToString(" · "),
+        style = MaterialTheme.typography.labelLarge)
+    val rows = body.reviewRows(report)
+    if (rows.isEmpty()) Text("当前条件下暂无统计。")
+    val counts = when (report) {
+        "merchants" -> if (settings.merchants == "orders") "orders" else null
+        "items" -> settings.items.takeIf { it == "purchased_orders" || it == "confirmed_consumptions" }
+        else -> "orders"
+    }
+    val moneyKey = if (report == "items") "amount" else if (settings.merchants == "gross_spend") "gross" else "net"
+    val moneyTable = if (report == "items") "line_spend" else "spend"
+    val bucketNames = mapOf("morning" to "早晨", "lunch" to "午间", "afternoon" to "下午", "dinner" to "晚间", "late_night" to "深夜", "unknown" to "时段未知")
+    val values = rows.map { row -> if (counts != null) row.reviewText(counts)?.toBigDecimalOrNull()
+        else row.reviewRows(moneyTable).find { it.reviewText("currency") == "CNY" }?.reviewText(moneyKey)?.toBigDecimalOrNull() }
+    val maximum = values.filterNotNull().maxOrNull()
+    for ((index,row) in rows.withIndex()) {
+        val title = when (report) {
+            "monthly" -> row.getString("month")
+            "time_distribution" -> bucketNames[row.getString("bucket")] ?: row.getString("bucket")
+            else -> row.getString("canonical_name")
+        }
+        val value = if (counts == null) values[index]?.let { "$it CNY" } ?: "无 CNY 金额"
+            else row.getString(counts) + if (counts == "confirmed_consumptions") " 次确认摄入" else " 笔订单"
+        val detail = buildList {
+            if (report == "items") {
+                if (counts != "purchased_orders") add("${row.getInt("purchased_orders")} 笔购买")
+                if (counts != "confirmed_consumptions") add("${row.getInt("confirmed_consumptions")} 次确认摄入")
+                addAll(row.reviewRows("line_spend").mapNotNull { moneyLine(it, "amount")?.let { amount -> "商品金额 $amount" } })
+            } else {
+                if (counts != "orders") add("${row.getInt("orders")} 笔订单")
+                row.reviewText("confirmed_meals")?.let { add("$it 餐") }
+                addAll(row.reviewRows("spend").mapNotNull { moneyLine(it, "net")?.let { amount -> "净支出 $amount" } })
+            }
+        }.joinToString(" · ")
+        val open: (() -> Unit)? = when(report) { "merchants" -> ({ m.search(title) }); "items" -> ({ product(title) }); else -> null }
+        ValueEntry(title, value, detail, valueFraction(values[index], maximum), open = open)
     }
 }

@@ -7,6 +7,8 @@ import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
@@ -60,6 +62,9 @@ class FoliantWorkspaceTest {
         scroll("全部持仓")
         ui.onNodeWithText("全部持仓").performClick()
         ui.onNodeWithText("搜索名称或代码").performTextInput("证券乙")
+        scroll("持仓成本占比 66.7%")
+        ui.onNodeWithText("持仓成本占比 66.7%").assertIsDisplayed()
+        capture("股票成本占比")
         scroll("证券乙")
         ui.onNode(hasText("证券乙") and !hasSetTextAction()).performClick()
         scroll("查看这只证券的成交")
@@ -81,7 +86,8 @@ class FoliantWorkspaceTest {
                 "total_mv":1950.60,"confirmed_daily_pnl":2.6,"holdings":[{"code":"000001","name":"示例指数基金","shares":1500,"mv":1950.60},{"code":"000002","name":"基金乙","shares":12,
                 "mv":null,"state":"pending_disclosure","nav_date":"2026-11-18","unknown_cost_history":true}]}""")
             "funds/000002/history" -> JSONObject("""{"code":"000002","transaction_count":1,
-                "navs":[{"nav_date":"2026-11-18","unit_nav":1.3456}],
+                "navs":[{"nav_date":"2026-11-18","unit_nav_kind":"confirmed","unit_nav":1.3456},{"nav_date":"2026-11-17","unit_nav_kind":"confirmed","unit_nav":null},
+                    {"nav_date":"2026-11-12","unit_nav_kind":"confirmed","unit_nav":1.312},{"nav_date":"2026-11-10","unit_nav_kind":"confirmed","unit_nav":1.32}],
                 "transactions":[{"txn_type":"申购","trade_date":"2026-10-10","amount":10,"history_status":"legacy_unverified"}]}""")
             "fund-plans" -> JSONObject("""{"plans":[{"id":4,"code":"000002","name":"基金乙","period":"weekly",
                 "day_of":5,"enabled":1,"amount":100}],"pending":[{"occurrence_id":"sample","plan_id":4,
@@ -92,12 +98,16 @@ class FoliantWorkspaceTest {
         capture("基金持仓")
         scroll("基金乙")
         ui.onNodeWithText("基金乙").performClick()
-        scroll("净值日期")
+        scroll("披露日期")
         scroll("2026-11-18")
         ui.onNodeWithText("2026-11-18").assertIsDisplayed()
-        scroll("查看净值与基金流水")
-        ui.onNodeWithText("查看净值与基金流水").performClick()
+        scroll("查看历史披露与流水")
+        ui.onNodeWithText("查看历史披露与流水").performClick()
+        scroll("区间最低 1.312")
+        ui.onNodeWithText("未记录的日期留白。").performScrollTo().assertIsDisplayed()
+        capture("基金历史净值")
         scroll("单位净值 1.3456")
+        scroll("基金流水")
         ui.onNodeWithText("基金流水").performClick()
         scroll("历史流水 · 尚未核验")
         back()
@@ -108,7 +118,72 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("100 元 · 部分确认").performClick()
         scroll("每周五")
         ui.onNodeWithText("每周五").assertIsDisplayed()
+        capture("定投周期")
     }
+    @Test fun moneyFundChartsReportedRatesAndPreservesUntypedOlderDisclosures() {
+        val history = JSONObject("""{"code":"000003","navs":[
+            {"nav_date":"2026-11-22","unit_nav":1,"unit_nav_kind":"accounting_reference","reported_unit_nav":"1.0000","income_per_10000":"-0.000012345678901234","yield_7d":"1.234567890123450"},
+            {"nav_date":"2026-11-21","unit_nav":1,"unit_nav_kind":"accounting_reference","income_per_10000":"0","yield_7d":null},
+            {"nav_date":"2026-11-20","unit_nav":1,"acc_nav":1.03},
+            {"nav_date":"2026-11-19","unit_nav":1,"unit_nav_kind":"accounting_reference","yield_7d":"0"}],"transactions":[]}""")
+        render("funds", read = { path, _ -> when (path) {
+            "me" -> JSONObject("""{"mobile_views":["funds","fund-history"]}""")
+            "funds" -> JSONObject("""{"holdings":[{"name":"货币基金样本","code":"000003","nav":1,"unit_nav_kind":"accounting_reference","reported_unit_nav":"1.0000","yield_7d":"1.234567890123450"}]}""")
+            "funds/000003/history" -> history
+            else -> error(path)
+        } })
+        scroll("货币基金样本")
+        ui.onNodeWithText("货币基金样本").performClick()
+        scroll("1.0000 元")
+        scroll("1.234567890123450%")
+        scroll("查看历史披露与流水")
+        ui.onNodeWithText("查看历史披露与流水").performClick()
+        scroll("每万份收益走势")
+        ui.onNodeWithText("单位净值走势").assertDoesNotExist()
+        scroll("-0.000012345678901234")
+        val reading = mutableListOf<TextLayoutResult>()
+        ui.onNodeWithText("-0.000012345678901234", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { getLayout -> getLayout(reading) }
+        assertEquals(1, reading.single().lineCount)
+        scroll("1.234567890123450%")
+        capture("货币基金历史披露")
+        scroll("会计参考值 1.0000")
+        scroll("未披露")
+        scroll("已存披露值（口径未注明） 1")
+        scroll("累计栏原值 1.03")
+        scroll("历史披露")
+        ui.onAllNodesWithText("七日年化收益率")[0].performClick()
+        scroll("七日年化收益率走势")
+        scroll("区间最低 0%")
+    }
+
+    @Test fun missingUnitCostShowsOnlyTheKnownPortionAndSuppressesWeights() {
+        val data = JSONObject(portfolio)
+        data.getJSONArray("holdings").getJSONObject(0).put("cost_price", JSONObject.NULL)
+        render(read = { _, _ -> data })
+        scroll("已知持仓成本 · 40 元（1 / 2 只）")
+        ui.onAllNodes(hasText("成本占比", substring = true)).assertCountEquals(0)
+    }
+
+    @Test fun intradayObservationsKeepTheSavedActionAndDataQualityTogether() {
+        render("intraday", read = { path, _ -> when (path) {
+            "me" -> JSONObject("""{"mobile_views":["intraday"]}""")
+            "intraday" -> JSONObject("""{"trade_date":"2026-11-20","generated_at":"2026-11-20T11:21:00+08:00",
+                "status":"partial","holdings":[{"name":"样本甲","symbol":"111111","action_cn":"观察","reason":"等待确认","price_actionable":false},
+                {"name":"样本乙","symbol":"222222","action_cn":"观察","reason":"等待披露","price_actionable":true}],
+                "formal_top5":[],"formal_top15_watch":[]}""")
+            else -> error(path)
+        } })
+        scroll("数据不全")
+        scroll("2 只")
+        ui.onNodeWithText("2 只").assertIsDisplayed()
+        scroll("报价条件未满足")
+        capture("盘中观察分组")
+        scroll("观察名单")
+        ui.onNodeWithText("观察名单").performClick()
+        scroll("这份快照没有观察名单记录。")
+    }
+
     @Test fun oldServerKeepsStockPortfolioAndTradesWithoutCallingUnknownPrivateRoutes() {
         val calls = mutableListOf<String>()
         val legacy = JSONObject(portfolio).apply { remove("mobile_views") }

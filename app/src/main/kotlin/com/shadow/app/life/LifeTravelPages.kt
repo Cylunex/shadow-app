@@ -75,7 +75,10 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
         }
         when(kind){
             "place"->{
-                item{Text(listOfNotNull(row.travelText("address"),row.travelText("latitude"),row.travelText("longitude")).joinToString(" · "))}
+                item{
+                    row.travelText("address")?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
+                    LifeMetricGrid(row.readings(Triple("latitude","纬度","°"),Triple("longitude","经度","°")))
+                }
                 item{Text(if(row.getBoolean("favorite"))"已标记喜欢" else "已收藏地点")}
                 item{val tags=travelPlaceTags(row);if(tags.isNotEmpty())Text(tags.joinToString(" · "))
                     if(TravelEdit.Place.cap in caps)TravelButton("编辑地点"){start(TravelEdit.Place,JSONObject().put("base",id).put("revision",row.getInt("revision"))
@@ -108,14 +111,31 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                     start(TravelEdit.Map,travelForm(data,TravelEdit.Map).put("base",id).put("revision",row.getInt("revision")))
                 }}
             }
-            "track"->item{Text("轨迹记录 ${row.getJSONArray("points").length()} 个坐标点");Text(row.getString("created_at"))}
+            "track"->item{
+                val readings = remember(row,data.zone) {
+                    val points=row.travelRows("points")
+                    val heights=points.mapNotNull{it.travelText("elevation_m")?.toDoubleOrNull()?.takeIf(Double::isFinite)}
+                    val times=points.mapNotNull{p->p.travelText("recorded_at")?.let{runCatching{java.time.Instant.parse(it)}.getOrNull()}}
+                    val formatter=java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(data.zone)
+                    buildList {
+                        add("采样点" to "${points.size} 个")
+                        if(heights.isNotEmpty()) add("采样海拔范围" to "${insightNumber(heights.min())} 至 ${insightNumber(heights.max())} m")
+                        if(times.isNotEmpty()) {
+                            add("最早采样" to formatter.format(times.min()))
+                            add("最晚采样" to formatter.format(times.max()))
+                        }
+                    }
+                }
+                LifeMetricGrid(readings)
+                Text("轨迹创建于 ${row.getString("created_at")}",style=MaterialTheme.typography.bodySmall)
+            }
             "day_plan"->{
                 val date=row.getString("plan_date");val stops=row.travelRows("items")
                 if(writable&&TravelEdit.Day.cap in caps)item{TravelButton("添加停留"){start(TravelEdit.Day,travelForm(data,TravelEdit.Day,date))}}
                 items(stops.size){index->val stop=stops[index]
-                    Column{TravelHeading("${index+1}. "+stop.getString("title"))
-                        stop.travelText("starts_at")?.let{Text(java.time.Instant.parse(it).atZone(data.zone).toLocalTime().toString())}
-                        stop.travelText("note")?.let{Text(it)};stop.travelText("place_id")?.let{TravelButton("打开收藏地点"){openPlace(it)}}
+                    Column{ItineraryLine(stop.travelText("starts_at")?.let{java.time.Instant.parse(it).atZone(data.zone).format(itineraryTime)},
+                            "停留 ${index+1}",stop.getString("title"),stop.travelText("note"))
+                        stop.travelText("place_id")?.let{TravelButton("打开收藏地点"){openPlace(it)}}
                         stop.travelText("place_id")?.takeIf{p->data.rows("places").any{it.getString("id")==p && travelPoint(it.travelText("latitude"),it.travelText("longitude"))!=null}}?.let{place->
                             TravelButton("在地图定位"){focused=place;scope.launch{list.animateScrollToItem(1)}}
                         }
@@ -140,6 +160,7 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                 }
             }
             "checklist"->{
+                item { BagProgress(row.travelRows("items")) }
                 if(writable&&TravelEdit.Check.cap in caps)item{TravelButton("添加行李"){start(TravelEdit.Check,travelForm(data,TravelEdit.Check))}}
                 items(row.travelRows("items")){r->TravelBagRow(r,writable&&TravelEdit.Check.cap in caps,remove={
                     start(TravelEdit.Check,travelForm(data,TravelEdit.Check).put("item",r.getString("id")).put("remove",true));model.submit()
@@ -167,7 +188,9 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
             "version"->{
                 row.travelText("note")?.let{item{Text(it)}}
                 val snapshot=row.getJSONObject("snapshot")
-                items(snapshot.travelRows("days")){day->Column{TravelHeading(day.getString("plan_date"));for(s in day.travelRows("items"))Text(s.getString("title"))}}
+                items(snapshot.travelRows("days")){day->Column{TravelHeading(day.getString("plan_date"));day.travelRows("items").forEachIndexed { index,s ->
+                    ItineraryLine(s.travelText("starts_at")?.let { java.time.Instant.parse(it).atZone(data.zone).format(itineraryTime) },"停留 ${index+1}",s.getString("title"),s.travelText("note"))
+                }}}
                 if(TravelEdit.Run.cap in caps)item{TravelButton("按此版本开始行程"){start(TravelEdit.Run,JSONObject().put("version",id));model.submit()}}
             }
             "run"->{

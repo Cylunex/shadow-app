@@ -134,11 +134,7 @@ class LifeReviewActivity : ComponentActivity() {
         }
         LifeReviewSection.Wellness -> {
             Row { for (n in listOf(7,30,90)) TextButton(enabled=n!=model.days,onClick={model.window(n)}) { Text("$n 天") } }
-            for ((key,title) in listOf("current" to "本期","previous" to "前一期")) {
-                val period=page.info.getJSONObject(key)
-                SectionHeading("$title · ${period.getString("from")} 至 ${period.getString("to")}")
-                for (line in wellnessLines(period)) Text(line)
-            }
+            WellnessComparison(page.info.getJSONObject("current"),page.info.getJSONObject("previous"))
             WellnessDayEvidence(page.info,model.date,meals,project)
             limitations(page.info).forEach { Text(it,style=MaterialTheme.typography.bodySmall) }
         }
@@ -155,18 +151,38 @@ class LifeReviewActivity : ComponentActivity() {
             Button(onClick={model.begin(ReviewEdit.Event)}) { Text("新增间隔事项") }
             for (r in page.rows) {
                 val last=r.reviewRows("history").firstOrNull()
-                ReviewRow(r.getString("name"),if (r.optBoolean("archived")) "已归档" else last?.let { "上次 ${it.getString("occurred_on")} · 距所选日 ${it.getInt("days_ago")} 天" } ?: "还没有发生记录") { open(section,r.getString("id"),model.date) }
+                Surface(onClick = { open(section, r.getString("id"), model.date) }, modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(r.getString("name"), style = MaterialTheme.typography.titleMedium)
+                        if (r.optBoolean("archived")) DataCaption("已归档")
+                        if (last != null) {
+                            Text("${last.getInt("days_ago")} 天", style = MaterialTheme.typography.headlineSmall)
+                            DataCaption("距所选日 · 上次 ${last.getString("occurred_on")}")
+                        } else DataCaption("还没有发生记录")
+                    }
+                }
             }
         } else row?.let { event ->
             SectionHeading(event.getString("name"))
             if (!event.optBoolean("archived")) Button(onClick={model.begin(ReviewEdit.Occurrence,JSONObject().put("event_id",event.getString("id")))}) { Text("记一次") }
             OutlinedButton(onClick={model.begin(ReviewEdit.Event,event)}){ Text("编辑事项") }
-            for (h in event.reviewRows("history")) {
-                TextButton(onClick={project(dayRecordForCard("interval_occurrence",h.getString("id"),event.getString("id")))}) { Text("打开发生记录") }
-                val info=listOfNotNull(h.reviewText("interval_days")?.let{"距前次 $it 天"},h.reviewText("note"),
-                    h.reviewText("source_kind")?.let { if(it=="service_card_use") "来自服务卡使用记录" else "来自物品记录" }).joinToString(" · ")
-                ReviewRow(h.getString("occurred_on"),info) {
-                    model.begin(ReviewEdit.Occurrence,JSONObject(h.toString()).put("event_id",event.getString("id")))
+            val history = event.reviewRows("history")
+            val intervals = history.mapNotNull { it.reviewText("interval_days")?.toIntOrNull() }
+            val longest = intervals.maxOrNull() ?: 0
+            for (h in history) {
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(h.getString("occurred_on"), style = MaterialTheme.typography.titleMedium)
+                        h.reviewText("interval_days")?.toIntOrNull()?.let { days ->
+                            DataCaption("距前次 $days 天")
+                            if (longest > 0) ComparisonBar(days.toFloat() / longest)
+                        }
+                        h.reviewText("note")?.let { Text(it) }
+                        h.reviewText("source_kind")?.let { DataCaption(if (it == "service_card_use") "来自服务卡使用记录" else "来自物品记录") }
+                        TextButton(onClick={project(dayRecordForCard("interval_occurrence",h.getString("id"),event.getString("id")))}) { Text("打开发生记录") }
+                        TextButton(onClick={model.begin(ReviewEdit.Occurrence,JSONObject(h.toString()).put("event_id",event.getString("id")))}) { Text("编辑发生记录") }
+                    }
                 }
             }
             if (event.reviewRows("history").isEmpty()) Text("截至所选日，还没有发生记录。")
@@ -174,7 +190,7 @@ class LifeReviewActivity : ComponentActivity() {
         LifeReviewSection.Labs -> if (!detail) {
             model.metric?.let { SectionHeading("同项历次结果 · $it") }
             Button(onClick={model.begin(ReviewEdit.Lab)}) { Text("从报告填写指标") }
-            for (r in page.rows) ReviewRow("${r.getString("raw_name")} · ${labValue(r)}","${r.getString("tested_on")} · ${r.getString("report_title")}") { open(section,r.getString("id"),null) }
+            for (r in page.rows) LabReading(r,"${r.getString("tested_on")} · ${r.getString("report_title")}") { open(section,r.getString("id"),null) }
         } else row?.let {
             SectionHeading(it.getString("raw_name")); Text(labValue(it),style=MaterialTheme.typography.headlineMedium)
             Text("检验日期 ${it.getString("tested_on")}"); it.reviewText("reference")?.let{ref->Text("原报告参考范围 $ref")}
@@ -190,7 +206,12 @@ class LifeReviewActivity : ComponentActivity() {
             Text("${it.reviewText("started_at") ?: it.getString("started_on")} 至 ${it.reviewText("ended_at") ?: it.reviewText("ended_on") ?: "尚未结束"}")
             Text("记录时区 ${it.getString("time_zone")}")
             it.reviewText("note")?.let { note->Text(note) }
-            for (p in it.reviewRows("points")) ReviewRow(pointTime(p,it.getString("time_zone")),pointSummary(p))
+            for ((date, points) in it.reviewRows("points").sortedBy { p -> java.time.Instant.parse(p.getString("at")) }
+                .groupBy { p -> pointTime(p,it.getString("time_zone")).substringBefore(" ") }) {
+                Text(date, style=MaterialTheme.typography.titleMedium)
+                for (point in points) ItineraryLine(pointTime(point,it.getString("time_zone")).substringAfter(" "),"进展",
+                    point.reviewText("severity")?.let { score -> "程度 $score/10" } ?: "记录",point.reviewText("note"))
+            }
             Button(onClick={model.begin(ReviewEdit.Episode,it)}) { Text("补充进展或结束时间") }
         }
         LifeReviewSection.Evening -> EveningReview(model,page,project)

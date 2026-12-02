@@ -29,10 +29,18 @@ import java.time.LocalDate
             profile.optJSONArray("groups")?.let { a -> if(a.length()>0) Text(List(a.length()){diningGroups[a.getString(it)]}.filterNotNull().joinToString("、")) }
             if(!profile.isNull("staple")) Text(if(profile.getBoolean("staple")) "主食" else "非主食")
             profile.optJSONObject("portion")?.let { p ->
-                Text("每份　"+p.diningText("quantity")+p.diningText("unit")+
-                    p.diningText("grams").takeIf(String::isNotEmpty)?.let { " · ${it} 克" }.orEmpty())
-                Text((if(p.optBoolean("estimated")) "估算依据　" else "份量依据　")+p.diningText("basis"))
-                p.optJSONObject("nutrients")?.let { n -> diningNutrients.forEach { (key,label) -> if (!n.isNull(key)) Text("$label　"+n.diningText(key)) } }
+                val portion = listOfNotNull((p.diningText("quantity") + p.diningText("unit")).takeIf(String::isNotEmpty),
+                    p.diningText("grams").takeIf(String::isNotEmpty)?.let { "$it 克" }).joinToString(" · ")
+                ValuePanel(if (p.optBoolean("estimated")) "每份用量 · 估算" else "每份用量", portion.ifBlank { "未记录" }) {
+                    p.diningText("basis").takeIf(String::isNotBlank)?.let { Text("份量依据 · $it",style=MaterialTheme.typography.bodySmall) }
+                    p.optJSONObject("nutrients")?.let { n ->
+                        ValueFacts(diningNutrients.mapNotNull { (key,label) ->
+                            n.diningText(key).takeIf(String::isNotEmpty)?.let { value ->
+                                label.substringBefore("（") to "$value ${label.substringAfter("（").substringBefore("）")}"
+                            }
+                        })
+                    }
+                }
             }
         }
         row.diningRows("evidence").forEach { evidence ->

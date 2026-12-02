@@ -109,28 +109,35 @@ class LifeMealItemsActivity : ComponentActivity() {
                 else if (failure != null) Text(requireNotNull(failure)) else LinearProgressIndicator(Modifier.fillMaxWidth())
             })
     }
+    val foods = remember(data.items) { data.items.map { JSONObject(it.input).mealFoodForDisplay() } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Text("${data.meal.date} · ${mealLabels[data.meal.type] ?: data.meal.type}", style = MaterialTheme.typography.titleLarge)
+            data.meal.recordedTime()?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
+            mealEnergy(foods)?.let { (value,coverage) ->
+                ValuePanel("本餐已记录摄入",value) { Text(coverage,style = MaterialTheme.typography.bodySmall) }
+            }
             data.meal.note?.let { Text(it) }
         }
         item { FilledTonalButton(onClick = { begin(MealAction.AddFood, null) }) { Text("添加菜品") } }
-        items(data.items, key = { it.id }) { item ->
-            val values = remember(item) { JSONObject(item.input) }
-            Column {
-                Text(values.getString("name"), style = MaterialTheme.typography.titleMedium)
-                values.mealText("quantity")?.let { Text(it + " " + values.optString("unit")) }
-                nutrientFields.forEach { (key, label) -> values.mealText(key)?.let { Text("$label · $it") } }
-                values.mealText("evidence_note")?.let { Text("依据 · $it") }
+        items(data.items.size,key = { data.items[it].id }) { index ->
+            val item = data.items[index]
+            MealFoodRow(foods[index]) {
                 FlowRow {
                     TextButton(onClick = { begin(MealAction.EditFood, item) }) { Text("更正这道菜") }
                     TextButton(onClick = { begin(MealAction.RemoveFood, item) }) { Text("移除此项") }
                 }
-                HorizontalDivider()
             }
         }
         item { Text("付款记录", style = MaterialTheme.typography.titleLarge) }
-        items(data.payments, key = { it.recordId }) { payment -> TextButton(onClick = { openPayment(payment) }) { Text(payment.label) } }
+        if (data.payments.isEmpty()) item { Text("暂无可见的付款记录。") }
+        for ((currency, payments) in data.payments.groupBy { it.currency }) {
+            if (currency != null) item { Text("$currency · ${payments.size} 笔",style = MaterialTheme.typography.labelLarge) }
+            items(payments,key = { it.recordId }) { payment ->
+                if (payment.currency != null) ValueEntry("付款",payment.label,payment.description) { openPayment(payment) }
+                else ReviewRow(payment.label.ifBlank { "关联收支" }, "", { openPayment(payment) })
+            }
+        }
         item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { begin(MealAction.LinkPayment, null) }) { Text("关联已有支出") }
             OutlinedButton(onClick = { begin(MealAction.Payment, null) }) { Text("补记实际付款") }

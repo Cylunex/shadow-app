@@ -218,3 +218,19 @@ internal data class LibraryEdit(
         return JournalCommand(action.capability, input)
     }
 }
+
+
+/** Only replace the default reading view when the current body is still the generated investment note. */
+internal fun libraryInvestment(article: LifeArticle, owner: com.shadow.life.ProductSession): InvestmentPages? {
+    val body = article.text ?: return null
+    for (source in article.sources) {
+        val raw = source.text?.takeIf { source.kind == "text" && it.length <= 20_000 && it.startsWith("{") } ?: continue
+        val matched = runCatching {
+            InvestmentPages.restore(raw).takeIf { pages ->
+                pages.evidence.date.toString() == source.date && pages.command(owner).second.getString("text") == body
+            }
+        }.getOrNull()
+        if (matched != null) return matched
+    }
+    return null
+}

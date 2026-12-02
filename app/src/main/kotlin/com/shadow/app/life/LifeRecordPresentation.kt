@@ -1,0 +1,199 @@
+package com.shadow.app.life
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import com.shadow.app.MetricGrid
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
+
+internal data class LifeProgress(val completed: Int, val total: Int)
+internal fun JSONObject.lifeProgress(key: String): LifeProgress? {
+    val rows = optJSONArray(key) ?: return null
+    val states = (0 until rows.length()).map { rows.getJSONObject(it).optString("state") }
+    return LifeProgress(states.count { it == "completed" }, states.count { it != "cancelled" })
+}
+
+internal sealed interface CollectionPreview {
+    data class Money(val amount: String?, val type: String?) : CollectionPreview
+    data class Project(val goal: String?, val actions: LifeProgress?, val milestones: LifeProgress?) : CollectionPreview
+    data class Item(val location: String?, val returnBy: String?, val warranty: String?) : CollectionPreview
+    data class Library(val type: String, val source: String?, val excerpt: String?) : CollectionPreview
+    data class Event(val domain: String) : CollectionPreview
+}
+
+internal fun recordKindTitle(kind: String) = when (kind) {
+    "project" -> "项目"; "action_completion" -> "行动"; "owned_item" -> "物品"; "owned_item_event" -> "物品经历"
+    "meal" -> "餐食"; "purchase" -> "购买"; "money_entry" -> "收支"; "return_case" -> "售后"
+    "workout_session" -> "训练"; "workout_plan" -> "训练计划"; "measurement", "observation", "weight_sample" -> "测量"
+    "daily_activity" -> "每日活动"; "daily_wellbeing" -> "晨起感受"; "sleep_session" -> "睡眠"; "habit_log" -> "习惯"
+    "trip" -> "旅程"; "reservation" -> "预订"; "visit" -> "到访"; "trip_segment" -> "路段"
+    "library_item" -> "资料"; "activity_capture" -> "采集活动"; "library_annotation" -> "批注"
+    "interval_occurrence" -> "间隔记录"; "service_card_use" -> "次卡使用"
+    else -> null
+}
+
+@Composable internal fun LifeMetricGrid(metrics: List<Pair<String, String>>) =
+    MetricGrid(metrics, MaterialTheme.typography.titleLarge, MaterialTheme.colorScheme.surfaceContainerHigh)
+
+@Composable internal fun DataCaption(text: String) {
+    Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable internal fun LifeProgressMeter(label: String, value: LifeProgress) {
+    if (value.total == 0) return
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text("$label  ${value.completed} / ${value.total}", style = MaterialTheme.typography.labelLarge)
+        LinearProgressIndicator(progress = { value.completed.toFloat() / value.total }, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable internal fun CollectionRecord(row: CollectionRow, preview: (@Composable () -> Unit)?, open: (() -> Unit)?) {
+    val colors = MaterialTheme.colorScheme
+    val tap = if (open == null) Modifier else Modifier.clickable(onClick = open)
+    Surface(Modifier.fillMaxWidth().padding(vertical = 3.dp), color = colors.surfaceContainerLow, shape = MaterialTheme.shapes.medium) {
+        Column(tap.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            val data = row.previewData
+            when (data) {
+                is CollectionPreview.Money -> {
+                    DataCaption(listOfNotNull(data.type ?: row.kindLabel, row.date).joinToString(" · "))
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val amount = data.amount
+                        if (amount == null || maxWidth < 270.dp || LocalDensity.current.fontScale > 1.3f || amount.length > 16) {
+                            Column { RecordTitle(row.title); amount?.let { MoneyAmount(it) } }
+                        } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) { RecordTitle(row.title) }; MoneyAmount(amount)
+                        }
+                    }
+                    row.supporting?.let { DataCaption(it) }
+                }
+                is CollectionPreview.Project -> {
+                    row.state?.let { DataCaption(it) }
+                    RecordTitle(row.title)
+                    data.goal?.let { Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                    data.actions?.let { LifeProgressMeter("已完成行动", it) }
+                    data.milestones?.let { LifeProgressMeter("已达成里程碑", it) }
+                    row.date?.let { DataCaption("截止 $it") }
+                }
+                is CollectionPreview.Item -> {
+                    RecordTitle(row.title)
+                    val location = listOfNotNull(row.state, data.location).joinToString(" · ")
+                    if (location.isNotEmpty()) DataCaption(location)
+                    data.returnBy?.let { Text("可退至 $it", style = MaterialTheme.typography.bodyMedium) }
+                    data.warranty?.let { DataCaption("保修至 $it") }
+                }
+                is CollectionPreview.Library -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (preview != null) preview() else Icon(Icons.Outlined.Info, null, tint = colors.primary)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        DataCaption(listOfNotNull(data.type, row.date, data.source).joinToString(" · "))
+                        RecordTitle(row.title)
+                        data.excerpt?.let { Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium) }
+                        row.supporting?.takeIf { it != data.excerpt }?.let { DataCaption(it) }
+                    }
+                }
+                is CollectionPreview.Event -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val icon = when (data.domain) {
+                        "travel" -> Icons.Outlined.Place
+                        "health" -> Icons.Outlined.FavoriteBorder
+                        "meals" -> Icons.Outlined.DateRange
+                        "plans" -> Icons.Outlined.CheckCircle
+                        else -> Icons.Outlined.DateRange
+                    }
+                    Icon(icon, null, tint = colors.primary)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        DataCaption(listOfNotNull(row.kindLabel, row.date, row.state).joinToString(" · "))
+                        RecordTitle(row.title)
+                        row.supporting?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    }
+                }
+                null -> { RecordTitle(row.title); if (row.subtitle.isNotBlank()) DataCaption(row.subtitle) }
+            }
+        }
+    }
+}
+
+@Composable private fun RecordTitle(title: String) { Text(title, style = MaterialTheme.typography.titleMedium) }
+@Composable private fun MoneyAmount(amount: String) {
+    Text(amount, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+}
+
+
+private fun collectionSections(section: LifeCollection, rows: List<CollectionRow>): List<Pair<String?, List<CollectionRow>>> {
+    // Project and inventory endpoints return a bounded snapshot. Search results retain their server ranking.
+    val groups = when (section) {
+        LifeCollection.Plans -> rows.groupBy { it.state ?: "未注明状态" }
+        LifeCollection.Items -> rows.groupBy { (it.previewData as? CollectionPreview.Item)?.location ?: "未注明位置" }
+        else -> return listOf(null to rows)
+    }
+    if (groups.size < 2) return listOf(null to rows)
+    return groups.map { (label, records) -> label to records }
+}
+
+internal data class CollectionBand(val key: String, val rows: List<CollectionRow> = emptyList(), val heading: String? = null)
+
+internal fun collectionLayout(section: LifeCollection, rows: List<CollectionRow>, pairImages: Boolean): List<CollectionBand> = buildList {
+    val batches = rows.mapNotNull { it.batch }.groupingBy { it }.eachCount()
+    val seen = mutableSetOf<String>()
+    for ((title, records) in collectionSections(section, rows)) {
+        if (title != null) add(CollectionBand("group/$title", heading = "$title · ${records.size}"))
+        for (band in collectionBands(records, pairImages)) {
+            val row = band.first()
+            val batch = row.batch
+            if (batch != null && batches.getValue(batch) > 1 && seen.add(batch)) {
+                add(CollectionBand("batch/$batch", heading = "同批上传 · ${batches.getValue(batch)} 条"))
+            }
+            add(CollectionBand(row.key, band))
+        }
+    }
+}
+
+/** Preserve server order and keep an upload heading with its photos when the next page arrives. */
+internal fun collectionBands(rows: List<CollectionRow>, pairImages: Boolean): List<List<CollectionRow>> {
+    if (!pairImages) return rows.map(::listOf)
+    return buildList {
+        var index = 0
+        while (index < rows.size) {
+            val first = rows[index++]
+            val second = rows.getOrNull(index)
+            if (second != null && second.batch == first.batch) {
+                add(listOf(first, second))
+                index++
+            } else add(listOf(first))
+        }
+    }
+}
+
+@Composable internal fun LibraryImageTile(row: CollectionRow, thumbnail: (@Composable (String, Modifier) -> Unit)?, open: (() -> Unit)?) {
+    val tap = open?.let { Modifier.clickable(onClick = it) } ?: Modifier
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(tap.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth().aspectRatio(1.45f), contentAlignment = Alignment.Center) {
+                DataCaption("图片")
+                row.thumbnail?.let { thumbnail?.invoke(it, Modifier.fillMaxSize()) }
+            }
+            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                RecordTitle(row.title)
+                row.date?.let { DataCaption(it) }
+                val data = row.previewData as? CollectionPreview.Library
+                data?.source?.let { DataCaption(it) }
+                data?.excerpt?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+    }
+}
+
+@Composable internal fun ComparisonBar(fraction: Float) {
+    val shape = MaterialTheme.shapes.small
+    Box(Modifier.fillMaxWidth().height(5.dp).background(MaterialTheme.colorScheme.surfaceVariant, shape)) {
+        Spacer(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().background(MaterialTheme.colorScheme.primary, shape))
+    }
+}

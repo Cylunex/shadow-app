@@ -28,12 +28,19 @@ import org.json.JSONObject
             for((key,label) in mapOf("" to "全部","pending" to "待结算","settled" to "已结算"))FilterChip(model.query==key,{model.search(key)},label={Text(label)})
         }
         if(page.rows.isEmpty())Text("没有匹配的外币流水。")
-        page.rows.forEach{r->ReviewRow(r.reviewText("counterparty")?:r.getString("occurred_on"),lifeMoneyText(r.getString("amount"),r.getString("currency"),r.getInt("source_scale"))){open(r.getString("id"))}}
+        for ((currency, rows) in page.rows.groupBy { it.getString("currency") }) {
+            Text("$currency · ${rows.size} 笔", style = MaterialTheme.typography.titleMedium)
+            for (r in rows) ValueEntry(r.reviewText("counterparty") ?: "原币流水",
+                lifeMoneyText(r.getString("amount"),currency,r.getInt("source_scale")),
+                listOfNotNull(r.getString("occurred_on"),r.reviewText("entry_type")?.let(::lifeRecordLabel)).joinToString(" · ")) { open(r.getString("id")) }
+        }
         if(page.truncated)Text("当前显示最近 100 笔。")
         return
     }
     val r=page.rows.single();Text(r.reviewText("counterparty")?:"原币流水",style=MaterialTheme.typography.headlineSmall)
-    Text(lifeMoneyText(r.getString("amount"),r.getString("currency"),r.getInt("source_scale"))+" · "+r.getString("occurred_on"))
+    ValuePanel("原币 · " + r.getString("occurred_on"), lifeMoneyText(r.getString("amount"),r.getString("currency"),r.getInt("source_scale"))) {
+        r.reviewText("entry_type")?.let { Text(lifeRecordLabel(it) ?: it) }
+    }
     r.reviewText("base_amount")?.let{Text("参考换算 $it ${r.getString("base_currency")} · 汇率 ${r.getString("rate")}")
         r.reviewText("quoted_at")?.let{v->Text("报价时间 $v")};r.reviewText("source_ref")?.let{v->Text("报价来源 $v")}}
     val settlement=r.optJSONObject("settlement")

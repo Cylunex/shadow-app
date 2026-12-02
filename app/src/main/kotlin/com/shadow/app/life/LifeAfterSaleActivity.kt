@@ -158,12 +158,12 @@ class LifeAfterSaleActivity : ComponentActivity() {
 @Composable private fun MoneySummary(c: AfterSaleCase) {
     val code = c.product.currency
     val needsReview = c.refunds.any { it.needsReview }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("预计退款  ${lifeMoneyText(c.expected,code)}")
-        Text((if (needsReview) "原分摊合计  " else "已分摊到账  ") + lifeMoneyText(c.received,code))
-        val remaining=c.remaining.toBigDecimal()
+    val remaining = c.remaining.toBigDecimal()
+    ValuePanel(if (needsReview) "预计退款" else if (remaining.signum() < 0) "多到账" else "待到账",
+        lifeMoneyText(if (needsReview) c.expected else remaining.abs().toPlainString(),code)) {
+        ValueFacts(listOf("预计退款" to lifeMoneyText(c.expected,code), (if (needsReview) "原分摊合计" else "已分摊到账") to lifeMoneyText(c.received,code)))
         if (needsReview) Text("请核对这笔退款的分摊金额后再确认差额。")
-        else Text((if (remaining.signum() < 0) "多到账  " else "待到账  ") + lifeMoneyText(remaining.abs().toPlainString(),code))
+        else ValueBar(valueFraction(c.received.toBigDecimal(),c.expected.toBigDecimal()))
     }
 }
 

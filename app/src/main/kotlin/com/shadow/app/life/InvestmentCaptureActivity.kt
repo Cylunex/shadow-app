@@ -206,17 +206,7 @@ class InvestmentCaptureActivity : ComponentActivity() {
                         }
                         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             itemsIndexed(evidence.rows) { index, row ->
-                                Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text("第 ${index + 1} 行", style = MaterialTheme.typography.labelMedium)
-                                        evidence.columns.zip(row).forEach { (label, value) ->
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Text(label, Modifier.weight(.45f), style = MaterialTheme.typography.bodySmall)
-                                                Text(value, Modifier.weight(.55f), style = MaterialTheme.typography.bodyMedium)
-                                            }
-                                        }
-                                    }
-                                }
+                                InvestmentEvidenceRow(evidence.scene, evidence.columns.zip(row), index)
                             }
                         }
                         if (submissionId == null) {

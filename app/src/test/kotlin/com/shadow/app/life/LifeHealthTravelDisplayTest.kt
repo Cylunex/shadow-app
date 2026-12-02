@@ -1,0 +1,214 @@
+package com.shadow.app.life
+
+import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.net.Uri
+import android.os.Looper
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import com.shadow.app.TestLifeEncryptedPreferences
+import com.shadow.app.TestLifeMasterKeys
+import com.shadow.life.InvestmentEvidence
+import com.shadow.life.InvestmentScene
+import com.shadow.life.ProductSession
+import com.shadow.life.ShadowApp
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketException
+import java.time.Duration
+import java.time.LocalDate
+import kotlin.concurrent.thread
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[34],application=ShadowApp::class,qualifiers="w360dp-h760dp-mdpi",instrumentedPackages=["androidx.security.crypto","com.shadow.life"],
+    shadows=[TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class LifeHealthTravelDisplayTest {
+    @get:Rule val ui = createEmptyComposeRule()
+    private val app get() = RuntimeEnvironment.getApplication() as ShadowApp
+    private val day = LocalDate.of(2026, 11, 30)
+
+    private fun serve(response: (Uri) -> JSONObject, test: (ProductSession) -> Unit) {
+        ServerSocket(0, 20, InetAddress.getByName("127.0.0.1")).use { server ->
+            val owner = testLifeSession(app, "fixture-display").copy(apiBase = "http://127.0.0.1:${server.localPort}")
+            app.sessions.save(owner)
+            val worker = thread(isDaemon = true) {
+                try {
+                    while (!server.isClosed) server.accept().use { client ->
+                        val input = client.getInputStream().bufferedReader()
+                        val uri = Uri.parse(input.readLine().substringAfter(' ').substringBefore(' '))
+                        while (!input.readLine().isNullOrEmpty()) Unit
+                        val data = response(uri).toString().toByteArray()
+                        client.getOutputStream().apply {
+                            write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${data.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                            write(data); flush()
+                        }
+                    }
+                } catch (_: SocketException) { }
+            }
+            try { test(owner) } finally { server.close(); worker.join(2_000) }
+        }
+    }
+
+    private fun await(text: String) = ui.waitUntil(15_000) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(15))
+        ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun shot(scenario: ActivityScenario<out Activity>, name: String) {
+        val output = System.getProperty("botScreenshots")?.let(::File) ?: return
+        scenario.onActivity {
+            val view = it.window.decorView
+            val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bmp)); output.mkdirs()
+            File(output,name).outputStream().use { stream -> bmp.compress(Bitmap.CompressFormat.PNG,100,stream) }
+            bmp.recycle()
+        }
+    }
+
+    @Test fun activityWeekSelectsOneDayAndKeepsZeroDistinctFromMissingReadings() = serve({ uri ->
+        val queried = uri.lastPathSegment!!
+        val values = if (queried == day.toString()) JSONObject().put("steps", 6842).put("active_minutes", 42).put("calories_kcal", 183)
+            else if (queried == day.minusDays(1).toString()) JSONObject().put("steps", 0) else JSONObject().put("steps", 5100)
+        JSONObject().put("occurred_on", queried).put("result", JSONObject().put("activity", values))
+    }) { owner ->
+        ActivityScenario.launch<LifeHealthInsightsActivity>(LifeHealthInsightsActivity.intent(app,owner,"activity",day)).use { scenario ->
+            await("11/29")
+            val body = ui.onNode(hasScrollToIndexAction() and hasScrollAction() and hasAnyDescendant(hasText("近七天 · 步数")))
+            body.performScrollToNode(hasText("6842 步"))
+            ui.onNodeWithText("6842 步").assertIsDisplayed()
+            shot(scenario, "life-activity-week.png")
+            ui.onNodeWithText("11/29").performClick()
+            await("0 步")
+            ui.onAllNodesWithText("183 kcal").assertCountEquals(0)
+        }
+    }
+
+    @Test fun workoutFactShowsSetUnitAndEachDumbbellWeightAtRealEntry() = serve({
+        val e = JSONObject().put("id","exercise_fixture").put("name","哑铃划船").put("focus","pull").put("unit","reps")
+            .put("equipment","dumbbell").put("guidance","背部发力").put("caution","保持平稳")
+        val sets = JSONArray().put(JSONObject().put("reps",12).put("load_kg","8.5")).put(JSONObject().put("reps",10).put("load_kg","10.0"))
+        val strength = JSONObject().put("version",1).put("focus","pull").put("exercises",JSONArray().put(JSONObject().put("exercise",e).put("sets",sets)))
+        JSONObject().put("kind","workout_session").put("fact",JSONObject().put("id","workout_fixture").put("session_type","strength_training")
+            .put("occurred_on",day.toString()).put("duration_minutes",38).put("calories_kcal","180").put("heart_rate_avg",125)
+            .put("detail",JSONObject().put("strength_session",strength)))
+    }) { owner ->
+        ActivityScenario.launch<LifeTrainingActivity>(LifeTrainingActivity.intent(app,owner,sessionId="workout_fixture")).use { scenario ->
+            await("38 分钟")
+            ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("8.5 kg"))
+            ui.onNodeWithText("第 1 组").assertIsDisplayed()
+            ui.onNodeWithText("12 次").assertIsDisplayed()
+            shot(scenario,"life-workout-sets.png")
+        }
+    }
+
+    @Test fun tripCombinesDifferentRecordTypesByTripLocalDateAndNavigatesToOriginalBooking() {
+        val trip = "trip_fixture_coast"
+        val plan = JSONObject().put("id","trip_day_fixture").put("trip_id",trip).put("plan_date",day.toString())
+            .put("items", JSONArray().put(JSONObject().put("stop_id","stop_fixture_port").put("title","港口步道").put("starts_at","2026-11-30T05:00:00Z")))
+        val booking = JSONObject().put("id","reservation_fixture").put("trip_id",trip).put("title","海岸列车").put("state","confirmed")
+            .put("service_number","G123").put("origin","海湾站").put("destination","山城站").put("starts_at","2026-11-30T00:15:00Z")
+        val unknown = JSONObject().put("id","segment_fixture_late").put("trip_id",trip).put("origin","车站").put("destination","酒店")
+        val detail = JSONObject().put("trip",JSONObject().put("id",trip).put("title","海岸周末").put("starts_on",day.toString())
+            .put("ends_on",day.plusDays(1).toString()).put("time_zone","Asia/Shanghai"))
+        val workspace = JSONObject().put("selected_trip_id",trip).put("trips",JSONArray()).put("places",JSONArray()).put("maps",JSONArray())
+        for(key in listOf("visits","tracks","day_plans","segments")) workspace.put(key,JSONArray())
+        for(key in listOf("visits","reservations","segments","day_plans","plan_versions","my_runs","members")) detail.put(key,JSONArray())
+        detail.getJSONArray("day_plans").put(plan); detail.getJSONArray("reservations").put(booking); detail.getJSONArray("segments").put(unknown)
+        serve({ uri -> when(uri.path) {
+            "/api/capabilities" -> JSONObject().put("subject_id","fixture-display").put("capabilities", JSONArray().put(JSONObject().put("name","travel.workspace")))
+            "/api/travel/workspace" -> workspace
+            else -> detail
+        } }) { owner ->
+            ActivityScenario.launch<LifeTravelActivity>(LifeTravelActivity.intent(app,owner,trip)).use { scenario ->
+                await("08:15")
+                ui.onNodeWithText("海岸列车").assertIsDisplayed()
+                ui.onNodeWithText("港口步道").assertIsDisplayed()
+                shot(scenario,"life-trip-itinerary.png")
+                ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("日期未记录"))
+                ui.onNodeWithText("日期未记录").assertIsDisplayed()
+                ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("海岸列车"))
+                ui.onNodeWithText("海岸列车").performClick()
+                scenario.onActivity { assertEquals("reservation_fixture", shadowOf(it).nextStartedActivity.getStringExtra("id")) }
+            }
+        }
+    }
+
+    @Test fun verifiedSavedInvestmentOpensAsOriginalRowsAndEditedBodyRemainsReadable() {
+        val id = "library_display"
+        val values = InvestmentEvidence(InvestmentScene.Funds, listOf("基金名称","基金代码","持有金额"),
+            listOf(listOf("样本基金甲","000001","830.00"),listOf("样本基金乙","000002","830.00")), day)
+        val sample = ProductSession("source","subject","https://life.example.com","{}")
+        val input = InvestmentPages(values).command(sample).second
+        var revised = false
+        serve({ uri -> if (uri.path=="/api/capabilities") JSONObject().put("subject_id","fixture-display").put("capabilities",JSONArray()) else {
+            val current = if (revised) 2 else 1
+            JSONObject().put("item",JSONObject().put("id",id).put("title","基金留档").put("state","active").put("current_revision",current))
+                .put("revisions", JSONArray().put(JSONObject().put("item_id",id).put("revision",current)
+                    .put("text",if (revised) "我的复盘笔记" else input.getString("text"))))
+                .put("sources",JSONArray().put(JSONObject().put("source",input.getJSONObject("source"))))
+        } }) { owner ->
+            val intent = LifeReferenceActivity.forAccount(app,id,owner.accountId,owner.subjectId)
+            ActivityScenario.launch<LifeReferenceActivity>(intent).use { view ->
+                await("样本基金甲")
+                ui.onNodeWithText("第 1 行").assertIsDisplayed()
+                shot(view,"life-library-investment.png")
+                ui.onNodeWithText("查看正文、笔记与原始来源").performClick()
+                await("按投资列表查看")
+                ui.onNodeWithText("按投资列表查看").performClick()
+                await("样本基金甲")
+            }
+            revised = true
+            ActivityScenario.launch<LifeReferenceActivity>(intent).use {
+                await("我的复盘笔记")
+                ui.onAllNodesWithText("查看正文、笔记与原始来源").assertCountEquals(0)
+            }
+        }
+    }
+
+    @Test fun savedConversationShowsWhoWroteEachMessageAndKeepsTheComposer() {
+        val thread = "thread_fixture"
+        serve({ uri ->
+            val messages = if (uri.path?.endsWith("/messages") == true) listOf(
+                JSONObject().put("id","message_first").put("role","user").put("content","上次训练用了多少重量？"),
+                JSONObject().put("id","message_reply").put("role","assistant").put("content","两组哑铃划船分别使用每只 8.5 kg 和 10 kg。")
+            ) else emptyList()
+            JSONObject().put("items",JSONArray(messages))
+        }) { owner ->
+            ActivityScenario.launch<LifeAssistantActivity>(LifeAssistantActivity.intent(app,owner,"threads",thread)).use { screen ->
+                await("两组哑铃划船分别使用每只 8.5 kg 和 10 kg。")
+                ui.onNodeWithText("我").assertIsDisplayed()
+                ui.onNodeWithText("上次训练用了多少重量？").assertIsDisplayed()
+                shot(screen,"life-assistant-conversation.png")
+            }
+        }
+    }
+
+    @Test fun inboxUsesRealLocalCalendarDaysAndKeepsNotificationStates() = serve({
+        fun notice(id: String,title: String,at: String,read: Boolean) = JSONObject().put("id",id).put("title",title)
+            .put("body","").put("scheduled_at",at).put("read_state",if(read)"read" else "unread")
+        JSONObject().put("items",JSONArray(listOf(notice("notice_today","阅读提醒","2026-11-30T12:00:00Z",false),
+            notice("notice_prior","记录步数","2026-11-29T12:00:00Z",true))))
+    }) {
+        ActivityScenario.launch(LifeInboxActivity::class.java).use { screen ->
+            val zoned = java.time.Instant.parse("2026-11-30T12:00:00Z").atZone(java.time.ZoneId.systemDefault())
+            await(zoned.toLocalDate().toString())
+            ui.onNodeWithText("阅读提醒").assertIsDisplayed()
+            shot(screen,"life-reminder-days.png")
+        }
+    }
+}

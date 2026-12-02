@@ -73,7 +73,8 @@ internal fun changeRecordingPause(context: Context, owner: DeviceOwner, pause: B
     }
 }
 
-internal data class DeviceSource(val id: String, val title: String, val state: String, val checkpoints: List<String>)
+internal data class DeviceCheckpoint(val type: String, val device: String, val state: String, val position: String, val epoch: Long, val updated: String)
+internal data class DeviceSource(val id: String, val title: String, val state: String, val checkpoints: List<DeviceCheckpoint>)
 
 private fun syncLabel(value: String) = when (value) {
     "health_connect" -> "Health Connect"; "samsung", "samsung_health" -> "Samsung Health"
@@ -97,7 +98,7 @@ internal fun deviceSources(data: JSONObject, zone: ZoneId = ZoneId.systemDefault
             val type = cursor.getString("record_type")
             val device = cursor.getString("device_id")
             val position = if (cursor.isNull("cursor")) "无同步位置" else "已有同步位置"
-            "$type · $device · $state · $position · 第 ${cursor.getLong("sync_epoch")} 轮 · $updated"
+            DeviceCheckpoint(type,device,state,position,cursor.getLong("sync_epoch"),updated)
         }
         DeviceSource(source.getString("id"), syncLabel(source.getString("source_type")) + " · " + source.getString("instance_key"),
             syncLabel(source.getString("permission_state")) + " · 第 ${source.getLong("sync_epoch")} 轮", checkpoints)
@@ -173,17 +174,18 @@ internal fun deviceSources(data: JSONObject, zone: ZoneId = ZoneId.systemDefault
                     queueError != null -> JournalError(queueError.orEmpty()) { revision++ }
                     status == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     else -> {
-                        Text("待发送 ${status.waiting} · 回执核对 ${status.reconciling} · 待处理附件 ${status.attachments}")
-                        Text("已完成 ${status.completed} · 失败 ${status.failed}")
+                        if (status.waiting + status.reconciling + status.attachments + status.failed > 0)
+                            OutlinedButton(onClick = { update(false) }, enabled = !busy) { Text("重试同步") }
+                        if (status.terminal > 0) TextButton(onClick = { confirm = true }, enabled = !busy) { Text("清理已结束记录") }
+                        notice?.let { Text(it) }
+                        LifeMetricGrid(listOf("待发送" to "${status.waiting} 项","回执核对" to "${status.reconciling} 项",
+                            "待处理附件" to "${status.attachments} 项","已完成" to "${status.completed} 项","失败" to "${status.failed} 项"))
                         for ((source, state) in listOf("体脂秤" to status.latestScaleState, "Samsung Health" to status.latestSamsungState)) {
                             if (state != null) Text("$source 最近提交 · ${syncLabel(state)}", style = MaterialTheme.typography.bodySmall)
                         }
                         for (failure in status.failures) Text(listOf(syncLabel(failure.source), syncLabel(failure.reason),
                             "${failure.count} 项").filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                        if (status.waiting + status.reconciling + status.attachments + status.failed > 0)
-                            OutlinedButton(onClick = { update(false) }, enabled = !busy) { Text("重试同步") }
-                        if (status.terminal > 0) TextButton(onClick = { confirm = true }, enabled = !busy) { Text("清理已结束记录") }
-                        notice?.let { Text(it) }
+
                     }
                 }
             }
@@ -203,7 +205,15 @@ internal fun deviceSources(data: JSONObject, zone: ZoneId = ZoneId.systemDefault
             DeviceSection(source.title) {
                 Text(source.state)
                 if (source.checkpoints.isEmpty()) Text("尚无同步游标。", style = MaterialTheme.typography.bodySmall)
-                source.checkpoints.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                source.checkpoints.forEach { checkpoint ->
+                    HorizontalDivider()
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(checkpoint.type, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        Text(checkpoint.state, style = MaterialTheme.typography.labelLarge)
+                    }
+                    Text("${checkpoint.device} · ${checkpoint.position} · 第 ${checkpoint.epoch} 轮",style = MaterialTheme.typography.bodyMedium)
+                    Text(checkpoint.updated, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }

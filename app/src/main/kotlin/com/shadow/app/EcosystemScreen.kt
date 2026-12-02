@@ -376,11 +376,18 @@ internal data class ProjectPages(
 }
 
 @Composable internal fun NativeRecordRow(ref: ResourceRef, record: ProjectRecord, open: () -> Unit) {
-    Surface(onClick = open, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val tint = when (ref.projectId) {
+        "life" -> MaterialTheme.colorScheme.primaryContainer
+        "foliant" -> MaterialTheme.colorScheme.secondaryContainer
+        else -> MaterialTheme.colorScheme.tertiaryContainer
+    }
+    Surface(onClick = open, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Surface(shape = MaterialTheme.shapes.small, color = tint) {
+                Text("查看${ref.label}", Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium)
+            }
             Text(record.title, style = MaterialTheme.typography.titleMedium)
             if (record.detail.isNotBlank()) Text(record.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("查看${ref.label}", style = MaterialTheme.typography.labelMedium)
         }
     }
 }

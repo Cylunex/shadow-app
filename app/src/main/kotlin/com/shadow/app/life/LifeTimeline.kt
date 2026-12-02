@@ -176,6 +176,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     var anchor by rememberSaveable { mutableIntStateOf(-1) }
     var offset by rememberSaveable { mutableIntStateOf(0) }
     val list = rememberLazyListState()
+    var byType by rememberSaveable { mutableStateOf(true) }
     val used = remember(refreshEpoch) { mutableSetOf<String>() }
     fun restart() {
         content = null
@@ -230,26 +231,38 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                 Text(if (labels.isEmpty()) "当前账号没有已授权的领域。" else "可查看 $labels", style = MaterialTheme.typography.bodySmall)
             }
             if (page.items.isEmpty() && page.domains.isNotEmpty()) item { Text("这一天没有记录。") }
-            items(page.items, key = { it.key }) { row ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(listOfNotNull(row.domain, row.time).joinToString(" · "), style = MaterialTheme.typography.labelMedium)
-                    Text(row.title, style = MaterialTheme.typography.titleMedium)
-                    row.amount?.let { Text(it) }
-                    if (row.related.isNotEmpty()) Text("关联记录 · " + row.related.joinToString("、"), style = MaterialTheme.typography.bodySmall)
-                    if (row.detail != null || row.libraryId != null) {
-                        TextButton(onClick = {
-                            anchor = list.firstVisibleItemIndex
-                            offset = list.firstVisibleItemScrollOffset
-                            onOpen(row)
-                        }) {
-                            Text(when {
-                                row.detail?.domain == "meals" -> "查看这餐"
-                                row.libraryId != null -> "查看资料"
-                                else -> "查看详情"
-                            })
+            val groups = page.items.groupBy { it.domain }
+            if (groups.size > 1) item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(byType, onClick = { byType = true }, label = { Text("按类型") })
+                    FilterChip(!byType, onClick = { byType = false }, label = { Text("按时间") })
+                }
+            }
+            val sections = if (byType && groups.size > 1) groups.entries.map { it.key to it.value }
+                else listOf(null to page.items)
+            for ((heading, entries) in sections) {
+                if (heading != null) item(key = "domain/$heading") { Text(heading, style = MaterialTheme.typography.titleLarge) }
+                items(entries, key = { it.key }) { row ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        DataCaption(listOfNotNull(row.detail?.kind?.let(::recordKindTitle) ?: row.domain, row.time).joinToString(" · "))
+                        Text(row.title, style = MaterialTheme.typography.titleMedium)
+                        row.amount?.let { Text(it, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) }
+                        if (row.related.isNotEmpty()) Text("关联记录 · " + row.related.joinToString("、"), style = MaterialTheme.typography.bodySmall)
+                        if (row.detail != null || row.libraryId != null) {
+                            TextButton(onClick = {
+                                anchor = list.firstVisibleItemIndex
+                                offset = list.firstVisibleItemScrollOffset
+                                onOpen(row)
+                            }) {
+                                Text(when {
+                                    row.detail?.domain == "meals" -> "查看这餐"
+                                    row.libraryId != null -> "查看资料"
+                                    else -> "查看详情"
+                                })
+                            }
                         }
+                        HorizontalDivider(Modifier.padding(top = 4.dp))
                     }
-                    HorizontalDivider(Modifier.padding(top = 4.dp))
                 }
             }
         }

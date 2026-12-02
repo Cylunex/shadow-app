@@ -141,9 +141,12 @@ private fun JSONObject.qty(key: String = "quantity", unit: String = "unit") =
             val entries = records.flatMap { plan -> plan.kRows("entries").filter { it.getString("plan_date") == model.day.toString() }
                 .map { plan to it } }.sortedBy { (_,entry) -> mealLabels.keys.indexOf(entry.getString("meal_type")) }
             if (entries.isEmpty()) item { Text("当前餐单中，这天没有安排餐次。") }
-            items(entries,key = { it.second.getString("id") }) { (plan,entry) ->
-                KitchenRecordButton(entry.getString("title"),"${mealLabels[entry.getString("meal_type")]} · ${entry.getString("servings").kitchenQuantity()} 份 · ${plan.getString("title")}") {
-                    openEntry(plan.getString("id"),entry.getString("id"))
+            for ((meal, dishes) in entries.groupBy { it.second.getString("meal_type") }) {
+                item { Text(mealLabels[meal] ?: meal, style = MaterialTheme.typography.titleMedium) }
+                items(dishes, key = { it.second.getString("id") }) { (plan,entry) ->
+                    KitchenRecordButton(entry.getString("title"), "${entry.getString("servings").kitchenQuantity()} 份 · ${plan.getString("title")}") {
+                        openEntry(plan.getString("id"),entry.getString("id"))
+                    }
                 }
             }
             if (model.dayFiltered && (model.hasPreviousDayPage || model.nextDayCursor != null)) item { Row {
@@ -152,20 +155,44 @@ private fun JSONObject.qty(key: String = "quantity", unit: String = "unit") =
             } }
         } else if (tab != null) {
             if (records.isEmpty()) item { Text(if (tab == "recipes" && model.search.isNotBlank()) "没有匹配的食谱。" else "暂无${kind.label}。") }
-            items(records,key = { it.getString("id") }) { row ->
+            val groups = records.groupBy { row -> when (kind) {
+                KitchenKind.Lot -> row.kText("expires_on")?.let { LocalDate.parse(it) }?.let {
+                    when { it < model.day -> "已到期"; it <= model.day.plusDays(7) -> "七天内到期"; else -> "较晚到期" }
+                } ?: "到期日未记录"
+                KitchenKind.Recipe -> if (row.kText("state") == "archived") "已归档" else "可用食谱"
+                else -> ""
+            } }
+            val order = if (kind == KitchenKind.Lot) listOf("已到期","七天内到期","较晚到期","到期日未记录") else listOf("可用食谱","已归档","")
+            if (kind == KitchenKind.Lot && records.isNotEmpty()) item { Text("库存有效期 · 按 ${model.day} 查看", style = MaterialTheme.typography.titleMedium) }
+            for (group in order) {
+              val matches = groups[group] ?: continue
+              if (group.isNotEmpty()) item { Text("$group · ${matches.size} 项",style = MaterialTheme.typography.labelLarge) }
+              items(matches,key = { it.getString("id") }) { row ->
                 val detail = when (kind) {
                     KitchenKind.Plan -> "${row.getString("starts_on")} 至 ${row.getString("ends_on")} · ${row.kRows("entries").size} 餐"
                     KitchenKind.List -> "${row.kRows("items").count { it.getString("state") == "needed" }} 项待买"
                     KitchenKind.Lot -> listOfNotNull(row.qty(),row.kText("expires_on")?.let { "$it 到期" }).joinToString(" · ")
                     KitchenKind.Recipe -> listOfNotNull(row.getString("servings").kitchenQuantity() + " 份",if (row.kText("state") == "archived") "已归档" else null).joinToString(" · ")
                 }
-                KitchenRecordButton(row.getString(if (kind == KitchenKind.Lot) "name" else "title"),detail) { open(row.kTarget(kind)) }
+                if (kind == KitchenKind.List) ShoppingProgress(row) { open(row.kTarget(kind)) }
+                else KitchenRecordButton(row.getString(if (kind == KitchenKind.Lot) "name" else "title"),detail) { open(row.kTarget(kind)) }
+              }
             }
         }
         if (error == null && (kind == KitchenKind.Lot && model.stockTruncated || kind == KitchenKind.Plan && records.size == 50 && !(tab == "day" && model.dayFiltered) ||
                 kind == KitchenKind.List && (records.size == 100 || model.rows[KitchenKind.Plan]?.size == 50) || kind == KitchenKind.Recipe && records.size == 100))
             item { Text(if (kind == KitchenKind.Recipe) "当前最多展示 100 个匹配食谱，可搜索具体名称。" else "当前显示服务返回的最近记录。",style = MaterialTheme.typography.bodySmall) }
     }
+}
+
+@Composable private fun ShoppingProgress(row: JSONObject, open: (() -> Unit)? = null) {
+    val items = row.kRows("items")
+    val counts = items.groupingBy { it.getString("state") }.eachCount()
+    val needed = counts["needed"] ?: 0
+    val bought = counts["bought"] ?: 0
+    val skipped = counts["skipped"] ?: 0
+    ValueEntry(if (open == null) "购物进度" else row.getString("title"), "待买 $needed 项", "已买 $bought 项 · 跳过 $skipped 项",
+        valueFraction(bought.toBigDecimal(), (bought + needed).toBigDecimal()),open = open)
 }
 
 @Composable private fun KitchenRecordButton(title: String, detail: String, open: () -> Unit) {
@@ -218,7 +245,12 @@ private fun JSONObject.qty(key: String = "quantity", unit: String = "unit") =
             KitchenKind.List -> {
                 val plan = row.getString("meal_plan_id")
                 item { TextButton(onClick = { open(KitchenTarget(KitchenKind.Plan,plan)) }) { Text("查看来源餐单 · 生成时修订 ${row.getInt("meal_plan_revision")}") } }
-                items(selected?.let(::listOf) ?: row.kRows("items"),key = { it.getString("id") }) { item ->
+                if (selected == null) item { ShoppingProgress(row) }
+                val groups = (selected?.let(::listOf) ?: row.kRows("items")).groupBy { it.getString("state") }
+                for (group in (shoppingStates.keys + groups.keys)) {
+                  val lines = groups[group] ?: continue
+                  if (selected == null) item { Text(shoppingStates[group] ?: group,style = MaterialTheme.typography.titleMedium) }
+                  items(lines,key = { it.getString("id") }) { item ->
                     val state = item.getString("state")
                     Column {
                         Text(listOf(item.getString("name"),item.qty()).filter(String::isNotBlank).joinToString(" · "),style = MaterialTheme.typography.titleMedium)
@@ -234,8 +266,9 @@ private fun JSONObject.qty(key: String = "quantity", unit: String = "unit") =
                         if (KitchenAction.Item.capability in model.caps && row.kText("state") != "cancelled") {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { for ((key,label) in shoppingStates)
                                 FilterChip(selected = state == key,onClick = { if (key != state) model.begin(KitchenAction.Item,item,key) },label = { Text(label) }) }
-                        } else Text(shoppingStates[state] ?: state)
+                        } else if (selected != null) Text(shoppingStates[state] ?: state)
                     }
+                  }
                 }
             }
             KitchenKind.Lot -> {

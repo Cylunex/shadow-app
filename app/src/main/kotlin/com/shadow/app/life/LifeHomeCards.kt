@@ -25,10 +25,10 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.time.ZoneId
 
-internal data class HomeLine(val text:String,val target:DayRecordTarget?=null)
+internal data class HomeLine(val text:String,val target:DayRecordTarget?=null, val preview:CollectionRow?=null)
 internal data class HomePoint(val date:LocalDate,val value:Double?,val failed:Boolean=false)
 internal data class HomeCard(val summary:String,val lines:List<HomeLine> = emptyList(),val error:Boolean=false,
-    val history:List<HomePoint> = emptyList(),val unit:String="",val authorized:Boolean=true, val cachedAt: Long? = null)
+    val history:List<HomePoint> = emptyList(),val unit:String="",val authorized:Boolean=true, val cachedAt: Long? = null, val metrics: List<Pair<String,String>> = emptyList())
 private val denied=HomeCard("当前账号未获此分类的读取权限。",authorized=false)
 private fun record(text:String,domain:String,kind:String,id:String):HomeLine {
     val target=DayRecordTarget(domain,kind,id,null)
@@ -55,9 +55,16 @@ internal fun homeTodayCards(data:JSONObject,day:LocalDate):Map<HomeSection,HomeC
     }
     val nutrition=meals?.optJSONObject("nutrition")
     val lines=listOfNotNull(meals?.let{"饮食 "+it.getInt("count")+" 餐"},money?.let{"账本 "+it.getInt("entries")+" 笔"},health?.let{"健康 "+it.getInt("facts")+" 条"},travel?.let{"到访 "+it.getInt("visits")+" 次"},library?.let{"资料 "+it.getInt("captured")+" 项"})
+    val counts = listOfNotNull(meals?.let { "餐食" to "${it.getInt("count")} 餐" },
+        money?.let { "账本" to "${it.getInt("entries")} 笔" }, health?.let { "健康" to "${it.getInt("facts")} 条" },
+        travel?.let { "到访" to "${it.getInt("visits")} 次" }, library?.let { "新增资料" to "${it.getInt("captured")} 项" })
+    val balances = money?.getJSONArray("totals")?.mealRows().orEmpty().flatMap { row ->
+        val currency = row.getString("currency")
+        listOf("净支出" to "${row.getString("net_spending")} $currency", "收入" to "${row.getString("income")} $currency")
+    }
     return mapOf(
-        HomeSection.Summary to HomeCard(lines.joinToString(" · ").ifBlank{"没有已授权的概览分类。"},trips),
-        HomeSection.Money to (money?.let{HomeCard(if(totals.isEmpty())"当天没有收支记录。" else totals.joinToString("；"){it.text},emptyList())} ?: denied),
+        HomeSection.Summary to HomeCard(lines.joinToString(" · ").ifBlank{"没有已授权的概览分类。"},trips,metrics=counts),
+        HomeSection.Money to (money?.let{HomeCard(if(totals.isEmpty())"当天没有收支记录。" else totals.joinToString("；"){it.text},metrics=balances)} ?: denied),
         HomeSection.Agenda to (money?.let{HomeCard(if(due.isEmpty())"截至这天没有到期待办。" else "截至这天的到期期次",due)} ?: denied),
         HomeSection.Travel to (travel?.let{HomeCard("当天到访 "+it.getInt("visits")+" 次 · 在途旅程 "+trips.size+" 个",trips)} ?: denied),
         HomeSection.TravelMap to (travel?.let{HomeCard("所选日有 "+it.getInt("visits")+" 次实际到访。",trips)} ?: denied),
@@ -186,7 +193,7 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
     for((section,collection) in listOf(HomeSection.Items to LifeCollection.Items,HomeSection.Plans to LifeCollection.Plans)){
         request(setOf(section)){
             val path=if(collection==LifeCollection.Items)"/api/life/owned-items?limit=3" else "/api/life/projects?limit=3"
-            val rows=collection.page(read(path),"").rows.map{HomeLine(listOf(it.title,it.subtitle).filter(String::isNotBlank).joinToString(" · "),it.target)}
+            val rows=collection.page(read(path),"").rows.map { HomeLine(it.title, it.target, it) }
             mapOf(section to HomeCard(if(rows.isEmpty())"还没有"+section.title+"记录。" else "最近的"+section.title,rows))
         }
     }
@@ -224,14 +231,16 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
                 data.error -> JournalError(data.summary, retry)
                 else -> {
                     LifeOfflineLabel(data.cachedAt)
-                    Text(data.summary, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    if (!tile.compact && data.metrics.isNotEmpty()) LifeMetricGrid(data.metrics)
+                    else Text(data.summary, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                     if (!tile.compact && data.history.isNotEmpty()) HomeWeek(data.history, data.unit)
                     if (!tile.compact) {
                         val lines = data.lines.take(6)
                         if (lines.isNotEmpty()) HorizontalDivider(color = colors.outlineVariant)
                         lines.forEach { row ->
                             val target = row.target
-                            if (target == null) Text(row.text, style = MaterialTheme.typography.bodySmall)
+                            if (row.preview != null) CollectionRecord(row.preview, null, target?.let { { open(it) } })
+                            else if (target == null) Text(row.text, style = MaterialTheme.typography.bodySmall)
                             else TextButton(onClick = { open(target) }) { Text(row.text) }
                         }
                     }
@@ -244,6 +253,14 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
 @Composable private fun HomeWeek(days:List<HomePoint>,unit:String){
     val max=days.mapNotNull(HomePoint::value).maxOrNull()?.coerceAtLeast(1.0) ?: 1.0
     Text("近七天 · "+unit,style=MaterialTheme.typography.labelMedium)
+    if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f) {
+        days.forEach { point ->
+            val number = point.value
+            LabelValue(point.date.toString(), number?.let { "${it.toLong()} $unit" } ?: if (point.failed) "读取失败" else "未记录")
+            if (number != null) ComparisonBar((number / max).toFloat())
+        }
+        return
+    }
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(3.dp)){
         for(point in days)Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
             val n=point.value

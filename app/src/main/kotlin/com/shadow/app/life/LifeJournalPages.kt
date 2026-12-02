@@ -106,14 +106,24 @@ internal fun LazyListScope.mealList(state: LifeJournalState, onRefresh: () -> Un
         state.mealError != null -> item { JournalError(state.mealError, onRefresh) }
         state.loading && state.meals.isEmpty() -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         state.meals.isEmpty() -> item { Text("这一天还没有餐食记录。") }
-        else -> items(state.meals, key = { it.id }) { meal ->
-            Surface(onClick = { onMeal(meal.id) }, shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainer) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(mealLabels[meal.mealType] ?: "餐食", style = MaterialTheme.typography.titleMedium)
-                    Text(meal.foods.joinToString("、", limit = 3, truncated = "…") { it.name }.ifBlank {
-                        meal.note?.takeIf(String::isNotBlank) ?: "查看餐食详情"
-                    }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else -> {
+            val grouped = state.meals.groupBy { it.mealType }
+            for (type in mealLabels.keys + grouped.keys) {
+                val servings = grouped[type] ?: continue
+                val label = mealLabels[type] ?: type
+                item { Text(label + if (servings.size > 1) " · ${servings.size} 餐" else "", style = MaterialTheme.typography.titleMedium) }
+                items(servings,key = { it.id }) { meal ->
+                    Surface(onClick = { onMeal(meal.id) }, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(meal.foods.joinToString("、",limit = 3,truncated = "…") { it.name }.ifBlank {
+                                meal.note?.takeIf(String::isNotBlank) ?: "查看餐食详情"
+                            },style = MaterialTheme.typography.titleMedium)
+                            meal.snapshot?.recordedTime()?.let { Text(it,style = MaterialTheme.typography.labelMedium) }
+                            mealEnergy(meal.foods)?.let { (value,coverage) ->
+                                Text("$value · $coverage",style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -124,18 +134,16 @@ internal fun LazyListScope.mealDetail(meal: JournalMeal, date: LocalDate, onDisc
     onEdit: (() -> Unit)? = null, onManage: (() -> Unit)? = null, onVoid:(()->Unit)?=null, onDiet:(()->Unit)?=null) {
     val label = mealLabels[meal.mealType] ?: "餐食"
     item {
-        Text(date.format(calendarDate), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(label, style = MaterialTheme.typography.headlineLarge)
+        val info = listOfNotNull(date.format(calendarDate),meal.snapshot?.recordedTime()).joinToString(" · ")
+        Text(info,color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val energy = mealEnergy(meal.foods)
+        if (energy == null) Text(label,style = MaterialTheme.typography.headlineLarge)
+        else ValuePanel("$label · 已记录摄入",energy.first) { Text(energy.second,style = MaterialTheme.typography.bodySmall) }
     }
     if (meal.foods.isEmpty()) item { Text("这条记录没有食物明细。") }
-    else items(meal.foods) { food ->
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            SelectionContainer { Text(food.name, style = MaterialTheme.typography.titleMedium) }
-            val portion = listOfNotNull(food.quantity, food.unit).joinToString(" ")
-            if (portion.isNotBlank()) Text(portion, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            food.nutrients.forEach { (label, value) -> Text("$label · $value", style = MaterialTheme.typography.bodyMedium) }
-            HorizontalDivider()
-        }
+    else {
+        item { Text("菜品 · ${meal.foods.size} 项",style = MaterialTheme.typography.titleMedium) }
+        items(meal.foods) { food -> MealFoodRow(food) }
     }
     meal.note?.takeIf(String::isNotBlank)?.let { note ->
         item { Text("备注", style = MaterialTheme.typography.titleMedium); SelectionContainer { Text(note) } }

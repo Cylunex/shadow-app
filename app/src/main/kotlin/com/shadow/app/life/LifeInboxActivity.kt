@@ -284,7 +284,9 @@ class LifeInboxActivity : ComponentActivity() {
                 InboxSettings(preferences, pending, state.busy, deviceEnabled, onPermission, inbox::savePreferences)
             }
             if (state.session != null && !state.busy && state.error == null && state.items.isEmpty()) item { Text("还没有生活提醒。") }
-            items(state.items, key = { it.id }) { item ->
+            for ((day, notices) in state.items.groupBy { it.day }) {
+                if (day != null) item(key = "day-$day") { Text(day.toString(), style = MaterialTheme.typography.titleMedium) }
+                items(notices, key = { it.id }) { item ->
                 val owner = state.session
                 if (owner != null && item.commandId != null && item.receipt == ReadReceipt.Waiting) {
                     LaunchedEffect(owner.accountId, owner.generation, item.commandId) { inbox.observeUpdate(owner, item.id, item.commandId) }
@@ -298,7 +300,7 @@ class LifeInboxActivity : ComponentActivity() {
                             item.isRead -> "已读"
                             else -> "未读"
                         }
-                        Text("${item.scheduled} · $readStatus", style = MaterialTheme.typography.labelMedium,
+                        Text("${if (item.day == null) item.scheduled else item.scheduled.substringAfterLast(' ')} · $readStatus", style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(item.title, style = MaterialTheme.typography.titleMedium)
                         if (item.body.isNotBlank()) Text(item.body)
@@ -327,6 +329,7 @@ class LifeInboxActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
             }
             if (state.next != null && state.error == null) item {
                 OutlinedButton(onClick = inbox::more, enabled = !state.busy) { Text("更多提醒") }

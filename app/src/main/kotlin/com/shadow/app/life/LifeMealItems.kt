@@ -19,7 +19,8 @@ internal fun mealIdValue(id: String) = id.also { require(idPattern.matches(it)) 
 
 internal data class MealItemData(val id: String, val revision: Int, val input: String)
 internal data class MealSource(val label: String, val imageId: String?)
-internal data class MealPayment(val recordId: String, val label: String)
+internal data class MealPayment(val recordId: String, val label: String, val currency: String? = null,
+                               val description: String = "")
 internal data class MealDetails(val meal: MealSnapshot, val items: List<MealItemData>, val payments: List<MealPayment>, val sources: List<MealSource>) {
     companion object {
         fun read(expected: String, json: JSONObject): MealDetails {
@@ -35,8 +36,11 @@ internal data class MealDetails(val meal: MealSnapshot, val items: List<MealItem
             }
             val payments = json.optJSONArray("payments")?.mealRows().orEmpty().map { p ->
                 val method = mealPaymentMethods[p.mealText("payment_method")]
-                MealPayment(mealIdValue(p.getString("record_id")), listOfNotNull(p.mealText("occurred_on"),
-                    lifeMoneyText(p.getString("amount"), p.getString("currency"), p.optInt("source_scale", -1)), method, p.mealText("note")).joinToString(" · "))
+                val currency = p.getString("currency")
+                val amount = lifeMoneyText(p.getString("amount"),currency,p.optInt("source_scale",-1))
+                val date = p.mealText("occurred_on")
+                val note = p.mealText("note")
+                MealPayment(mealIdValue(p.getString("record_id")), amount, currency, listOfNotNull(date,method,note).joinToString(" · "))
             }
             val linked = json.optJSONArray("related_records")?.mealRows().orEmpty().filter {
                 it.optString("domain") == "money" && it.optString("kind") == "money_entry"

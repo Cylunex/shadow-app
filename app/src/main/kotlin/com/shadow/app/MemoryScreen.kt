@@ -53,7 +53,7 @@ import androidx.compose.ui.unit.dp
                 Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         SelectionContainer { Text(detail.item.text) }
-                        Row { TextButton(onClick = { action = "correct" }) { Text("更正") }; TextButton(onClick = { action = "quiet" }) { Text("少提") }; TextButton(onClick = { action = "forget" }) { Text("遗忘") } }
+                        FlowRow { TextButton(onClick = { action = "correct" }) { Text("更正") }; TextButton(onClick = { action = "quiet" }) { Text("少提") }; TextButton(onClick = { action = "forget" }) { Text("遗忘") } }
                         if (action == "correct") OutlinedTextField(correction, { correction = it.take(2000) }, label = { Text("改成什么") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
                         if (action == "quiet") Text("保留这段记忆，减少主动提及；你明确问起时仍可回忆。", style = MaterialTheme.typography.bodySmall)
                         if (action == "forget") Text("停止使用这条记忆及相关来源和衍生内容，同一来源的其他记忆也可能受影响；已有业务记录不删除。", style = MaterialTheme.typography.bodySmall)
@@ -67,19 +67,24 @@ import androidx.compose.ui.unit.dp
             item { Text("来源", style = MaterialTheme.typography.titleMedium) }
             items(detail.sources, key = { it.id }) { source ->
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(source.at, style = MaterialTheme.typography.labelSmall)
-                    SelectionContainer { Text(source.text) }
+                    EvidenceExcerpt(source.at, source.text)
                     if (source.truncated) Text("来源较长，仅展示前 4000 字。", style = MaterialTheme.typography.labelSmall)
                 }
             }
         } else {
             if (browser.loaded && browser.items.isEmpty()) item { Text(if (browser.query.isNotEmpty() || browser.kind.isNotEmpty()) "没有找到相关记忆，试试其他关键词或类型。" else "暂时没有可显示的记忆。") }
-            items(browser.items, key = { it.id }) { memory ->
-                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(kinds[memory.kind] ?: "记忆", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        SearchMessageText(memory.text, browser.query)
-                        if ("memoryActions" in state.bot.capabilities) TextButton(onClick = { vm.inspectMemory(memory.id) }) { Text("来源与修改") }
+            val sections = if (browser.query.isNotBlank()) mapOf(null to browser.items) else browser.items.groupBy {
+                kinds[it.kind] ?: "记忆"
+            }
+            for ((section, group) in sections) {
+                if (section != null) item { Text("$section · 已载入 ${group.size} 条", style = MaterialTheme.typography.titleMedium) }
+                items(group, key = { it.id }) { memory ->
+                    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (section == null) Text(kinds[memory.kind] ?: "记忆", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            SearchMessageText(memory.text, browser.query)
+                            if ("memoryActions" in state.bot.capabilities) TextButton(onClick = { vm.inspectMemory(memory.id) }) { Text("来源与修改") }
+                        }
                     }
                 }
             }

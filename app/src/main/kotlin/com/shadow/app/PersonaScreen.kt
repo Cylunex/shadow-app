@@ -2,7 +2,8 @@ package com.shadow.app
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -31,17 +32,27 @@ import com.shadow.bot.*
     fun update(change: (PersonaCard) -> PersonaCard) = onChange(draft.copy(cards = draft.cards.map { if (it.id == card.id) change(it) else it }))
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("人设可以切换，当前会话与已有关系继续保留。修改在保存后生效。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onImport, enabled = !busy && draft.cards.size < 20) { Text("导入人设") }
             OutlinedButton(onClick = { onExport(card) }, enabled = !busy && validation == null) { Text("导出当前卡") }
         } }
         items(draft.cards, key = { it.id }) { choice ->
-            Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { onChange(draft.copy(active = choice.id)) }, verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = draft.active == choice.id, enabled = !busy, onClick = { onChange(draft.copy(active = choice.id)) })
-                Text(choice.name, Modifier.weight(1f))
+            val selected = draft.active == choice.id
+            Surface(shape = MaterialTheme.shapes.medium,
+                color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow) {
+                Row(Modifier.fillMaxWidth().selectable(selected, enabled = !busy, role = Role.RadioButton,
+                    onClick = { onChange(draft.copy(active = choice.id)) }).padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = selected, enabled = !busy, onClick = null)
+                    Column(Modifier.weight(1f)) {
+                        Text(choice.name, style = MaterialTheme.typography.titleMedium)
+                        if (choice.displayName.isNotBlank() && choice.displayName != choice.name)
+                            Text(choice.displayName, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
         }
-        item { Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(onClick = { onChange(PersonaFiles.add(draft, PersonaCard("new", "自定义", card.displayName, "", false))) }, enabled = !busy && draft.cards.size < 20) { Text("新增") }
             TextButton(onClick = { onChange(PersonaFiles.add(draft, card)) }, enabled = !busy && draft.cards.size < 20) { Text("复制当前卡") }
             TextButton(onClick = { onChange(PersonaFiles.remove(draft, card.id)) }, enabled = !busy && card.id != "default") { Text("移除") }

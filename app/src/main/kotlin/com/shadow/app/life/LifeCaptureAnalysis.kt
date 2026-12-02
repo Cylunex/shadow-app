@@ -188,6 +188,7 @@ internal fun goalFields(r:JSONObject?)=if(r==null)JSONObject().put("title","").p
     var period by rememberSaveable{mutableStateOf("day")}
     var shown by remember(owner,model.day,period){mutableStateOf<JSONObject?>(null)};var issue by remember(owner,model.day,period){mutableStateOf<String?>(null)}
     LaunchedEffect(owner,model.day,model.insights,period){
+        issue=null
         try{
             val result=if(period=="day")requireNotNull(model.insights)else captureRead(model.app,owner,"/api/life/capture/insights?date=${model.day}&time_zone=${Uri.encode(model.zone.id)}&period=$period")
             check(result.getString("time_zone")==model.zone.id && model.day.toString()>=result.getString("from_on") && model.day.toString()<result.getString("to_on_exclusive"))
@@ -199,17 +200,42 @@ internal fun goalFields(r:JSONObject?)=if(r==null)JSONObject().put("title","").p
         issue?.let{Text(it)}
         shown?.let{i->
             Text("${i.getString("from_on")} 至 ${LocalDate.parse(i.getString("to_on_exclusive")).minusDays(1)}，已采集 ${i.getInt("source_count")} 项")
-            Text("去除重叠后共 ${i.getLong("observed_seconds")/60} 分钟，应用使用 ${i.getLong("app_usage_seconds")/60} 分钟")
-            for(r in i.travelRows("groups"))Text(listOfNotNull(behaviors[r.getString("behavior")],domains[r.getString("life_domain")],"${r.getLong("seconds")/60} 分钟").joinToString(" · "))
-            for(r in i.travelRows("apps"))Text(r.getString("title")+" · ${r.getLong("seconds")/60} 分钟")
-            for(r in i.travelRows("projects"))Text(r.getString("title")+" · 投入 ${r.getLong("seconds")/60} 分钟")
-            for(r in i.travelRows("daily_facts"))Text(r.getString("label")+" · "+r.getString("value")+" "+r.getString("unit"))
+            LifeMetricGrid(listOf("采集覆盖 · 去除重叠" to captureDuration(i.getLong("observed_seconds")),
+                "应用使用" to captureDuration(i.getLong("app_usage_seconds"))))
+            CaptureDurations("行为分布", i.travelRows("groups").map { group ->
+                listOfNotNull(behaviors[group.getString("behavior")], domains[group.getString("life_domain")]).joinToString(" · ") to group.getLong("seconds")
+            })
+            CaptureDurations("应用时长", i.travelRows("apps").map { it.getString("title") to it.getLong("seconds") })
+            CaptureDurations("项目投入", i.travelRows("projects").map { it.getString("title") to it.getLong("seconds") })
+            LifeMetricGrid(i.travelRows("daily_facts").map { it.getString("label") to "${it.getString("value")} ${it.getString("unit")}" })
             TravelHeading("时间目标")
             if(CaptureEdit.Goal.cap in model.caps)TravelButton("创建时间目标"){model.begin(CaptureEdit.Goal,goalFields(null))}
             for(r in i.travelRows("goals")){
-                Text(r.getString("title")+" · ${r.getInt("observed_seconds")/60} / ${r.getInt("target_minutes")} 分钟")
+                val seconds = r.getLong("observed_seconds")
+                val minutes = r.getInt("target_minutes")
+                Text(r.getString("title"), style = MaterialTheme.typography.titleMedium)
+                DataCaption("${if (r.optString("direction") == "at_most") "不超过" else "至少"} $minutes 分钟 · 已采集 ${captureDuration(seconds)}")
+                if (minutes > 0) LinearProgressIndicator(progress = { (seconds / (minutes * 60f)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                 if(CaptureEdit.Goal.cap in model.caps)TravelButton("调整目标"){model.begin(CaptureEdit.Goal,goalFields(r))}
             }
         }
+    }
+}
+
+
+internal fun captureDuration(seconds: Long): String = when {
+    seconds < 60 -> "$seconds 秒"
+    seconds % 60 == 0L -> "${seconds / 60} 分钟"
+    else -> "${seconds / 60} 分 ${seconds % 60} 秒"
+}
+
+@Composable private fun CaptureDurations(title: String, spans: List<Pair<String,Long>>) {
+    if (spans.isEmpty()) return
+    val ranked = remember(spans) { spans.sortedByDescending { it.second } }
+    val maximum = ranked.first().second
+    TravelHeading(title)
+    ranked.forEach { (label, seconds) ->
+        LabelValue(label, captureDuration(seconds))
+        if (maximum > 0) ComparisonBar(seconds.toFloat() / maximum)
     }
 }

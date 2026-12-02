@@ -3,18 +3,16 @@ package com.shadow.app.life
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.unit.dp
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.CancellationException
 import java.io.ByteArrayOutputStream
 
-@Composable internal fun LibraryThumbnail(app:ShadowApp,session:ProductSession,id:String) {
+@Composable internal fun LibraryThumbnail(app:ShadowApp,session:ProductSession,id:String, modifier:Modifier) {
     val image by produceState<Bitmap?>(null,session,id){
         try {
             value=readLifeApi(app,session,"/api/assets/${reviewId(id)}/preview"){input->
@@ -34,5 +32,5 @@ import java.io.ByteArrayOutputStream
             }
         }catch(c:CancellationException){throw c}catch(_:Exception){value=null}
     }
-    image?.let{Image(it.asImageBitmap(),"资料缩略图",Modifier.size(56.dp),contentScale=ContentScale.Crop)}
+    image?.let{Image(it.asImageBitmap(),"资料缩略图",modifier,contentScale=ContentScale.Crop)}
 }

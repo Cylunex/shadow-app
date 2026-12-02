@@ -10,7 +10,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
@@ -171,6 +170,8 @@ class LifeDayDetailActivity : ComponentActivity() {
                             TextButton(onClick = { attempt++ }) { Text("重新联网读取") }
                         }
                         item { Text(record.title, style = MaterialTheme.typography.headlineSmall) }
+                        dayDetailFacts(selectedTarget, record)
+                        sleepFact?.let { fact -> item { LifeHealthSleepFacts(fact) } }
                         val session = owner
                         if (session != null && cachedAt == null) {
                             if (target.kind in setOf("money_entry","purchase")) purchaseRecordId?.let { source -> item {
@@ -222,13 +223,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                                 TextButton(onClick = { launchChild(LifeDayDetailActivity.intent(this@LifeDayDetailActivity, session, next)) }) { Text(label) }
                             }
                         }
-                        sleepFact?.let { fact -> item { LifeHealthSleepFacts(fact) } }
-                        items(record.fields) { (label, value) ->
-                            Column {
-                                Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                SelectionContainer { Text(value, style = MaterialTheme.typography.bodyLarge) }
-                            }
-                        }
+
                     }
                 }
             }

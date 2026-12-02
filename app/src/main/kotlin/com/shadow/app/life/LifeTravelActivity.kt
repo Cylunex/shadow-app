@@ -152,7 +152,12 @@ class LifeTravelActivity:ComponentActivity(){
                         FilterChip(favorites,{favorites=!favorites},label={Text("仅喜欢的地点")})
                     }
                     val visible=data.rows(section).filter{kind!="place" || travelPlaceMatches(it,placeQuery,favorites)}
-                    items(visible){r->TravelButton(travelTitle(kind,r)){child(kind,r)}}
+                    items(visible){r->
+                        val detail = if (kind=="place") listOfNotNull(r.travelText("address"), travelPlaceTags(r).joinToString(" · ").ifBlank { null }).joinToString("\n")
+                            else listOfNotNull(r.travelText("description"), r.optJSONArray("items")?.let { "${it.length()} 个地点" }).joinToString(" · ")
+                        ItineraryLine(null, if(kind=="place" && r.optBoolean("favorite")) "喜欢的地点" else travelKindLabels.getValue(kind),
+                            travelTitle(kind,r),detail) { child(kind,r) }
+                    }
                     if(kind=="place"&&visible.isEmpty())item{Text("没有符合条件的收藏地点。")}
                 }
             }
@@ -185,25 +190,26 @@ class LifeTravelActivity:ComponentActivity(){
                         .put("zone",trip.getString("time_zone")).put("title",trip.getString("title")).put("note",trip.travelText("note")))
                 }}
                 if(edit && TravelEdit.Day.cap in caps)item{TravelButton("安排停留"){form(TravelEdit.Day)}}
-                items(data.rows("day_plans")){row->if(model.offline)Column{TravelHeading(travelTitle("day_plan",row));row.travelRows("items").forEach{Text(it.getString("title"))}}
-                    else TravelButton(travelTitle("day_plan",row)){child("day_plan",row)}}
-                item{TravelHeading("预订")}
                 if(edit && "travel.add_reservation" in caps)item{TravelButton("添加预订"){book(null)}}
-                items(data.rows("reservations")){r->val label=listOfNotNull(r.getString("title"),reservationStates[r.getString("state")]).joinToString(" · ")
-                    if(model.offline)Text(listOfNotNull(label,r.travelText("starts_at"),r.travelText("service_number")).joinToString(" · ")) else TravelButton(label){fact("reservation",r.getString("id"),id)}}
-                item{TravelHeading("交通与衔接")}
                 if(edit && TravelEdit.Segment.cap in caps)item{TravelButton("添加交通路段"){form(TravelEdit.Segment)}}
-                items(data.rows("segments").filter{it.isNull("voided_at")}){r->if(model.offline)Text(travelTitle("trip_segment",r))else TravelButton(travelTitle("trip_segment",r)){fact("trip_segment",r.getString("id"),id)}}
-                data.errors["connections"]?.let { item{Text(it)} }
-                items(data.rows("connections")){r->TravelButton(travelTitle("connection",r)){child("connection",r)}}
-                item{TravelHeading("目的地")}
                 if(edit && TravelEdit.Destination.cap in caps)item{TravelButton("设置当日目的地"){form(TravelEdit.Destination)}}
-                data.errors["destinations"]?.let{item{Text(it)}}
-                items(data.rows("destinations").filter{it.travelText("name")!=null}){r->Text(listOfNotNull(r.travelText("on_date"),r.travelText("name"),r.travelText("address"),r.travelText("entrance")).joinToString(" · "))}
-                item{TravelHeading("实际到访")}
                 if(edit && "travel.record_visit" in caps)item{TravelButton("记录到访",visit)}
-                items(data.rows("visits")){r->if(model.offline)Text(r.getString("place_name"))else TravelButton(r.getString("place_name")){fact("visit",r.getString("id"),id)}}
-                item{TravelHeading("计划版本与个人行程")}
+                for (section in listOf("connections","destinations")) data.errors[section]?.let { item { Text(it) } }
+                val events = travelItinerary(data)
+                if (events.isEmpty()) item { Text("尚未安排行程或记录到访。") }
+                for ((date, entries) in events.groupBy { it.day }) {
+                    item { TravelHeading(date?.toString() ?: "日期未记录") }
+                    items(entries) { event ->
+                        val record = event.id
+                        val navigate: (() -> Unit)? = if (model.offline || record == null) null else when(event.kind) {
+                            "connection", "day_plan" -> ({ open(TravelTarget(id,event.kind,record)) })
+                            else -> ({ fact(event.kind,record,id) })
+                        }
+                        ItineraryLine(event.time?.format(itineraryTime),event.category,event.title,event.detail,navigate)
+                    }
+                }
+                if (data.rows("plan_versions").isNotEmpty() || data.rows("my_runs").isNotEmpty() ||
+                    (edit && TravelEdit.Publish.cap in caps && data.rows("day_plans").isNotEmpty())) item{TravelHeading("计划版本与个人行程")}
                 if(edit && TravelEdit.Publish.cap in caps && data.rows("day_plans").isNotEmpty())item{TravelButton("保存计划版本"){form(TravelEdit.Publish)}}
                 for((section,kind)in listOf("plan_versions" to "version","my_runs" to "run"))items(data.rows(section)){r->TravelButton(travelTitle(kind,r)){child(kind,r)}}
             }
@@ -211,6 +217,7 @@ class LifeTravelActivity:ComponentActivity(){
                 val list=data.workspace.optJSONObject("checklist")
                 if(edit && TravelEdit.Check.cap in caps)item{TravelButton("添加行李"){form(TravelEdit.Check)}}
                 if(list!=null){
+                    item { BagProgress(list.travelRows("items")) }
                     if(!model.offline)item{TravelButton("打开行李清单"){child("checklist",list)}}
                     items(list.travelRows("items")){r->TravelBagRow(r,edit&&TravelEdit.Check.cap in caps,remove={
                         form(TravelEdit.Check,travelForm(data,TravelEdit.Check).put("item",r.getString("id")).put("remove",true));model.submit()
@@ -222,7 +229,10 @@ class LifeTravelActivity:ComponentActivity(){
             "diary"->{
                 if(TravelEdit.Diary.cap in caps)item{TravelButton("写旅记"){form(TravelEdit.Diary)}}
                 data.errors["diary"]?.let{item{Text(it)}}
-                items(data.rows("diary")){r->TravelButton(travelTitle("diary",r)){child("diary",r)}}
+                items(data.rows("diary")){r->
+                    ItineraryLine(r.getString("local_day"),"旅记",r.getString("body").take(120),
+                        r.optJSONArray("refs")?.takeIf { it.length()>0 }?.let { "${it.length()} 份关联材料" }) { child("diary",r) }
+                }
                 if(data.rows("diary_next").isNotEmpty())item{TravelButton("更多旅记",model::moreDiary)}
             }
             "money"->{

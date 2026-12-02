@@ -36,8 +36,7 @@ import androidx.compose.ui.unit.dp
                             Text(if (habit.scope == "day") "今天适用" else if (habit.scope == "persistent") "持续沿用" else "当前适用", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(habit.text, style = MaterialTheme.typography.titleMedium)
                             if (habit.quote.isNotBlank()) {
-                                Text("依据原话", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                SelectionContainer { Text(habit.quote) }
+                                EvidenceExcerpt("依据原话", habit.quote)
                             }
                             TextButton(onClick = { vm.discussGrowth(page, "habit", index) }) { Text("带回聊天补充") }
                         }
@@ -56,8 +55,7 @@ import androidx.compose.ui.unit.dp
                             SelectionContainer { Text(view.text) }
                             TextButton(onClick = { expanded = if (index in expanded) expanded - index else expanded + index }) { Text(if (index in expanded) "收起阅读依据" else "查看阅读依据") }
                             if (index in expanded) {
-                                Text(view.sourceTitle.ifBlank { "阅读材料" }, style = MaterialTheme.typography.titleSmall)
-                                SelectionContainer { Text(view.evidenceQuote.ifBlank { "暂无可显示的摘录。" }) }
+                                EvidenceExcerpt(view.sourceTitle.ifBlank { "阅读材料" }, view.evidenceQuote.ifBlank { "暂无可显示的摘录。" })
                             }
                             TextButton(onClick = { vm.discussGrowth(page, "view", index) }) { Text("带回聊天讨论") }
                         }

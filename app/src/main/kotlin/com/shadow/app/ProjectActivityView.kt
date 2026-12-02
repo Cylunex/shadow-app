@@ -40,24 +40,28 @@ import com.shadow.bot.ProjectDirectory
                     val author = if (message.role == "user") "我" else message.entryName
                     val meta = listOf("与${message.entryName}的对话", contactTime(message.at).takeIf { message.at > 0 })
                         .filterNotNull().joinToString(" · ")
-                    ActivityEntry(title = author, meta = meta, preview = message.text, detailLabel = "消息内容", detail = message.text)
+                    Box(Modifier.fillMaxWidth(), contentAlignment = if (message.role == "user") androidx.compose.ui.Alignment.CenterEnd else androidx.compose.ui.Alignment.CenterStart) {
+                        ActivityEntry(title = author, meta = meta, preview = message.text, detailLabel = "消息内容", detail = message.text,
+                            modifier = Modifier.fillMaxWidth(.9f), fromUser = message.role == "user")
+                    }
                 }
                 item { Text("最近事项 · ${activity.works.size}", style = MaterialTheme.typography.titleMedium) }
                 if (activity.works.isEmpty()) item { Text("暂无此项目的事项。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(activity.works) { work ->
                     val state = work.state.takeIf(String::isNotBlank)?.let(::workState) ?: "暂无状态"
                     ActivityEntry(title = work.goal.ifBlank { "事项 ${work.id}" }, meta = "${work.entryName} · $state", preview = "",
-                        detailLabel = "事项结果", detail = work.result.ifBlank { "尚无结果。" })
+                        detailLabel = "事项结果", detail = work.result.ifBlank { "尚无结果。" }, modifier = Modifier.fillMaxWidth())
                 }
             }
         }
     }
 }
 
-@Composable private fun ActivityEntry(title: String, meta: String, preview: String, detailLabel: String, detail: String) {
+@Composable private fun ActivityEntry(title: String, meta: String, preview: String, detailLabel: String, detail: String,
+    modifier: Modifier = Modifier, fromUser: Boolean = false) {
     var expanded by remember(title, meta, preview, detail) { mutableStateOf(false) }
-    Surface(onClick = { expanded = !expanded }, shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(onClick = { expanded = !expanded }, modifier = modifier, shape = MaterialTheme.shapes.medium,
+        color = if (fromUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)

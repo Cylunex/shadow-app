@@ -18,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
@@ -101,14 +102,14 @@ class LifeAssistantActivity:ComponentActivity() {
                                 } }
                                 if(m.earlier!=null)item{TextButton(onClick=m::moreMessages,enabled=!m.busy){Text("更早的对话")}}
                                 items(m.messages,key={it.getString("id")}){msg->
-                                    Column {Text(if(msg.getString("role")=="user")"我" else "生活助手",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
-                                        SelectionContainer{Text(msg.getString("content"))}
-                                        LifeRecordDiscussion(host,owner,com.shadow.bot.ResourceRef("life.assistant_message",msg.getString("id"),parentId=m.thread))}
+                                    AssistantMessage(msg.getString("role")=="user", msg.getString("content")) {
+                                        LifeRecordDiscussion(host,owner,com.shadow.bot.ResourceRef("life.assistant_message",msg.getString("id"),parentId=m.thread))
+                                    }
                                 }
                                 val run=m.run
                                 if(run!=null) {
                                     item{Text("运行进度  ${assistantLabels[run.status] ?: run.status}",style=MaterialTheme.typography.titleMedium)}
-                                    if(run.status=="running" && run.answer.isNotBlank())item{SelectionContainer{Text(run.answer)}}
+                                    if(run.status=="running" && run.answer.isNotBlank())item{AssistantMessage(false,run.answer){}}
                                     if(run.prompt.isNotBlank() && run.status=="awaiting_input")item{Text(run.prompt)}
                                     if(run.status=="running")item{OutlinedButton(onClick=m::stop,enabled=run.synced && !m.busy){Text("中断这次运行")}}
                                     items(run.operations,key={it.id}){op->OutlinedButton(onClick={m.receipt(op)},enabled=!m.busy){Text("查看已保存的回执 · ${op.capability}")}}
@@ -150,7 +151,9 @@ private fun assistantResourceName(k:String)=mapOf("meal" to "餐食","purchase" 
     OutlinedCard(onClick={edit(r)},modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
         Text(r.importText("statement") ?: r.getString("title"),style=MaterialTheme.typography.titleMedium)
         Text(listOfNotNull(assistantLabels[r.importText("state")],assistantScopes[r.importText("scope")],assistantLabels[r.importText("kind")]).joinToString(" · "))
-        listOf("current_step" to "当前","next_step" to "下一步","limitations" to "适用限制").forEach{(k,l)->r.importText(k)?.let{Text("$l  $it")}}
+        r.importText("current_step")?.let { ItineraryLine(null,"当前",it,null) }
+        r.importText("next_step")?.let { ItineraryLine(null,"下一步",it,null) }
+        r.importText("limitations")?.let { Text("适用限制",style=MaterialTheme.typography.labelMedium); Text(it) }
         if(r.optJSONObject("lease")?.optBoolean("active")==true)Text("助手正在处理这项任务。")
         if(!r.optBoolean("evidence_current",true))Text("来源已经变化，请重新核对。")
     }}
@@ -160,4 +163,15 @@ private fun assistantResourceName(k:String)=mapOf("meal" to "餐食","purchase" 
 @Composable private fun AssistantEntryDiscussion(host:ComponentActivity, owner:ProductSession, section:String, id:String) {
     val kind=when(section) { "tasks" -> "assistant_task"; "intentions" -> "assistant_intention"; "learning" -> "assistant_learning"; else -> return }
     LifeRecordDiscussion(host,owner,com.shadow.bot.ResourceRef("life.$kind",id))
+}
+
+@Composable private fun AssistantMessage(fromUser: Boolean, message: String, discussion: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (fromUser) Alignment.End else Alignment.Start) {
+        Text(if (fromUser) "我" else "生活助手", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Surface(Modifier.widthIn(max = 560.dp), shape = MaterialTheme.shapes.medium,
+            color = if (fromUser) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow) {
+            SelectionContainer { Text(message,Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) }
+        }
+        discussion()
+    }
 }
