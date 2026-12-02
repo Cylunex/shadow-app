@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowFilterChip
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -14,8 +17,8 @@ import org.json.JSONObject
     fun write(updated:List<JSONObject>){m.change("allocations",JSONArray(updated))}
     rows.forEachIndexed{index,row->
         fun update(key:String,value:String){write(rows.mapIndexed{i,r->if(i==index)JSONObject(r.toString()).put(key,value) else r})}
-        OutlinedTextField(row.optString("participant_label"),{update("participant_label",it.take(100))},label={Text("分摊人")},enabled=enabled)
-        OutlinedTextField(row.optString("original_amount"),{update("original_amount",it.take(27))},label={Text("原币份额")},enabled=enabled)
+        ShadowTextField(row.optString("participant_label"),{update("participant_label",it.take(100))},label={Text("分摊人")},enabled=enabled)
+        ShadowTextField(row.optString("original_amount"),{update("original_amount",it.take(27))},label={Text("原币份额")},enabled=enabled)
         TextButton(onClick={write(rows.filterIndexed{i,_->i!=index})},enabled=enabled){Text("移除分摊人")}
     }
     if(rows.size<20)OutlinedButton(onClick={write(rows+JSONObject().put("participant_label","").put("original_amount",""))},enabled=enabled){Text("添加分摊人")}
@@ -25,7 +28,7 @@ import org.json.JSONObject
     if(model.id==null){
         Button(onClick={model.start(FinanceEdit.Foreign)}){Text("记外币款项")}
         FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){
-            for((key,label) in mapOf("" to "全部","pending" to "待结算","settled" to "已结算"))FilterChip(model.query==key,{model.search(key)},label={Text(label)})
+            for((key,label) in mapOf("" to "全部","pending" to "待结算","settled" to "已结算"))ShadowFilterChip(model.query==key,{model.search(key)},label={Text(label)})
         }
         if(page.rows.isEmpty())Text("没有匹配的外币流水。")
         for ((currency, rows) in page.rows.groupBy { it.getString("currency") }) {

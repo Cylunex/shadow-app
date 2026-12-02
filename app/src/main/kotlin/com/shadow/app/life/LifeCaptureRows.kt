@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCard
+import com.shadow.app.Mark
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -44,11 +47,10 @@ private val captureSections = linkedMapOf(
 
 @Composable internal fun CaptureSourceRow(title: String, subtitle: String, icon: ImageVector, open: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(onClick = open, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
-        color = colors.surfaceContainerLow) {
+    ShadowCard(onClick = open, padding = 0.dp) {
         Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Surface(shape = MaterialTheme.shapes.small, color = colors.primaryContainer) {
+            Surface(shape = MaterialTheme.shapes.small, color = Mark.Library.wash, contentColor = Mark.Library.ink) {
                 Icon(icon, null, Modifier.padding(8.dp).size(20.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {

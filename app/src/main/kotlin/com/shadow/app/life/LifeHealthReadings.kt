@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.Mark
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -27,7 +29,7 @@ internal fun JSONObject.readings(vararg fields: Triple<String, String, String>) 
         sets.forEachIndexed { index, set ->
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 10.dp, vertical = 9.dp)) {
-                Text("第 ${index + 1} 组", Modifier.weight(1f))
+                Text("第 ${index + 1} 组", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = Mark.Health.ink)
                 val reps = set.mealText("reps")
                 Text(reps?.let { "$it 次" } ?: set.mealText("seconds")?.let { "$it 秒" } ?: "未记录", Modifier.weight(1f))
                 if (load) Text(set.mealText("load_kg")?.let { "$it kg" } ?: "未记录", Modifier.weight(1f))

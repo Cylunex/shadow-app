@@ -22,7 +22,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.shadow.bot.ResourceField
 import com.shadow.bot.ResourcePage
 import com.shadow.bot.ResourcePoint
 import com.shadow.bot.ResourceRef
@@ -204,13 +203,15 @@ internal fun ResourcePage.librarySummary(): String = buildList {
                 if (section == "来源与备注") {
                     items(fields) { EvidenceExcerpt(it.label, it.value) }
                 } else {
-                    item { CardFacts(fields) }
+                    item { ShadowCard(padding = 8.dp) {
+                        MetricGrid(fields.map { it.label to it.value }, MaterialTheme.typography.bodyLarge)
+                    } }
                 }
             }
             if (page.foods.isNotEmpty()) {
                 item { Text("食物明细 · ${page.foods.size}", style = MaterialTheme.typography.titleMedium) }
                 items(page.foods) { food ->
-                    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             SelectionContainer { Text(food.name, style = MaterialTheme.typography.titleMedium) }
                             if (food.detail.isNotBlank()) SelectionContainer {
@@ -250,37 +251,6 @@ private fun classifyCardField(kind: String, label: String): String = when {
         "开始时间", "结束时间", "计划时间", "到访时间", "成交时间", "开始", "结束", "时区", "保修到期", "退货截止" -> "时间"
         "原文", "简介", "备注", "说明", "用餐备注", "显示范围", "核对", "采样范围", "关联记录", "关联记录（续）" -> "来源与备注"
         else -> "记录信息"
-    }
-}
-
-@Composable private fun CardFacts(fields: List<ResourceField>) {
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val measure = androidx.compose.ui.text.rememberTextMeasurer()
-    val labelStyle = MaterialTheme.typography.labelMedium
-    val valueStyle = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum")
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columnWidth = with(density) { ((maxWidth - 6.dp) / 2 - 20.dp).roundToPx() }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (pair in fields.chunked(2)) {
-                val fits = pair.all { field ->
-                    !field.value.contains('\n') && measure.measure(field.label, labelStyle, maxLines = 1).size.width <= columnWidth &&
-                        measure.measure(field.value, valueStyle, maxLines = 1).size.width <= columnWidth
-                }
-                val groups = if (fits) listOf(pair) else pair.map(::listOf)
-                for (group in groups) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (field in group) {
-                            Surface(Modifier.weight(1f), shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(field.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    SelectionContainer { Text(field.value, style = valueStyle) }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 

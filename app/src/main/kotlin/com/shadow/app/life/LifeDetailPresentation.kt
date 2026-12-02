@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCard
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -64,7 +66,7 @@ private fun String.evidenceHeading() = trim().substringBefore('（').substringBe
         InvestmentScene.Trades -> setOf("买卖方向", "方向", "操作", "成交价", "成交价格", "成交数量", "成交股数", "成交金额")
     }
     val (main, details) = fields.filter { it !== identity }.partition { it.first.evidenceHeading() in featured }
-    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    ShadowCard(padding = 0.dp) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             DataCaption("第 ${index + 1} 行")
             identity?.let { (label, name) -> DataCaption(label); Text(name, style = MaterialTheme.typography.titleLarge) }

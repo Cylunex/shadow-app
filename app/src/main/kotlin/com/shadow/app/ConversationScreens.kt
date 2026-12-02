@@ -57,8 +57,8 @@ import kotlinx.coroutines.launch
         it.archived == archived && (query.isBlank() || it.name.contains(query.trim(), true) || it.preview.contains(query.trim(), true)) &&
             (!activeOnly || it.activeWorks > 0)
     }.sortedByDescending { it.lastMessageAt }
-    Column(Modifier.fillMaxSize()) {
-        if (state.sharedText != null || state.sharedUris.isNotEmpty() || state.sharedResource != null) Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        if (state.sharedText != null || state.sharedUris.isNotEmpty() || state.sharedResource != null) Surface(color = Mark.Assistant.wash) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
                 Text(when {
                     state.sharedResource != null -> "选择伙伴，将卡片加入草稿"
@@ -87,12 +87,12 @@ import kotlinx.coroutines.launch
             return@Column
         }
         ShadowSearchBar(query, { query = it }, "搜索伙伴或最近消息", Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ContactFilter(!activeOnly && !archived, "全部 ${state.bot.roles.count { !it.archived }}") { activeOnly = false; archived = false }
-            if ("contactArchive" in state.bot.capabilities) ContactFilter(archived, "已归档") { archived = !archived; activeOnly = false }
-            ContactFilter(activeOnly, "进行中 ${state.bot.roles.count { !it.archived && it.activeWorks > 0 }}") { activeOnly = true; archived = false }
-            Spacer(Modifier.weight(1f))
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ContactFilter(!activeOnly && !archived, "全部 ${state.bot.roles.count { !it.archived }}") { activeOnly = false; archived = false }
+                if ("contactArchive" in state.bot.capabilities) ContactFilter(archived, "已归档") { archived = !archived; activeOnly = false }
+                ContactFilter(activeOnly, "进行中 ${state.bot.roles.count { !it.archived && it.activeWorks > 0 }}") { activeOnly = true; archived = false }
+            }
             IconButton(onClick = vm::refresh, enabled = !state.bot.busy) { Icon(Icons.Outlined.Refresh, "刷新会话") }
         }
         // Reserve the slot so even an explicit refresh never shifts the list.
@@ -108,16 +108,18 @@ import kotlinx.coroutines.launch
                     Icon(Icons.Outlined.Search, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(when {
                         query.isNotBlank() -> "没有找到相关伙伴"
+                        archived -> "暂时没有归档的伙伴"
                         activeOnly -> "暂时没有进行中的事项"
                         state.bot.busy -> "正在连接你的伙伴…"
                         else -> "从一位伙伴开始"
                     }, style = MaterialTheme.typography.titleMedium)
                     Text(when {
                         query.isNotBlank() -> "试试伙伴名字或最近消息中的关键词。"
+                        archived -> "归档后，可以在这里找到伙伴并恢复聊天。"
                         activeOnly -> "在聊天里交代一件事，进展会出现在这里。"
                         else -> "聊一聊，也一起把事情做好。"
                     }, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                    if (query.isNotBlank() || activeOnly) TextButton(onClick = { query = ""; activeOnly = false }) { Text("查看全部伙伴") }
+                    if (query.isNotBlank() || activeOnly || archived) TextButton(onClick = { query = ""; activeOnly = false; archived = false }) { Text("查看全部伙伴") }
                     else if ("createRole" in state.bot.capabilities) Button(onClick = { vm.navigate(Destination.CreateRole) }) { Text("添加伙伴") }
                 }
             }
@@ -135,10 +137,7 @@ import kotlinx.coroutines.launch
 }
 
 @Composable private fun ContactFilter(selected: Boolean, label: String, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    FilterChip(selected, onClick, label = { Text(label) }, shape = CircleShape, border = null,
-        colors = FilterChipDefaults.filterChipColors(containerColor = colors.surfaceContainerLow,
-            selectedContainerColor = colors.onSurface, selectedLabelColor = colors.surface))
+    ShadowFilterChip(selected, onClick, label = { Text(label) })
 }
 
 @Composable private fun ContactRow(role: BotRole, pending: Int, draft: String, attachmentCount: Int, replacingCard: String?, onClick: () -> Unit) {
@@ -162,7 +161,7 @@ import kotlinx.coroutines.launch
             if (role.activeWorks > 0) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val pulse = rememberInfiniteTransition(label = "进行中")
                 val opacity = pulse.animateFloat(.72f, 1f, infiniteRepeatable(tween(1600), RepeatMode.Reverse), label = "圆点亮度")
-                Spacer(Modifier.size(5.dp).graphicsLayer { alpha = opacity.value }.background(Mark.Health.domainColor, CircleShape))
+                Spacer(Modifier.size(5.dp).graphicsLayer { alpha = opacity.value }.background(Mark.Health.ink, CircleShape))
                 Text("${role.activeWorks} 项进行中", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -190,9 +189,9 @@ import kotlinx.coroutines.launch
     Column(Modifier.fillMaxSize()) {
         if (bot.offline) Text("离线副本 · 连接后核对最新内容", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val ongoing = bot.works.count { it.isOngoing() }
-        if (ongoing > 0 && (!state.directGateway || "work" in bot.capabilities)) Surface(onClick = { vm.navigate(Destination.Progress) }, color = MaterialTheme.colorScheme.background,
+        if (ongoing > 0 && (!state.directGateway || "work" in bot.capabilities)) Surface(onClick = { vm.navigate(Destination.Progress) }, color = Mark.Assistant.wash, contentColor = Mark.Assistant.ink,
             shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-            Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(Icons.AutoMirrored.Outlined.List, null, Modifier.size(20.dp))
                 Text("有 $ongoing 件事在继续", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
@@ -276,7 +275,7 @@ import kotlinx.coroutines.launch
         if (result.resultCode == android.app.Activity.RESULT_OK) result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let(onDictate)
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-        Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceVariant,
+        Surface(shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
             Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.Bottom) {
                 Box {
@@ -306,7 +305,7 @@ import kotlinx.coroutines.launch
                             style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         inner()
                     })
-                FilledIconButton(onClick = onSend, enabled = (text.isNotBlank() || attachments.isNotEmpty() || hasResource) && (!hasResource || canPickResource) && enabled && attachments.all { it.uploaded != null }, modifier = Modifier.padding(4.dp).size(40.dp)) {
+                FilledIconButton(onClick = onSend, enabled = (text.isNotBlank() || attachments.isNotEmpty() || hasResource) && (!hasResource || canPickResource) && enabled && attachments.all { it.uploaded != null }, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "发送消息", modifier = Modifier.size(21.dp))
                 }
             }
@@ -319,7 +318,7 @@ import kotlinx.coroutines.launch
 
 @Composable internal fun ChatResourceCard(ref: ResourceRef, title: String, open: (ResourceRef) -> Unit) {
     Surface(onClick = { open(ref) }, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceVariant) {
+        color = MaterialTheme.colorScheme.surface, border = BorderStroke(.5.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MarkTile(when (ref.projectId) { "life" -> Mark.Life; "foliant" -> Mark.Investment; else -> Mark.Library })
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -345,7 +344,7 @@ import kotlinx.coroutines.launch
                 Spacer(Modifier.height(6.dp))
             }
             if (text.isNotBlank()) {
-                if (own) Surface(shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp), color = Mark.Assistant.ink, contentColor = MaterialTheme.colorScheme.onTertiary) {
+                if (own) Surface(shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp), color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
                     SelectionContainer { Text(text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp)) }
                 } else SelectionContainer {
@@ -355,9 +354,9 @@ import kotlinx.coroutines.launch
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 36.dp)) {
                 Text(caption, Modifier.weight(1f, fill = false).padding(horizontal = 6.dp), style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .75f))
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Box {
-                    IconButton(onClick = { actions = true }, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = { actions = true }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Outlined.MoreVert, "消息操作", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     DropdownMenu(actions, { actions = false }) {

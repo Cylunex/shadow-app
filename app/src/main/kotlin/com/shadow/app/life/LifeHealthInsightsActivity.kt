@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowFilterChip
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -79,7 +81,7 @@ class LifeHealthInsightsActivity:ComponentActivity() {
                     val day=LocalDate.parse(date)
                     if(meal==null){
                         InsightChoices(insightTabs,tab){tab=it}
-                        if(tab!="labs")JournalDateSelector(day,{date=it.toString()}, compact = true)
+                        if(tab!="labs")JournalDateSelector(day,{date=it.toString()})
                     }
                     val record:(String,String)->Unit={kind,id->open(LifeDayDetailActivity.intent(this@LifeHealthInsightsActivity,s,DayRecordTarget("health",kind,id,null)))}
                     key(tab) { when(tab){
@@ -120,7 +122,7 @@ class LifeHealthInsightsActivity:ComponentActivity() {
     LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = inset),
         horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         items(labels.keys.toList(), key = { it }) { id ->
-            FilterChip(selected == id, { pick(id) }, label = { Text(labels.getValue(id)) })
+            ShadowFilterChip(selected == id, { pick(id) }, label = { Text(labels.getValue(id)) })
         }
     }
 }

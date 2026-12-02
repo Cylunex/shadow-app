@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowFilterChip
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -88,7 +91,7 @@ private fun LazyListScope.correctionForm(source: MoneyCorrectionRecord, model: L
     val values = model.fields
     fun input(key: String, label: String, limit: Int, multiline: Boolean = false, type: KeyboardType = KeyboardType.Text) {
         item(key = key) {
-            OutlinedTextField(values.getValue(key), { if (it.length <= limit) model.field(key,it) },
+            ShadowTextField(values.getValue(key), { if (it.length <= limit) model.field(key,it) },
                 Modifier.fillMaxWidth(), enabled = !model.busy, singleLine = !multiline, label = { Text(label) },
                 keyboardOptions = KeyboardOptions(keyboardType = type))
         }
@@ -103,7 +106,7 @@ private fun LazyListScope.correctionForm(source: MoneyCorrectionRecord, model: L
     }
     input("time","当地时间（选填）",18)
     if (source.instant != null && values["date"] != source.fields["date"] && values["time"] == source.fields["time"]) {
-        item { FilterChip(selected = values["move_time"] == "yes", enabled = !model.busy,
+        item { ShadowFilterChip(selected = values["move_time"] == "yes", enabled = !model.busy,
             onClick = { model.field("move_time",if (values["move_time"] == "yes") "" else "yes") },
             label = { Text("在新日期沿用 ${values["time"]}") }) }
     }

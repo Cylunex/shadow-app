@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowFilterChip
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,12 +44,17 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
             }
             Column(Modifier.padding(horizontal = 20.dp)) {
                 Text("近七天 · ${if(sleep)"主睡眠分钟" else stats[metric]}",style=MaterialTheme.typography.titleMedium)
-                val ink = if (!sleep && metric == "steps") Mark.Health.ink else MaterialTheme.colorScheme.primary
+                val ink = when {
+                    sleep -> Mark.Life.ink
+                    metric == "calories_kcal" -> Mark.Meal.ink
+                    metric == "active_minutes" -> Mark.Scale.ink
+                    else -> Mark.Health.ink
+                }
                 InsightChart(points, daily = true, ink = ink)
             }
             LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 items(week.asReversed(), key = { it.date.toString() }) { date ->
-                    FilterChip(selected == date.date.toString(), { selected = date.date.toString() },
+                    ShadowFilterChip(selected == date.date.toString(), { selected = date.date.toString() },
                         label = { Text("${date.date.monthValue}/${date.date.dayOfMonth}") })
                 }
             }
@@ -104,8 +112,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
 }
 
 @Composable private fun InsightFactCard(title: String, caption: String, fields: List<Pair<String, String>>, open: () -> Unit) {
-    Surface(onClick = open, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    ShadowCard(Modifier.padding(top = 8.dp), onClick = open, padding = 0.dp) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             if (caption.isNotBlank()) DataCaption(caption)

@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCard
+import com.shadow.app.Mark
+
 import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -258,9 +261,7 @@ internal fun homeScaleCard(devices: com.shadow.life.DeviceSyncStatus, subject: S
 
 @Composable internal fun HomeDomainCard(tile: HomeTile, data: HomeCard?, open: (DayRecordTarget?) -> Unit, retry: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val summary = tile.section == HomeSection.Summary
-    Surface(onClick = { open(null) }, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
-        color = if (summary) colors.primaryContainer else colors.surface) {
+    ShadowCard(onClick = { open(null) }, padding = 0.dp) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(tile.section.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -285,7 +286,7 @@ internal fun homeScaleCard(devices: com.shadow.life.DeviceSyncStatus, subject: S
                                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                         Text(row.text, style = MaterialTheme.typography.titleSmall)
                                         row.caption?.let { DataCaption(it) }
-                                        com.shadow.app.MetricGrid(row.readings, MaterialTheme.typography.titleMedium, colors.surfaceContainerHigh)
+                                        com.shadow.app.MetricGrid(row.readings, MaterialTheme.typography.titleMedium)
                                     }
                                 }
                                 if (target == null) readings() else Surface(onClick = { open(target) },
@@ -316,7 +317,7 @@ internal fun homeScaleCard(devices: com.shadow.life.DeviceSyncStatus, subject: S
         for(point in days)Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
             val n=point.value
             Box(Modifier.height(32.dp),contentAlignment=Alignment.BottomCenter){
-                if(n!=null)Spacer(Modifier.fillMaxWidth(.50f).height((1+30*n/max).toFloat().dp).background(MaterialTheme.colorScheme.primary,MaterialTheme.shapes.extraSmall))
+                if(n!=null)Spacer(Modifier.fillMaxWidth(.50f).height((1+30*n/max).toFloat().dp).background(Mark.Health.ink, MaterialTheme.shapes.extraSmall))
                 else Text(if(point.failed)"?" else "—",style=MaterialTheme.typography.labelSmall)
             }
             Text(point.date.dayOfMonth.toString()+"日",style=MaterialTheme.typography.labelSmall)

@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowFilterChip
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -155,7 +158,7 @@ class LifePersonalActivity : ComponentActivity() {
     if (choices.isNotEmpty()) {
         Text(field.title)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            choices.forEach { (key,title) -> FilterChip(enabled = enabled,selected = value == key,onClick = { change(key) },label = { Text(title) }) }
+            choices.forEach { (key,title) -> ShadowFilterChip(enabled = enabled,selected = value == key,onClick = { change(key) },label = { Text(title) }) }
         }
         return
     }
@@ -174,7 +177,7 @@ class LifePersonalActivity : ComponentActivity() {
         "decimal","seconds" -> KeyboardType.Decimal
         else -> KeyboardType.Text
     }
-    OutlinedTextField(value,change,enabled = enabled,modifier = Modifier.fillMaxWidth(),label = { Text(field.title) },
+    ShadowTextField(value,change,enabled = enabled,modifier = Modifier.fillMaxWidth(),label = { Text(field.title) },
         supportingText = hint?.let { { Text(it) } }, keyboardOptions = KeyboardOptions(keyboardType = keyboard),
         singleLine = field.type !in setOf("points","refs","allocations","long"))
 }

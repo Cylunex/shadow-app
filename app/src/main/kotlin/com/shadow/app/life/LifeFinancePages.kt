@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowFilterChip
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -63,7 +65,7 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
     val settings=m.stats
     @Composable fun select(title:String,choices:Map<String,String>,key:String,update:(String)->Unit){
         Text(title,style=MaterialTheme.typography.titleSmall)
-        FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){for((value,label) in choices)FilterChip(key==value,{update(value)},label={Text(label)})}
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){for((value,label) in choices)ShadowFilterChip(key==value,{update(value)},label={Text(label)})}
     }
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var report by rememberSaveable { mutableStateOf("merchants") }
@@ -75,8 +77,8 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
     select("商品排序",itemRanks,settings.items){m.stats(settings.copy(items=it))}
     Text("商品类别",style=MaterialTheme.typography.titleSmall)
     FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){
-        FilterChip(selected=m.category==null,onClick={m.search(m.query,null)},label={Text("全部")})
-        for((key,label) in financeCategories)FilterChip(selected=m.category==key,onClick={m.search(m.query,key)},label={Text(label)})
+        ShadowFilterChip(selected=m.category==null,onClick={m.search(m.query,null)},label={Text("全部")})
+        for((key,label) in financeCategories)ShadowFilterChip(selected=m.category==key,onClick={m.search(m.query,key)},label={Text(label)})
     }
     }
     val body = p.body
@@ -98,7 +100,7 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
     if (body.has("time_distribution")) reports["time_distribution"] = "时段"
     if (body.has("monthly")) reports["monthly"] = "月份"
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for ((key,label) in reports) FilterChip(selected = report == key,onClick = { report = key },label = { Text(label) })
+        for ((key,label) in reports) ShadowFilterChip(selected = report == key,onClick = { report = key },label = { Text(label) })
     }
     val scope = listOfNotNull(financeScenes[settings.scene].takeIf { settings.scene.isNotEmpty() }, m.category?.let(financeCategories::get), m.query.takeIf(String::isNotBlank))
     val ordering = when (report) { "merchants" -> merchantRanks[settings.merchants]; "items" -> itemRanks[settings.items]; else -> null }

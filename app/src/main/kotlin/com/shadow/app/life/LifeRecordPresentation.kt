@@ -1,11 +1,15 @@
 package com.shadow.app.life
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+
+import com.shadow.app.Mark
+import com.shadow.app.ShadowCard
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import com.shadow.app.MetricGrid
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -43,7 +47,14 @@ internal fun recordKindTitle(kind: String) = when (kind) {
 }
 
 @Composable internal fun LifeMetricGrid(metrics: List<Pair<String, String>>) =
-    MetricGrid(metrics, MaterialTheme.typography.titleLarge, MaterialTheme.colorScheme.surfaceContainerHigh)
+    MetricGrid(metrics, MaterialTheme.typography.titleLarge)
+
+@Composable internal fun LifePageHeading(title: String, back: () -> Unit, backLabel: String = "返回") {
+    Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, backLabel) }
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+    }
+}
 
 @Composable internal fun DataCaption(text: String) {
     Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -53,15 +64,14 @@ internal fun recordKindTitle(kind: String) = when (kind) {
     if (value.total == 0) return
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text("$label  ${value.completed} / ${value.total}", style = MaterialTheme.typography.labelLarge)
-        LinearProgressIndicator(progress = { value.completed.toFloat() / value.total }, modifier = Modifier.fillMaxWidth())
+        LinearProgressIndicator(progress = { value.completed.toFloat() / value.total }, modifier = Modifier.fillMaxWidth(),
+            color = Mark.Life.ink, trackColor = Mark.Life.wash, drawStopIndicator = {})
     }
 }
 
 @Composable internal fun CollectionRecord(row: CollectionRow, preview: (@Composable () -> Unit)?, open: (() -> Unit)?) {
-    val colors = MaterialTheme.colorScheme
-    val tap = if (open == null) Modifier else Modifier.clickable(onClick = open)
-    Surface(Modifier.fillMaxWidth().padding(vertical = 3.dp), color = colors.surfaceContainerLow, shape = MaterialTheme.shapes.medium) {
-        Column(tap.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    ShadowCard(Modifier.padding(vertical = 3.dp), onClick = open, padding = 0.dp) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             val data = row.previewData
             when (data) {
                 is CollectionPreview.Money -> {
@@ -92,7 +102,7 @@ internal fun recordKindTitle(kind: String) = when (kind) {
                     data.warranty?.let { DataCaption("保修至 $it") }
                 }
                 is CollectionPreview.Library -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (preview != null) preview() else Icon(Icons.Outlined.Info, null, tint = colors.primary)
+                    if (preview != null) preview() else com.shadow.app.MarkTile(Mark.Library, 36.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         DataCaption(listOfNotNull(data.type, row.date, data.source).joinToString(" · "))
                         RecordTitle(row.title)
@@ -101,14 +111,14 @@ internal fun recordKindTitle(kind: String) = when (kind) {
                     }
                 }
                 is CollectionPreview.Event -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val icon = when (data.domain) {
-                        "travel" -> Icons.Outlined.Place
-                        "health" -> Icons.Outlined.FavoriteBorder
-                        "meals" -> Icons.Outlined.DateRange
-                        "plans" -> Icons.Outlined.CheckCircle
-                        else -> Icons.Outlined.DateRange
+                    val mark = when (data.domain) {
+                        "travel" -> Mark.Travel
+                        "health" -> Mark.Health
+                        "meals" -> Mark.Meal
+                        "plans" -> Mark.Life
+                        else -> Mark.Overview
                     }
-                    Icon(icon, null, tint = colors.primary)
+                    com.shadow.app.MarkTile(mark, 36.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         DataCaption(listOfNotNull(row.kindLabel, row.date, row.state).joinToString(" · "))
                         RecordTitle(row.title)

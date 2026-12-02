@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -36,13 +35,11 @@ import com.shadow.bot.*
             item { TextButton(onClick = vm::reloadBrowser, enabled = enabled) { Text("重新读取接手列表") } }
             if (data.loaded && data.sessions.isEmpty()) item { Text("当前伙伴没有等待接手的页面。") }
             if (view == null) items(data.sessions, key = { it.id }) { session ->
-                Surface(shape = RoundedCornerShape(18.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(session.goal.ifBlank { "等待你接手的网页" }, style = MaterialTheme.typography.titleMedium)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { vm.inspectBrowser(session) }, enabled = enabled) { Text("查看并接手") }
-                            TextButton(onClick = { vm.openWork(session.workId) }, enabled = enabled) { Text("打开原事项") }
-                        }
+                ShadowCard(padding = 16.dp) {
+                    Text(session.goal.ifBlank { "等待你接手的网页" }, style = MaterialTheme.typography.titleMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.inspectBrowser(session) }, enabled = enabled) { Text("查看并接手") }
+                        AssistantAction("打开原事项", { vm.openWork(session.workId) }, enabled = enabled)
                     }
                 }
             }
@@ -62,13 +59,20 @@ import com.shadow.bot.*
                 }
                 item {
                     var showText by remember(view.sessionId, view.version) { mutableStateOf(false) }
-                    TextButton(onClick = { showText = !showText }) { Text(if (showText) "收起页面文字" else "查看页面文字") }
-                    if (showText) Text(view.text, style = MaterialTheme.typography.bodyMedium)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AssistantAction(if (showText) "收起页面文字" else "查看页面文字", { showText = !showText })
+                        if (showText) EvidenceExcerpt("", view.text)
+                    }
                 }
-                item { BrowserControls(view, enabled, vm) }
-                item { TextButton(onClick = { data.sessions.find { it.id == view.sessionId }?.let(vm::inspectBrowser) }, enabled = enabled) { Text("重新查看页面") } }
-                item { OutlinedButton(onClick = { vm.actBrowser(view, "resume") }, enabled = enabled) { Text("交回伙伴") } }
-                item { TextButton(onClick = { vm.openWork(view.workId) }, enabled = enabled) { Text("打开原事项") } }
+                item { ShadowCard(padding = 16.dp) { BrowserControls(view, enabled, vm) } }
+                item {
+                    val session = data.sessions.find { it.id == view.sessionId }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AssistantAction("重新查看页面", { session?.let(vm::inspectBrowser) }, enabled = enabled && session != null)
+                        AssistantAction("打开原事项", { vm.openWork(view.workId) }, enabled = enabled)
+                    }
+                }
+                item { Button(onClick = { vm.actBrowser(view, "resume") }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("交回伙伴") } }
 
             }
         }
@@ -84,7 +88,7 @@ import com.shadow.bot.*
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         var choosing by remember(view.sessionId, view.version) { mutableStateOf(false) }
         Box {
-            OutlinedButton(onClick = { choosing = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { choosing = true }, enabled = enabled && view.controls.any { !it.disabled }, modifier = Modifier.fillMaxWidth()) {
                 Text(view.controls.find { it.ref == selected }?.label?.ifBlank { "选中的控件" } ?: "选择页面控件")
             }
             DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
@@ -95,7 +99,7 @@ import com.shadow.bot.*
             }
         }
         view.controls.find { it.ref == selected }?.let { control ->
-            if (control.fillable) OutlinedTextField(value, { if (it.length <= 10000) value = it }, enabled = enabled, modifier = Modifier.fillMaxWidth(),
+            if (control.fillable) ShadowTextField(value, { if (it.length <= 10000) value = it }, enabled = enabled, modifier = Modifier.fillMaxWidth(),
                 label = { Text("填写内容（不保存）") }, visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

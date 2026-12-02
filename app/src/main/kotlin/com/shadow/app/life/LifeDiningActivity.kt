@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.Mark
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -135,7 +137,7 @@ class LifeDiningActivity : ComponentActivity() {
                             Text(price.getString("stall")+" · "+price.getString("price_name")+"　¥"+terms.getString("price_cny")+
                                 (if (terms.getString("mode")=="by_weight") " / "+terms.getString("per_grams")+" 克" else " / 份")+"　主食 ¥"+terms.getString("staple_fee_cny"))
                         } }
-                        body?.optJSONObject("statistics")?.let { stats -> item { ValuePanel("${stats.getString("from")} 至 ${stats.getString("to")}", "${stats.getInt("meals")} 餐") {
+                        body?.optJSONObject("statistics")?.let { stats -> item { ValuePanel("${stats.getString("from")} 至 ${stats.getString("to")}", "${stats.getInt("meals")} 餐", Mark.Meal) {
                             Text("共 ${stats.getInt("dishes")} 道菜", style = MaterialTheme.typography.titleMedium)
                         } } }
                         val groups = when (page) {

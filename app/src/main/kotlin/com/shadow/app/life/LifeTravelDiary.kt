@@ -1,7 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowFilterChip
+
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -48,7 +49,7 @@ internal fun travelDiaryMaterials(source:JSONObject,day:LocalDate,zone:ZoneId):T
             val selected=if(form.has("materials"))form.travelRows("materials") else emptyList()
             for(r in rows){
                 val checked=selected.any{it.getString("kind")==r.kind&&it.getString("id")==r.id}
-                FilterChip(checked,{
+                ShadowFilterChip(checked,{
                     val picks=selected.filterNot{it.getString("kind")==r.kind&&it.getString("id")==r.id}.toMutableList()
                     if(!checked)picks+=JSONObject().put("kind",r.kind).put("id",r.id)
                     model.set(JSONObject(form.toString()).put("materials",JSONArray(picks)))

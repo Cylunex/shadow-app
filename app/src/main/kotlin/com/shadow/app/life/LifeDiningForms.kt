@@ -1,6 +1,10 @@
 package com.shadow.app.life
 
+import com.shadow.app.Mark
+import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowSearchBar
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,7 +36,7 @@ import java.time.LocalDate
             profile.optJSONObject("portion")?.let { p ->
                 val portion = listOfNotNull((p.diningText("quantity") + p.diningText("unit")).takeIf(String::isNotEmpty),
                     p.diningText("grams").takeIf(String::isNotEmpty)?.let { "$it 克" }).joinToString(" · ")
-                ValuePanel(if (p.optBoolean("estimated")) "每份用量 · 估算" else "每份用量", portion.ifBlank { "未记录" }) {
+                ValuePanel(if (p.optBoolean("estimated")) "每份用量 · 估算" else "每份用量", portion.ifBlank { "未记录" }, Mark.Meal) {
                     p.diningText("basis").takeIf(String::isNotBlank)?.let { Text("份量依据 · $it",style=MaterialTheme.typography.bodySmall) }
                     p.optJSONObject("nutrients")?.let { n ->
                         ValueFacts(diningNutrients.mapNotNull { (key,label) ->
@@ -73,10 +77,10 @@ import java.time.LocalDate
     var enqueued by rememberSaveable(draft.draftId) { mutableStateOf(false) }
     val editable = !busy && !draft.checking && !draft.observationError && draft.receipt==null && !enqueued
     @Composable fun field(key:String,label:String,multi:Boolean=false,enabled:Boolean=editable){
-        OutlinedTextField(values.diningText(key),{set(key,it)},label={Text(label)},enabled=enabled,modifier=Modifier.fillMaxWidth(),singleLine=!multi)
+        ShadowTextField(values.diningText(key),{set(key,it)},label={Text(label)},enabled=enabled,modifier=Modifier.fillMaxWidth(),singleLine=!multi)
     }
     @Composable fun options(key:String,options:Map<String,String>){ FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)){
-        options.forEach{(k,label)->FilterChip(selected=values.diningText(key)==k,onClick={set(key,k)},label={Text(label)},enabled=editable)}
+        options.forEach{(k,label)->ShadowFilterChip(selected=values.diningText(key)==k,onClick={set(key,k)},label={Text(label)},enabled=editable)}
     } }
     val tags=values.getJSONArray("groups").let{ a->List(a.length(),a::getString).toSet() }
     Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
@@ -87,7 +91,7 @@ import java.time.LocalDate
             field("note","备注",true)
         }else{
             field("stall","档口");field("aliases","别名（每行一个）",true);field("cooking","做法")
-            Text("食物类别");FlowRow{diningGroups.forEach{(key,label)->FilterChip(selected=key in tags,
+            Text("食物类别");FlowRow{diningGroups.forEach{(key,label)->ShadowFilterChip(selected=key in tags,
                 onClick={set("groups",org.json.JSONArray((if(key in tags) tags-key else tags+key).toList()))},enabled=editable,label={Text(label)})}}
             options("staple", mapOf("" to "主食属性未填写","true" to "主食","false" to "非主食"))
             var portion by rememberSaveable { mutableStateOf(values.diningText("quantity").isNotEmpty()) }

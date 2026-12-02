@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowFilterChip
+
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,8 +18,8 @@ internal val trainingDifficulty = mapOf("easy" to "入门","moderate" to "进阶
 
 @Composable internal fun TrainingFilter(label:String,options:Map<String,String>,value:String,onChange:(String)->Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-        FilterChip(value.isEmpty(),{onChange("")},{Text("全部$label")})
-        options.forEach { (key,title) -> FilterChip(value==key,{onChange(key)},{Text(title)}) }
+        ShadowFilterChip(value.isEmpty(),{onChange("")},{Text("全部$label")})
+        options.forEach { (key,title) -> ShadowFilterChip(value==key,{onChange(key)},{Text(title)}) }
     }
 }
 
@@ -36,7 +38,7 @@ internal val trainingDifficulty = mapOf("easy" to "入门","moderate" to "进阶
         Text("完成一组后的休息时间",style=MaterialTheme.typography.labelLarge)
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             listOf(30,60,90).forEach { seconds ->
-                FilterChip(length==seconds,{change{it.put("restSeconds",seconds)}},{Text("${seconds}秒")},enabled=enabled)
+                ShadowFilterChip(length==seconds,{change{it.put("restSeconds",seconds)}},{Text("${seconds}秒")},enabled=enabled)
             }
         }
     }

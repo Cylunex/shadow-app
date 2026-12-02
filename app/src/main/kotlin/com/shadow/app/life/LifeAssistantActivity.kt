@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.Mark
+import com.shadow.app.ShadowTextField
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -81,7 +84,7 @@ class LifeAssistantActivity:ComponentActivity() {
                             }
                             m.thread==null -> {
                                 item{ImportChoice("工作区","threads",assistantSections){if(it!="threads")go(it)}}
-                                item{OutlinedTextField(title,{title=it.take(500)},Modifier.fillMaxWidth(),label={Text("新会话标题（选填）")},singleLine=true)
+                                item{ShadowTextField(title,{title=it.take(500)},Modifier.fillMaxWidth(),label={Text("新会话标题（选填）")},singleLine=true)
                                     Button(enabled=!m.busy && !m.uncertain,onClick={m.create(title){id->title="";go("threads",id)}}){Text("创建会话")}}
                                 if(m.uncertain)item{AssistantUnknown(m,true)}
                                 item{Text("历史会话",style=MaterialTheme.typography.titleLarge)}
@@ -118,7 +121,7 @@ class LifeAssistantActivity:ComponentActivity() {
                                     ImportChoice("查看运行",run?.id.orEmpty(),m.runs.associate{r->r.getString("id") to "${assistantLabels[r.getString("status")]} · ${r.getString("started_at")}"} ,m::selectRun)
                                 }
                                 if(m.uncertain)item{AssistantUnknown(m,false)}
-                                item{OutlinedTextField(prompt,{prompt=it},Modifier.fillMaxWidth(),label={Text("给生活助手发消息")},maxLines=6)
+                                item{ShadowTextField(prompt,{prompt=it},Modifier.fillMaxWidth(),label={Text("给生活助手发消息")},maxLines=6)
                                     Button(onClick={m.send(prompt){prompt=""}},enabled=prompt.isNotBlank() && !m.busy && !m.uncertain && run?.status!="running"){Text("发送")}}
                             }
                         }
@@ -139,7 +142,7 @@ private fun assistantResourceName(k:String)=mapOf("meal" to "餐食","purchase" 
     var day by rememberSaveable(m.on){mutableStateOf(m.on)}
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
         if(m.section!="tasks") {
-            OutlinedTextField(day,{day=it},Modifier.fillMaxWidth(),label={Text("查看日期")},singleLine=true)
+            ShadowTextField(day,{day=it},Modifier.fillMaxWidth(),label={Text("查看日期")},singleLine=true)
             TextButton(onClick={m.filter(day,m.all)},enabled=!m.busy){Text("按日期查看")}
         }
         Row {Checkbox(checked=m.all,enabled=!m.busy,onCheckedChange={m.filter(day,it)})
@@ -169,7 +172,9 @@ private fun assistantResourceName(k:String)=mapOf("meal" to "餐食","purchase" 
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (fromUser) Alignment.End else Alignment.Start) {
         Text(if (fromUser) "我" else "生活助手", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Surface(Modifier.widthIn(max = 560.dp), shape = MaterialTheme.shapes.medium,
-            color = if (fromUser) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow) {
+            color = if (fromUser) Mark.Assistant.wash else MaterialTheme.colorScheme.surface,
+            contentColor = if (fromUser) Mark.Assistant.ink else MaterialTheme.colorScheme.onSurface,
+            border = if (fromUser) null else androidx.compose.foundation.BorderStroke(.5.dp, MaterialTheme.colorScheme.outlineVariant)) {
             SelectionContainer { Text(message,Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) }
         }
         discussion()

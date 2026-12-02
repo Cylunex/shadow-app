@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -113,7 +115,7 @@ class LifeRecoveredDraftActivity:ComponentActivity(){
                         val fields=f?.defaults.orEmpty()+g.values+d.fields
                         LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
                             if(f!=null)items(f.labels.keys.toList(),key={it}){k->
-                                OutlinedTextField(fields[k].orEmpty(),{v->persist{it.copy(fields=it.fields+(k to v))}},Modifier.fillMaxWidth(),
+                                ShadowTextField(fields[k].orEmpty(),{v->persist{it.copy(fields=it.fields+(k to v))}},Modifier.fillMaxWidth(),
                                     label={Text(f.labels.getValue(k))},enabled=!busy && d.frozen==null)
                             }
                             item{Button(onClick={

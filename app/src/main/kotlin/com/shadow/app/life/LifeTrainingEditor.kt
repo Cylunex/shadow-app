@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowSearchBar
 
 import androidx.compose.foundation.layout.*
@@ -86,11 +88,11 @@ import java.time.LocalDate
     LazyColumn(Modifier.fillMaxSize().imePadding(),contentPadding = PaddingValues(18.dp),verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (frozen) item { Text("这份训练记录已准备好提交，重试会使用同一次请求。") }
         else if (isPlan) {
-            item { OutlinedTextField(draft.optString("title"), { value -> model.change { it.put("title",value) } },Modifier.fillMaxWidth(),
+            item { ShadowTextField(draft.optString("title"), { value -> model.change { it.put("title",value) } },Modifier.fillMaxWidth(),
                 enabled = enabled,singleLine = true,label = { Text("计划名称") }) }
             if (base != null) item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    trainingStates.forEach { (key,label) -> FilterChip(draft.optString("state") == key,{model.change { it.put("state",key) }},{Text(label)},enabled=enabled) }
+                    trainingStates.forEach { (key,label) -> ShadowFilterChip(draft.optString("state") == key,{model.change { it.put("state",key) }},{Text(label)},enabled=enabled) }
                 }
             }
             if (base == null || base.editableMenu && base.schedule is JSONObject) item {
@@ -99,7 +101,7 @@ import java.time.LocalDate
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     trainingWeek.forEachIndexed { index,label ->
                         val day = index+1
-                        FilterChip(day in days,{
+                        ShadowFilterChip(day in days,{
                             model.change {
                                 require(days != listOf(day)) { "请至少保留一个训练日。" }
                                 it.put("weekdays",JSONArray(if (day in days) days - day else days + day)).put("daysChanged",true)
@@ -122,7 +124,7 @@ import java.time.LocalDate
                 Text(draft.mealText("planTitle") ?: "自由训练",style = MaterialTheme.typography.titleLarge)
                 Text(draft.getString("date") + " · " + draft.getString("zone"))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    trainingFocus.forEach { (key,label) -> FilterChip(draft.getString("focus") == key,{model.change { it.put("focus",key) }},{Text(label)},enabled = enabled) }
+                    trainingFocus.forEach { (key,label) -> ShadowFilterChip(draft.getString("focus") == key,{model.change { it.put("focus",key) }},{Text(label)},enabled = enabled) }
                 }
             }
             item { TrainingRest(draft,enabled,model::change) }
@@ -199,9 +201,9 @@ import java.time.LocalDate
                 current.put("done",value)
                 if(value)copy.put("restUntil",System.currentTimeMillis()+1000L*copy.optInt("restSeconds",60))
             }},enabled=enabled); Text("第 ${number+1} 组") }
-            OutlinedTextField(set.optString("value"),{value-> edit { it.getJSONObject(number).put("value",value).put("done",false) }},Modifier.fillMaxWidth(),
+            ShadowTextField(set.optString("value"),{value-> edit { it.getJSONObject(number).put("value",value).put("done",false) }},Modifier.fillMaxWidth(),
                 enabled=enabled,singleLine=true,label={Text(if (exercise.getString("unit") == "reps") "实际次数" else "实际秒数")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
-            if (exercise.getString("equipment") == "dumbbell") OutlinedTextField(set.optString("load"),{value -> edit { it.getJSONObject(number).put("load",value).put("done",false) }},
+            if (exercise.getString("equipment") == "dumbbell") ShadowTextField(set.optString("load"),{value -> edit { it.getJSONObject(number).put("load",value).put("done",false) }},
                 Modifier.fillMaxWidth(),enabled=enabled,singleLine=true,label={Text("每只哑铃公斤数（选填）")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
             if (sets.size>1 && !marked) TextButton(onClick={edit {it.remove(number)}},enabled=enabled) { Text("移除此组") }
         }
@@ -261,14 +263,14 @@ import java.time.LocalDate
         try { save(trainingCustom(name,focus,dumbbell,timed,difficulty,notes,caution,source)) } catch(invalid:IllegalArgumentException) { error=invalid.message }
     }){Text("加入动作")}},dismissButton={TextButton(onClick=close){Text("取消")}},text={
         LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            item { OutlinedTextField(name,{name=it},label={Text("动作名称")}) }
-            item { FlowRow { trainingFocus.forEach { (key,label) -> FilterChip(focus==key,{focus=key},{Text(label)}) } } }
-            item { FlowRow { mapOf("easy" to "入门","moderate" to "进阶","challenging" to "挑战").forEach { (key,label) -> FilterChip(difficulty==key,{difficulty=key},{Text(label)}) } } }
-            item { Row { FilterChip(!dumbbell,{dumbbell=false},{Text("徒手")});FilterChip(dumbbell,{dumbbell=true},{Text("哑铃")}) } }
-            item { Row { FilterChip(!timed,{timed=false},{Text("按次")});FilterChip(timed,{timed=true},{Text("按秒")}) } }
-            item { OutlinedTextField(notes,{notes=it},label={Text("动作说明")}) }
-            item { OutlinedTextField(caution,{caution=it},label={Text("注意事项")}) }
-            item { OutlinedTextField(source,{source=it},singleLine=true,label={Text("教学来源网址")}) }
+            item { ShadowTextField(name,{name=it},label={Text("动作名称")}) }
+            item { FlowRow { trainingFocus.forEach { (key,label) -> ShadowFilterChip(focus==key,{focus=key},{Text(label)}) } } }
+            item { FlowRow { mapOf("easy" to "入门","moderate" to "进阶","challenging" to "挑战").forEach { (key,label) -> ShadowFilterChip(difficulty==key,{difficulty=key},{Text(label)}) } } }
+            item { Row { ShadowFilterChip(!dumbbell,{dumbbell=false},{Text("徒手")});ShadowFilterChip(dumbbell,{dumbbell=true},{Text("哑铃")}) } }
+            item { Row { ShadowFilterChip(!timed,{timed=false},{Text("按次")});ShadowFilterChip(timed,{timed=true},{Text("按秒")}) } }
+            item { ShadowTextField(notes,{notes=it},label={Text("动作说明")}) }
+            item { ShadowTextField(caution,{caution=it},label={Text("注意事项")}) }
+            item { ShadowTextField(source,{source=it},singleLine=true,label={Text("教学来源网址")}) }
             error?.let { item { Text(it,color=MaterialTheme.colorScheme.error) } }
         }
     })

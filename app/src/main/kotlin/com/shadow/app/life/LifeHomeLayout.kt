@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowFilterChip
+
 import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -56,7 +58,7 @@ internal class LifeHomeLayout(context:Context,account:String,subject:String) {
                 Column(Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Text(tile.section.title,Modifier.weight(1f))
-                        if(tile.section.compactable) FilterChip(selected=tile.compact,onClick={
+                        if(tile.section.compactable) ShadowFilterChip(selected=tile.compact,onClick={
                             update(tiles.toMutableList().apply { set(index,tile.copy(compact=!tile.compact)) })
                         },label={Text("紧凑")})
                     }

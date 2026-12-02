@@ -14,6 +14,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w320dp-h670dp-mdpi", application = Application::class)
@@ -31,7 +32,7 @@ class PersonalLibraryScreenTest {
         }
     }
 
-    @Test fun offlineCaptureRestoresEditorAndOnlyHandsOffTheSelectedNote() {
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun offlineCaptureRestoresEditorAndOnlyHandsOffTheSelectedNote() {
         var model = model()
         val active = mutableStateOf(model)
         val share = mutableStateOf<String?>("分享进来的原文")
@@ -45,8 +46,10 @@ class PersonalLibraryScreenTest {
         awaitState { model.ready || model.notice != null }
         assertTrue(model.notice, model.ready)
         compose.onNodeWithText("摘录").assertExists()
+        compose.captureUiPage("personal-note-editor-320")
         compose.onNodeWithText("保存笔记").performClick()
         awaitState { model.editor == null && model.notes.size == 1 && draft.isNullOrEmpty() }
+        compose.captureUiPage("personal-library-320")
         compose.onNodeWithContentDescription("搜索标题或正文").performTextInput("不匹配")
         compose.onNodeWithText("没有找到匹配的笔记。").assertExists()
         compose.onNodeWithContentDescription("搜索标题或正文").performTextClearance()

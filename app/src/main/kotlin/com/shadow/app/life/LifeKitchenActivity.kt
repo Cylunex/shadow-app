@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowSearchBar
 
 import android.content.Context
@@ -58,10 +59,13 @@ class LifeKitchenActivity : ComponentActivity() {
                 else finish()
             }
             BackHandler(onBack = back)
-            Surface(Modifier.fillMaxSize()) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Column(Modifier.safeDrawingPadding().fillMaxSize()) {
-                    TextButton(onClick = back) { Text("返回") }
                     val form = model.draft
+                    val heading = if (target == null && form == null && (owner == null || model.tab in kitchenTabs(model.caps))) {
+                        kitchenFeatureTabs[model.tab] ?: "厨房"
+                    } else "厨房"
+                    LifePageHeading(heading, back)
                     when {
                         owner == null -> model.error?.let { KitchenProblem(it,model::foreground) } ?: LinearProgressIndicator(Modifier.fillMaxWidth())
                         model.recoveryPending -> LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -95,29 +99,30 @@ class LifeKitchenActivity : ComponentActivity() {
 }
 
 @Composable private fun KitchenProblem(message: String, retry: () -> Unit) {
-    Column(Modifier.padding(16.dp)) { Text(message,color = MaterialTheme.colorScheme.error); TextButton(onClick = retry) { Text("重新读取") } }
+    Box(Modifier.padding(horizontal = 16.dp)) { JournalError(message, retry) }
 }
 internal fun String.kitchenQuantity(): String = toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: this
 private fun JSONObject.qty(key: String = "quantity", unit: String = "unit") =
     listOfNotNull(kText(key)?.kitchenQuantity(),kText(unit)).joinToString(" ")
 
+private fun kitchenTabs(caps: Set<String>) = buildMap {
+    if (KitchenKind.Plan.readCapability in caps) {
+        put("day", "按日"); put("plans", "餐单"); put("lists", "购物"); put("lots", "库存")
+    }
+    if (KitchenKind.Recipe.readCapability in caps) put("recipes", "食谱")
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun KitchenHome(model: LifeKitchenModel, open: (KitchenTarget) -> Unit,
     openEntry: (planId: String, entryId: String) -> Unit) {
-    val tabs = buildList {
-        if (KitchenKind.Plan.readCapability in model.caps) {
-            add("day" to "按日"); add("plans" to "餐单"); add("lists" to "购物"); add("lots" to "库存")
-        }
-        if (KitchenKind.Recipe.readCapability in model.caps) add("recipes" to "食谱")
-    }
-    val tab = model.tab.takeIf { name -> tabs.any { it.first == name } } ?: tabs.firstOrNull()?.first
+    val tabs = kitchenTabs(model.caps)
+    val tab = model.tab.takeIf { it in tabs } ?: tabs.keys.firstOrNull()
     val kind = when (tab) { "recipes" -> KitchenKind.Recipe; "lots" -> KitchenKind.Lot; "lists" -> KitchenKind.List; else -> KitchenKind.Plan }
     val records = model.rows[kind].orEmpty()
     var search by rememberSaveable(model.search) { mutableStateOf(model.search) }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text("厨房",style = MaterialTheme.typography.headlineMedium) }
         item { FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) { for ((name,label) in tabs)
-            FilterChip(selected = tab == name,onClick = { model.selectTab(name) },label = { Text(label) }) } }
+            ShadowFilterChip(selected = tab == name,onClick = { model.selectTab(name) },label = { Text(label) }) } }
         when {
             tab == null -> item { Text("当前生活账号没有厨房读取权限。") }
             tab == "recipes" -> item {
@@ -267,7 +272,7 @@ private fun JSONObject.qty(key: String = "quantity", unit: String = "unit") =
                         if (!item.isNull("purchase_item_id")) Text("已关联购买明细，改为待买或跳过会解除该关联。",style = MaterialTheme.typography.bodySmall)
                         if (KitchenAction.Item.capability in model.caps && row.kText("state") != "cancelled") {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { for ((key,label) in shoppingStates)
-                                FilterChip(selected = state == key,onClick = { if (key != state) model.begin(KitchenAction.Item,item,key) },label = { Text(label) }) }
+                                ShadowFilterChip(selected = state == key,onClick = { if (key != state) model.begin(KitchenAction.Item,item,key) },label = { Text(label) }) }
                         } else if (selected != null) Text(shoppingStates[state] ?: state)
                     }
                   }

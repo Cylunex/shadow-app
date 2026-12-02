@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCard
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -17,7 +19,7 @@ private val captureTime = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")
     val start = Instant.parse(row.getString("started_at"))
     val end = Instant.parse(row.getString("ended_at"))
     val seconds = Duration.between(start, end).seconds
-    Surface(onClick = open, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    ShadowCard(onClick = open, padding = 0.dp) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             DataCaption(listOfNotNull(type, if (seconds >= 0) captureDuration(seconds) else null).joinToString(" · "))
             Text(row.getString("title"), style = MaterialTheme.typography.titleMedium)
@@ -32,7 +34,7 @@ private val captureTime = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")
     val paid = fields?.travelText("paid_amount")
     val meta = listOfNotNull(capturePlatforms[row.getString("platform")] ?: row.getString("platform"),
         captureState[row.getString("status")] ?: row.getString("status")).joinToString(" · ")
-    Surface(onClick = open, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    ShadowCard(onClick = open, padding = 0.dp) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             DataCaption(meta)
             Text(title, style = MaterialTheme.typography.titleMedium)

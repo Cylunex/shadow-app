@@ -1,5 +1,11 @@
 package com.shadow.app.life
 
+import com.shadow.app.Mark
+import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowRow
+
+import com.shadow.app.ShadowTextField
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -52,9 +58,8 @@ class LifeHomeHealthSettingsActivity:ComponentActivity(){
                 }catch(c:CancellationException){throw c}catch(e:Exception){error=e.message ?: "无法读取健康展示偏好。"}
             }
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)){
-                TextButton(onClick={if(choice!=null)choice=null else finish()}){Text("返回")}
-                Text("健康指标与参考目标",style=MaterialTheme.typography.headlineSmall)
-                error?.let{Text(it,color=MaterialTheme.colorScheme.error);TextButton(onClick={visit++}){Text("重新读取")}}
+                LifePageHeading("健康指标与参考目标", { if (choice != null) choice = null else finish() })
+                error?.let { JournalError(it) { visit++ } }
                 val data=setting;val prefs=store
                 if(data==null || prefs==null){if(error==null)LinearProgressIndicator(Modifier.fillMaxWidth())}
                 else key(choice){
@@ -63,10 +68,15 @@ class LifeHomeHealthSettingsActivity:ComponentActivity(){
                         var custom by rememberSaveable{mutableStateOf("")}
                         val all=(bodyMetrics.keys+homeMetricUnits.keys+data.hidden+data.custom.keys).distinct()
                         LazyColumn(verticalArrangement=Arrangement.spacedBy(6.dp)){
-                            items(all,key={it}){k->OutlinedButton(onClick={choice=k},modifier=Modifier.fillMaxWidth()){
-                                Text((homeMetricLabel(k))+" · "+if(k in data.hidden)"已隐藏" else "显示")
-                            }}
-                            item{OutlinedTextField(custom,{custom=it},Modifier.fillMaxWidth(),label={Text("其他指标编号")})
+                            items(all, key = { it }) { metricKey ->
+                                val hidden = metricKey in data.hidden
+                                val mark = if (hidden) Mark.More else Mark.Health
+                                ShadowCard(padding = 8.dp) {
+                                    ShadowRow(mark, homeMetricLabel(metricKey), status = if (hidden) "已隐藏" else "显示",
+                                        titleMaxLines = 2, open = { choice = metricKey })
+                                }
+                            }
+                            item{ShadowTextField(custom,{custom=it},Modifier.fillMaxWidth(),label={Text("其他指标编号")})
                                 TextButton(onClick={choice=custom.trim()},enabled=HomeHealthPreferences.metric.matches(custom.trim())){Text("设置此指标")}}
                         }
                     }else{
@@ -80,9 +90,9 @@ class LifeHomeHealthSettingsActivity:ComponentActivity(){
                             item{Text(homeMetricLabel(metric),style=MaterialTheme.typography.titleLarge)}
                             item{Row{Checkbox(visible,{visible=it});Text("在健康概览与趋势列表中显示",Modifier.padding(top=12.dp))}}
                             base?.let{item{Text("当前参考 · "+it.basis+"  "+listOfNotNull(it.low?.let{v->"≥ "+v},it.high?.let{v->(if(it.highExclusive)"< " else "≤ ")+v}).joinToString("，")+" "+it.unit)}}
-                            item{OutlinedTextField(low,{low=it},Modifier.fillMaxWidth(),label={Text(if(goal)"个人目标" else "下限（可留空）")})}
-                            if(!goal)item{OutlinedTextField(high,{high=it},Modifier.fillMaxWidth(),label={Text("上限（可留空）")})}
-                            item{OutlinedTextField(unit,{unit=it},Modifier.fillMaxWidth(),label={Text("原记录使用的单位")})}
+                            item{ShadowTextField(low,{low=it},Modifier.fillMaxWidth(),label={Text(if(goal)"个人目标" else "下限（可留空）")})}
+                            if(!goal)item{ShadowTextField(high,{high=it},Modifier.fillMaxWidth(),label={Text("上限（可留空）")})}
+                            item{ShadowTextField(unit,{unit=it},Modifier.fillMaxWidth(),label={Text("原记录使用的单位")})}
                             item{
                                 fun apply(range:HomeHealthRange?){
                                     if(saving)return

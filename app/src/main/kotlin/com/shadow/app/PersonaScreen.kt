@@ -2,7 +2,13 @@ package com.shadow.app
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,31 +45,43 @@ import com.shadow.bot.*
         items(draft.cards, key = { it.id }) { choice ->
             val selected = draft.active == choice.id
             Surface(shape = MaterialTheme.shapes.medium,
-                color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow) {
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(if (selected) 1.5.dp else .5.dp,
+                    if (selected) Mark.Assistant.ink else MaterialTheme.colorScheme.outlineVariant)) {
                 Row(Modifier.fillMaxWidth().selectable(selected, enabled = !busy, role = Role.RadioButton,
-                    onClick = { onChange(draft.copy(active = choice.id)) }).padding(12.dp),
+                    onClick = { onChange(draft.copy(active = choice.id)) }).heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = selected, enabled = !busy, onClick = null)
                     Column(Modifier.weight(1f)) {
                         Text(choice.name, style = MaterialTheme.typography.titleMedium)
                         if (choice.displayName.isNotBlank() && choice.displayName != choice.name)
-                            Text(choice.displayName, style = MaterialTheme.typography.bodySmall)
+                            Text(choice.displayName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (selected) Box(Modifier.size(24.dp).background(Mark.Assistant.ink, CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onTertiary)
                     }
                 }
             }
         }
         item { FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = { onChange(PersonaFiles.add(draft, PersonaCard("new", "自定义", card.displayName, "", false))) }, enabled = !busy && draft.cards.size < 20) { Text("新增") }
-            TextButton(onClick = { onChange(PersonaFiles.add(draft, card)) }, enabled = !busy && draft.cards.size < 20) { Text("复制当前卡") }
-            TextButton(onClick = { onChange(PersonaFiles.remove(draft, card.id)) }, enabled = !busy && card.id != "default") { Text("移除") }
+            AssistantAction("新增", { onChange(PersonaFiles.add(draft, PersonaCard("new", "自定义", card.displayName, "", false))) }, enabled = !busy && draft.cards.size < 20)
+            AssistantAction("复制当前卡", { onChange(PersonaFiles.add(draft, card)) }, enabled = !busy && draft.cards.size < 20)
+            AssistantAction("移除", { onChange(PersonaFiles.remove(draft, card.id)) }, enabled = !busy && card.id != "default", destructive = true)
         } }
-        item { OutlinedTextField(card.name, { value -> update { it.copy(name = value.take(60)) } }, enabled = !busy, label = { Text("人设卡名称") }, modifier = Modifier.fillMaxWidth()) }
-        item { OutlinedTextField(card.displayName, { value -> update { it.copy(displayName = value.take(100)) } }, enabled = !busy, label = { Text("显示名字") }, modifier = Modifier.fillMaxWidth()) }
-        item { OutlinedTextField(card.instructions, { value -> update { it.copy(instructions = value.take(12000)) } }, enabled = !busy, label = { Text("性格、表达与轻量角色设定") }, supportingText = { Text("${card.instructions.length} / 12000") }, minLines = 6, modifier = Modifier.fillMaxWidth()) }
-        item { Row(verticalAlignment = Alignment.CenterVertically) { Switch(card.inheritIdentity, { value -> update { it.copy(inheritIdentity = value) } }, enabled = !busy); Text("沿用原身份设定", Modifier.padding(start = 12.dp)) } }
-        item { Row(verticalAlignment = Alignment.CenterVertically) { Switch(draft.contactEnabled, { onChange(draft.copy(contactEnabled = it)) }, enabled = !busy); Text("允许主动聊天", Modifier.padding(start = 12.dp)) } }
+        item { ShadowTextField(card.name, { value -> update { it.copy(name = value.take(60)) } }, enabled = !busy, label = { Text("人设卡名称") }, modifier = Modifier.fillMaxWidth()) }
+        item { ShadowTextField(card.displayName, { value -> update { it.copy(displayName = value.take(100)) } }, enabled = !busy, label = { Text("显示名字") }, modifier = Modifier.fillMaxWidth()) }
+        item { ShadowTextField(card.instructions, { value -> update { it.copy(instructions = value.take(12000)) } }, enabled = !busy, label = { Text("性格、表达与轻量角色设定") }, supportingText = { Text("${card.instructions.length} / 12000") }, minLines = 6, modifier = Modifier.fillMaxWidth()) }
+        item { PersonaSwitch("沿用原身份设定", card.inheritIdentity, !busy) { value -> update { it.copy(inheritIdentity = value) } } }
+        item { PersonaSwitch("允许主动聊天", draft.contactEnabled, !busy) { onChange(draft.copy(contactEnabled = it)) } }
         if (validation != null) item { Text(validation, color = MaterialTheme.colorScheme.error) }
         item { Button(onClick = { onSave(draft) }, enabled = !busy && validation == null, modifier = Modifier.fillMaxWidth()) { Text("保存人设") } }
         item { TextButton(onClick = onReload, enabled = !busy) { Text("放弃修改并重新读取") } }
+    }
+}
+
+@Composable private fun PersonaSwitch(label: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(checked, enabled, role = Role.Switch, onValueChange = change)
+        .heightIn(min = 52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked, onCheckedChange = null, enabled = enabled)
     }
 }

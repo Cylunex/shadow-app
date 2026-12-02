@@ -9,10 +9,13 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
@@ -26,38 +29,55 @@ import kotlinx.coroutines.delay
     LaunchedEffect(state.baseUrl, state.deviceManaged) {
         while (true) { enabled = RealtimePush.enabled(context); pushState = RealtimePush.status(context); delay(1000) }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        HorizontalDivider()
-        Text("设备与实时通知", style = MaterialTheme.typography.titleMedium)
-        if (!state.deviceManaged && !state.directGateway) Text("重新登录或用口令连接后，可启用本机设备会话。", style = MaterialTheme.typography.bodySmall)
+    ShadowCard(padding = 16.dp) {
+        Text("设备与实时通知", style = MaterialTheme.typography.titleLarge)
+        if (!state.deviceManaged && !state.directGateway) Text("重新登录或用口令连接后，可启用本机设备会话。", style = MaterialTheme.typography.bodyMedium)
         if ("realtimePush" in state.bot.capabilities && state.deviceManaged) {
-            Row {
-                Column(Modifier.weight(1f)) {
-                    Text("实时通知")
+            val canToggle = !state.connecting && !state.bot.needsLogin
+            val toggle: (Boolean) -> Unit = { checked ->
+                if (!checked) { RealtimePush.disable(context); enabled = false }
+                else if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                else enable()
+            }
+            Row(Modifier.fillMaxWidth().toggleable(enabled, enabled = canToggle, role = Role.Switch, onValueChange = toggle),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("实时通知", style = MaterialTheme.typography.titleSmall)
                     Text(when (pushState) {
                         "ready" -> "已连接推送服务"
                         "registering" -> "正在登记推送服务…"
                         "unavailable", "error" -> "连接不可用，可关闭后重新连接"
                         else -> "通过手机上的 UnifiedPush 服务接收提醒"
-                    }, style = MaterialTheme.typography.bodySmall)
+                    }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Switch(enabled, { checked ->
-                    if (!checked) { RealtimePush.disable(context); enabled = false }
-                    else if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    else enable()
-                }, enabled = !state.connecting && !state.bot.needsLogin)
+                Switch(enabled, onCheckedChange = null, enabled = canToggle)
             }
-            Text("推送服务只收到加密唤醒；消息内容由手机登录后读取。可同时保留定期检查作为补充。", style = MaterialTheme.typography.bodySmall)
+            Text("推送服务只收到加密唤醒；消息内容由手机登录后读取。可同时保留定期检查作为补充。", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Row { Text("已连接设备", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall); TextButton(onClick = vm::loadDevices, enabled = !state.deviceBusy) { Text("刷新") } }
-        Text("撤销会使该设备的 Bot 凭证、通知和伙伴语音失效；统一账号及浏览器登录分别管理。", style = MaterialTheme.typography.bodySmall)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("已连接设备", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            TextButton(onClick = vm::loadDevices, enabled = !state.deviceBusy) { Text("刷新") }
+        }
+        var confirmingDevice by remember(state.baseUrl, state.devices) { mutableStateOf<String?>(null) }
         state.devices.forEach { device ->
-            Row(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f)) {
-                    Text(device.name + if (device.current) " · 本机" else "")
-                    Text(if (device.active) "最近使用 ${date(device.lastSeenAt)} · 到期 ${date(device.expiresAt)}" else "已失效", style = MaterialTheme.typography.bodySmall)
+                    Text(device.name + if (device.current) " · 本机" else "", style = MaterialTheme.typography.titleSmall)
+                    Text(if (device.active) "最近使用 ${date(device.lastSeenAt)} · 到期 ${date(device.expiresAt)}" else "已失效",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (device.active) TextButton(onClick = { vm.revokeDevice(device) }, enabled = !state.deviceBusy && !state.connecting) { Text("撤销") }
+                if (device.active && confirmingDevice != device.id) TextButton(onClick = { confirmingDevice = device.id },
+                    enabled = !state.deviceBusy && !state.connecting) { Text("撤销", color = MaterialTheme.colorScheme.error) }
+            }
+            if (device.active && confirmingDevice == device.id) {
+                Text("撤销后，此设备的 Bot 凭证、通知和伙伴语音将失效。统一账号及浏览器登录分别管理。", style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = { confirmingDevice = null }) { Text("取消") }
+                    TextButton(onClick = { confirmingDevice = null; vm.revokeDevice(device) },
+                        enabled = !state.deviceBusy && !state.connecting) { Text("确认撤销", color = MaterialTheme.colorScheme.error) }
+                }
             }
         }
     }

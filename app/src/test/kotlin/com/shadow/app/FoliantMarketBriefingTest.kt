@@ -85,8 +85,8 @@ class FoliantMarketBriefingTest {
             val pixels = IntArray(image.width * image.height)
             image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
             image.recycle()
-            val gain = if (mode == com.shadow.life.Appearance.Light) 0xFFB23E32 else 0xFFFFA497
-            val loss = if (mode == com.shadow.life.Appearance.Light) 0xFF24734B else 0xFF87D5A8
+            val gain = if (mode == com.shadow.life.Appearance.Light) 0xFFAC2444 else 0xFFFF98AE
+            val loss = if (mode == com.shadow.life.Appearance.Light) 0xFF00714C else 0xFF56E3A9
             assertTrue("上涨区应显示红色", pixels.contains(gain.toInt()))
             assertTrue("下跌区应显示绿色", pixels.contains(loss.toInt()))
             capture("market-" + mode.name.lowercase())

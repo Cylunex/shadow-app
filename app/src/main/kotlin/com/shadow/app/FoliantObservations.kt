@@ -2,13 +2,13 @@ package com.shadow.app
 
 import com.shadow.app.life.DataCaption
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
@@ -61,7 +61,7 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
                 item {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (name in listOf("全部", "执行中", "待确认")) {
-                            FilterChip(filter == name, { filter = name }, label = { Text(name) })
+                            ShadowFilterChip(filter == name, { filter = name }, label = { Text(name) })
                         }
                     }
                 }
@@ -78,9 +78,8 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
                     val rows = if (filter == "全部") plans else plans.filter { it.planEnabled() }
                     if (rows.isEmpty()) item { Text(if (filter == "全部") "暂无定投计划。" else "暂无执行中的计划。") }
                     items(rows, key = { it.getLong("id") }) { row ->
-                        Card(onClick = { open("plan/" + row.getLong("id")) }, modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ShadowCard(onClick = { open("plan/" + row.getLong("id")) }, padding = 16.dp) {
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     FolioBadge(row.scheduleLabel(), row.planEnabled())
                                     Text(if (row.planEnabled()) "执行中" else "已停用", style = MaterialTheme.typography.labelLarge)
@@ -101,10 +100,9 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
     val scheduled = row.folioText("scheduled_date")
     val execution = row.folioText("execution_date")
     val status = if (row.folioText("status") == "partial") "部分确认" else "待确认"
-    val action = if (open == null) Modifier else Modifier.clickable(onClick = open)
-    Surface(Modifier.fillMaxWidth().then(action), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            execution?.let { FolioBadge("执行日 $it") }
+    ShadowCard(onClick = open, padding = 16.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            execution?.let { FolioBadge("执行日 $it", accent = true) }
             if (scheduled != null && scheduled != execution) Text("原计划 $scheduled", style = MaterialTheme.typography.bodySmall)
             Text(row.folioText("name") ?: row.folioText("code").orEmpty(), style = MaterialTheme.typography.titleMedium)
             Text(row.folioValue("amount", " 元") + " · " + status, style = MaterialTheme.typography.bodyLarge)
@@ -124,31 +122,33 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
             }
             FolioBanner("最近一次盘中快照", data.folioText("trade_date") ?: status,
                 listOfNotNull(if (data.folioText("trade_date") != null) status else null,
-                    data.folioText("generated_at")?.let { "生成于 " + it.replace('T',' ') }))
+                    data.folioText("generated_at")?.let { "生成于 " + TradeTime.parse(it).overviewTime(fallback = it) }))
         }
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                groups.forEach { (key, label) -> FilterChip(group == key, { group = key }, label = { Text(label) }) }
+                groups.forEach { (key, label) -> ShadowFilterChip(group == key, { group = key }, label = { Text(label) }) }
             }
         }
         if (rows.isEmpty()) item { Text("这份快照没有${groups[group]}记录。") }
         val observations = rows.groupBy { it.folioText("action_cn") ?: "状态未提供" }
         for ((action, section) in observations) {
             item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FolioBadge(action, section.any { it.opt("price_actionable") == true })
+                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FolioBadge(action, accent = true, mark = Mark.Money)
                     Text("${section.size} 只", style = MaterialTheme.typography.labelLarge)
                 }
             }
             items(section) { row ->
-                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(listOfNotNull(row.folioText("name"), row.folioText("symbol")).joinToString(" · "),
-                        style = MaterialTheme.typography.titleMedium)
+                ShadowCard(padding = 14.dp) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.folioText("name")?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
+                        row.folioText("symbol")?.let { Text(it, style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
                     row.folioText("reason")?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                    if (row.opt("price_actionable") == false) Text("报价条件未满足", style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (row.opt("price_actionable") == false) FolioBadge("报价条件未满足")
                 }
-                HorizontalDivider()
             }
         }
     }
@@ -185,7 +185,7 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
     if (series.size > 1) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             series.forEach { metric ->
-                FilterChip(active == metric, { choice = metric.name }, label = { Text(metric.label) })
+                ShadowFilterChip(active == metric, { choice = metric.name }, label = { Text(metric.label) })
             }
         }
     }
@@ -229,8 +229,8 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
         item { FolioHeading("基金历史 · $code", refresh) }
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(values, { values = true }, label = { Text("历史披露") })
-                FilterChip(!values, { values = false }, label = { Text("基金流水") })
+                ShadowFilterChip(values, { values = true }, label = { Text("历史披露") })
+                ShadowFilterChip(!values, { values = false }, label = { Text("基金流水") })
             }
         }
         item { Text(if (values) "最近 ${rows.size} 次已存披露" else
@@ -242,8 +242,8 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
                 FundDisclosureRow(row)
             } else {
                 val day = row.folioText("confirmation_date") ?: row.folioText("trade_date")
-                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                ShadowCard(padding = 16.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.folioText("txn_type")?.let { FolioBadge(it) }
                             day?.let { Text(it, style = MaterialTheme.typography.labelLarge) }

@@ -20,7 +20,7 @@ import com.shadow.bot.ProjectDirectory
     val activity = result.value
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton(onClick = onBack) { Text("返回项目目录") }
                 TextButton(onClick = { if (readable) revision++ else onRefreshConnection() },
                     enabled = !readable || activity != null || result.error != null) { Text("重新读取") }
@@ -60,9 +60,9 @@ import com.shadow.bot.ProjectDirectory
 @Composable private fun ActivityEntry(title: String, meta: String, preview: String, detailLabel: String, detail: String,
     modifier: Modifier = Modifier, fromUser: Boolean = false) {
     var expanded by remember(title, meta, preview, detail) { mutableStateOf(false) }
-    Surface(onClick = { expanded = !expanded }, modifier = modifier, shape = MaterialTheme.shapes.medium,
-        color = if (fromUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    ShadowCard(modifier = modifier, onClick = { expanded = !expanded }, padding = 16.dp,
+        color = if (fromUser) Mark.Assistant.wash else MaterialTheme.colorScheme.surface) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
             if (expanded) {
@@ -70,7 +70,7 @@ import com.shadow.bot.ProjectDirectory
                 SelectionContainer { Text(detail) }
                 if (detail.length == 600 || title.length == 600) Text("项目活动每个字段最多显示 600 字。", style = MaterialTheme.typography.bodySmall)
             } else if (preview.isNotBlank()) Text(preview, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(if (expanded) "收起" else "展开$detailLabel", style = MaterialTheme.typography.labelMedium)
+            Text(if (expanded) "收起" else "展开$detailLabel", style = MaterialTheme.typography.labelMedium, color = Mark.Assistant.ink)
         }
     }
 }

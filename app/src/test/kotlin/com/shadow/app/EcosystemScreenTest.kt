@@ -2,9 +2,6 @@ package com.shadow.app
 
 import android.app.Application
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
@@ -27,6 +24,7 @@ import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class EcosystemScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
@@ -36,6 +34,7 @@ class EcosystemScreenTest {
         compose.onNodeWithContentDescription("搜索记录或事项").performClick()
         compose.onNodeWithContentDescription("搜索记录或事项").assertIsFocused().performTextInput("工资")
         compose.onNodeWithText("生活记录").assertIsDisplayed()
+        compose.captureUiPage("overview-search")
         compose.onNodeWithContentDescription("清除搜索").performClick()
         compose.onNodeWithText("生活记录").assertDoesNotExist()
         compose.onNodeWithContentDescription("返回").performClick()
@@ -66,6 +65,7 @@ class EcosystemScreenTest {
         compose.waitUntil(5000) { compose.waitForIdle(); compose.onAllNodesWithText("example.com").fetchSemanticsNodes().isNotEmpty() }
         val note = PersonalLibraryFile.decode(requireNotNull(saved)).single()
         assertEquals("我的书房", note.title)
+        compose.captureUiPage("personal-sites")
         compose.onNodeWithText("我的书房").performClick()
         val intent = shadowOf(compose.activity).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, intent.action)
@@ -146,6 +146,7 @@ class EcosystemScreenTest {
         }
         compose.onNodeWithText("合成藏书").performClick()
         compose.onNodeWithText("三十章").assertIsDisplayed()
+        compose.captureUiPage("project-record-detail")
         assertNull(selected)
         compose.onNodeWithContentDescription("更多操作").performClick()
         compose.onNodeWithText("收藏摘要").performClick()
@@ -157,7 +158,7 @@ class EcosystemScreenTest {
         compose.onNodeWithContentDescription("更多操作").assertDoesNotExist()
     }
 
-    @Test @Config(qualifiers = "w320dp-h640dp-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
     fun trendProvidesRealPointsAsAccessibleRowsAndSupportsAnEmptyResult() {
         val points = listOf(ResourcePoint(java.time.LocalDate.of(2026, 11, 1), 63.8),
             ResourcePoint(java.time.LocalDate.of(2026, 11, 7), 63.1), ResourcePoint(java.time.LocalDate.of(2026, 11, 12), 63.4),
@@ -165,15 +166,7 @@ class EcosystemScreenTest {
         val page = mutableStateOf(ResourcePage(ResourceRef.weightTrend, "近 30 天体重", "", emptyList(), points))
         compose.setContent { BotTheme { androidx.compose.material3.Surface { ResourcePageContent(page.value, false, {}, {}, {}, onBack = {}) } } }
         compose.onNodeWithContentDescription("体重趋势，4 天有测量，最低 62.5 kg，最高 63.8 kg").assertExists()
-        System.getProperty("botScreenshots")?.let { directory ->
-            val bitmap = compose.runOnIdle {
-                val view = compose.activity.window.decorView
-                Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
-            }
-            File(directory).mkdirs()
-            File(directory, "weight-trend-320.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            bitmap.recycle()
-        }
+        compose.captureUiPage("weight-trend-320")
         val list = compose.onNode(hasScrollToIndexAction())
         list.performScrollToNode(hasText("每日测量"))
         compose.onNodeWithText(shortDay("2026-11-17")!!).performScrollTo().assertIsDisplayed()
@@ -191,6 +184,7 @@ class EcosystemScreenTest {
         compose.setContent { BotTheme { EcosystemScreen(ScreenState(destination = Destination.ResourcePicker,
             bot = BotState(connected = true, capabilities = setOf("nativeResources"), projectDirectory = directory)), vm) } }
         compose.onNodeWithText("选择来源项目").assertIsDisplayed()
+        compose.captureUiPage("project-picker")
         compose.onNodeWithText("本机应用").assertDoesNotExist()
         compose.onNodeWithText("进入生活").assertDoesNotExist()
         compose.onNodeWithText("查看近期餐食").performClick()
@@ -241,6 +235,7 @@ class EcosystemScreenTest {
         }
         list.performScrollToNode(hasText("新书"))
         compose.onAllNodesWithText("新书").assertCountEquals(1)
+        compose.captureUiPage("project-records")
         compose.runOnIdle { directory.value = directory.value.copy(connectionId = "second account") }
         list.performScrollToNode(hasText("项目中暂时没有可显示的记录。"))
         compose.onNodeWithText("以前读过的书").assertDoesNotExist()
@@ -293,6 +288,7 @@ class EcosystemScreenTest {
         compose.onNodeWithText("交叉核对").performClick()
         list.performScrollToNode(hasText("已核对原始材料"))
         compose.onNodeWithText("已核对原始材料").assertIsDisplayed()
+        compose.captureUiPage("project-activity")
         compose.runOnIdle { current = current.copy(messages = emptyList(), works = emptyList()) }
         list.performScrollToIndex(0)
         compose.onNodeWithText("重新读取").performClick()

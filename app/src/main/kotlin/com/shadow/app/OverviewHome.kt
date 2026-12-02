@@ -2,7 +2,6 @@ package com.shadow.app
 
 import android.content.Context
 import android.content.Intent
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,7 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
@@ -34,6 +33,7 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -230,17 +230,21 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
 }
 
 @Composable private fun ShortcutGrid(entries: List<Shortcut>) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        entries.chunked(4).forEach { row ->
-            Row(Modifier.fillMaxWidth()) {
-                row.forEach { entry ->
-                    Column(Modifier.weight(1f).clip(MaterialTheme.shapes.medium).clickable(onClick = entry.open).padding(vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        MarkTile(entry.mark, 48.dp)
-                        Text(entry.title, style = MaterialTheme.typography.labelLarge)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth < 295.dp && LocalDensity.current.fontScale > 1.3f) 2 else 4
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            entries.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth()) {
+                    row.forEach { entry ->
+                        Column(Modifier.weight(1f).clip(MaterialTheme.shapes.medium)
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = entry.open).padding(vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MarkTile(entry.mark, 50.dp)
+                            Text(entry.title, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+                        }
                     }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
-                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -267,7 +271,7 @@ private fun Reading.displayValue() = when {
                 Text(kind.label, style = MaterialTheme.typography.labelLarge)
             }
             if (reading == null) ReadingSkeleton() else {
-                Text(reading.displayValue().ifBlank { "—" }, color = if (reading.value.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else kind.mark.ink,
+                Text(reading.displayValue().ifBlank { "—" }, color = if (reading.value.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum", letterSpacing = (-.6).sp),
                     autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(15.sp, 24.sp), maxLines = 1)
                 if (reading.note.isNotBlank()) DataCaption(reading.note)
@@ -291,8 +295,8 @@ private fun Reading.displayValue() = when {
         return
     }
     Surface(onClick = open, shape = MaterialTheme.shapes.extraLarge, color = colors.surface,
-        border = BorderStroke(1.dp, ink.copy(alpha = .18f))) {
-        Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(ink.copy(alpha = .13f), ink.copy(alpha = .06f))))
+        border = cardEdge()) {
+        Row(Modifier.fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -307,8 +311,8 @@ private fun Reading.displayValue() = when {
                         if (' ' in display) withStyle(SpanStyle(fontSize = 14.sp, color = colors.onSurfaceVariant)) {
                             append(" " + display.substringAfter(' '))
                         }
-                    }, color = ink, style = MaterialTheme.typography.headlineLarge.copy(fontSize = 36.sp,
-                        lineHeight = 43.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.6).sp, fontFeatureSettings = "tnum"))
+                    }, color = colors.onSurface, style = MaterialTheme.typography.headlineLarge.copy(fontSize = 38.sp,
+                        lineHeight = 44.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.6).sp, fontFeatureSettings = "tnum"))
                 }
                 if (!reading?.note.isNullOrBlank()) DataCaption(reading!!.note)
                 if (reading != null && reading.value.isEmpty() && !reading.failed) Text(when (kind) {
@@ -321,8 +325,8 @@ private fun Reading.displayValue() = when {
             }
             val progress = reading?.goalProgress
             if (progress != null) Box(contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(62.dp),
-                    color = ink, trackColor = ink.copy(alpha = .16f), strokeWidth = 5.dp)
+                CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(with(LocalDensity.current) { 58.sp.toDp() }.coerceIn(68.dp, 104.dp)),
+                    color = ink, trackColor = kind.mark.wash, strokeWidth = 7.dp, strokeCap = StrokeCap.Round)
                 Text("${(progress * 100).roundToInt()}%", color = ink, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
             } else Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ink)
         }
@@ -342,35 +346,36 @@ private fun Reading.displayValue() = when {
     val ready = bot.connected && !bot.needsLogin && !state.connecting && !bot.offline && bot.syncIssue == null
     val roles = bot.roles.filterNot { it.archived }
     val latest = roles.filter { it.preview.isNotBlank() }.maxByOrNull { it.lastMessageAt }
-    ShadowCard(padding = 10.dp) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { vm.enterAssistant() }.heightIn(min = 40.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                MarkTile(Mark.Assistant, 26.dp)
-                Text("Losna", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                if (!ready) DataCaption("查看助手会话")
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp))
+    val canAsk = ready && roles.isNotEmpty() && (!state.directGateway || "chat" in bot.capabilities)
+    ShadowCard(padding = 12.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                .clickable(role = androidx.compose.ui.semantics.Role.Button) { vm.enterAssistant() }.heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MarkTile(Mark.Assistant, 36.dp)
+                Column(Modifier.weight(1f)) {
+                    Text("Losna", style = MaterialTheme.typography.titleMedium)
+                    if (canAsk) DataCaption("提问或交代事项")
+                    else if (!ready) DataCaption("查看助手会话")
+                }
+                if (canAsk) {
+                    Box(Modifier.size(32.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.AutoMirrored.Outlined.Send, null, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                    }
+                } else Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp))
             }
             if (ready && roles.isNotEmpty()) {
                 if ("workBrowse" in bot.capabilities) AssistantOverview("", vm, roles.map { it.id }, state, compact = true)
                 else if (latest != null) AssistantActivityRow(latest.preview, latest.name, open = { vm.open(latest) })
                 else DataCaption("进行中的事项 · " + roles.sumOf { it.activeWorks })
-                if (!state.directGateway || "chat" in bot.capabilities) {
-                    Surface(onClick = { vm.enterAssistant() }, shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text("向 Losna 提问或交代事项…", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Icon(Icons.AutoMirrored.Outlined.Send, null, Modifier.size(18.dp))
-                        }
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("核对今天开支", "看看本周持仓").forEach { prompt ->
-                            SuggestionChip(onClick = { vm.enterAssistant(prompt) }, label = { Text(prompt, style = MaterialTheme.typography.labelMedium) }, shape = CircleShape, border = null,
-                                colors = SuggestionChipDefaults.suggestionChipColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow))
-                        }
-                    }
+            }
+            if (canAsk) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("核对今天开支" to Mark.Money, "看看本周持仓" to Mark.Investment).forEach { (prompt, mark) ->
+                    SuggestionChip(onClick = { vm.enterAssistant(prompt) }, shape = CircleShape, border = null,
+                        label = { Text(prompt, style = MaterialTheme.typography.labelMedium) },
+                        icon = { MarkIcon(mark, Modifier.size(14.dp)) },
+                        colors = SuggestionChipDefaults.suggestionChipColors(containerColor = mark.wash, labelColor = mark.ink))
                 }
             }
         }

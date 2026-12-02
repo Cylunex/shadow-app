@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowFilterChip
+
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
@@ -245,14 +248,14 @@ private fun LibraryWriteForm(
         item { Text("修订 ${draft.revision}", style = MaterialTheme.typography.labelMedium) }
         draft.pdf?.let { item { Text("原件第 ${it.page} / ${draft.pages} 页") } }
         if (draft.action == LibraryAction.Revise) {
-            item { OutlinedTextField(draft.title, { change(draft.copy(title = it)) }, Modifier.fillMaxWidth(), label = { Text("标题") }, singleLine = true) }
-            item { OutlinedTextField(draft.text, { change(draft.copy(text = it)) }, Modifier.fillMaxWidth(), label = { Text("正文") }, minLines = 4, maxLines = 12) }
-            item { OutlinedTextField(draft.category.orEmpty(),{change(draft.copy(category=it.take(80)))},Modifier.fillMaxWidth(),label={Text("分类")},singleLine=true) }
-            item { OutlinedTextField(draft.documentDate.orEmpty(),{change(draft.copy(documentDate=it.take(10)))},Modifier.fillMaxWidth(),label={Text("资料日期（年-月-日）")},singleLine=true) }
-            item { OutlinedTextField(draft.tagLines.orEmpty(),{change(draft.copy(tagLines=it.take(1980)))},Modifier.fillMaxWidth(),label={Text("标签（每行一个）")},maxLines=5) }
-            item { OutlinedTextField(draft.url, { change(draft.copy(url = it)) }, Modifier.fillMaxWidth(), label = { Text("链接") }, singleLine = true) }
+            item { ShadowTextField(draft.title, { change(draft.copy(title = it)) }, Modifier.fillMaxWidth(), label = { Text("标题") }, singleLine = true) }
+            item { ShadowTextField(draft.text, { change(draft.copy(text = it)) }, Modifier.fillMaxWidth(), label = { Text("正文") }, minLines = 4, maxLines = 12) }
+            item { ShadowTextField(draft.category.orEmpty(),{change(draft.copy(category=it.take(80)))},Modifier.fillMaxWidth(),label={Text("分类")},singleLine=true) }
+            item { ShadowTextField(draft.documentDate.orEmpty(),{change(draft.copy(documentDate=it.take(10)))},Modifier.fillMaxWidth(),label={Text("资料日期（年-月-日）")},singleLine=true) }
+            item { ShadowTextField(draft.tagLines.orEmpty(),{change(draft.copy(tagLines=it.take(1980)))},Modifier.fillMaxWidth(),label={Text("标签（每行一个）")},maxLines=5) }
+            item { ShadowTextField(draft.url, { change(draft.copy(url = it)) }, Modifier.fillMaxWidth(), label = { Text("链接") }, singleLine = true) }
         }
-        if (draft.action != LibraryAction.Position) item { OutlinedTextField(draft.note, { change(draft.copy(note = it)) }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 8,
+        if (draft.action != LibraryAction.Position) item { ShadowTextField(draft.note, { change(draft.copy(note = it)) }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 8,
             label = { Text(if (draft.action == LibraryAction.Revise) "修订说明（选填）" else "笔记内容") }) }
         error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
         item { Button(onClick = save, enabled = enabled) { Text("保存") } }
@@ -282,7 +285,7 @@ private fun LibraryRecognitionForm(host:ComponentActivity,owner:ProductSession,a
         error?.let { item { JournalError(it) { retry++ } } }
         if(models?.isEmpty()==true)item { Text("当前账号没有可用的原件识别模型。") }
         items(models.orEmpty(),key={it.first}) { (key,name) ->
-            FilterChip(selected=draft.processor==key,onClick={editor.change(draft.copy(processor=key))},label={Text(name)})
+            ShadowFilterChip(selected=draft.processor==key,onClick={editor.change(draft.copy(processor=key))},label={Text(name)})
         }
         item {
             editor.error?.let { Text(it,color=MaterialTheme.colorScheme.error) }

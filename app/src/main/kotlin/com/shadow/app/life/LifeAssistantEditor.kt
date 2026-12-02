@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowSearchBar
 
 import androidx.compose.foundation.layout.*
@@ -50,7 +51,7 @@ internal fun AssistantEditor(m:LifeAssistantModel) {
                 AssistantField(m,f,"title","任务名称",300);AssistantEnum(m,f,"state","任务状态",listOf("open","running","waiting","completed","cancelled"))
                 AssistantField(m,f,"current_step","当前步骤",1000);AssistantField(m,f,"next_step","下一步",1000)
                 var missing by rememberSaveable(f.optString("id")){mutableStateOf(f.importStrings("missing").joinToString("\n"))}
-                OutlinedTextField(missing,{v->if(v.length<=6000){missing=v;m.field("missing",JSONArray(v.lines().map(String::trim).filter(String::isNotEmpty))) }},
+                ShadowTextField(missing,{v->if(v.length<=6000){missing=v;m.field("missing",JSONArray(v.lines().map(String::trim).filter(String::isNotEmpty))) }},
                     Modifier.fillMaxWidth(),label={Text("缺少的材料（每行一项）")})
                 AssistantEvidence(m,f)
             }
@@ -70,7 +71,7 @@ internal fun AssistantEditor(m:LifeAssistantModel) {
     }
 }
 @Composable private fun AssistantField(m:LifeAssistantModel,f:JSONObject,k:String,label:String,max:Int) {
-    OutlinedTextField(f.importText(k).orEmpty(),{v->if(v.length<=max)m.field(k,v.takeIf(String::isNotEmpty))},Modifier.fillMaxWidth(),label={Text(label)})
+    ShadowTextField(f.importText(k).orEmpty(),{v->if(v.length<=max)m.field(k,v.takeIf(String::isNotEmpty))},Modifier.fillMaxWidth(),label={Text(label)})
 }
 @Composable private fun AssistantEnum(m:LifeAssistantModel,f:JSONObject,k:String,label:String,choices:List<String>) {
     ImportChoice(label,f.optString(k),choices.associateWith{assistantLabels[it]?:it}){m.field(k,it)}
@@ -92,6 +93,6 @@ internal fun AssistantEditor(m:LifeAssistantModel) {
     }
     val ids=f.importStrings("operation_ids")
     ids.forEach{id->Text("执行回执  $id");TextButton(onClick={m.field("operation_ids",JSONArray(ids.filterNot{it==id}))}){Text("移除这份回执")}}
-    OutlinedTextField(execution,{execution=it.take(128)},Modifier.fillMaxWidth(),label={Text("已提交的执行编号")},singleLine=true)
+    ShadowTextField(execution,{execution=it.take(128)},Modifier.fillMaxWidth(),label={Text("已提交的执行编号")},singleLine=true)
     TextButton(onClick={m.addOperation(execution)},enabled=execution.isNotBlank() && !m.busy && ids.size<30){Text("核对并添加回执")}
 }

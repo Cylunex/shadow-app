@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowFilterChip
+
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -215,11 +218,11 @@ internal class MealEditModel(app: Application, private val saved: SavedStateHand
                 item {
                     Text("餐别", style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for ((code, label) in mealLabels) FilterChip(selected = code == model.type,
+                        for ((code, label) in mealLabels) ShadowFilterChip(selected = code == model.type,
                             onClick = { model.changeType(code) }, enabled = !model.busy, label = { Text(label) })
                     }
                 }
-                item { OutlinedTextField(model.note, model::changeNote, Modifier.fillMaxWidth(), enabled = !model.busy,
+                item { ShadowTextField(model.note, model::changeNote, Modifier.fillMaxWidth(), enabled = !model.busy,
                     label = { Text("备注") }, minLines = 2) }
                 item { Button(onClick = model::save, enabled = !model.busy &&
                     (model.type != original.type || model.note.trim() != original.note.orEmpty())) { Text("保存更正") } }

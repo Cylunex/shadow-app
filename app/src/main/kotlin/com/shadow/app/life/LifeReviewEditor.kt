@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowSearchBar
 
 import androidx.compose.foundation.layout.*
@@ -19,7 +21,7 @@ import java.time.format.DateTimeFormatter
     val mode=requireNotNull(model.edit); val d=requireNotNull(model.draft)
     val editable=!model.frozen && !model.busy
     @Composable fun field(key:String,label:String,max:Int=200,single:Boolean=true) {
-        OutlinedTextField(if (d.isNull(key)) "" else d.optString(key),{s-> model.change{it.put(key,s.take(max))} },Modifier.fillMaxWidth(),label={Text(label)},
+        ShadowTextField(if (d.isNull(key)) "" else d.optString(key),{s-> model.change{it.put(key,s.take(max))} },Modifier.fillMaxWidth(),label={Text(label)},
             singleLine=single,enabled=editable)
     }
     when(mode) {
@@ -29,7 +31,7 @@ import java.time.format.DateTimeFormatter
                 field("from_on","开始日期（年-月-日）",10); field("to_on","结束日期（年-月-日）",10)
                 val checked=d.getJSONArray("domains").let{a->List(a.length(),a::getString)}
                 FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    for ((k,v) in reviewDomains) FilterChip(selected=k in checked,onClick={model.change {
+                    for ((k,v) in reviewDomains) ShadowFilterChip(selected=k in checked,onClick={model.change {
                         it.put("domains",JSONArray(if(k in checked) checked-k else checked+k))
                     }},label={Text(v)},enabled=editable)
                 }
@@ -41,7 +43,7 @@ import java.time.format.DateTimeFormatter
             field("statement","本周想做的一件事",2000,false)
             Text("执行结果")
             FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                for (key in listOf(null,"completed","not_done")) FilterChip(selected=d.reviewText("goal_outcome")==key,
+                for (key in listOf(null,"completed","not_done")) ShadowFilterChip(selected=d.reviewText("goal_outcome")==key,
                     onClick={model.change{if(key==null) it.remove("goal_outcome") else it.put("goal_outcome",key)}},label={ Text(outcome(key)) },enabled=editable)
             }
         }
@@ -82,9 +84,9 @@ import java.time.format.DateTimeFormatter
                 val zone=ZoneId.of(d.getString("time_zone"))
                 var time by rememberSaveable {mutableStateOf(LocalDateTime.now(zone).format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")))}
                 var score by rememberSaveable {mutableStateOf("")};var note by rememberSaveable {mutableStateOf("")};var err by remember {mutableStateOf<String?>(null)}
-                OutlinedTextField(time,{time=it.take(32)},Modifier.fillMaxWidth(),label={Text("进展当地时间")},singleLine=true)
-                OutlinedTextField(score,{score=it.take(2)},Modifier.fillMaxWidth(),label={Text("程度 0–10（可选）")},singleLine=true)
-                OutlinedTextField(note,{note=it.take(200)},Modifier.fillMaxWidth(),label={Text("进展说明（可选）")})
+                ShadowTextField(time,{time=it.take(32)},Modifier.fillMaxWidth(),label={Text("进展当地时间")},singleLine=true)
+                ShadowTextField(score,{score=it.take(2)},Modifier.fillMaxWidth(),label={Text("程度 0–10（可选）")},singleLine=true)
+                ShadowTextField(note,{note=it.take(200)},Modifier.fillMaxWidth(),label={Text("进展说明（可选）")})
                 err?.let { Text(it,color=MaterialTheme.colorScheme.error) }
                 Row {
                     TextButton(onClick={adding=false}) {Text("取消")}

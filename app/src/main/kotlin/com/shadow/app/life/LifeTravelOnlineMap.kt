@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowFilterChip
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -103,11 +105,11 @@ private class TravelMapMemory {
         }
         @OptIn(ExperimentalLayoutApi::class)
         FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)){
-            if(layer.pins.any{it.kind=="place"})FilterChip(places,{places=!places},{Text("收藏地点")})
-            if(layer.pins.any{it.kind=="visit"})FilterChip(visits,{visits=!visits},{Text("实际到访")})
-            if(layer.tracks.isNotEmpty())FilterChip(tracks,{tracks=!tracks},{Text("实测轨迹")})
-            if(layer.plans.isNotEmpty())FilterChip(plans,{plans=!plans},{Text("计划路线")})
-            if(provider!=TravelProvider.Offline)FilterChip(satellite,{satellite=!satellite},{Text("卫星影像")})
+            if(layer.pins.any{it.kind=="place"})ShadowFilterChip(places,{places=!places},{Text("收藏地点")})
+            if(layer.pins.any{it.kind=="visit"})ShadowFilterChip(visits,{visits=!visits},{Text("实际到访")})
+            if(layer.tracks.isNotEmpty())ShadowFilterChip(tracks,{tracks=!tracks},{Text("实测轨迹")})
+            if(layer.plans.isNotEmpty())ShadowFilterChip(plans,{plans=!plans},{Text("计划路线")})
+            if(provider!=TravelProvider.Offline)ShadowFilterChip(satellite,{satellite=!satellite},{Text("卫星影像")})
         }
         issue?.let{Text(it)}
         if(provider==TravelProvider.Offline)TravelOfflineMap(filtered,onPin,onPoint,height)
@@ -124,7 +126,7 @@ private class TravelMapMemory {
             else AmapTravelMap(memory,filtered,satellite,height,onPin,{loaded=true},unavailable)
             if(!loaded)Text("正在加载${provider.label}")
             if(provider==TravelProvider.Google && loaded && sections.isNotEmpty()){
-                if(filtered.plans.any{it.size>2})FilterChip(split,{memory.section=0;memory.request=0;memory.roads=emptyList();split=!split},label={Text("逐站比较备选路线")})
+                if(filtered.plans.any{it.size>2})ShadowFilterChip(split,{memory.section=0;memory.request=0;memory.roads=emptyList();split=!split},label={Text("逐站比较备选路线")})
                 if(sections.size>1)Row{TextButton(onClick={if(memory.section>0)memory.section--;memory.request=0;memory.roads=emptyList()},enabled=memory.section>0){Text("上一段")}
                     Text("${memory.section+1} / ${sections.size}");TextButton(onClick={if(memory.section<sections.lastIndex)memory.section++;memory.request=0;memory.roads=emptyList()},enabled=memory.section<sections.lastIndex){Text("下一段")}}
                 Text("计划连线仅表示停留顺序。")

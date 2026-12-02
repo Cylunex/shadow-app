@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -202,11 +204,11 @@ private fun ImportSourcePage(m: LifeImportModel, pick: ()->Unit) {
         Text(if(file) "上传账单原件后，Life 会将可确认的交易记入账本，其余行留待核对。支持平台导出的文本、表格和压缩包，最大 20 MiB。" else "先生成候选账目。核对并确认后，所选交易才会记入账本。")
         if(!file) ImportChoice("文本格式",s.getString("format"),mapOf("csv" to "CSV","json" to "JSON","markdown" to "Markdown")) { m.sourceField("format",it) }
         ImportChoice("账单平台",s.optString("platform"),importPlatforms) { m.sourceField("platform",it) }
-        OutlinedTextField(s.optString("account"),{ m.sourceField("account",it) },Modifier.fillMaxWidth(),label={ Text("来源账户（选填）") },singleLine=true)
-        OutlinedTextField(s.optString("zone"),{ m.sourceField("zone",it) },Modifier.fillMaxWidth(),label={ Text("交易时区") },singleLine=true)
+        ShadowTextField(s.optString("account"),{ m.sourceField("account",it) },Modifier.fillMaxWidth(),label={ Text("来源账户（选填）") },singleLine=true)
+        ShadowTextField(s.optString("zone"),{ m.sourceField("zone",it) },Modifier.fillMaxWidth(),label={ Text("交易时区") },singleLine=true)
         if(file) {
-            OutlinedTextField(password,{ password=it; approveFile=false },Modifier.fillMaxWidth(),label={ Text("压缩包密码（选填）") },singleLine=true,visualTransformation=PasswordVisualTransformation())
-            OutlinedTextField(s.optString("member"),{ m.sourceField("member",it) },Modifier.fillMaxWidth(),label={ Text("包内账单路径（有多个文件时）") },singleLine=true)
+            ShadowTextField(password,{ password=it; approveFile=false },Modifier.fillMaxWidth(),label={ Text("压缩包密码（选填）") },singleLine=true,visualTransformation=PasswordVisualTransformation())
+            ShadowTextField(s.optString("member"),{ m.sourceField("member",it) },Modifier.fillMaxWidth(),label={ Text("包内账单路径（有多个文件时）") },singleLine=true)
         }
         Button(enabled=!m.busy && s.importText("uri")!=null,onClick={ if(file && !approveFile) approveFile=true else m.submitSource(password) }) {
             Text(if(!file) "生成核对批次" else if(approveFile) "确认上传并自动记账" else "上传账单原件")

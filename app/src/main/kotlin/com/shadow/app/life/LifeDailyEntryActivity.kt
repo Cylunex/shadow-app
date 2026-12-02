@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowFilterChip
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -189,7 +192,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                     item {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             mealLabels.forEach { (key, label) ->
-                                FilterChip(choice == key, { choice = key }, { Text(label) })
+                                ShadowFilterChip(choice == key, { choice = key }, { Text(label) })
                             }
                         }
                     }
@@ -271,6 +274,6 @@ class LifeDailyEntryActivity : ComponentActivity() {
 @Composable private fun DailyField(
     label: String, value: String, change: (String) -> Unit, keyboard: KeyboardType = KeyboardType.Text, multiline: Boolean = false,
 ) {
-    OutlinedTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) },
+    ShadowTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) },
         keyboardOptions = KeyboardOptions(keyboardType = keyboard), singleLine = !multiline)
 }

@@ -30,10 +30,14 @@ import kotlinx.coroutines.withContext
 internal fun attachmentSize(bytes: Long) = if (bytes < 1024 * 1024) "${(bytes + 1023) / 1024} KB" else String.format(java.util.Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024))
 
 @Composable internal fun AttachmentCard(attachment: Attachment, onClick: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(18.dp),
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp),
+        border = cardEdge(), modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(if (attachment.mediaType.startsWith("image/")) Icons.Outlined.AccountBox else Icons.AutoMirrored.Outlined.List, null)
+            Surface(shape = MaterialTheme.shapes.small, color = Mark.Library.wash, contentColor = Mark.Library.ink) {
+                Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                    Icon(if (attachment.mediaType.startsWith("image/")) Icons.Outlined.AccountBox else Icons.AutoMirrored.Outlined.List, null, Modifier.size(20.dp))
+                }
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(attachment.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text("${attachmentSize(attachment.bytes)} · ${if (attachment.mediaType.startsWith("image/")) "查看图片" else "查看文件"}",
@@ -94,11 +98,22 @@ internal fun attachmentSize(bytes: Long) = if (bytes < 1024 * 1024) "${(bytes + 
         }
     }
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(preview.attachment.name, style = MaterialTheme.typography.titleLarge)
-        Text("${attachmentSize(preview.attachment.bytes)} · ${preview.attachment.mediaType}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
-            bitmap?.let { Image(it, preview.attachment.name, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth) }
-                    ?: Text(if (preview.attachment.mediaType.startsWith("image/")) "图片暂无法预览，可以保存原件查看。" else "可保存原件，使用相应应用打开。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MarkTile(Mark.Library)
+            Column(Modifier.weight(1f)) {
+                Text(preview.attachment.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("${attachmentSize(preview.attachment.bytes)} · ${preview.attachment.mediaType}",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Surface(Modifier.weight(1f).fillMaxWidth(), shape = MaterialTheme.shapes.large, border = cardEdge()) {
+            val image = bitmap
+            if (image != null) Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+                Image(image, preview.attachment.name, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
+            } else Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), contentAlignment = Alignment.Center) {
+                Text(if (preview.attachment.mediaType.startsWith("image/")) "图片暂无法预览，可以保存原件查看。" else "可保存原件，使用相应应用打开。",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         Button(onClick = { saving = preview; save.launch(preview.attachment.name) }, modifier = Modifier.fillMaxWidth()) { Text("保存原件") }
     }

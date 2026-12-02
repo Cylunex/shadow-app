@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCard
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -109,7 +111,7 @@ class LifeReviewActivity : ComponentActivity() {
             if (info.isNotBlank()) Text(info,style=MaterialTheme.typography.bodyMedium)
         }
     }
-    if (onClick==null) OutlinedCard(content={ content() }) else OutlinedCard(onClick=onClick,content={ content() })
+    ShadowCard(onClick = onClick, padding = 0.dp) { content() }
 }
 
 @Composable private fun ReviewContent(model: LifeReviewModel, page: ReviewPage, store: LifeReviewStore,

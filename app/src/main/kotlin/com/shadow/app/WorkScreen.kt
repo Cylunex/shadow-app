@@ -2,13 +2,11 @@ package com.shadow.app
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.automirrored.outlined.List
@@ -40,11 +38,11 @@ import com.shadow.bot.BotState
                 onSubmit = { vm.searchWorks(query, browser.status) },
                 onClear = { query = ""; vm.searchWorks("", browser.status) })
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val labels = if (browsing) listOf("全部", "进行中", "已结束") else listOf("全部 ${bot.works.size}", "进行中 $ongoing", "已结束 ${bot.works.size - ongoing}")
             labels.forEachIndexed { index, label ->
                 val status = listOf("", "ongoing", "ended")[index]
-                FilterChip(if (browsing) browser.status == status else filter == index,
+                ShadowFilterChip(if (browsing) browser.status == status else filter == index,
                     { if (browsing) { keyboard?.hide(); vm.searchWorks(query, status) } else filter = index }, label = { Text(label) })
             }
         }
@@ -62,12 +60,12 @@ import com.shadow.bot.BotState
             for ((boardState, group) in board) {
                 if (boardState != null) item {
                     Text("$boardState · 已载入 ${group.size} 项", style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary)
+                        color = MaterialTheme.colorScheme.onSurface)
                 }
                 items(group, key = { it.id }) { work ->
                     val open = if ("workDetails" in bot.capabilities) ({ vm.openWork(work.id) }) else null
                     ShadowCard(onClick = open) {
-                        if (boardState == null) StatusPill(if (work.paused) "已暂停" else workState(work.state))
+                        if (boardState == null) WorkStatusPill(if (work.paused) "已暂停" else workState(work.state))
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(work.goal, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                                 maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -92,15 +90,17 @@ import com.shadow.bot.BotState
     }
 }
 
-@Composable private fun StatusPill(label: String) {
-    val ink = when (label) {
-        "已完成", "已核对" -> Mark.Life.ink
-        "等待继续", "已暂停", "待补充" -> Mark.Meal.ink
-        "暂未完成", "执行中断" -> MaterialTheme.colorScheme.error
-        else -> Mark.Assistant.ink
+@Composable internal fun WorkStatusPill(label: String) {
+    val colors = MaterialTheme.colorScheme
+    val (foreground, background) = when (label) {
+        "已完成", "已核对" -> Mark.Health.ink to Mark.Health.wash
+        "等待处理", "等待继续", "等待条件", "已暂停", "待补充" -> Mark.Money.ink to Mark.Money.wash
+        "暂未完成", "执行中断" -> colors.onErrorContainer to colors.errorContainer
+        "正在处理", "跟进中" -> Mark.Assistant.ink to Mark.Assistant.wash
+        else -> colors.onSurfaceVariant to colors.surfaceContainerLow
     }
-    Surface(color = ink.copy(alpha = .13f), contentColor = ink, shape = RoundedCornerShape(50)) {
-        Text(label, Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
+    Surface(color = background, contentColor = foreground, shape = RoundedCornerShape(50)) {
+        Text(label, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -126,7 +126,7 @@ import com.shadow.bot.BotState
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                StatusPill(if (work.paused) "已暂停" else workState(work.state))
+                WorkStatusPill(if (work.paused) "已暂停" else workState(work.state))
                 Text(work.goal, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                 if (work.nextStep.isNotBlank()) Text(work.nextStep, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -171,8 +171,10 @@ import com.shadow.bot.BotState
         items(detail.plan.size) { index ->
             val step = detail.plan[index]
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-                Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                    Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                Surface(shape = RoundedCornerShape(8.dp),
+                    color = if (step.status == "completed") Mark.Health.wash else MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentColor = if (step.status == "completed") Mark.Health.ink else MaterialTheme.colorScheme.onSurface) {
+                    Box(Modifier.sizeIn(minWidth = 28.dp, minHeight = 28.dp), contentAlignment = Alignment.Center) {
                         if (step.status == "completed") Icon(Icons.Outlined.Check, "已完成", Modifier.size(16.dp))
                         else Text("${index + 1}", style = MaterialTheme.typography.labelMedium)
                     }
@@ -198,18 +200,15 @@ import com.shadow.bot.BotState
         if ("work.resume" in detail.allowedActions) item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionTitle("继续这件事")
-                OutlinedTextField(draft, vm::workDraft, label = { Text("补充要求或继续方向") }, minLines = 2, maxLines = 6,
+                ShadowTextField(draft, vm::workDraft, label = { Text("补充要求或继续方向") }, minLines = 2, maxLines = 6,
                     isError = draft.length > 4000, supportingText = { if (draft.length > 3600) Text("${draft.length} / 4000") },
-                    shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant))
+                    modifier = Modifier.fillMaxWidth())
                 Button(onClick = { vm.submitWork("work.resume") }, enabled = draft.isNotBlank() && draft.length <= 4000 && !state.bot.busy && !state.bot.needsLogin && pending.isEmpty(),
                     modifier = Modifier.fillMaxWidth()) { Text("继续处理") }
             }
         }
         if ("work.cancel" in detail.allowedActions) item {
-            TextButton(onClick = { vm.submitWork("work.cancel") }, enabled = !state.bot.busy && !state.bot.needsLogin && pending.isEmpty()) { Text("停止后续执行") }
+            AssistantAction("停止后续执行", { vm.submitWork("work.cancel") }, enabled = !state.bot.busy && !state.bot.needsLogin && pending.isEmpty(), destructive = true)
             Text("已产生的结果和外部操作会保留。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (detail.runs.isNotEmpty()) item {
@@ -220,14 +219,12 @@ import com.shadow.bot.BotState
             }
         }
         if (runsExpanded) items(detail.runs, key = { it.id }) { run ->
-            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatusPill(workState(run.state))
-                    if (run.startedAt > 0) Text("开始 · ${time(run.startedAt)}", style = MaterialTheme.typography.bodyMedium)
-                    if (run.finishedAt > 0) Text("结束 · ${time(run.finishedAt)}", style = MaterialTheme.typography.bodyMedium)
-                    if (run.result.isNotBlank()) Text(run.result)
-                    if (run.truncated) Text("本次结果已截短。", style = MaterialTheme.typography.labelSmall)
-                }
+            ShadowCard(padding = 16.dp) {
+                WorkStatusPill(workState(run.state))
+                if (run.startedAt > 0) Text("开始 · ${time(run.startedAt)}", style = MaterialTheme.typography.bodyMedium)
+                if (run.finishedAt > 0) Text("结束 · ${time(run.finishedAt)}", style = MaterialTheme.typography.bodyMedium)
+                if (run.result.isNotBlank()) Text(run.result)
+                if (run.truncated) Text("本次结果已截短。", style = MaterialTheme.typography.labelSmall)
             }
         }
     }
@@ -240,7 +237,9 @@ import com.shadow.bot.BotState
         else {
             item { Text(artifact.name, style = MaterialTheme.typography.titleLarge) }
             item { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
-            item { SelectionContainer { Text(artifact.text, style = MaterialTheme.typography.bodyLarge) } }
+            item { ShadowCard(padding = 16.dp) {
+                SelectionContainer { Text(artifact.text, style = MaterialTheme.typography.bodyLarge) }
+            } }
             if (artifact.truncated) item { Text("仅显示前 64000 字，完整文件可从现有工作台获取。", style = MaterialTheme.typography.bodySmall) }
         }
     }

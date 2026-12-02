@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowFilterChip
+
 import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -169,8 +171,8 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                     }
                     DayEventList(date,{ dateText=it.toString() },openEvent,refreshEpoch = epoch,extras={
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            FilterChip(selected=!facts,onClick={facts=false},label={Text("生活事件")})
-                            FilterChip(selected=facts,onClick={facts=true},label={Text("全部数据")})
+                            ShadowFilterChip(selected=!facts,onClick={facts=false},label={Text("生活事件")})
+                            ShadowFilterChip(selected=facts,onClick={facts=true},label={Text("全部数据")})
                         }
                         key(epoch) { LifeMemories(date,zone,openEvent) { path -> readLifeBrowseJson(app,session,path) } }
                     }) { cursor ->
@@ -251,8 +253,8 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
             val groups = page.items.groupBy { it.domain }
             if (groups.size > 1) item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(byType, onClick = { byType = true }, label = { Text("按类型") })
-                    FilterChip(!byType, onClick = { byType = false }, label = { Text("按时间") })
+                    ShadowFilterChip(byType, onClick = { byType = true }, label = { Text("按类型") })
+                    ShadowFilterChip(!byType, onClick = { byType = false }, label = { Text("按时间") })
                 }
             }
             val sections = if (byType && groups.size > 1) groups.entries.map { it.key to it.value }

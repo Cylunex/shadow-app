@@ -43,7 +43,7 @@ internal fun lifeFeatures(groups:List<PersonalGroup>):List<LifeFeature> = buildL
         LifeFinanceSection.Stats->"消费统计 排名 商户 分类 订单";LifeFinanceSection.Recurring,LifeFinanceSection.Occurrences->"订阅 续费 周期 到期 待办"
         LifeFinanceSection.Prices->"历史 单价 规格 同款 价格";else->"账本 消费 规划"
     },"finance/${section.name}"){c,s,d->LifeFinanceActivity.intent(c,s,section,date=d)}
-    for((tab,label) in mapOf("plans" to "餐单计划","lists" to "购物清单","lots" to "库存与保质期","recipes" to "食谱与配料"))
+    for((tab,label) in kitchenFeatureTabs)
         addPage("厨房",label,"食品 做饭 菜谱 人份 库存 食材","kitchen/$tab"){c,s,d->LifeKitchenActivity.intent(c,s,day=d).putExtra("tab",tab)}
     for((page,label) in mapOf("menu" to "食堂菜单","stats" to "菜品统计","prefs" to "饮食偏好"))
         addPage("饮食",label,"门店 外卖 菜品 商户 常吃","dining/$page"){c,s,d->LifeDiningActivity.intent(c,s,date=d,page=page)}
@@ -62,5 +62,7 @@ internal fun lifeFeatures(groups:List<PersonalGroup>):List<LifeFeature> = buildL
         }
     }}
 }
+internal val kitchenFeatureTabs = mapOf("plans" to "餐单计划", "lists" to "购物清单", "lots" to "库存与保质期", "recipes" to "食谱与配料")
+
 internal val captureFeatureTabs=linkedMapOf("recordings" to "原音与录音片段","activities" to "活动记录","orders" to "采集订单与规则",
     "sources" to "采集来源与设备","originals" to "采集资料与餐食","reviews" to "采集回顾","search" to "搜索采集","archive" to "采集归档与出入")

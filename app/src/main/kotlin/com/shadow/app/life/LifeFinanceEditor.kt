@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowSearchBar
 
 import androidx.compose.foundation.layout.*
@@ -16,13 +18,13 @@ import org.json.JSONObject
 @Composable internal fun FinanceEditor(m:FinanceModel,store:FinanceStore){
     val d=m.draft?:return;val mode=m.edit?:return;val can=!m.locked&&!m.busy
     @Composable fun field(key:String,label:String,max:Int=200,active:Boolean=can){
-        OutlinedTextField(if(d.isNull(key))"" else d.optString(key),{m.change(key,it.take(max))},Modifier.fillMaxWidth(),
+        ShadowTextField(if(d.isNull(key))"" else d.optString(key),{m.change(key,it.take(max))},Modifier.fillMaxWidth(),
             label={Text(label)},singleLine=key!="note",enabled=active)
     }
     @Composable fun choose(key:String,label:String,list:Map<String,String>,active:Boolean=can){
         Text(label,style=MaterialTheme.typography.titleMedium)
         FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){
-            for((k,v) in list)FilterChip(selected=d.reviewText(key)==k,onClick={m.change(key,k)},label={Text(v)},enabled=active)
+            for((k,v) in list)ShadowFilterChip(selected=d.reviewText(key)==k,onClick={m.change(key,k)},label={Text(v)},enabled=active)
         }
     }
     fun states(vararg keys:String)=keys.associateWith(::financeLabel)

@@ -55,17 +55,15 @@ private fun JSONObject.quotePercent(): String {
                 item(key = "heading") { FolioHeading("市场晨报", refresh) }
                 if (stamp != null) {
                     item {
-                        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
-                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("保存时间 · 北京时间", style = MaterialTheme.typography.labelLarge)
-                                Text(stamp, style = MaterialTheme.typography.titleLarge)
-                            }
+                        ShadowCard(padding = 16.dp) {
+                            Text("保存时间 · 北京时间", color = Mark.Investment.ink, style = MaterialTheme.typography.labelLarge)
+                            Text(stamp, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
                         }
                     }
                     item {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             briefingSections.forEach { label ->
-                                FilterChip(selected = section == label, onClick = { section = label }, label = { Text(label) })
+                                ShadowFilterChip(selected = section == label, onClick = { section = label }, label = { Text(label) })
                             }
                         }
                     }
@@ -96,8 +94,8 @@ private fun JSONObject.quotePercent(): String {
                                 val code = row.quoteLabel("code").orEmpty()
                                 val name = row.quoteLabel("name")
                                 val rank = row.folioNumber("rank")?.investmentText()
-                                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ShadowCard(padding = 16.dp) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             rank?.let { FolioBadge("第${it}名", rank == "1") }
                                             Text(name ?: code, style = MaterialTheme.typography.titleMedium)
@@ -129,8 +127,8 @@ private fun LazyListScope.sectorQuotes(title: String, rows: List<JSONObject>, ma
 }
 
 @Composable private fun QuoteCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    ShadowCard(padding = 14.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             content()
         }

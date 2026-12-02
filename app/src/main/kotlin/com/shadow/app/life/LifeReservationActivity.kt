@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -96,7 +98,7 @@ class LifeReservationActivity : ComponentActivity() {
                                 item { ReservationChoice("状态",reservationStates,form.optString("state"),active) { model.change("state",it) } }
                                 item { ReservationChoice("可见范围",mapOf("private" to "仅自己可见","shared" to "同行可见"),form.optString("visibility"),active) { model.change("visibility",it) } }
                                 for ((key,label) in mapOf("starts_at" to "开始时间","ends_at" to "结束时间")) item {
-                                    OutlinedTextField(form.optString(key),{model.change(key,it)},Modifier.fillMaxWidth(),enabled=active,singleLine=true,
+                                    ShadowTextField(form.optString(key),{model.change(key,it)},Modifier.fillMaxWidth(),enabled=active,singleLine=true,
                                         label={Text(label)},placeholder={Text("年-月-日 时:分")})
                                 }
                                 for ((key,label) in reservationFields) item { ReservationText(label,form,key,active) { model.change(key,it) } }
@@ -131,6 +133,6 @@ class LifeReservationActivity : ComponentActivity() {
     }
 }
 @Composable private fun ReservationText(label:String,form:JSONObject,key:String,active:Boolean,money:Boolean=false,change:(String)->Unit) {
-    OutlinedTextField(form.optString(key),change,Modifier.fillMaxWidth(),enabled=active,singleLine=true,label={Text(label)},
+    ShadowTextField(form.optString(key),change,Modifier.fillMaxWidth(),enabled=active,singleLine=true,label={Text(label)},
         keyboardOptions = KeyboardOptions(keyboardType = if (money) KeyboardType.Decimal else KeyboardType.Text))
 }

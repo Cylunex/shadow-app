@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowFilterChip
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -143,7 +146,7 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         for ((code, label) in listOf("expense" to "支出", "income" to "收入")) {
-                            FilterChip(selected = draft.type == code, onClick = { draft.type = code }, enabled = enabled, label = { Text(label) })
+                            ShadowFilterChip(selected = draft.type == code, onClick = { draft.type = code }, enabled = enabled, label = { Text(label) })
                         }
                     }
                 }
@@ -152,23 +155,23 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                     JournalDateSelector(LocalDate.parse(draft.dateText), { if (enabled) draft.dateText = it.toString() }, step = false)
                 }
                 item {
-                    OutlinedTextField(draft.amount, { draft.amount = it }, Modifier.fillMaxWidth(), enabled = enabled,
+                    ShadowTextField(draft.amount, { draft.amount = it }, Modifier.fillMaxWidth(), enabled = enabled,
                         singleLine = true, label = { Text("金额") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                 }
                 item {
-                    OutlinedTextField(draft.currency, { draft.currency = it }, Modifier.fillMaxWidth(), enabled = enabled,
+                    ShadowTextField(draft.currency, { draft.currency = it }, Modifier.fillMaxWidth(), enabled = enabled,
                         singleLine = true, label = { Text("原币币种") }, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters))
                 }
                 item {
-                    OutlinedTextField(draft.counterparty, { draft.counterparty = it }, Modifier.fillMaxWidth(), enabled = enabled,
+                    ShadowTextField(draft.counterparty, { draft.counterparty = it }, Modifier.fillMaxWidth(), enabled = enabled,
                         singleLine = true, label = { Text("交易对方（选填）") })
                 }
                 item {
-                    OutlinedTextField(draft.category, { draft.category = it }, Modifier.fillMaxWidth(), enabled = enabled,
+                    ShadowTextField(draft.category, { draft.category = it }, Modifier.fillMaxWidth(), enabled = enabled,
                         singleLine = true, label = { Text("分类（选填）") })
                 }
                 item {
-                    OutlinedTextField(draft.note, { draft.note = it }, Modifier.fillMaxWidth(), enabled = enabled, label = { Text("备注（选填）") })
+                    ShadowTextField(draft.note, { draft.note = it }, Modifier.fillMaxWidth(), enabled = enabled, label = { Text("备注（选填）") })
                 }
                 item {
                     Button(onClick = {

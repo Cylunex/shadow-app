@@ -1,12 +1,12 @@
 package com.shadow.app.life
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import com.shadow.app.Mark
+import com.shadow.app.ShadowCard
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.LocalDate
@@ -52,16 +52,24 @@ internal fun travelItinerary(data: TravelData): List<ItineraryEvent> = buildList
 }.sortedWith(compareBy<ItineraryEvent>({ it.day == null }, { it.day }, { it.time == null }, { it.time }))
 
 @Composable internal fun ItineraryLine(time: String?, category: String, title: String, detail: String?, open: (() -> Unit)? = null) {
-    val action = if (open == null) Modifier else Modifier.clickable(role = Role.Button, onClick = open)
-    Row(Modifier.fillMaxWidth().then(action).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.widthIn(min = 64.dp, max = 94.dp)) {
-            time?.let { Text(it, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) }
-            Text(category, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Box(Modifier.width(3.dp).height(24.dp).background(MaterialTheme.colorScheme.secondaryContainer))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            detail?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    val mark = when (category) {
+        "交通", "衔接" -> Mark.Travel
+        "预订" -> Mark.Investment
+        "实际到访", "目的地" -> Mark.Health
+        else -> Mark.Life
+    }
+    ShadowCard(onClick = open, padding = 12.dp) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.widthIn(max = 88.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                time?.let { Text(it, style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum")) }
+                Surface(color = mark.wash, contentColor = mark.ink, shape = MaterialTheme.shapes.small) {
+                    Text(category, Modifier.padding(horizontal = 7.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                detail?.takeIf(String::isNotBlank)?.let { DataCaption(it) }
+            }
         }
     }
 }
@@ -75,6 +83,7 @@ internal val itineraryTime: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:
     val skipped = items.count { it.optString("state") == "skipped" }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("已备好 $packed · 待准备 $needed · 跳过 $skipped", style = MaterialTheme.typography.titleSmall)
-        if (packed + needed > 0) LinearProgressIndicator(progress = { packed.toFloat() / (packed + needed) }, modifier = Modifier.fillMaxWidth())
+        if (packed + needed > 0) LinearProgressIndicator(progress = { packed.toFloat() / (packed + needed) }, modifier = Modifier.fillMaxWidth(),
+            color = Mark.Travel.ink, trackColor = Mark.Travel.wash, drawStopIndicator = {})
     }
 }

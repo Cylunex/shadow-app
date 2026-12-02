@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+
 import android.app.Application
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -75,8 +77,8 @@ internal data class CaptureFilePickers(val out:(String)->Unit,val open:()->Unit)
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
         if("life.capture_export" in caps){
             TravelHeading("导出采集材料")
-            OutlinedTextField(from,{from=it},label={Text("开始日期 YYYY-MM-DD")},singleLine=true)
-            OutlinedTextField(until,{until=it},label={Text("结束日期（含当天）")},singleLine=true)
+            ShadowTextField(from,{from=it},label={Text("开始日期 YYYY-MM-DD")},singleLine=true)
+            ShadowTextField(until,{until=it},label={Text("结束日期（含当天）")},singleLine=true)
             Row(verticalAlignment=Alignment.CenterVertically){Checkbox(originals,{originals=it});Text("包含可见的原音与截图")}
             Button(enabled=!model.busy&&valid,onClick={model.range(requireNotNull(start),requireNotNull(end),originals);pickers.out("shadow-capture-$from.zip")}){Text("选择归档保存位置")}
         }

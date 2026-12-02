@@ -9,7 +9,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
@@ -17,24 +16,23 @@ import java.math.MathContext
 
 @Composable internal fun investmentChangeColor(value: BigDecimal?): Color {
     val colors = MaterialTheme.colorScheme
-    val dark = colors.surface.luminance() < .4f
     return when (value?.signum()) {
-        1 -> if (dark) Color(0xFFFFA497) else Color(0xFFB23E32)
-        -1 -> if (dark) Color(0xFF87D5A8) else Color(0xFF24734B)
+        1 -> colors.error
+        -1 -> Mark.Health.ink
         else -> colors.onSurfaceVariant
     }
 }
 
 @Composable internal fun FolioMetrics(vararg metrics: Pair<String, String>, changes: Map<String, BigDecimal?> = emptyMap()) {
-    MetricGrid(metrics.toList(), MaterialTheme.typography.titleMedium, MaterialTheme.colorScheme.surfaceContainerHigh,
+    MetricGrid(metrics.toList(), MaterialTheme.typography.titleMedium,
         valueColors = changes.mapValues { investmentChangeColor(it.value) })
 }
 
-@Composable internal fun FolioBadge(label: String, accent: Boolean = false) {
+@Composable internal fun FolioBadge(label: String, accent: Boolean = false, mark: Mark = Mark.Investment) {
     val colors = MaterialTheme.colorScheme
     Surface(shape = MaterialTheme.shapes.small,
-        color = if (accent) colors.primaryContainer else colors.secondaryContainer,
-        contentColor = if (accent) colors.onPrimaryContainer else colors.onSecondaryContainer) {
+        color = if (accent) mark.wash else colors.surfaceContainerHigh,
+        contentColor = if (accent) mark.ink else colors.onSurfaceVariant) {
         Text(label, Modifier.padding(horizontal = 9.dp, vertical = 3.dp), style = MaterialTheme.typography.labelLarge)
     }
 }

@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.MarkIcon
+
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -32,18 +34,21 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 
 @Composable internal fun ScaleCardRow(caption: String, label: String? = null, action: (() -> Unit)? = null,
-    details: @Composable ColumnScope.() -> Unit = {}) {
+    measuring: Boolean = false, details: @Composable ColumnScope.() -> Unit = {}) {
     ShadowCard(padding = 0.dp) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
             val tap = if (action == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = action)
             Row(Modifier.fillMaxWidth().then(tap).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MarkTile(Mark.Scale, 32.dp)
+                if (measuring) Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.fillMaxSize(), strokeWidth = 2.dp, color = Mark.Scale.ink, trackColor = Mark.Scale.wash)
+                    MarkIcon(Mark.Scale, Modifier.size(19.dp))
+                } else MarkTile(Mark.Scale, 34.dp)
                 Column(Modifier.weight(1f)) {
                     Text("小米体脂秤", style = MaterialTheme.typography.titleMedium)
                     DataCaption(caption)
                 }
-                if (label != null) Surface(shape = CircleShape, color = Mark.Scale.ink.copy(alpha = .10f),
+                if (label != null) Surface(shape = CircleShape, color = Mark.Scale.wash,
                     contentColor = Mark.Scale.ink) {
                     Text(label, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge)
                 }
@@ -138,7 +143,7 @@ import kotlinx.coroutines.flow.catch
         live != null && live.stage != "reading" -> ({ control(true) })
         live == null && !starting && !awaitingPermission -> ::start
         else -> null
-    }) {
+    }, measuring = starting || live?.stage in setOf("scanning", "detected", "collecting", "reading")) {
         if (message != null) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.padding(bottom = 6.dp),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (live?.stage in setOf("needs_config", "key_mismatch")) TextButton(onClick = {

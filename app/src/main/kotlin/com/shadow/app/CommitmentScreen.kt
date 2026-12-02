@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -39,7 +38,7 @@ import java.time.ZoneId
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("ongoing" to "跟进中", "ended" to "已结束", "all" to "全部").forEach { (value, label) ->
-                        FilterChip(selected = filter == value, onClick = { filter = value; if (browse) vm.searchCommitments(data.query, if (value == "all") "" else value) }, label = { Text(label) })
+                        ShadowFilterChip(selected = filter == value, onClick = { filter = value; if (browse) vm.searchCommitments(data.query, if (value == "all") "" else value) }, label = { Text(label) })
                     }
                 }
             }
@@ -58,35 +57,34 @@ import java.time.ZoneId
                         Text("$date · 已载入 ${group.size} 项", style = MaterialTheme.typography.titleMedium)
                     }
                     items(group, key = { it.id }) { item ->
-                        Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
-                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(when (item.state) { "active" -> "跟进中"; "waiting" -> "等待条件"; "paused" -> "已暂停"; "completed" -> "已完成"; "cancelled" -> "已停止"; else -> item.state }, style = MaterialTheme.typography.labelMedium)
-                                if (item.match.isNotBlank()) Text(item.match, color = MaterialTheme.colorScheme.primary)
-                                Text(item.goal, style = MaterialTheme.typography.titleMedium)
-                                if (item.waitReason.isNotBlank()) EvidenceExcerpt("等待原因", item.waitReason)
-                                item.nextCheckAt?.takeIf { it > 0 }?.let {
-                                    Text((if (item.state in setOf("completed", "cancelled")) "已记录检查时间" else "下次检查") + " · " + time(it),
-                                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        ShadowCard(padding = 16.dp) {
+                            WorkStatusPill(when (item.state) { "active" -> "跟进中"; "waiting" -> "等待条件"; "paused" -> "已暂停"; "completed" -> "已完成"; "cancelled" -> "已停止"; else -> item.state })
+                            if (item.match.isNotBlank()) Text(item.match, color = MaterialTheme.colorScheme.primary)
+                            Text(item.goal, style = MaterialTheme.typography.titleMedium)
+                            if (item.waitReason.isNotBlank()) EvidenceExcerpt("等待原因", item.waitReason)
+                            item.nextCheckAt?.takeIf { it > 0 }?.let {
+                                Text((if (item.state in setOf("completed", "cancelled")) "已记录检查时间" else "下次检查") + " · " + time(it),
+                                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            }
+                            if (item.result.isNotBlank()) Text(item.result)
+                            if (item.resultTruncated) Text("结果仅显示前 1000 字，可打开关联工作查看。", style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { expanded = if (expanded == item.id) null else item.id }) { Text(if (expanded == item.id) "收起事项操作" else "查看事项操作") }
+                            if (expanded == item.id) {
+                                Text(when { item.kind == "page_watch" -> "按约定跟踪页面；到期后需在聊天中重新委托。"; item.completion == "user_judgment" -> "是否完成由你判断。"; item.completion == "ongoing" -> "持续跟进，一次工作结束不代表目标完成。"; else -> "完成状态以实际工作交付为准。" }, style = MaterialTheme.typography.bodySmall)
+                                val text = state.commitmentDrafts[item.id] ?: item.goal
+                                if (item.allowedActions.any(::commitmentNeedsText)) {
+                                    ShadowTextField(value = text, onValueChange = { vm.commitmentDraft(item.id, it) }, label = { Text("当前完整目标与要求") },
+                                        supportingText = { Text("继续或更新时替换目标；最多 4000 字。") }, minLines = 2, maxLines = 6,
+                                        isError = text.length > 4000, modifier = Modifier.fillMaxWidth())
                                 }
-                                if (item.result.isNotBlank()) Text(item.result)
-                                if (item.resultTruncated) Text("结果仅显示前 1000 字，可打开关联工作查看。", style = MaterialTheme.typography.bodySmall)
-                                TextButton(onClick = { expanded = if (expanded == item.id) null else item.id }) { Text(if (expanded == item.id) "收起事项操作" else "查看事项操作") }
-                                if (expanded == item.id) {
-                                    Text(when { item.kind == "page_watch" -> "按约定跟踪页面；到期后需在聊天中重新委托。"; item.completion == "user_judgment" -> "是否完成由你判断。"; item.completion == "ongoing" -> "持续跟进，一次工作结束不代表目标完成。"; else -> "完成状态以实际工作交付为准。" }, style = MaterialTheme.typography.bodySmall)
-                                    val text = state.commitmentDrafts[item.id] ?: item.goal
-                                    if (item.allowedActions.any(::commitmentNeedsText)) {
-                                        OutlinedTextField(value = text, onValueChange = { vm.commitmentDraft(item.id, it) }, label = { Text("当前完整目标与要求") },
-                                            supportingText = { Text("继续或更新时替换目标；最多 4000 字。") }, minLines = 2, maxLines = 6,
-                                            isError = text.length > 4000, modifier = Modifier.fillMaxWidth())
-                                    }
-                                    item.allowedActions.filter { it in commitmentActions }.forEach { action ->
-                                        TextButton(onClick = { vm.submitCommitment(item, action) }, modifier = Modifier.fillMaxWidth(),
-                                            enabled = enabled && pending.none { it.commitmentId == item.id } && (!commitmentNeedsText(action) || text.isNotBlank() && text.length <= 4000)) { Text(commitmentActionLabel(action)) }
-                                    }
-                                    if ("commitment.cancel" in item.allowedActions) Text("停止后不再跟进，已有结果和外部操作会保留。", style = MaterialTheme.typography.bodySmall)
-                                    item.workId?.takeIf { "workDetails" in state.bot.capabilities }?.let { workId ->
-                                        TextButton(onClick = { vm.openWork(workId) }) { Text("查看关联工作与成果") }
-                                    }
+                                item.allowedActions.filter { it in commitmentActions }.forEach { action ->
+                                    AssistantAction(commitmentActionLabel(action), { vm.submitCommitment(item, action) },
+                                        enabled = enabled && pending.none { it.commitmentId == item.id } && (!commitmentNeedsText(action) || text.isNotBlank() && text.length <= 4000),
+                                        destructive = action == "commitment.cancel", modifier = Modifier.fillMaxWidth())
+                                }
+                                if ("commitment.cancel" in item.allowedActions) Text("停止后不再跟进，已有结果和外部操作会保留。", style = MaterialTheme.typography.bodySmall)
+                                item.workId?.takeIf { "workDetails" in state.bot.capabilities }?.let { workId ->
+                                    TextButton(onClick = { vm.openWork(workId) }) { Text("查看关联工作与成果") }
                                 }
                             }
                         }

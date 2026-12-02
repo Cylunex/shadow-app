@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowFilterChip
+
 import android.app.DatePickerDialog
 import android.content.Context
 import android.content.Intent
@@ -184,7 +187,7 @@ private fun LazyListScope.managedProject(row: JSONObject, begin: (ManagedEdit, J
 private fun LazyListScope.managedForm(edit: ManagedEdit, fields: Map<String,String>, busy: Boolean,
     change: (String,String) -> Unit, save: () -> Unit, owner: ProductSession) {
     fun textField(key: String, label: String, max: Int, multiline: Boolean = false) {
-        item(key) { OutlinedTextField(fields[key].orEmpty(), { if (it.length <= max) change(key,it) }, Modifier.fillMaxWidth(),
+        item(key) { ShadowTextField(fields[key].orEmpty(), { if (it.length <= max) change(key,it) }, Modifier.fillMaxWidth(),
             label = { Text(label) }, singleLine = !multiline, minLines = if (multiline) 2 else 1, enabled = !busy) }
     }
     fun dateField(key: String, label: String) {
@@ -229,13 +232,13 @@ private fun LazyListScope.managedForm(edit: ManagedEdit, fields: Map<String,Stri
 @Composable private fun ManagedChoices(label: String, options: Map<String,String>, value: String?, enabled: Boolean, change: (String) -> Unit) {
     Text(label, style = MaterialTheme.typography.labelMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for ((code,name) in options) FilterChip(selected = code == value,onClick = { change(code) },enabled = enabled,label = { Text(name) })
+        for ((code,name) in options) ShadowFilterChip(selected = code == value,onClick = { change(code) },enabled = enabled,label = { Text(name) })
     }
 }
 
 @Composable private fun ManagedDate(value: String, label: String, enabled: Boolean, change: (String) -> Unit) {
     val context = LocalContext.current
-    OutlinedTextField(value,{ if (it.length <= 10) change(it) },Modifier.fillMaxWidth(),enabled = enabled,singleLine = true,
+    ShadowTextField(value,{ if (it.length <= 10) change(it) },Modifier.fillMaxWidth(),enabled = enabled,singleLine = true,
         label = { Text(label) },placeholder = { Text("YYYY-MM-DD") },trailingIcon = {
             IconButton(enabled = enabled,onClick = {
                 val initial = runCatching { LocalDate.parse(value) }.getOrDefault(LocalDate.now())

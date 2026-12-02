@@ -89,7 +89,7 @@ internal fun ScaleMeasurementPanel(
                     }
                 } else latest?.scaleLastWeight?.let { DataCaption("上次称重 · $it kg") }
             }
-            Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer) {
+            Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = if (active) Mark.Scale.wash else MaterialTheme.colorScheme.surface) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val heading = when (progress?.stage) {
                         "scanning" -> "请上秤并站稳"
@@ -106,7 +106,7 @@ internal fun ScaleMeasurementPanel(
                     }
                     Text(heading, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.headlineSmall)
                     when {
-                        starting && progress == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        starting && progress == null -> LinearProgressIndicator(Modifier.fillMaxWidth(), color = Mark.Scale.ink, trackColor = MaterialTheme.colorScheme.surface)
                         progress != null -> Text(progress.message)
                         notice != null -> Text(notice)
                         latest == null && status.scaleState in setOf("queued", "committed") -> Unit

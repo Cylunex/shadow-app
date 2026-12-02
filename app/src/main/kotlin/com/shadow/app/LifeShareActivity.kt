@@ -12,9 +12,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -58,25 +63,32 @@ class LifeShareActivity : ComponentActivity() {
             LaunchedEffect(foregroundGeneration) {
                 if (content != null && model.outcome in setOf(ShareOutcome.Start, ShareOutcome.Login)) model.save(content)
             }
-            Surface(Modifier.fillMaxSize()) {
-                Column(Modifier.safeDrawingPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text("生活资料", style = MaterialTheme.typography.headlineMedium)
-                    if (content == null) Text("分享已失效，请从原应用重新分享。")
-                    else when (model.outcome) {
-                        ShareOutcome.Start, ShareOutcome.Busy -> {
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
-                            Text("正在保存到本机加密队列…")
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    ShadowCard(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            MarkTile(Mark.Library)
+                            Text("生活资料", style = MaterialTheme.typography.headlineMedium)
                         }
-                        ShareOutcome.Login -> {
-                            Text("请登录生活账号，返回后将继续收录这次分享。")
-                            Button(onClick = { startActivity(Intent(this@LifeShareActivity, LifeWorkspaceActivity::class.java)) }) {
-                                Text("打开生活账号")
+                        if (content == null) Text("分享已失效，请从原应用重新分享。", color = MaterialTheme.colorScheme.error)
+                        else when (model.outcome) {
+                            ShareOutcome.Start, ShareOutcome.Busy -> {
+                                LinearProgressIndicator(Modifier.fillMaxWidth(), color = Mark.Library.ink, trackColor = Mark.Library.wash)
+                                Text("正在保存到本机加密队列…")
                             }
-                        }
-                        ShareOutcome.Done -> Text("已加入生活资料同步队列。")
-                        ShareOutcome.Error -> {
-                            Text(model.message, color = MaterialTheme.colorScheme.error)
-                            TextButton(onClick = { model.save(content) }) { Text("重试") }
+                            ShareOutcome.Login -> {
+                                Text("请登录生活账号，返回后将继续收录这次分享。")
+                                Button(onClick = { startActivity(Intent(this@LifeShareActivity, LifeWorkspaceActivity::class.java)) }) {
+                                    Text("打开生活账号")
+                                }
+                            }
+                            ShareOutcome.Done -> Text("已加入生活资料同步队列。")
+                            ShareOutcome.Error -> {
+                                Text(model.message, color = MaterialTheme.colorScheme.error)
+                                FilledTonalButton(onClick = { model.save(content) }) { Text("重试") }
+                            }
                         }
                     }
                     if (model.outcome != ShareOutcome.Busy) TextButton(onClick = { finish() }) { Text("返回") }

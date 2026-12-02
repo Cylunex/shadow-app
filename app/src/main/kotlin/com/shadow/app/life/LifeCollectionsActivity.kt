@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowSearchBar
 
 import android.content.Context
@@ -254,9 +255,9 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
             }
             if (showTypes) item(key = "types") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    FilterChip(libraryType == null, { libraryType = null }, label = { Text("全部") })
+                    ShadowFilterChip(libraryType == null, { libraryType = null }, label = { Text("全部") })
                     libraryTypes.forEach { (key, option) ->
-                        FilterChip(libraryType == key, { libraryType = key }, label = { Text(option.first) })
+                        ShadowFilterChip(libraryType == key, { libraryType = key }, label = { Text(option.first) })
                     }
                 }
             }

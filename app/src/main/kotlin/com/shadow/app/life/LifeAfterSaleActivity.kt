@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+
 import android.app.DatePickerDialog
 import android.content.Context
 import android.content.Intent
@@ -174,7 +176,7 @@ private fun LazyListScope.afterSaleForm(model: LifeAfterSaleModel, form: JSONObj
     val enabled = !model.busy && !stale
     item { Text(form.getString("name"),style = MaterialTheme.typography.titleLarge) }
     if (stale) item { JournalError("售后已有新版本，请按最新金额重新填写。",model::reloadDraft) }
-    item { OutlinedTextField(form.getString("expected"),{ if (it.length <= 25) model.change("expected",it) },Modifier.fillMaxWidth(),enabled = enabled,
+    item { ShadowTextField(form.getString("expected"),{ if (it.length <= 25) model.change("expected",it) },Modifier.fillMaxWidth(),enabled = enabled,
         singleLine = true,label = { Text("预计退款（$currency）") },keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)) }
     item {
         val context = LocalContext.current
@@ -186,7 +188,7 @@ private fun LazyListScope.afterSaleForm(model: LifeAfterSaleModel, form: JSONObj
         },enabled = enabled) { Text(date.ifBlank { "选择日期" }) }
         if (date.isNotBlank()) TextButton(onClick = { model.change("returned","") },enabled = enabled) { Text("清除寄回日期") }
     }
-    item { OutlinedTextField(form.getString("note"),{ if (it.length <= 2000) model.change("note",it) },Modifier.fillMaxWidth(),
+    item { ShadowTextField(form.getString("note"),{ if (it.length <= 2000) model.change("note",it) },Modifier.fillMaxWidth(),
         enabled = enabled,label = { Text("售后备注") }) }
     if (source == null) item { Text("保存售后单后，可分配这笔购买已到账的退款。") }
     else {
@@ -195,7 +197,7 @@ private fun LazyListScope.afterSaleForm(model: LifeAfterSaleModel, form: JSONObj
         items(source.refunds,key = { it.id }) { row ->
             val delta = form.getJSONObject("changes")
             Text("到账 ${lifeMoneyText(row.total,currency)} · ${row.id}")
-            OutlinedTextField(if (delta.has(row.id)) delta.getString(row.id) else row.allocated.toBigDecimal().stripTrailingZeros().toPlainString(),
+            ShadowTextField(if (delta.has(row.id)) delta.getString(row.id) else row.allocated.toBigDecimal().stripTrailingZeros().toPlainString(),
                 { if (it.length <= 25) model.allocate(row.id,it) },Modifier.fillMaxWidth(),enabled = enabled,singleLine = true,
                 label = { Text("分给本案的金额") },supportingText = { Text("本案最多可用 ${lifeMoneyText(row.available.toBigDecimal().max(java.math.BigDecimal.ZERO).toPlainString(),currency)}") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))

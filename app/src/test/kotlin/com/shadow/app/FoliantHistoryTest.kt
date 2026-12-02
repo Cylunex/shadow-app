@@ -141,6 +141,15 @@ class FoliantHistoryTest {
         ui.onNodeWithText("估值记录 · 2 份").assertIsDisplayed()
         list.performScrollToNode(hasText("全部"))
         capture("foliant-valuations-large")
+        val chart = ui.onNode(hasContentDescription("市值趋势", substring = true))
+        chart.performScrollTo().performTouchInput { click(centerRight) }
+        ui.onNodeWithText("2026-12-01 · 市值 1,450 元").assertExists()
+        capture("foliant-chart-reading")
+        val previous = chart.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
+            .single { it.label == "上一个数据点" }
+        ui.runOnIdle { assertTrue(previous.action()) }
+        ui.onNodeWithText("2026-11-15 · 市值 1,290 元").assertExists()
+        list.performScrollToNode(hasText("全部"))
         ui.onNodeWithText("全部").performClick()
         list.performScrollToNode(hasText("2026-12-01"))
         ui.onNodeWithText("2026-12-01").performClick()

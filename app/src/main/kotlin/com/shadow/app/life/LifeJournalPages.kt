@@ -1,5 +1,10 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowRow
+import com.shadow.app.ShadowRowDivider
+import com.shadow.app.Mark
+
 import android.app.DatePickerDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -37,36 +42,35 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
     isGroupingUsed = false
 }.format(this)
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun JournalDateSelector(date: LocalDate, onDate: (LocalDate) -> Unit, step: Boolean = true, compact: Boolean = false) {
+@Composable internal fun JournalDateSelector(date: LocalDate, onDate: (LocalDate) -> Unit, step: Boolean = true) {
     var choosing by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val onSelect by rememberUpdatedState(onDate)
-    if (choosing) DisposableEffect(context, date) {
+    if (choosing) DisposableEffect(context, date, step) {
         val picker = DatePickerDialog(context, { _, year, month, day ->
             choosing = false
             onSelect(LocalDate.of(year, month + 1, day))
         }, date.year, date.monthValue - 1, date.dayOfMonth)
-        if (compact) picker.setButton(android.content.DialogInterface.BUTTON_NEUTRAL, "今天") { _, _ -> onSelect(LocalDate.now()) }
+        if (step) picker.setButton(android.content.DialogInterface.BUTTON_NEUTRAL, "今天") { _, _ -> onSelect(LocalDate.now()) }
         picker.setOnDismissListener { choosing = false }
         picker.show()
         onDispose { picker.setOnDismissListener(null); picker.dismiss() }
     }
-    if (compact) {
+    if (step) {
         val format = if (date.year == LocalDate.now().year) DateTimeFormatter.ofPattern("M月d日 E", Locale.CHINA) else calendarDate
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
             IconButton(onClick = { onDate(date.minusDays(1)) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "前一天") }
-            OutlinedButton(onClick = { choosing = true }) { Text(date.format(format)) }
+            FilledTonalButton(onClick = { choosing = true }, modifier = Modifier.weight(1f, fill = false),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface)) {
+                Text(date.format(format), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
             IconButton(onClick = { onDate(date.plusDays(1)) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "后一天") }
         }
-    } else Column {
-        OutlinedButton(onClick = { choosing = true }) { Text(date.format(calendarDate)) }
-        if (step) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = { onDate(date.minusDays(1)) }) { Text("前一天") }
-            TextButton(onClick = { onDate(LocalDate.now()) }, enabled = date != LocalDate.now()) { Text("今天") }
-            TextButton(onClick = { onDate(date.plusDays(1)) }) { Text("后一天") }
-        }
+    } else OutlinedButton(onClick = { choosing = true }) {
+        Text(date.format(calendarDate))
     }
 }
 
@@ -99,7 +103,7 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
 
 @Composable private fun SummaryLink(label: String, value: String, onOpen: () -> Unit, modifier: Modifier) {
     Surface(onClick = onOpen, modifier = modifier, shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        color = MaterialTheme.colorScheme.surface, border = androidx.compose.foundation.BorderStroke(.5.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium)
@@ -150,7 +154,7 @@ internal fun LazyListScope.mealDetail(meal: JournalMeal, date: LocalDate, onDisc
         Text(info,color = MaterialTheme.colorScheme.onSurfaceVariant)
         val energy = mealEnergy(meal.foods)
         if (energy == null) Text(label,style = MaterialTheme.typography.headlineLarge)
-        else ValuePanel("$label · 已记录摄入",energy.first) { Text(energy.second,style = MaterialTheme.typography.bodySmall) }
+        else ValuePanel("$label · 已记录摄入",energy.first, Mark.Meal) { Text(energy.second,style = MaterialTheme.typography.bodySmall) }
     }
     if (meal.foods.isEmpty()) item { Text("这条记录没有食物明细。") }
     else {
@@ -164,9 +168,19 @@ internal fun LazyListScope.mealDetail(meal: JournalMeal, date: LocalDate, onDisc
     if (onDiscuss != null && ref != null) item {
         Button(onClick = { onDiscuss(ref, "${date} ${label}") }) { Text("问助手") }
     }
-    if (onEdit != null) item { OutlinedButton(onClick = onEdit) { Text("更正餐别或备注") } }
-    if (onDiet != null) item { OutlinedButton(onClick=onDiet) { Text("这餐的营养复盘") } }
-    if (onManage != null) item { OutlinedButton(onClick = onManage) { Text("菜品、营养与付款") } }
+    val actions = listOfNotNull(
+        onEdit?.let { Triple(Mark.Quick, "更正餐别或备注", it) },
+        onDiet?.let { Triple(Mark.Health, "这餐的营养复盘", it) },
+        onManage?.let { Triple(Mark.Meal, "菜品、营养与付款", it) },
+    )
+    if (actions.isNotEmpty()) item {
+        ShadowCard(padding = 12.dp) {
+            actions.forEachIndexed { index, (mark, title, open) ->
+                if (index > 0) ShadowRowDivider()
+                ShadowRow(mark, title, titleMaxLines = 2, open = open)
+            }
+        }
+    }
     if (onVoid!=null) item { TextButton(onClick=onVoid){Text("作废这条餐食记录")} }
 }
 

@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.Mark
+import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowSearchBar
 
 import android.app.Activity
@@ -117,7 +120,7 @@ class LifeMealItemsActivity : ComponentActivity() {
             Text("${data.meal.date} · ${mealLabels[data.meal.type] ?: data.meal.type}", style = MaterialTheme.typography.titleLarge)
             data.meal.recordedTime()?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
             mealEnergy(foods)?.let { (value,coverage) ->
-                ValuePanel("本餐已记录摄入",value) { Text(coverage,style = MaterialTheme.typography.bodySmall) }
+                ValuePanel("本餐已记录摄入",value, Mark.Meal) { Text(coverage,style = MaterialTheme.typography.bodySmall) }
             }
             data.meal.note?.let { Text(it) }
         }
@@ -268,11 +271,11 @@ class LifeMealItemsActivity : ComponentActivity() {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun MealChoiceRow(choices: Map<String,String>, selected: String, editable: Boolean, onSelect: (String) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        choices.forEach { (code, label) -> FilterChip(selected == code, { onSelect(code) }, label = { Text(label) }, enabled = editable) }
+        choices.forEach { (code, label) -> ShadowFilterChip(selected == code, { onSelect(code) }, label = { Text(label) }, enabled = editable) }
     }
 }
 @Composable private fun MealField(label: String, row: JSONObject, key: String, editable: Boolean, number: Boolean = false, change: (String) -> Unit) {
-    OutlinedTextField(value = row.optString(key), onValueChange = change, modifier = Modifier.fillMaxWidth(),
+    ShadowTextField(value = row.optString(key), onValueChange = change, modifier = Modifier.fillMaxWidth(),
         enabled = editable, label = { Text(label) }, singleLine = key !in setOf("note", "evidence_note"),
         keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Decimal else KeyboardType.Text))
 }

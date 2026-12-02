@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.Mark
+import com.shadow.app.MarkTile
 import com.shadow.app.ShadowSearchBar
 
 import android.content.Context
@@ -178,12 +180,24 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
                             style = MaterialTheme.typography.labelLarge, color = colors.primary)
                         else {
                             val isOpen = expanded == group
+                            val mark = when (group) {
+                                "饮食", "厨房" -> Mark.Meal
+                                "健康", "健康与复盘", "健康与饮食" -> Mark.Health
+                                "财务", "通知" -> Mark.Money
+                                "设备" -> Mark.Scale
+                                "旅行" -> Mark.Travel
+                                "快速记录" -> Mark.Quick
+                                "生活助手" -> Mark.Assistant
+                                "采集", "浏览" -> Mark.Library
+                                else -> Mark.Life
+                            }
                             Surface(onClick = { expanded = if (isOpen) "" else group },
                                 modifier = Modifier.fillMaxWidth().semantics { stateDescription = if (isOpen) "已展开" else "已收起" },
                                 shape = MaterialTheme.shapes.medium,
-                                color = if (isOpen) colors.primaryContainer else colors.surfaceContainerLow) {
+                                color = colors.surface, border = androidx.compose.foundation.BorderStroke(.5.dp, if (isOpen) mark.ink else colors.outlineVariant)) {
                                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    MarkTile(mark, 34.dp)
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(group, style = MaterialTheme.typography.titleMedium)
                                         if (!isOpen) Text(entries.take(3).joinToString(" · ") { it.title },

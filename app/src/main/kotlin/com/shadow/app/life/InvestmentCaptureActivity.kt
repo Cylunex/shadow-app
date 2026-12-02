@@ -1,5 +1,9 @@
 package com.shadow.app.life
 
+import com.shadow.app.Mark
+import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowRow
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -55,7 +59,7 @@ import kotlinx.coroutines.withContext
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = e.message ?: "未能读取采集草稿。" }
     }
-    Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+    ShadowCard(padding = 14.dp) {
         Text("摇一摇收存投资列表",style=MaterialTheme.typography.titleMedium)
         Text("在已开启的列表摇动手机，可收存当前屏，也可继续向下采集。",style=MaterialTheme.typography.bodySmall)
         for(scene in InvestmentScene.entries) {
@@ -76,8 +80,9 @@ import kotlinx.coroutines.withContext
                 ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(scene.title, Modifier.weight(1f))
-                Switch(checked = on, onCheckedChange = null)
+                Text(scene.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = on, onCheckedChange = null,
+                    colors = SwitchDefaults.colors(checkedTrackColor = Mark.Health.ink, checkedThumbColor = Mark.Health.wash))
             }
             if (on) drafts[scene]?.let { label ->
                 TextButton(onClick = { context.startActivity(InvestmentCaptureActivity.forDraft(context, owner, scene)) }) {
@@ -86,8 +91,10 @@ import kotlinx.coroutines.withContext
             }
         }
         if(LifeScreenCaptureService.active==null) {
-            TextButton(onClick={try { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                catch(_:Exception){error="系统设置未能打开。"}}){Text("打开系统无障碍设置")}
+            ShadowRow(Mark.Profile, "打开系统无障碍设置", titleMaxLines = 2, open = {
+                try { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                catch (_: Exception) { error = "系统设置未能打开。" }
+            })
         }
         error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
     }

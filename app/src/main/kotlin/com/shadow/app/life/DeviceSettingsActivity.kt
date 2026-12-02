@@ -1,5 +1,10 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCard
+
+import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowFilterChip
+
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -132,13 +137,14 @@ class DeviceSettingsActivity : ComponentActivity() {
             subject?.let { sub -> DeviceOwner(it, savedInstanceState.getLong("health-generation"), sub) }
         }
         setContent {
-            BotTheme { Surface(Modifier.fillMaxSize()) {
+            BotTheme { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 if (measuring) WatchLifeBrowseOwner(app) { refreshOwner() }
                 val current = owner
-                if (current == null) Column(Modifier.safeDrawingPadding().padding(20.dp)) {
-                    Text(notice ?: "请在生活工作区登录后打开设备。")
-                    TextButton(onClick = ::refreshOwner) { Text("重新读取") }
-                    TextButton(onClick = ::finish) { Text("返回生活") }
+                if (current == null) Column(Modifier.safeDrawingPadding()) {
+                    LifePageHeading(if (measuring) "小米体脂秤" else "设备与采集", ::finish, "返回生活")
+                    Box(Modifier.padding(horizontal = 16.dp)) {
+                        JournalError(notice ?: "请在生活工作区登录后打开设备。", ::refreshOwner)
+                    }
                 } else key(current) {
                     var syncDetails by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
                     if (syncDetails) {
@@ -404,12 +410,11 @@ class DeviceSettingsActivity : ComponentActivity() {
     val recordState = if (recording) LifeRecordingState.status else "idle"
     val locationOwner = owner.hasLocation()
     val locationRunning = LifeLocationState.running && locationOwner
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp)) {
-        TextButton(onClick = onBack) { Text("返回生活") }
-        Text("设备与采集", style = MaterialTheme.typography.headlineMedium)
-        if (notice != null) Text(notice, Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        LifePageHeading("设备与采集", onBack, "返回生活")
+        if (notice != null) Text(notice, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyColumn(
-            contentPadding = PaddingValues(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item { FilledTonalButton(onClick = onSyncDetails) { Text("同步状态与离线队列") } }
             item {
@@ -479,7 +484,7 @@ class DeviceSettingsActivity : ComponentActivity() {
             Text(if (hasScaleKey) "更换 S400 配对密钥" else "设置 S400 配对密钥")
         }
         if (editingKey) {
-            OutlinedTextField(value = keyInput, onValueChange = { keyInput = it },
+            ShadowTextField(value = keyInput, onValueChange = { keyInput = it },
                 modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("S400 配对密钥") },
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false),
@@ -503,12 +508,12 @@ class DeviceSettingsActivity : ComponentActivity() {
     } else {
         Text("用于估算体成分的性别", style = MaterialTheme.typography.labelMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = sex == "female", onClick = { sex = "female" }, label = { Text("女") })
-            FilterChip(selected = sex == "male", onClick = { sex = "male" }, label = { Text("男") })
+            ShadowFilterChip(selected = sex == "female", onClick = { sex = "female" }, label = { Text("女") })
+            ShadowFilterChip(selected = sex == "male", onClick = { sex = "male" }, label = { Text("男") })
         }
-        OutlinedTextField(birthday, { birthday = it.take(10) }, Modifier.fillMaxWidth(), singleLine = true,
+        ShadowTextField(birthday, { birthday = it.take(10) }, Modifier.fillMaxWidth(), singleLine = true,
             label = { Text("出生日期") }, placeholder = { Text("YYYY-MM-DD") })
-        OutlinedTextField(height, { height = it.take(8) }, Modifier.fillMaxWidth(), singleLine = true,
+        ShadowTextField(height, { height = it.take(8) }, Modifier.fillMaxWidth(), singleLine = true,
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
             label = { Text("身高（厘米）") })
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -529,8 +534,7 @@ class DeviceSettingsActivity : ComponentActivity() {
 }
 
 @Composable internal fun DeviceSection(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainer) {
+    ShadowCard(padding = 0.dp) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             content()

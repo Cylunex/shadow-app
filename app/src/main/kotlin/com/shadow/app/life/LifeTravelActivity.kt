@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+
+import com.shadow.app.ShadowFilterChip
+
 import com.shadow.app.ShadowSearchBar
 
 import android.content.Context
@@ -65,8 +68,9 @@ class LifeTravelActivity:ComponentActivity(){
             val owner=model.owner;val data=model.data;val launch=rememberLifeChildLauncher(this)
             val back={ if(model.edit!=null && model.command==null && !model.busy)model.clear() else finish() }
             BackHandler(onBack=back)
-            Surface(Modifier.fillMaxSize()){Column(Modifier.safeDrawingPadding().fillMaxSize()){
-                TextButton(onClick=back){Text("返回")}
+            val overview = data?.target?.kind == null && model.edit == null && model.receipt == null && model.command == null
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background){Column(Modifier.safeDrawingPadding().fillMaxSize()){
+                LifePageHeading(if (overview) data?.trip?.travelText("title") ?: "我的旅行" else "旅行", back)
                 if(owner==null || data==null){
                     if(model.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
                     model.error?.let { Text(it,Modifier.padding(12.dp));TextButton(onClick=model::resume){Text("重新读取")} }
@@ -118,7 +122,7 @@ class LifeTravelActivity:ComponentActivity(){
 @Composable internal fun TravelHeading(label:String) { Text(label,style=MaterialTheme.typography.titleMedium) }
 @Composable internal fun TravelTabs(choices:Map<String,String>,selected:String,select:(String)->Unit){
     @OptIn(ExperimentalLayoutApi::class)
-    FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)){for((key,label)in choices)FilterChip(selected==key,{select(key)},label={Text(label)})}
+    FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)){for((key,label)in choices)ShadowFilterChip(selected==key,{select(key)},label={Text(label)})}
 }
 @Composable private fun TravelOverview(model:LifeTravelModel,data:TravelData,mapTab:Boolean,open:(TravelTarget)->Unit,
     fact:(String,String,String?)->Unit,library:(String)->Unit,book:(String?)->Unit,visit:()->Unit,export:()->Unit,discussion:@Composable ()->Unit){
@@ -133,8 +137,12 @@ class LifeTravelActivity:ComponentActivity(){
     fun child(kind:String,row:JSONObject)=open(TravelTarget(if(kind in setOf("place","travel_map"))null else id,kind,row.getString("id")))
     fun form(kind:TravelEdit,extra:JSONObject=travelForm(data,kind))=model.start(kind,extra)
     LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{ Text(trip?.getString("title")?:"我的旅行",style=MaterialTheme.typography.headlineMedium)
-            trip?.let{Text("${it.getString("starts_on")} 至 ${it.getString("ends_on")} · ${data.zone.id}");discussion()}
+        item{
+            trip?.let {
+                val dates = "${it.getString("starts_on")} 至 ${it.getString("ends_on")}"
+                DataCaption(if (data.zone == java.time.ZoneId.systemDefault()) dates else "$dates · ${data.zone.id}")
+                discussion()
+            }
             TravelTabs(choices,tab){tab=it} }
         when(tab){
             "trips"->{
@@ -151,7 +159,7 @@ class LifeTravelActivity:ComponentActivity(){
                     item{TravelHeading(if(kind=="place")"地点" else "主题地图")}
                     if(kind=="place")item{
                         ShadowSearchBar(placeQuery, { placeQuery = it.take(200) }, "搜索名称、地址或标签")
-                        FilterChip(favorites,{favorites=!favorites},label={Text("仅喜欢的地点")})
+                        ShadowFilterChip(favorites,{favorites=!favorites},label={Text("仅喜欢的地点")})
                     }
                     val visible=data.rows(section).filter{kind!="place" || travelPlaceMatches(it,placeQuery,favorites)}
                     items(visible){r->

@@ -30,7 +30,7 @@ internal fun highlightedMessage(text: String, query: String, style: SpanStyle): 
 }
 
 @Composable internal fun SearchMessageText(text: String, query: String) {
-    val style = SpanStyle(background = MaterialTheme.colorScheme.tertiaryContainer, color = MaterialTheme.colorScheme.onTertiaryContainer)
+    val style = SpanStyle(background = Mark.Money.wash, color = Mark.Money.ink, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
     val annotated = remember(text, query, style) { highlightedMessage(text, query, style) }
     SelectionContainer { Text(annotated, style = MaterialTheme.typography.bodyLarge) }
 }
@@ -40,7 +40,7 @@ internal fun highlightedMessage(text: String, query: String, style: SpanStyle): 
     val keyboard = LocalSoftwareKeyboardController.current
     fun search() { if (query.isNotBlank() && !state.bot.busy) { keyboard?.hide(); vm.searchMessages(query.trim()) } }
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        ShadowSearchBar(query, { query = it.take(200) }, "搜索这个聊天的全部记录", autofocus = state.bot.searchQuery.isEmpty(), onSubmit = ::search)
+        ShadowSearchBar(query, { query = it.take(200) }, "搜索这个聊天的全部记录", autofocus = state.bot.searchQuery.isEmpty(), submitEnabled = query.isNotBlank() && !state.bot.busy, onSubmit = ::search)
         if (query.isBlank() || query.trim() != state.bot.searchQuery) return@Column
         if (state.bot.searchDone && state.bot.searchResults.isNotEmpty()) Text("已找到 ${state.bot.searchResults.size} 条${if (state.bot.searchCursor != null) "，可继续加载" else ""}",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 12.dp))

@@ -1,5 +1,9 @@
 package com.shadow.app.life
 
+import com.shadow.app.Mark
+import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowFilterChip
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,11 +23,11 @@ internal fun valueFraction(value: BigDecimal?, total: BigDecimal?): Float? {
     return value.min(total).divide(total, 6, RoundingMode.HALF_UP).toFloat()
 }
 
-@Composable internal fun ValueBar(fraction: Float?, warning: Boolean = false) {
+@Composable internal fun ValueBar(fraction: Float?, mark: Mark = Mark.Money, warning: Boolean = false) {
     if (fraction == null) return
-    val ink = if (warning) MaterialTheme.colorScheme.error else com.shadow.app.Mark.Money.ink
+    val ink = if (warning) MaterialTheme.colorScheme.error else mark.ink
     LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        color = ink, trackColor = ink.copy(alpha = .14f), strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
+        color = ink, trackColor = if (warning) MaterialTheme.colorScheme.errorContainer else mark.wash, strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
         drawStopIndicator = {})
 }
 
@@ -37,32 +41,29 @@ internal fun valueFraction(value: BigDecimal?, total: BigDecimal?): Float? {
     }
 }
 
-@Composable internal fun ValuePanel(label: String, value: String, body: @Composable ColumnScope.() -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(label, style = MaterialTheme.typography.labelLarge)
-            Text(value, style = MaterialTheme.typography.headlineMedium)
-            body()
-        }
+@Composable internal fun ValuePanel(label: String, value: String, mark: Mark = Mark.Money, body: @Composable ColumnScope.() -> Unit) {
+    ShadowCard(padding = 16.dp) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = mark.ink)
+        Text(value, style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"))
+        body()
     }
 }
 
 @Composable internal fun ValueEntry(title: String, value: String, detail: String = "", fraction: Float? = null,
-                                     warning: Boolean = false, measurements: List<Pair<String, String>> = emptyList(),
+                                     warning: Boolean = false, mark: Mark = Mark.Money, measurements: List<Pair<String, String>> = emptyList(),
                                      open: (() -> Unit)? = null) {
     val content: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(value, style = MaterialTheme.typography.titleLarge)
-            ValueBar(fraction, warning)
-            com.shadow.app.MetricGrid(measurements, MaterialTheme.typography.titleMedium, MaterialTheme.colorScheme.surfaceContainerHigh)
+            Text(value, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                color = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+            ValueBar(fraction, mark, warning)
+            com.shadow.app.MetricGrid(measurements, MaterialTheme.typography.titleMedium)
             if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    val surface = if (warning) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerLow
-    if (open == null) Surface(shape = MaterialTheme.shapes.medium, color = surface, content = content)
-    else Surface(onClick = open, shape = MaterialTheme.shapes.medium, color = surface, content = content)
+    ShadowCard(onClick = open, padding = 0.dp) { content() }
 }
 
 private fun JSONObject.decimal(key: String) = reviewText(key)?.toBigDecimalOrNull()
@@ -101,8 +102,8 @@ internal fun ledgerAmount(raw: String, code: String, symbol: Boolean = true): St
     val categories = body.reviewRows("categories")
     var daily by rememberSaveable { mutableStateOf(false) }
     if (categories.isNotEmpty() && days.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(!daily,{ daily = false },label = { Text("分类支出") })
-        FilterChip(daily,{ daily = true },label = { Text("逐日净支出") })
+        ShadowFilterChip(!daily,{ daily = false },label = { Text("分类支出") })
+        ShadowFilterChip(daily,{ daily = true },label = { Text("逐日净支出") })
     }
     for (total in totals) {
         val currency = total.getString("currency")
@@ -133,8 +134,10 @@ internal fun ledgerAmount(raw: String, code: String, symbol: Boolean = true): St
             val currency = row.getString("currency")
             val remaining = amount.toBigDecimal() - spent.toBigDecimal()
             val label = if (remaining.signum() >= 0) "可用" else "超出预算"
-            ValueEntry(title, "$label ${remaining.abs().shortValue()} $currency", "已用 $spent / $amount $currency",
-                valueFraction(spent.toBigDecimal(), amount.toBigDecimal()), warning = remaining.signum() < 0, open = open)
+            val fraction = valueFraction(spent.toBigDecimal(), amount.toBigDecimal())
+            ValueEntry(title, "$label ${ledgerAmount(remaining.abs().toPlainString(), currency)}", "已用 $spent / $amount $currency",
+                fraction, warning = remaining.signum() < 0, mark = if (fraction != null && fraction >= .8f) Mark.Money else Mark.Health,
+                open = open)
         }
         LifeFinanceSection.Cards -> ValueEntry(title, "剩余 ${row.getInt("remaining_units")} ${row.getString("unit_label")}",
             listOfNotNull("共 ${row.getInt("total_units")} ${row.getString("unit_label")}", financeLabel(row.reviewText("balance_status")),

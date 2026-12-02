@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowFilterChip
+
 import androidx.compose.foundation.layout.*
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -85,13 +88,13 @@ import java.util.UUID
                 Text("餐别", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     mealLabels.forEach { (value, label) ->
-                        FilterChip(selected = mealType == value, onClick = { edit(); mealType = value },
+                        ShadowFilterChip(selected = mealType == value, onClick = { edit(); mealType = value },
                             enabled = editable, label = { Text(label) })
                     }
                 }
             }
             item {
-                OutlinedTextField(value = foodText, onValueChange = {
+                ShadowTextField(value = foodText, onValueChange = {
                     if (it.length <= 20_200) { edit(); foodText = it }
                     else inputError = "每餐最多填写 100 种食物，每个名称最多 200 字。"
                 },
@@ -99,14 +102,14 @@ import java.util.UUID
                     label = { Text("食物") }, supportingText = { Text("每行填写一种食物") })
             }
             item {
-                OutlinedTextField(value = note, onValueChange = {
+                ShadowTextField(value = note, onValueChange = {
                     if (it.length <= 2000) { edit(); note = it } else inputError = "备注最多 2000 字。"
                 },
                     modifier = Modifier.fillMaxWidth(), minLines = 1, enabled = editable,
                     label = { Text("备注（选填）") })
             }
         } else item {
-            OutlinedTextField(value = kg, onValueChange = {
+            ShadowTextField(value = kg, onValueChange = {
                 if (it.length <= 25) { edit(); kg = it } else inputError = "公斤数最多 18 位整数和 6 位小数。"
             },
                 modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = editable,

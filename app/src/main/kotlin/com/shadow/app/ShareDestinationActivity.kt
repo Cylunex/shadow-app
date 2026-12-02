@@ -6,6 +6,12 @@ import android.content.ClipData
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.util.TypedValue
+import androidx.compose.ui.graphics.toArgb
+import kotlin.math.roundToInt
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
@@ -48,11 +54,16 @@ class ShareDestinationActivity : Activity() {
             val inset = (20 * resources.displayMetrics.density).toInt()
             setPadding(inset, inset / 2, inset, 0)
         }
+        val isLight = TypedValue().also { theme.resolveAttribute(android.R.attr.isLightTheme, it, true) }.data != 0
         fun option(title: String, destination: ShareTarget, unavailable: String? = null) {
             choices.addView(Button(this).apply {
+                val mark = when (destination) {
+                    ShareTarget.LIFE -> Mark.Life
+                    ShareTarget.ASSISTANT -> Mark.Assistant
+                    ShareTarget.LIBRARY -> Mark.Library
+                }
+                styleShareChoice(mark, dark = !isLight, enabled = unavailable == null)
                 text = title
-                isAllCaps = false
-                isEnabled = unavailable == null
                 setOnClickListener {
                     if (!isFinishing) {
                         try {
@@ -105,6 +116,29 @@ class ShareDestinationActivity : Activity() {
         dialog?.dismiss()
         super.onDestroy()
     }
+}
+
+private fun Button.styleShareChoice(mark: Mark, dark: Boolean, enabled: Boolean) {
+    val density = resources.displayMetrics.density
+    fun dp(value: Int) = (value * density).roundToInt()
+    val ink = mark.inkFor(dark)
+    val fill = GradientDrawable().apply {
+        cornerRadius = dp(15).toFloat()
+        setColor(if (enabled) mark.washFor(dark).toArgb() else Mark.Profile.washFor(dark).toArgb())
+        setStroke(dp(2), ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+            intArrayOf(ink.toArgb(), android.graphics.Color.TRANSPARENT),
+        ))
+    }
+    backgroundTintList = null
+    stateListAnimator = null
+    background = RippleDrawable(ColorStateList.valueOf(ink.copy(alpha = .17f).toArgb()), fill, null)
+    setTextColor((if (enabled) ink else Mark.Profile.inkFor(dark).copy(alpha = .6f)).toArgb())
+    isAllCaps = false
+    isEnabled = enabled
+    minHeight = dp(50)
+    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        .apply { bottomMargin = dp(6) }
 }
 
 internal enum class ShareTarget { LIFE, ASSISTANT, LIBRARY }

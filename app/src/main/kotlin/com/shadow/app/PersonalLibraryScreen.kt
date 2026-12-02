@@ -36,7 +36,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::importFile) }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> uri?.let(vm::exportFile) }
-    var query by remember { mutableStateOf("") }
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     var remove by remember { mutableStateOf<PersonalNote?>(null) }
     var excerpt by remember { mutableStateOf<String?>(null) }
@@ -48,10 +48,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
             vm.load()
         }
         androidx.activity.compose.BackHandler { closeSites() }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
-            TextButton(onClick = ::closeSites) { Text("返回笔记") }
+        Column(Modifier.fillMaxSize()) {
+            TextButton(onClick = ::closeSites, modifier = Modifier.padding(start = 12.dp)) { Text("返回笔记") }
+            vm.notice?.let { Text(it, Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             PersonalSites(vm::showNotice)
-            vm.notice?.let { Text(it) }
         }
         return
     }
@@ -64,7 +64,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     val selectedText = excerpt
     if (selectedText != null) AlertDialog(onDismissRequest = { excerpt = null }, title = { Text("选择带给助手的片段") },
         text = {
-            OutlinedTextField(selectedText, { excerpt = it }, label = { Text("草稿内容") },
+            ShadowTextField(selectedText, { excerpt = it }, label = { Text("草稿内容") },
                 supportingText = { Text("${selectedText.length} / 4000") }, maxLines = 7)
         },
         confirmButton = { TextButton(onClick = { excerpt = null; onDiscuss(selectedText) },
@@ -90,7 +90,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Text("本机笔记 · ${vm.notes.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        FilledTonalButton(onClick = { vm.edit(LibraryEditor.new()) }, enabled = !vm.busy) { Text("新建笔记") }
+                        Button(onClick = { vm.edit(LibraryEditor.new()) }, enabled = !vm.busy) { Text("新建笔记") }
                         Box {
                             IconButton(onClick = { menu = true }, enabled = !vm.busy) { Icon(Icons.Outlined.MoreVert, "资料文件") }
                             DropdownMenu(menu, { menu = false }) {
@@ -130,7 +130,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     ShadowCard(onClick = onEdit.takeUnless { busy }, padding = 16.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (address != null) Text(address.host, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                if (address != null) Text(address.host, style = MaterialTheme.typography.labelLarge, color = Mark.Library.ink)
                 Text(note.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(note.body, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
@@ -153,9 +153,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     val note = draft.note
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(if (draft.original == null) "新建笔记" else "编辑笔记", style = MaterialTheme.typography.headlineSmall)
-        OutlinedTextField(note.title, { if (it.length <= PersonalLibraryFile.maxTitle) onChange(draft.copy(note = note.copy(title = it))) },
+        ShadowTextField(note.title, { if (it.length <= PersonalLibraryFile.maxTitle) onChange(draft.copy(note = note.copy(title = it))) },
             enabled = !busy, label = { Text("标题") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(note.body, { if (it.length <= PersonalLibraryFile.maxBody) onChange(draft.copy(note = note.copy(body = it))) },
+        ShadowTextField(note.body, { if (it.length <= PersonalLibraryFile.maxBody) onChange(draft.copy(note = note.copy(body = it))) },
             enabled = !busy, label = { Text("正文") }, minLines = 6, maxLines = 12, modifier = Modifier.fillMaxWidth(),
             supportingText = { Text("${note.body.length} / ${PersonalLibraryFile.maxBody}") })
         Button(onClick = { onSave(draft) }, enabled = !busy && note.title.isNotBlank() && note.body.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("保存笔记") }

@@ -106,14 +106,22 @@ internal class ProjectBrowseMemory {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item { Text("选择来源项目", style = MaterialTheme.typography.titleLarge) }
             if (readable && native && "lifeRecordCards" in bot.capabilities) item {
-                OutlinedButton(onClick = { launchLife(LifeWorkspacePage.Today) }) { Text("从生活记录选择卡片") }
+                ShadowCard(padding = 14.dp) {
+                    ShadowRow(Mark.Life, "从生活记录选择卡片", open = { launchLife(LifeWorkspacePage.Today) })
+                }
             }
             when {
                 directory == null -> item { Text(unavailable) }
                 !native || projects.isEmpty() -> item { Text("服务尚未提供可分享的项目记录。") }
                 else -> items(projects, key = { it.id }) { entry ->
-                    OutlinedButton(onClick = { vm.navigate(Destination.Project(entry.id, true)) }) {
-                        Text("查看${entry.preview ?: "体重趋势"}")
+                    ShadowCard(padding = 14.dp) {
+                        val mark = when (entry.id) {
+                            "life" -> Mark.Life
+                            "foliant" -> Mark.Investment
+                            else -> Mark.Library
+                        }
+                        ShadowRow(mark, "查看${entry.preview ?: "体重趋势"}", entry.name, titleMaxLines = 2,
+                            open = { vm.navigate(Destination.Project(entry.id, true)) })
                     }
                 }
             }
@@ -164,10 +172,10 @@ internal class ProjectBrowseMemory {
     val domains = project.preview != null || native && project.weightTrend
     var activityTab by remember(directory, project, picking) { mutableStateOf(!domains) }
     Column(Modifier.fillMaxSize()) {
-        if (!picking && domains && directory.projectActivity) Row(
+        if (!picking && domains && directory.projectActivity) FlowRow(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = !activityTab, onClick = { activityTab = false }, label = { Text("项目记录") })
-            FilterChip(selected = activityTab, onClick = { activityTab = true }, label = { Text("对话与事项") })
+            ShadowFilterChip(selected = !activityTab, onClick = { activityTab = false }, label = { Text("项目记录") })
+            ShadowFilterChip(selected = activityTab, onClick = { activityTab = true }, label = { Text("对话与事项") })
         }
         if (!picking && directory.projectActivity && activityTab) {
             ProjectActivityView(directory, project, readable, read = { vm.readProjectActivity(directory, project) },

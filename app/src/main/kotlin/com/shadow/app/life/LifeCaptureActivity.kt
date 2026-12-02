@@ -1,5 +1,11 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCard
+import com.shadow.app.Mark
+import com.shadow.app.ShadowRow
+import com.shadow.app.ShadowRowDivider
+import com.shadow.app.ShadowTextField
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -70,7 +76,7 @@ class LifeCaptureActivity:ComponentActivity(){
                 } else finish()
             }
             BackHandler(onBack=back)
-            Surface(Modifier.fillMaxSize()){ Column(Modifier.safeDrawingPadding().fillMaxSize()){
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background){ Column(Modifier.safeDrawingPadding().fillMaxSize()){
                 Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
                     Text(model.edit?.label ?: when (model.target?.kind) {
@@ -80,10 +86,19 @@ class LifeCaptureActivity:ComponentActivity(){
                         Icon(Icons.Outlined.Refresh, "刷新采集")
                     }
                 }
-                if(model.busy && (!sourceSettings || model.owner == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
-                model.issue?.takeIf { !sourceSettings || model.owner == null }?.let{Text(it,Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.error)
-                    if(!model.busy && model.edit==null)TextButton(onClick=model::resume){Text("重新读取")}}
-                val owner=model.owner
+                val owner = model.owner
+                val showSections = owner != null && model.receipt == null && !model.removed &&
+                    model.command == null && model.edit == null && model.target == null
+                if (showSections) CaptureSectionSelector(section, ::selectSection, "life.capture_search" in model.caps)
+                if (!sourceSettings || owner == null) {
+                    if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    model.issue?.let { issue ->
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                            if (!model.busy && model.edit == null) JournalError(issue, model::resume)
+                            else Text(issue, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
                 if(owner!=null){
                     DisposableEffect(owner.accountId, owner.subjectId, owner.generation) {
                         val verify = { if (runCatching { model.app.checkLifeAccount(owner) }.isFailure) model.resume() }
@@ -123,7 +138,6 @@ class LifeCaptureActivity:ComponentActivity(){
                             }
                         }
                         model.target == null -> pages.SaveableStateProvider(libraryOwnerKey(owner, "capture-workspace")) {
-                            CaptureSectionSelector(section, ::selectSection, "life.capture_search" in model.caps)
                             fun devices() {
                                 if (runCatching { model.app.checkLifeAccount(owner) }.isSuccess)
                                     launch(Intent(this@LifeCaptureActivity, DeviceSettingsActivity::class.java))
@@ -133,8 +147,13 @@ class LifeCaptureActivity:ComponentActivity(){
                             if (section == "sources") LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 item { InvestmentShakeSettings(model.app, owner) }
-                                item { OutlinedButton(onClick = ::devices) { Text("采集权限与设备") } }
-                                item { TextButton(onClick = { selectSection("orders") }) { Text("订单与应用规则") } }
+                                item {
+                                    ShadowCard(padding = 12.dp) {
+                                        ShadowRow(Mark.Scale, "采集权限与设备", titleMaxLines = 2, open = ::devices)
+                                        ShadowRowDivider()
+                                        ShadowRow(Mark.Money, "订单与应用规则", titleMaxLines = 2, open = { selectSection("orders") })
+                                    }
+                                }
                             } else model.workspace?.let { data -> workspacePages.SaveableStateProvider("records") {
                                 CaptureWorkspace(model, owner, data, section, ::linked, ::devices) {
                                     CaptureArchivePanel(archive, files, model.day, model.caps)
@@ -374,7 +393,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
     val f=model.fields
     fun set(key:String,value:Any){model.set(JSONObject(f.toString()).put(key,value))}
     @Composable fun field(key:String,label:String,enabled:Boolean=true){
-        OutlinedTextField(f.travelText(key).orEmpty(),{set(key,it)},Modifier.fillMaxWidth(),enabled=enabled,label={Text(label)})
+        ShadowTextField(f.travelText(key).orEmpty(),{set(key,it)},Modifier.fillMaxWidth(),enabled=enabled,label={Text(label)})
     }
     @Composable fun toggle(key:String,label:String,enabled:Boolean=true){
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Switch(f.optBoolean(key),{v->
@@ -396,7 +415,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                         model.set(JSONObject(f.toString()).put("app_package",pkg).put("platform",platform).put("local",false).put("screen",false).put("shake",false))
                     }
                 }
-                OutlinedTextField(f.optString("app_package"),{pkg->model.set(JSONObject(f.toString()).put("app_package",pkg).put("local",false).put("screen",false).put("shake",false))},
+                ShadowTextField(f.optString("app_package"),{pkg->model.set(JSONObject(f.toString()).put("app_package",pkg).put("local",false).put("screen",false).put("shake",false))},
                     enabled=f.getInt("revision")==0,modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("应用包名")})
                 TravelTabs(capturePlatforms,f.getString("platform")){p->model.set(JSONObject(f.toString()).put("platform",p)
                     .put("local",f.optBoolean("local") && p in setOf("wechat","alipay")))}

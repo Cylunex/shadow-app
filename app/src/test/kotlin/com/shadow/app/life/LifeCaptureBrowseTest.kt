@@ -43,10 +43,17 @@ import org.robolectric.annotation.GraphicsMode
 class LifeCaptureBrowseTest {
     @get:Rule val ui = createEmptyComposeRule()
 
+    @Volatile private var lastRead = ""
+
     private fun awaitText(value: String) {
-        ui.waitUntil(15_000) {
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(24))
-            ui.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty()
+        try {
+            ui.waitUntil(15_000) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(24))
+                ui.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (timeout: ComposeTimeoutException) {
+            val tree = runCatching { ui.onRoot().printToString() }.getOrElse { it.toString() }
+            throw AssertionError("未显示 $value；最近一次请求 $lastRead\n$tree", timeout)
         }
     }
 
@@ -125,9 +132,14 @@ class LifeCaptureBrowseTest {
             val worker = thread(isDaemon = true) {
                 try {
                     while (!server.isClosed) server.accept().use { client ->
+                        client.soTimeout = 5_000
                         val input = client.getInputStream().bufferedReader()
-                        val uri = Uri.parse(input.readLine().substringAfter(' ').substringBefore(' '))
-                        while (!input.readLine().isNullOrEmpty()) Unit
+                        val request = try { input.readLine() } catch (_: java.io.IOException) { null } ?: return@use
+                        val uri = Uri.parse(request.substringAfter(' ').substringBefore(' '))
+                        try {
+                            while (!input.readLine().isNullOrEmpty()) Unit
+                        } catch (_: java.io.IOException) { return@use }
+                        lastRead = uri.toString()
                         var code = 200
                         val response = when (uri.path) {
                             "/api/capabilities" -> JSONObject().put("subject_id", owner.subjectId).put("capabilities", JSONArray(
@@ -175,10 +187,13 @@ class LifeCaptureBrowseTest {
                             else -> null
                         }
                         val bytes = (response?.toString() ?: "{}").toByteArray()
-                        client.getOutputStream().apply {
-                            write("HTTP/1.1 ${if (response == null) 404 else code} Response\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
-                            write(bytes); flush()
-                        }
+                        // The host may cancel a read while opening its child. Keep serving the child's request.
+                        try {
+                            client.getOutputStream().apply {
+                                write("HTTP/1.1 ${if (response == null) 404 else code} Response\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                                write(bytes); flush()
+                            }
+                        } catch (_: SocketException) { /* The requesting activity closed its socket. */ }
                     }
                 } catch (e: SocketException) { if (!server.isClosed) throw e }
             }

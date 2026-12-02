@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCard
+import com.shadow.app.Mark
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
@@ -43,14 +46,14 @@ internal fun MealSnapshot.recordedTime(viewerZone: ZoneId = ZoneId.systemDefault
 }
 
 @Composable internal fun MealFoodRow(food: JournalFood, actions: (@Composable () -> Unit)? = null) {
-    Surface(Modifier.fillMaxWidth(),shape = MaterialTheme.shapes.medium,color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    ShadowCard(padding = 0.dp) {
         Column(Modifier.padding(14.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SelectionContainer { Text(food.name,style = MaterialTheme.typography.titleMedium) }
             val portion = listOfNotNull(food.quantity,food.unit).joinToString(" ")
             if (portion.isNotBlank()) Text(portion,style = MaterialTheme.typography.titleLarge)
             food.metric("consumed_fraction")?.let { fraction ->
                 Text("食用 ${fraction.movePointRight(2).stripTrailingZeros().toPlainString()}%",style = MaterialTheme.typography.labelLarge)
-                ValueBar(valueFraction(fraction,BigDecimal.ONE))
+                ValueBar(valueFraction(fraction,BigDecimal.ONE), Mark.Meal)
             }
             val measures = food.nutrients.filter { it.first != nutrientFields["consumed_fraction"] }
             if (measures.isNotEmpty()) {

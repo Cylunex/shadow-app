@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowFilterChip
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -110,8 +113,8 @@ class LifeTrainingActivity : ComponentActivity() {
             FilledTonalButton(onClick = { model.navigate(TrainingScreen.Session,slot.substringAfter('/').takeUnless { it == "new" }) }) { Text("继续上次训练") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(!history,{history=false},{Text("我的计划")})
-            FilterChip(history,{history=true},{Text("训练历史")})
+            ShadowFilterChip(!history,{history=false},{Text("我的计划")})
+            ShadowFilterChip(history,{history=true},{Text("训练历史")})
         }
         key(kind) {
             var rows by remember { mutableStateOf(emptyList<JSONObject>()) }
@@ -230,7 +233,7 @@ class LifeTrainingActivity : ComponentActivity() {
         strength?.let {
             item { Text(trainingFocus[it.getString("focus")] ?: "实际动作",style = MaterialTheme.typography.titleLarge) }
             items(it.getJSONArray("exercises").mealRows()) { row ->
-                Column {
+                ShadowCard(padding = 14.dp) {
                     TrainingExerciseInfo(row.getJSONObject("exercise"))
                     TrainingSetTable(row.getJSONArray("sets").mealRows())
                 }

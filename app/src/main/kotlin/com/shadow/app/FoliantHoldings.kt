@@ -4,7 +4,6 @@ import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -49,14 +48,14 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
 }
 
 @Composable internal fun FolioBanner(label: String, value: String, details: List<String>) {
-    ShadowCard(color = Mark.Investment.ink.copy(alpha = .09f).compositeOver(MaterialTheme.colorScheme.surface)) {
+    ShadowCard {
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MarkIcon(Mark.Investment, Modifier.size(18.dp))
+                MarkTile(Mark.Investment, 30.dp)
                 Text(label, style = MaterialTheme.typography.labelLarge, color = Mark.Investment.ink)
             }
-            Text(value, color = Mark.Investment.ink, style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.SemiBold)
-            details.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            Text(value, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.SemiBold)
+            details.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
 }
@@ -90,19 +89,19 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
             val leaders = holdings.take(3).map { (it.folioText("name") ?: it.getString("code")) to requireNotNull(it.costAmount()) }
             val remainder = total - leaders.sumOf { it.second }
             val slices = if (remainder.signum() > 0) leaders + ("其他" to remainder) else leaders
-            val ink = Mark.Investment.ink
+            val sliceColors = listOf(Mark.Investment.ink, Mark.Assistant.ink, Mark.Health.ink, Mark.Money.ink)
             ShadowCard(padding = 16.dp) {
                 Text("持仓成本分布", style = MaterialTheme.typography.titleMedium)
-                Row(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
+                Row(Modifier.fillMaxWidth().height(9.dp).clip(CircleShape), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
                     slices.forEachIndexed { index, (_, cost) ->
                         val weight = cost.divide(total, java.math.MathContext.DECIMAL64).toFloat()
-                        if (weight > 0) Spacer(Modifier.weight(weight).fillMaxHeight().background(ink.copy(alpha = 1f - .2f * index)))
+                        if (weight > 0) Spacer(Modifier.weight(weight).fillMaxHeight().background(sliceColors[index]))
                     }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     slices.forEachIndexed { index, (name, cost) ->
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Spacer(Modifier.size(7.dp).background(ink.copy(alpha = 1f - .2f * index), CircleShape))
+                            Spacer(Modifier.size(8.dp).background(sliceColors[index], CircleShape))
                             val share = cost.movePointRight(2).divide(total, 1, RoundingMode.HALF_UP)
                             Text("$name ${share.investmentText()}%", style = MaterialTheme.typography.labelMedium)
                         }
@@ -153,7 +152,7 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
 @Composable private fun CostShareBar(share: BigDecimal) {
     val ink = Mark.Investment.ink
     LinearProgressIndicator(progress = { share.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(),
-        color = ink, trackColor = ink.copy(alpha = .14f), strokeCap = StrokeCap.Round, drawStopIndicator = {})
+        color = ink, trackColor = Mark.Investment.wash, strokeCap = StrokeCap.Round, drawStopIndicator = {})
 }
 
 private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "待披露", "partial" to "数据不全",
@@ -199,8 +198,8 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
         item { ShadowSearchBar(query, { query = it.take(120) }, "搜索名称或代码") }
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(!byCode, { byCode = false }, label = { Text(if (funds) "按市值" else "按成本金额") })
-                FilterChip(byCode, { byCode = true }, label = { Text("按代码") })
+                ShadowFilterChip(!byCode, { byCode = false }, label = { Text(if (funds) "按市值" else "按成本金额") })
+                ShadowFilterChip(byCode, { byCode = true }, label = { Text("按代码") })
             }
         }
         if (visible.isEmpty()) item { Text(if (query.isBlank()) "暂无持仓。" else "没有匹配的持仓。", Modifier.padding(vertical = 14.dp)) }
@@ -209,9 +208,8 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
             val amount = if (funds) row.folioNumber("mv") else row.costAmount()
             val share = if (comparable && amount != null && denominator != null && amount <= denominator)
                 amount.divide(denominator, 6, RoundingMode.HALF_UP) else null
-            Card(onClick = { navigate((if (funds) "fund/" else "stock/") + Uri.encode(symbol)) }, modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            ShadowCard(onClick = { navigate((if (funds) "fund/" else "stock/") + Uri.encode(symbol)) }, padding = 16.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(row.folioText("name") ?: symbol, style = MaterialTheme.typography.titleMedium)
                     Text("$symbol · " + if (funds) row.folioValue("shares", " 份", 6) else "数量 " + row.folioValue("quantity", places = 6),
                         style = MaterialTheme.typography.bodySmall)

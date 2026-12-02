@@ -89,7 +89,7 @@ private data class OverviewRow(
             }
             Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        MetricGrid(row.fields, MaterialTheme.typography.titleMedium, MaterialTheme.colorScheme.surfaceContainerLow)
+        MetricGrid(row.fields, MaterialTheme.typography.titleMedium)
     }
 }
 

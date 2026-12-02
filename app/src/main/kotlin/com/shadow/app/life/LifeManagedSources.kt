@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowFilterChip
+
 import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -42,7 +44,7 @@ internal fun itemDocumentPayload(encoded:String):JSONArray{
     }
     if(error!=null)Text(requireNotNull(error),color=MaterialTheme.colorScheme.error)
     if(!picking) OutlinedButton(onClick={picking=true},enabled=enabled&&docs.size<20){Text("关联资料")} else{
-        FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){for((k,label)in itemDocumentRoles)FilterChip(selected=role==k,onClick={role=k},label={Text(label)})}
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){for((k,label)in itemDocumentRoles)ShadowFilterChip(selected=role==k,onClick={role=k},label={Text(label)})}
         ReportPicker(store){ref->
             val id=ref.getString("id")
             val added=JSONObject().put("library_item_id",id).put("library_revision",ref.getInt("revision")).put("role",role).put("title",ref.getString("title"))

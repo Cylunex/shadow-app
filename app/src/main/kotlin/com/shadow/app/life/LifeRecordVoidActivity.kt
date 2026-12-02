@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowFilterChip
+
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -131,9 +134,9 @@ class LifeRecordVoidActivity:ComponentActivity(){
                                 session,DayRecordTarget("money","purchase",b.id,null))) };finish()}){Text("打开原购买记录")}
                         } else{
                             Text(when(model.kind){VoidKind.Meal->"作废后这餐将移出日常饮食统计。";VoidKind.Purchase->"作废后这笔购买及随购买登记的金额将移出统计。";VoidKind.Money->"作废后这笔金额将移出账本汇总。"})
-                            if(b.payments){Text("选择同日已保留实际付款的餐次");for(meal in model.meals)FilterChip(selected=model.retained==meal.id,onClick={model.keep(meal.id)},label={Text((mealLabels[meal.mealType]?:"餐食")+" · "+meal.foods.take(4).joinToString("、"){it.name})})
+                            if(b.payments){Text("选择同日已保留实际付款的餐次");for(meal in model.meals)ShadowFilterChip(selected=model.retained==meal.id,onClick={model.keep(meal.id)},label={Text((mealLabels[meal.mealType]?:"餐食")+" · "+meal.foods.take(4).joinToString("、"){it.name})})
                                 if(model.meals.isEmpty())Text("同日没有可保留的其他餐次。")}
-                            OutlinedTextField(model.reason,model::reason,Modifier.fillMaxWidth(),label={Text("作废原因")})
+                            ShadowTextField(model.reason,model::reason,Modifier.fillMaxWidth(),label={Text("作废原因")})
                             Button(onClick=model::submit,enabled=model.reason.isNotBlank()&&(!b.payments||model.retained!=null)){Text("确认作废这条${model.kind.title}")}
                         }}
                 }

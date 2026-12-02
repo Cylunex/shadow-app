@@ -113,10 +113,10 @@ class LifeValueDisplayTest {
                 }
             }
             ActivityScenario.launch<LifeFinanceActivity>(LifeFinanceActivity.intent(app,owner,LifeFinanceSection.Budgets,date=day)).use { scenario ->
-                waitForText("超出预算 5.123456 USD")
+                waitForText("超出预算 $5.12")
                 ui.onNodeWithText("已用 105.123456 / 100.00 USD").assertIsDisplayed()
                 screenshot(scenario,"life-budget-limit.png")
-                ui.onNodeWithText("超出预算 5.123456 USD").performClick()
+                ui.onNodeWithText("超出预算 $5.12").performClick()
                 scenario.onActivity { assertEquals("budget_books",shadowOf(it).nextStartedActivity.getStringExtra("id")) }
             }
         }

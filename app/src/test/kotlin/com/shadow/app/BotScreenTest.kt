@@ -209,6 +209,8 @@ class BotScreenTest {
         assertEquals(com.shadow.app.life.LifeWorkspaceActivity::class.java.name, life.component?.className)
         screenshot("ecosystem-offline-320")
         compose.onNodeWithText("我的").performClick()
+        compose.onNodeWithText("账号与服务").assertIsDisplayed()
+        screenshot("profile-320")
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("资料库"))
         compose.onNodeWithText("资料库").performClick()
         compose.onNodeWithText("我的资料").assertIsDisplayed()
@@ -286,10 +288,17 @@ class BotScreenTest {
             Message("2", "assistant", "已经整理成一份清单。先把最想做的两件事留出来，其余可以慢慢安排。", now - 60_000, "小影"),
             Message("3", "user", "好，先从阅读开始。", now),
         )), destination = Destination.Chat)
-        compose.setContent { BotTheme { BotScreen(state, vm) } }
+        val screen = mutableStateOf(state)
+        compose.setContent { BotTheme { BotScreen(screen.value, vm) } }
         compose.onNodeWithContentDescription("消息输入框").assertIsDisplayed()
         compose.onNodeWithContentDescription("发送消息").assertIsDisplayed().assertIsNotEnabled()
         screenshot("chat-320")
+        compose.runOnIdle {
+            appearancePreferences(compose.activity).edit().putString("theme", "Dark").apply()
+            screen.value = state.copy(drafts = mapOf("assistant" to "看看周末的安排"))
+        }
+        compose.onNodeWithContentDescription("发送消息").assertIsEnabled()
+        screenshot("chat-dark-320")
         compose.onNodeWithContentDescription("聊天选项").performClick()
         compose.onNodeWithText("角色与人设").assertIsDisplayed()
         compose.onNodeWithText("共享记忆").assertIsDisplayed()
@@ -531,12 +540,44 @@ class BotScreenTest {
         compose.onNodeWithText("已归档").performClick()
         compose.onNodeWithText("阅读伙伴").assertIsDisplayed()
         screenshot("archive-393")
+        compose.runOnIdle { state.value = state.value.copy(bot = state.value.bot.copy(roles = roles)) }
+        compose.onNodeWithText("暂时没有归档的伙伴").assertIsDisplayed()
+        compose.onNodeWithText("查看全部伙伴").performClick()
+        compose.onNodeWithText("阅读伙伴").assertIsDisplayed()
         compose.runOnIdle { state.value = state.value.copy(destination = Destination.Search, bot = bot.copy(selected = "assistant", searchQuery = "历史", searchDone = true,
             searchResults = listOf(Message("old", "assistant", "这条历史消息可以直接阅读和复制。", now, "小影")), searchCursor = "more")) }
         compose.onNodeWithText("这条历史消息可以直接阅读和复制。").assertIsDisplayed()
         compose.onNodeWithText("更多结果").assertIsDisplayed()
         screenshot("history-search-393")
     }
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi") fun createPartnerEnablesChatAfterNaming() {
+        val vm = model()
+        compose.setContent { BotTheme { BotScreen(ScreenState(destination = Destination.CreateRole, bot = bot), vm) } }
+        compose.onNodeWithText("开始聊天").assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).performTextInput("写作伙伴")
+        compose.onNodeWithText("开始聊天").assertIsEnabled()
+        screenshot("create-role-320")
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi") fun originalAndTextPreviewsKeepTheirActionsReachable() {
+        val vm = model()
+        val attachment = Attachment("reader-document", "阅读报告.pdf", "application/pdf", 3, "a".repeat(64), "assetv_reader")
+        val preview = kotlinx.coroutines.runBlocking {
+            AttachmentPreviewData.receive(compose.activity, attachment) { it.write(byteArrayOf(1, 2, 3)) }
+        }
+        preview.use {
+            val state = mutableStateOf(ScreenState(destination = Destination.AttachmentPreview, bot = bot, attachmentPreview = preview))
+            compose.setContent { BotTheme { BotScreen(state.value, vm) } }
+            compose.onNodeWithText("保存原件").assertIsDisplayed().assertIsEnabled()
+            screenshot("attachment-preview-320")
+            val text = ArtifactText("text", "report", "阅读计划.txt", "周末阅读两章，周日整理笔记。", false)
+            compose.runOnIdle { state.value = ScreenState(destination = Destination.ArtifactPreview,
+                viewedArtifactId = text.id, viewedWorkId = text.workId, bot = bot.copy(artifactText = text)) }
+            compose.onNodeWithText(text.text).assertIsDisplayed()
+            screenshot("artifact-preview-320")
+        }
+    }
+
     @Test fun fileResultsOfferSaveAndShareAlongsidePreview() {
         val vm = model()
         val work = Work("report", "assistant", "整理阅读报告", "completed", "报告已完成。", "", 1)
@@ -552,7 +593,9 @@ class BotScreenTest {
             listOf(PersonaCard("default", "默认", "小影", "自然交流", true)))
         val draft = mutableStateOf(original)
         var saved: PersonaSettings? = null
-        compose.setContent { BotTheme { androidx.compose.material3.Surface { PersonaForm(draft.value, false, { draft.value = it }, { saved = it }, {}, {}, {}) } } }
+        compose.setContent { BotTheme { LosnaTheme { androidx.compose.material3.Surface {
+            PersonaForm(draft.value, false, { draft.value = it }, { saved = it }, {}, {}, {})
+        } } } }
         compose.onNodeWithText("导入人设").assertIsDisplayed()
         compose.onNodeWithText("移除").assertIsNotEnabled()
         compose.onNodeWithText("复制当前卡").performClick()

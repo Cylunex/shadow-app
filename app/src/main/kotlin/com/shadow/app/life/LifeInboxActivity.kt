@@ -1,5 +1,9 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCard
+import com.shadow.app.Mark
+import com.shadow.app.ShadowTextField
+
 import android.content.Intent
 import android.Manifest
 import android.os.Build
@@ -291,7 +295,7 @@ class LifeInboxActivity : ComponentActivity() {
                 if (owner != null && item.commandId != null && item.receipt == ReadReceipt.Waiting) {
                     LaunchedEffect(owner.accountId, owner.generation, item.commandId) { inbox.observeUpdate(owner, item.id, item.commandId) }
                 }
-                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+                ShadowCard(padding = 0.dp) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         val readStatus = when {
                             item.receipt == ReadReceipt.Waiting -> "已保存在本机，等待同步"
@@ -301,7 +305,11 @@ class LifeInboxActivity : ComponentActivity() {
                             else -> "未读"
                         }
                         Text("${if (item.day == null) item.scheduled else item.scheduled.substringAfterLast(' ')} · $readStatus", style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            color = when {
+                                item.receipt == ReadReceipt.Failed -> MaterialTheme.colorScheme.error
+                                !item.isRead -> Mark.Money.ink
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            })
                         Text(item.title, style = MaterialTheme.typography.titleMedium)
                         if (item.body.isNotBlank()) Text(item.body)
                         item.target?.let { target ->
@@ -342,7 +350,7 @@ class LifeInboxActivity : ComponentActivity() {
     deviceEnabled: Boolean, onPermission: () -> Unit, save: (InboxPreferences) -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val shown = pending?.input?.let(InboxPreferences::parse) ?: value
-    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    ShadowCard(padding = 0.dp) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起提醒设置" else "提醒设置") }
             if (expanded) {
@@ -356,9 +364,9 @@ class LifeInboxActivity : ComponentActivity() {
                 }
                 Text("静默时段 · ${shown.zone}", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(start, { start = it }, Modifier.weight(1f), enabled = editable,
+                    ShadowTextField(start, { start = it }, Modifier.weight(1f), enabled = editable,
                         singleLine = true, label = { Text("开始") }, placeholder = { Text("22:30") })
-                    OutlinedTextField(end, { end = it }, Modifier.weight(1f), enabled = editable,
+                    ShadowTextField(end, { end = it }, Modifier.weight(1f), enabled = editable,
                         singleLine = true, label = { Text("结束") }, placeholder = { Text("07:00") })
                 }
                 val next = shown.copy(enabled = enabled, start = start.trim().ifEmpty { null }, end = end.trim().ifEmpty { null })

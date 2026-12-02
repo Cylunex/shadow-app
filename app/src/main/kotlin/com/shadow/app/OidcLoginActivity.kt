@@ -2,14 +2,23 @@ package com.shadow.app
 import com.shadow.auth.OidcConnections
 import com.shadow.auth.strictAuthConfiguration
 
-import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import com.shadow.bot.*
 import kotlinx.coroutines.*
 import net.openid.appauth.*
@@ -17,11 +26,12 @@ import java.util.UUID
 import org.json.JSONObject
 
 /** This Activity saves only an attempt ID; AppAuth owns its transient browser/PKCE state. */
-class OidcLoginActivity : Activity() {
+class OidcLoginActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var service: AuthorizationService
     private lateinit var store: SecureStateStore
-    private lateinit var status: TextView
+    private var message by mutableStateOf("正在打开统一登录…")
+    private var loginFailed by mutableStateOf(false)
     private val foliant get() = intent.getBooleanExtra("foliant", false)
     private val domain get() = if (foliant) "foliant" else "losna"
     private val attemptFile get() = if (foliant) "foliant-login" else "oidc-login"
@@ -31,19 +41,32 @@ class OidcLoginActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         store = SecureStateStore(this); service = AuthorizationService(this, strictAuthConfiguration())
-        status = TextView(this).apply { text = "正在打开统一登录…"; setPadding(32, 48, 32, 32) }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; addView(status)
-            addView(Button(this@OidcLoginActivity).apply { text = "返回"; setOnClickListener { cancelAttempt(); finish() } })
-        })
+        setContent {
+            BotTheme {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp)) {
+                        ShadowCard {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                MarkTile(if (foliant) Mark.Investment else Mark.Assistant)
+                                Text("统一登录", style = MaterialTheme.typography.titleLarge)
+                            }
+                            Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                color = if (loginFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                            FilledTonalButton(onClick = { cancelAttempt(); finish() }) { Text("返回") }
+                        }
+                    }
+                }
+            }
+        }
         attemptId = savedInstanceState?.getString("attempt").orEmpty()
         if (savedInstanceState != null) {
             if (pending() == null) failed("登录已中断，请返回重新登录。")
+            else message = "请在浏览器完成登录，完成后会自动返回。"
             return
         }
         attemptId = UUID.randomUUID().toString()
         if (!com.shadow.auth.BrowserLogin.begin(this, domain, attemptId)) {
-            status.text = "请先完成或取消正在进行的统一登录。"
+            message = "请先完成或取消正在进行的统一登录。"
             return
         }
         scope.launch {
@@ -76,7 +99,7 @@ class OidcLoginActivity : Activity() {
                         store.writePrivate(attemptFile, JSONObject().put("id", attemptId).put("created", System.currentTimeMillis())
                             .put("previous", (if (foliant) null else store.read().session?.id)).put("base", config.base).put("issuer", config.issuer)
                             .put("request", request.jsonSerializeString()).toString())
-                        status.text = "请在浏览器完成登录，完成后会自动返回。"
+                        message = "请在浏览器完成登录，完成后会自动返回。"
                         @Suppress("DEPRECATION")
                         startActivityForResult(service.getAuthorizationRequestIntent(request), 110)
                     } catch (failure: Exception) { failed((failure as? IllegalArgumentException)?.message ?: "无法开始统一登录，请稍后重试。") }
@@ -108,7 +131,7 @@ class OidcLoginActivity : Activity() {
             val expected = AuthorizationRequest.jsonDeserialize(attempt.getString("request"))
             validateLoginResponse(expected, response)
             val auth = AuthState(response, null)
-            status.text = "正在连接伙伴…"
+            message = if (foliant) "正在连接投资账本…" else "正在连接伙伴…"
             service.performTokenRequest(response.createTokenExchangeRequest()) { tokens, error ->
                 if (isFinishing || isDestroyed) return@performTokenRequest
                 if (tokens == null || error != null || tokens.accessToken == null) { failed("登录凭据未能取得，请返回重试。"); return@performTokenRequest }
@@ -154,6 +177,6 @@ class OidcLoginActivity : Activity() {
             }
         } catch (_: Exception) { failed("登录请求已失效，请返回重新登录。") }
     }
-    private fun failed(message: String) { cancelAttempt(); status.text = message }
+    private fun failed(message: String) { cancelAttempt(); loginFailed = true; this.message = message }
     override fun onDestroy() { if (isFinishing) cancelAttempt(); scope.cancel(); service.dispose(); super.onDestroy() }
 }

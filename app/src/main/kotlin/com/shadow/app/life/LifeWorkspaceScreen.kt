@@ -425,9 +425,14 @@ internal fun LifeWorkspaceContent(
 }
 
 @Composable internal fun JournalError(message: String, onRetry: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(message, color = MaterialTheme.colorScheme.error)
-        TextButton(onClick = onRetry) { Text("重新读取") }
+    val colors = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = colors.errorContainer) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(message, color = colors.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onRetry, colors = ButtonDefaults.textButtonColors(contentColor = colors.onErrorContainer)) {
+                Text("重新读取")
+            }
+        }
     }
 }
 

@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowFilterChip
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,7 +29,7 @@ import java.time.LocalDate
 @Composable internal fun TravelTicketPicker(model:LifeTravelModel,book:(String?)->Unit,library:(String)->Unit){
     var q by rememberSaveable { mutableStateOf("") };var activeQuery by rememberSaveable{mutableStateOf("")}
     Column{TravelHeading("从资料库核对铁路确认单")
-        OutlinedTextField(q,{q=it.take(200)},Modifier.fillMaxWidth(),label={Text("资料标题或内容")},singleLine=true)
+        ShadowTextField(q,{q=it.take(200)},Modifier.fillMaxWidth(),label={Text("资料标题或内容")},singleLine=true)
         TravelButton("查找资料"){activeQuery=q;model.searchTickets(q)}
         model.library?.let{page->for(row in page.rows.filter{it.library})TravelButton(row.title){model.inspectTicket(row.id)}
             page.next?.let{TravelButton("更多资料"){model.searchTickets(activeQuery,it)}}}
@@ -220,7 +223,7 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
     val form=model.form
     fun set(k:String,v:String)=model.field(k,v)
     val input: @Composable (String,String,Int) -> Unit={key,label,limit->
-        OutlinedTextField(form.travelText(key).orEmpty(),{set(key,it.take(limit))},Modifier.fillMaxWidth(),label={Text(label)},singleLine=key !in setOf("body","note","tags"))
+        ShadowTextField(form.travelText(key).orEmpty(),{set(key,it.take(limit))},Modifier.fillMaxWidth(),label={Text(label)},singleLine=key !in setOf("body","note","tags"))
     }
     var choosePlace by rememberSaveable(edit){mutableStateOf(false)}
     val placeField:@Composable ()->Unit={
@@ -256,7 +259,7 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
             TravelEdit.Trip,TravelEdit.CorrectTrip->{item{input("title","旅程名称",200)};item{input("end","结束日期 YYYY-MM-DD",10)};item{input("zone","旅程时区",80)}
                 item{input("note","旅程备注（选填）",2000)};if(edit==TravelEdit.CorrectTrip)item{input("reason","调整原因",500)}}
             TravelEdit.Place->{item{input("title","地点名称",200)};item{input("address","地址（选填）",500)};item{input("lat","纬度（选填）",25)};item{input("lon","经度（选填）",25)}
-                item{input("tags","标签（每行一个）",1950)};item{FilterChip(form.optBoolean("favorite"),{model.set(JSONObject(form.toString()).put("favorite",!form.optBoolean("favorite")))},label={Text("喜欢这个地点")})}}
+                item{input("tags","标签（每行一个）",1950)};item{ShadowFilterChip(form.optBoolean("favorite"),{model.set(JSONObject(form.toString()).put("favorite",!form.optBoolean("favorite")))},label={Text("喜欢这个地点")})}}
             TravelEdit.Map->{if(form.travelText("base")==null)item{input("title","地图名称",200)};item{placeField()};item{TravelTabs(travelState,form.optString("state","candidate")){set("state",it)}}}
             TravelEdit.Day->{item{placeField()};item{input("title","停留名称",200)};item{input("time","当地时刻 HH:mm（选填）",12)};item{input("note","备注（选填）",1000)}}
             TravelEdit.Check->if(!form.has("item"))item{input("title","行李名称",200)}
@@ -266,15 +269,15 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                 val visits=data.rows("visits").filter{travelDayOf(it,data.zone)==form.getString("date")}
                 if(visits.isNotEmpty())item{TravelHeading("关联当天实际到访（选填）")}
                 if("life.capture_workspace" in data.caps)item{TravelDiaryMaterialPicker(model,form)}
-                items(visits){v->FilterChip(form.travelText("visit")==v.getString("id"),{set("visit",if(form.travelText("visit")==v.getString("id"))"" else v.getString("id"))},label={Text(v.getString("place_name"))})}
+                items(visits){v->ShadowFilterChip(form.travelText("visit")==v.getString("id"),{set("visit",if(form.travelText("visit")==v.getString("id"))"" else v.getString("id"))},label={Text(v.getString("place_name"))})}
             }
             TravelEdit.Publish->item{input("title","版本名称（选填）",200)}
             TravelEdit.Connection->{
                 val plan=data.exact("day_plan",form.getString("base"));val stops=plan.travelRows("items")
                 val origin=stops.single{it.getString("stop_id")==form.getString("from")};val next=stops.getOrNull(stops.indexOf(origin)+1)
                 item{TravelHeading("衔接目的地")}
-                next?.let{item{FilterChip(form.travelText("reservation")==null,{model.set(travelConnectionForm(data,plan,origin,it.getString("stop_id"),null))},label={Text("下一站 · "+it.getString("title"))})}}
-                items(data.rows("reservations").filter{it.getString("state")=="confirmed"}){r->FilterChip(form.travelText("reservation")==r.getString("id"),
+                next?.let{item{ShadowFilterChip(form.travelText("reservation")==null,{model.set(travelConnectionForm(data,plan,origin,it.getString("stop_id"),null))},label={Text("下一站 · "+it.getString("title"))})}}
+                items(data.rows("reservations").filter{it.getString("state")=="confirmed"}){r->ShadowFilterChip(form.travelText("reservation")==r.getString("id"),
                     {model.set(travelConnectionForm(data,plan,origin,null,r.getString("id")))},label={Text("预订 · "+r.getString("title"))})}
                 item{input("time","出发时刻 HH:mm",12)};item{TravelTabs(tripModes.filterKeys{it in setOf("walk","metro","bus","rail","taxi","car","other")},form.getString("mode")){set("mode",it)}}
                 item{input("minutes","预计路程分钟（未知可留空）",5)};item{input("buffer","预留分钟",5)}}

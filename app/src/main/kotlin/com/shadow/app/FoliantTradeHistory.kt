@@ -12,6 +12,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.ApiFailure
 import kotlinx.coroutines.CancellationException
@@ -41,8 +43,8 @@ private val tradingZone = ZoneId.of("Asia/Shanghai")
 private val timeText = DateTimeFormatter.ofPattern("HH:mm:ss")
 
 internal data class TradeTime(val day: String, val time: String) {
-    fun overviewTime(today: LocalDate = LocalDate.now(tradingZone)): String {
-        val date = runCatching { LocalDate.parse(day) }.getOrNull() ?: return day
+    fun overviewTime(today: LocalDate = LocalDate.now(tradingZone), fallback: String = day): String {
+        val date = runCatching { LocalDate.parse(day) }.getOrNull() ?: return fallback
         val label = when (date) {
             today -> "今天"
             today.minusDays(1) -> "昨天"
@@ -126,6 +128,8 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
         }
     }
     val byDay = remember(rows) { rows.groupBy { it.stamp.day } }
+    val windowWidth = LocalWindowInfo.current.containerSize.width
+    val stackAmount = with(LocalDensity.current) { windowWidth.toDp() / fontScale < 360.dp }
     LaunchedEffect(query, byDay, busy, error) {
         if (!busy && error == null && anchor >= 0) {
             val recordCount = if (daily) byDay[expanded]?.size ?: 0 else rows.size
@@ -145,8 +149,8 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                 }, enabled = !busy)
                 ShadowSearchBar(input, { input = it.take(120) }, "搜索成交")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(daily, { daily = true }, label = { Text("按日汇总") })
-                    FilterChip(!daily, { daily = false }, label = { Text("逐笔明细") })
+                    ShadowFilterChip(daily, { daily = true }, label = { Text("按日汇总") })
+                    ShadowFilterChip(!daily, { daily = false }, label = { Text("逐笔明细") })
                 }
             }
         }
@@ -164,9 +168,11 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
             itemsIndexed(batch, key = { _, trade -> trade.id }) { index, trade ->
                 if (index > 0) ShadowRowDivider()
                 val row = trade.row
+                val amount = row.folioNumber("amount")?.let { it.moneyText() + " 元" }.orEmpty()
+                val details = listOfNotNull(row.folioText("trade_type"), row.folioText("code"), trade.stamp.time).joinToString(" · ")
                 ShadowRow(Mark.Investment, row.folioText("name") ?: row.folioText("code") ?: "成交记录",
-                    listOfNotNull(row.folioText("trade_type"), row.folioText("code"), trade.stamp.time).joinToString(" · "),
-                    row.folioNumber("amount")?.let { it.moneyText() + " 元" }.orEmpty()) {
+                    note = if (stackAmount && amount.isNotEmpty()) "$amount\n$details" else details,
+                    value = if (stackAmount) "" else amount, titleMaxLines = 2) {
                     anchor = list.firstVisibleItemIndex
                     offset = list.firstVisibleItemScrollOffset
                     onOpen(trade.id)
@@ -196,27 +202,28 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     }
     val denominator = amounts.values.filterNotNull().fold(BigDecimal.ZERO, BigDecimal::add)
     val comparable = denominator.signum() > 0 && amounts.values.all { it != null && it.signum() >= 0 }
-    Card(onClick = toggle, modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    ShadowCard(onClick = toggle, padding = 16.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(day, style = MaterialTheme.typography.titleLarge)
             Text("已载入 ${rows.size} 笔", style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             for ((side, trades) in sides) {
                 val amount = amounts[side]
                 val label = amount?.let { "${it.investmentText()} 元" } ?: "金额未完整"
-                Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                    Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text("$side ${trades.size} 笔 · $label", style = MaterialTheme.typography.titleMedium)
-                        if (comparable && amount != null) {
-                            LinearProgressIndicator(progress = { amount.divide(denominator, MathContext.DECIMAL64).toFloat() },
-                                modifier = Modifier.fillMaxWidth(), color = if (side == "买入") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary)
-                        }
+                HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                Text("$side ${trades.size} 笔 · $label", style = MaterialTheme.typography.titleMedium)
+                if (comparable && amount != null) {
+                    val mark = when (side) {
+                        "买入" -> Mark.Investment
+                        "卖出" -> Mark.Assistant
+                        else -> Mark.Overview
                     }
+                    LinearProgressIndicator(progress = { amount.divide(denominator, MathContext.DECIMAL64).toFloat() },
+                        modifier = Modifier.fillMaxWidth(), color = mark.ink, trackColor = mark.wash, drawStopIndicator = {})
                 }
             }
             Text(if (expanded) "收起明细" else "查看逐笔明细", style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary)
+                color = Mark.Investment.ink)
         }
     }
 }

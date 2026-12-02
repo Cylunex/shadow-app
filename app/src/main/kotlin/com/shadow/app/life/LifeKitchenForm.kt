@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowFilterChip
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -13,7 +16,7 @@ import java.time.LocalDate
 @Composable internal fun KitchenForm(model: LifeKitchenModel, draft: KitchenDraft) {
     val change = { key: String, value: String -> model.change(draft.field(key,value)) }
     val field: @Composable (String,String) -> Unit = { key,label ->
-        OutlinedTextField(value = draft.value(key),onValueChange = { change(key,it) },modifier = Modifier.fillMaxWidth(),
+        ShadowTextField(value = draft.value(key),onValueChange = { change(key,it) },modifier = Modifier.fillMaxWidth(),
             label = { Text(label) },singleLine = key != "instructions" && key != "note",maxLines = if (key == "instructions") 7 else if (key == "note") 3 else 1)
     }
     val adding = draft.action == KitchenAction.Build || draft.action == KitchenAction.Recipe
@@ -30,7 +33,7 @@ import java.time.LocalDate
                 item { Text("安排餐次",style = MaterialTheme.typography.titleMedium)
                     JournalDateSelector(LocalDate.parse(draft.value("entryDate")),{ change("entryDate",it.toString()) },false) }
                 item { FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) { for ((type,label) in mealLabels)
-                    FilterChip(selected = draft.value("meal") == type,onClick = { change("meal",type) },label = { Text(label) }) } }
+                    ShadowFilterChip(selected = draft.value("meal") == type,onClick = { change("meal",type) },label = { Text(label) }) } }
                 val options = model.rows[KitchenKind.Recipe].orEmpty().filter { it.kText("state") == "active" }
                 if (options.isNotEmpty()) item {
                     Box {

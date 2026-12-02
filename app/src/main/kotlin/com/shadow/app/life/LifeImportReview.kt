@@ -1,6 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowSearchBar
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -108,7 +110,7 @@ internal fun ImportCandidatePage(m: LifeImportModel,b: ImportBatch,r: ImportCand
         if(editing) {
             ImportChoice("收支类型",value("entry_type"),importKinds) { set("entry_type",it) }
             for ((k,label) in listOf("amount" to "人民币金额","occurred_on" to "交易日期（年-月-日）","time_zone" to "交易时区","occurred_at" to "交易时刻（可空）","category" to "分类","counterparty" to "交易对方","note" to "交易备注")) {
-                OutlinedTextField(value(k),{ set(k,it) },Modifier.fillMaxWidth(),label={ Text(label) },singleLine=k!="note")
+                ShadowTextField(value(k),{ set(k,it) },Modifier.fillMaxWidth(),label={ Text(label) },singleLine=k!="note")
             }
             if(value("currency")!="CNY" || "unsupported_currency" in r.issues) {
                 Row { Checkbox(checked=edits.importText("currency")=="CNY",onCheckedChange={ c -> if(c) set("currency","CNY") else changes=JSONObject(changes).also { it.remove("currency") }.toString() })
@@ -129,7 +131,7 @@ internal fun ImportCandidatePage(m: LifeImportModel,b: ImportBatch,r: ImportCand
             } }
             if(m.expenseCursor!=null) TextButton(enabled=!m.busy,onClick={ m.searchExpenses(query,true) }) { Text("更多支出") }
         }
-        OutlinedTextField(reason,{ reason=it.take(500) },Modifier.fillMaxWidth(),label={ Text("处理说明（选填）") })
+        ShadowTextField(reason,{ reason=it.take(500) },Modifier.fillMaxWidth(),label={ Text("处理说明（选填）") })
         Button(enabled=!m.busy && r.duplicateRecord==null,onClick={
             m.decide(mapOf(r.id to r.revision),"confirm",edits,original.takeIf { value("entry_type")=="refund" },rememberRule && value("entry_type")!="refund",reason.ifBlank { "在 Shadow 核对并确认入账" })
         }) { Text("确认这笔账目") }

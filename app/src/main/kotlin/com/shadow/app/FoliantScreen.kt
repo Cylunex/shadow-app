@@ -167,20 +167,20 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
                 .background(MaterialTheme.colorScheme.surfaceContainer, CircleShape).selectableGroup().padding(3.dp)) {
                 primary.forEach { (key, label) ->
                     val active = key == selected
-                    val color = if (active) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent
+                    val color = if (active) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent
                     Box(Modifier.weight(1f).clip(CircleShape).background(color)
                         .selectable(active, role = Role.Tab) { if (section != key) selectPage(key) }
-                        .heightIn(min = 42.dp), contentAlignment = Alignment.Center) {
+                        .heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
                         Text(label, style = MaterialTheme.typography.labelLarge,
-                            color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                            color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
             if (section == "stocks" || section == "funds") {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if ("funds" in available) {
-                        FilterChip(section == "stocks", { selectPage("stocks") }, label = { Text("股票") })
-                        FilterChip(section == "funds", { selectPage("funds") }, label = { Text("基金") })
+                        ShadowFilterChip(section == "stocks", { selectPage("stocks") }, label = { Text("股票") })
+                        ShadowFilterChip(section == "funds", { selectPage("funds") }, label = { Text("基金") })
                     }
                     if (section == "funds" && "plans" in available)
                         TextButton(onClick = { selectPage("plans") }) { Text("定投") }

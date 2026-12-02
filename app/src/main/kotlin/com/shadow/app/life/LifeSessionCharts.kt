@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowFilterChip
 import com.shadow.life.HealthRecordResultDtoWorkoutSessionFactRoutePointsEntry
 import com.shadow.life.HealthRecordResultDtoWorkoutSessionFactExerciseSamplesEntry
 import com.shadow.life.HealthRecordResultDtoSleepSessionFactStageIntervalsEntry
@@ -174,7 +175,7 @@ private fun routePlot(record:WorkoutRecording):List<SessionPoint>{
   RecordingCard{
     Text("运动过程",style=MaterialTheme.typography.titleLarge)
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-      views.forEach{option->FilterChip(view==option,{choice=option.name},{Text(option.title)})}
+      views.forEach{option->ShadowFilterChip(view==option,{choice=option.name},{Text(option.title)})}
     }
     val subtitle=if(route)"GPS 轨迹 · 北向上" else "${chartNumber(bounds[2])}–${chartNumber(bounds[3])} $unit"
     Text(subtitle,style=MaterialTheme.typography.labelMedium)

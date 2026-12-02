@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.net.toUri
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -14,7 +14,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -56,26 +55,22 @@ internal fun openPersonalSite(context: Context, address: URI, onError: (String) 
         catch (_: Exception) { notes = null; failed = true }
     }
     val sites = remember(notes) { notes.orEmpty().mapNotNull { note -> personalSiteAddress(note.body)?.let { note to it } } }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("我的站点", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-            TextButton(onClick = { editing = true }, enabled = notes != null) { Text("添加站点") }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("我的站点", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                Button(onClick = { editing = true }, enabled = notes != null) { Text("添加站点") }
+            }
         }
         when {
-            failed -> TextButton(onClick = { revision++ }) { Text("重新读取我的站点") }
-            notes == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            sites.isEmpty() -> Text("收藏常用的个人网站和自建服务。", style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(sites, key = { it.first.id }) { (note, address) ->
-                    Surface(onClick = { openPersonalSite(context, address, onError) }, shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceVariant) {
-                        Column(Modifier.widthIn(max = 200.dp).padding(horizontal = 16.dp, vertical = 10.dp)) {
-                            Text(note.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                            Text(address.host, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
+            failed -> item { TextButton(onClick = { revision++ }) { Text("重新读取我的站点") } }
+            notes == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            sites.isEmpty() -> item { Text("收藏常用的个人网站和自建服务。", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            else -> items(sites, key = { it.first.id }) { (note, address) ->
+                ShadowCard(padding = 14.dp) {
+                    ShadowRow(Mark.Library, note.title, note = address.host, titleMaxLines = 2,
+                        open = { openPersonalSite(context, address, onError) })
                 }
             }
         }
@@ -88,9 +83,9 @@ internal fun openPersonalSite(context: Context, address: URI, onError: (String) 
         val address = personalSiteAddress(url)
         AlertDialog(onDismissRequest = { if (!saving) editing = false }, title = { Text("添加站点") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(title, { title = it.take(PersonalLibraryFile.maxTitle) }, enabled = !saving,
+                ShadowTextField(title, { title = it.take(PersonalLibraryFile.maxTitle) }, enabled = !saving,
                     label = { Text("站点名称") }, singleLine = true)
-                OutlinedTextField(url, { url = it }, enabled = !saving, label = { Text("网址") },
+                ShadowTextField(url, { url = it }, enabled = !saving, label = { Text("网址") },
                     placeholder = { Text("https://example.com") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
                 Text(error ?: "站点随个人资料保存，可以在资料页编辑或导出。", style = MaterialTheme.typography.bodySmall)

@@ -333,12 +333,12 @@ class MainActivity : ComponentActivity() {
             ).forEach { (tab, name, mark) ->
                 NavigationBarItem(selected = selected == tab, onClick = { if (selected != tab) navigate(tab) },
                     colors = NavigationBarItemDefaults.colors(
-                        indicatorColor = if (tab == Destination.Conversations) Mark.Assistant.ink else colors.surfaceContainer,
+                        indicatorColor = if (tab == Destination.Conversations) Mark.Assistant.wash else colors.primary,
                         selectedTextColor = colors.onSurface, unselectedTextColor = colors.onSurfaceVariant),
                     icon = {
                         MarkIcon(mark, tint = when {
-                            selected == tab && tab == Destination.Conversations -> colors.onTertiary
-                            selected == tab -> colors.onSurface
+                            selected == tab && tab == Destination.Conversations -> Mark.Assistant.ink
+                            selected == tab -> colors.onPrimary
                             else -> colors.onSurfaceVariant
                         })
                     }, label = { Text(name) })
@@ -353,7 +353,7 @@ class MainActivity : ComponentActivity() {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("从一个名字开始", style = MaterialTheme.typography.headlineSmall)
         Text("创建后可以自由设置性格与表达方式。伙伴共享你的有效记忆，聊天各自延续。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedTextField(name, { name = it.take(100) }, label = { Text("名字") }, modifier = Modifier.fillMaxWidth())
+        ShadowTextField(name, { name = it.take(100) }, label = { Text("名字") }, modifier = Modifier.fillMaxWidth())
         Button(onClick = { vm.createRole(id, name) }, enabled = name.isNotBlank() && !state.bot.busy, modifier = Modifier.fillMaxWidth()) { Text("开始聊天") }
     }
 }
@@ -412,13 +412,13 @@ class MainActivity : ComponentActivity() {
     var token by remember(direct) { mutableStateOf("") }
     LazyColumn(contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item { Text("连接我的助手", style = MaterialTheme.typography.headlineSmall) }
-        item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = !direct, onClick = { direct = false }, label = { Text("Losna / DSH") }, enabled = !state.connecting)
-            FilterChip(selected = direct, onClick = { direct = true }, label = { Text("助手网关") }, enabled = !state.connecting)
+        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ShadowFilterChip(selected = !direct, onClick = { direct = false }, label = { Text("Losna / DSH") }, enabled = !state.connecting)
+            ShadowFilterChip(selected = direct, onClick = { direct = true }, label = { Text("助手网关") }, enabled = !state.connecting)
         } }
         item { Text(if (direct) "填写兼容 Shadow Product API v1 的网关地址和网关签发的访问令牌。"
             else "填写服务地址，通过浏览器登录你的统一账号。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        item { OutlinedTextField(address, { address = it }, label = { Text(if (direct) "Product API 根地址" else "服务地址") },
+        item { ShadowTextField(address, { address = it }, label = { Text(if (direct) "Product API 根地址" else "服务地址") },
             placeholder = { Text(if (direct) "https://example.com/shadow/api/" else "https://example.com/dsh/") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
         if (!direct) {
         state.loginName?.let { name -> item { Text("统一登录 · $name", style = MaterialTheme.typography.bodyMedium) } }
@@ -433,7 +433,7 @@ class MainActivity : ComponentActivity() {
         item { TextButton(onClick = { legacy = !legacy }, enabled = !state.connecting) { Text(if (legacy) "收起口令连接" else "使用启动口令连接") } }
         }
         if (legacy || direct) {
-            item { OutlinedTextField(token, { token = it }, label = { Text(if (direct) "网关访问令牌" else "当前启动口令") },
+            item { ShadowTextField(token, { token = it }, label = { Text(if (direct) "网关访问令牌" else "当前启动口令") },
                 visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth()) }
             item { Button(onClick = { vm.connect(address, token, direct); token = "" }, enabled = !state.connecting && !state.storageError && !state.bot.busy && address.isNotBlank() && token.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                 Text(if (state.connecting) "正在连接…" else "连接")
