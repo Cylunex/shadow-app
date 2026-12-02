@@ -25,7 +25,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -337,12 +336,8 @@ class MainActivity : ComponentActivity() {
                         indicatorColor = if (tab == Destination.Conversations) Mark.Assistant.ink else colors.surfaceContainer,
                         selectedTextColor = colors.onSurface, unselectedTextColor = colors.onSurfaceVariant),
                     icon = {
-                        if (tab == Destination.Conversations && selected != tab) {
-                            Surface(shape = CircleShape, color = colors.tertiaryContainer) {
-                                MarkIcon(mark, Modifier.padding(horizontal = 10.dp, vertical = 3.dp).size(22.dp))
-                            }
-                        } else MarkIcon(mark, tint = when {
-                            tab == Destination.Conversations -> colors.onTertiary
+                        MarkIcon(mark, tint = when {
+                            selected == tab && tab == Destination.Conversations -> colors.onTertiary
                             selected == tab -> colors.onSurface
                             else -> colors.onSurfaceVariant
                         })

@@ -128,8 +128,8 @@ internal fun LifeWorkspaceContent(
         var tiles by remember(layout) { mutableStateOf(layout.read()) }
         val homeApp=context.applicationContext as? com.shadow.life.ShadowApp
         val onHome=page==LifeWorkspacePage.Today && mealId==null && form==null && !showQueue && !wrongOwner && !state.verifyingOwner && state.accountId!=null && onOpenHome!=null
-        val measure = onOpenHome?.takeIf { !wrongOwner && !state.verifyingOwner && state.subjectId != null && state.sessionGeneration != null }
-            ?.let { open -> { open(HomeSection.Scale, null) } }
+        val scaleOwner = if (!wrongOwner && !state.verifyingOwner && onOpenHome != null && state.accountId != null &&
+            state.subjectId != null && state.sessionGeneration != null) DeviceOwner(state.accountId, state.sessionGeneration, state.subjectId) else null
         val activeTiles=tiles.filter(HomeTile::visible).mapTo(mutableSetOf()){it.section}
         val expandedTiles=tiles.filter{it.visible && !it.compact}.mapTo(mutableSetOf()){it.section}
         var homeRevision by remember{mutableIntStateOf(0)}
@@ -341,7 +341,7 @@ internal fun LifeWorkspaceContent(
                             }
                             when (page) {
                                 LifeWorkspacePage.Today -> {
-                                    measure?.let { start -> item(key = "weigh") { ScaleMeasurementShortcut(start) } }
+                                    if (homeApp != null && scaleOwner != null) item(key = "weigh") { InlineScaleCard(homeApp, scaleOwner) }
                                     item { JournalDateSelector(state.date, onDate) }
                                     if(onFeatures!=null || onSearch!=null)item{
                                         FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -393,7 +393,7 @@ internal fun LifeWorkspaceContent(
                                     mealList(state, onRefresh, onMeal = { mealId = it })
                                 }
                                 LifeWorkspacePage.Weight -> {
-                                    measure?.let { start -> item(key = "weigh") { ScaleMeasurementShortcut(start) } }
+                                    if (homeApp != null && scaleOwner != null) item(key = "weigh") { InlineScaleCard(homeApp, scaleOwner) }
                                     item { JournalDateSelector(state.date, onDate) }
                                     weightHistory(state, onRefresh, onRecord = { form = JournalForm.Weight }, onDiscuss.takeIf { state.weightsCachedAt == null }, onWeightSample, datedWeightTrend)
                                 }

@@ -78,6 +78,19 @@ class LifeValueDisplayTest {
         }
     }
 
+    @Test fun summaryUsesCurrencyMinorUnitsAndMealClockUsesTheOffsetAtTheTimeOfTheMeal() {
+        assertEquals("¥0.00", ledgerAmount("-0.001", "CNY"))
+        assertEquals("$105.13", ledgerAmount("105.125", "USD"))
+        assertEquals("106", ledgerAmount("105.50", "JPY", symbol = false))
+        assertEquals("1.235", ledgerAmount("1.2345", "KWD", symbol = false))
+        val meal = MealSnapshot("meal", 1, day, "2026-11-16T04:10:00Z", "Asia/Shanghai", "lunch", null)
+        assertEquals("12:10", meal.recordedTime(java.time.ZoneId.of("Asia/Shanghai")))
+        assertEquals("12:10 UTC+08:00", meal.recordedTime(java.time.ZoneId.of("America/New_York")))
+        val east = meal.copy(zone = "America/New_York", occurredAt = "2026-07-01T16:10:00Z", date = LocalDate.of(2026,7,1))
+        assertEquals("12:10", east.recordedTime(java.time.ZoneOffset.ofHours(-4)))
+        assertEquals("12:10 UTC-04:00", east.recordedTime(java.time.ZoneOffset.ofHours(-5)))
+    }
+
     @Test fun separateCurrenciesShowExactOverBudgetAndOpenTheOriginalBudget() {
         RuntimeEnvironment.setFontScale(1.3f)
         val budget = JSONObject("""{"id":"budget_books","revision":2,"category":"阅读","currency":"USD","amount":"100.00","spent":"105.123456"}""")
@@ -88,9 +101,10 @@ class LifeValueDisplayTest {
         } }) { owner ->
             ActivityScenario.launch<LifeFinanceActivity>(LifeFinanceActivity.intent(app,owner,date=day)).use { scenario ->
                 waitForText("本月净支出 · CNY")
-                ui.onNodeWithText("130.00 CNY").assertIsDisplayed()
+                ui.onNodeWithText("¥130.00").assertIsDisplayed()
                 screenshot(scenario,"life-ledger-currencies.png")
                 ui.onNodeWithText("本月净支出 · USD").performScrollTo().assertIsDisplayed()
+                ui.onNode(hasText("$105.12") and hasAnySibling(hasText("本月净支出 · USD"))).performScrollTo().assertIsDisplayed()
                 ui.onNodeWithText("预算").performScrollTo().performClick()
                 scenario.onActivity {
                     val intent = shadowOf(it).nextStartedActivity
@@ -169,7 +183,7 @@ class LifeValueDisplayTest {
         withLife({ uri -> if (uri.path == "/api/life/records/meal_fixture") detail else null }) { owner ->
             val intent = LifeMealItemsActivity.intent(app,owner.accountId,owner.subjectId,owner.generation,day,"meal_fixture")
             ActivityScenario.launch<LifeMealItemsActivity>(intent).use { scene ->
-                waitForText("61.725 千卡")
+                waitForText("62 千卡")
                 ui.onNodeWithText("按食用比例 · 1/2 项有能量记录 · 其中 1 项估算").assertIsDisplayed()
                 screenshot(scene,"life-meal-consumed.png")
                 val list = ui.onNode(hasScrollToIndexAction())

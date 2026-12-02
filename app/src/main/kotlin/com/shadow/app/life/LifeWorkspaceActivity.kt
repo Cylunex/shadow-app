@@ -105,7 +105,7 @@ class LifeWorkspaceActivity : ComponentActivity() {
                                 HomeSection.Training -> LifeTrainingActivity.intent(host,owner,date=state.date)
                                 HomeSection.Travel -> LifeTravelActivity.intent(host,owner)
                                 HomeSection.TravelMap -> LifeTravelActivity.intent(host,owner).putExtra("mapTab",true)
-                                HomeSection.Scale -> DeviceSettingsActivity.measurementIntent(host, owner)
+                                HomeSection.Scale -> intent(host, LifeWorkspacePage.Weight)
                                 HomeSection.Devices -> Intent(host,DeviceSettingsActivity::class.java)
                                 HomeSection.Activity -> LifeHealthInsightsActivity.intent(host,owner,"activity",state.date)
                                 HomeSection.Sleep -> LifeHealthInsightsActivity.intent(host,owner,"sleep",state.date)

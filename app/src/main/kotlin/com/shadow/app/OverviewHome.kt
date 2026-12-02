@@ -51,9 +51,6 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.map
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 private data class Shortcut(val title: String, val mark: Mark, val open: () -> Unit)
 
@@ -139,8 +136,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
         }
         item(key = "lead") { IndicatorCard(hero, readings[hero], true, { retry++ }) { openCard(hero) } }
         item(key = "scale") {
-            OverviewScaleCard(app, ownerResult, retry = { retry++ }, connect = { workspace(LifeWorkspacePage.Today) },
-                measure = { current -> context.startActivity(DeviceSettingsActivity.measurementIntent(context, current)) })
+            OverviewScaleCard(app, ownerResult, retry = { retry++ }, connect = { workspace(LifeWorkspacePage.Today) })
         }
         item(key = "services") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -222,43 +218,14 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
 }
 
 @Composable private fun OverviewScaleCard(
-    app: ShadowApp?, account: Result<ProductSession?>?, retry: () -> Unit, connect: () -> Unit, measure: (ProductSession) -> Unit,
+    app: ShadowApp?, account: Result<ProductSession?>?, retry: () -> Unit, connect: () -> Unit,
 ) {
     val owner = account?.getOrNull()
-    val weight = key(owner) {
-        if (app == null || owner == null) null else {
-            val readings = remember(app, owner) {
-                app.deviceSync.observe(owner.accountId).map { homeScaleCard(it, owner.subjectId).metrics.firstOrNull()?.second }
-                    .catch { emit(null) }
-            }
-            readings.collectAsStateWithLifecycle(initialValue = null).value
-        }
-    }
-    val action = when {
-        account == null -> null
-        account.isFailure -> retry
-        owner == null -> connect
-        else -> ({ measure(owner) })
-    }
-    val caption = when {
-        account == null -> "正在读取生活账号…"
-        account.isFailure -> "生活账号暂时无法读取，点按重试"
-        owner == null -> "连接生活账号后称重"
-        weight != null -> "上次称重 · $weight"
-        else -> "蓝牙称重"
-    }
-    ShadowCard(onClick = action, padding = 0.dp) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MarkTile(Mark.Scale, 32.dp)
-            Column(Modifier.weight(1f)) {
-                Text("小米体脂秤", style = MaterialTheme.typography.titleMedium)
-                DataCaption(caption)
-            }
-            if (owner != null) Surface(shape = CircleShape, color = Mark.Scale.ink.copy(alpha = .10f), contentColor = Mark.Scale.ink) {
-                Text("直接称重", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge)
-            }
-        }
+    when {
+        account == null -> ScaleCardRow("正在读取生活账号…")
+        account.isFailure -> ScaleCardRow("生活账号暂时无法读取", "重试", retry)
+        owner == null || app == null -> ScaleCardRow("连接生活账号后称重", "连接", connect)
+        else -> InlineScaleCard(app, DeviceOwner(owner.accountId, owner.generation, owner.subjectId))
     }
 }
 
@@ -293,18 +260,20 @@ private fun Reading.displayValue() = when {
 }
 
 @Composable private fun IndicatorTile(kind: Indicator, reading: Reading?, modifier: Modifier, retry: () -> Unit, open: () -> Unit) {
-    ShadowCard(modifier, onClick = open, padding = 14.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            MarkIcon(kind.mark, Modifier.size(17.dp))
-            Text(kind.label, style = MaterialTheme.typography.labelLarge)
-        }
-        if (reading == null) ReadingSkeleton() else {
-            if (reading.value.isNotBlank()) Text(reading.displayValue(), color = kind.mark.ink,
-                style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum", letterSpacing = (-.6).sp),
-                autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(15.sp, 24.sp), maxLines = 1)
-            if (reading.note.isNotBlank()) DataCaption(reading.note)
-            if (reading.failed) TextButton(onClick = retry) { Text("重试") }
-            LifeOfflineLabel(reading.cachedAt)
+    ShadowCard(modifier, onClick = open, padding = 0.dp) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MarkIcon(kind.mark, Modifier.size(17.dp))
+                Text(kind.label, style = MaterialTheme.typography.labelLarge)
+            }
+            if (reading == null) ReadingSkeleton() else {
+                Text(reading.displayValue().ifBlank { "—" }, color = if (reading.value.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else kind.mark.ink,
+                    style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum", letterSpacing = (-.6).sp),
+                    autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(15.sp, 24.sp), maxLines = 1)
+                if (reading.note.isNotBlank()) DataCaption(reading.note)
+                if (reading.failed) TextButton(onClick = retry) { Text("重试") }
+                LifeOfflineLabel(reading.cachedAt)
+            }
         }
     }
 }

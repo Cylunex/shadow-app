@@ -8,11 +8,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -45,6 +46,7 @@ class LifeHealthInsightsActivity:ComponentActivity() {
     private var visible by mutableIntStateOf(0)
     override fun onResume(){super.onResume();visible=kotlin.math.abs(visible)+1}
     override fun onPause(){visible=-kotlin.math.abs(visible);super.onPause()}
+    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState);enableEdgeToEdge();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val app=application as ShadowApp
@@ -62,21 +64,22 @@ class LifeHealthInsightsActivity:ComponentActivity() {
                     owner=s
                 }catch(c:CancellationException){throw c}catch(e:Exception){failure=e.message ?: "无法读取生活账号。"}
             }
-            Surface(Modifier.fillMaxSize()){Column(Modifier.safeDrawingPadding().fillMaxSize().padding(horizontal=16.dp)){
-                TextButton(onClick=::finish){Text("返回")}
+            Surface(Modifier.fillMaxSize()){Column(Modifier.safeDrawingPadding().fillMaxSize()){
+                val meal = intent.getStringExtra("meal")
+                TopAppBar(title = { Text(if (meal == null) "健康与饮食" else "单餐营养复盘") },
+                    navigationIcon = { IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
+                    windowInsets = WindowInsets(0))
                 val s=owner
                 if(s==null){if(failure==null)LinearProgressIndicator(Modifier.fillMaxWidth()) else Text(failure.orEmpty())}
                 else retained.SaveableStateProvider(libraryOwnerKey(s,"insights")){
                     val store=remember(s){LifeInsightStore(app,s)}
                     fun open(i:Intent){try {app.checkLifeAccount(s);child(i)} catch(e:IllegalStateException){owner=null;failure=e.message}}
-                    val meal=intent.getStringExtra("meal")
                     var tab by rememberSaveable{mutableStateOf(intent.getStringExtra("tab")?.takeIf{it in insightTabs} ?: "body")}
                     var date by rememberSaveable{mutableStateOf(intent.getStringExtra("date") ?: LocalDate.now().toString())}
                     val day=LocalDate.parse(date)
-                    Text(if(meal==null)"健康与饮食" else "单餐营养复盘",style=MaterialTheme.typography.headlineSmall)
                     if(meal==null){
                         InsightChoices(insightTabs,tab){tab=it}
-                        if(tab!="labs")JournalDateSelector(day,{date=it.toString()})
+                        if(tab!="labs")JournalDateSelector(day,{date=it.toString()}, compact = true)
                     }
                     val record:(String,String)->Unit={kind,id->open(LifeDayDetailActivity.intent(this@LifeHealthInsightsActivity,s,DayRecordTarget("health",kind,id,null)))}
                     key(tab) { when(tab){
@@ -88,12 +91,12 @@ class LifeHealthInsightsActivity:ComponentActivity() {
                         "activity","sleep"->InsightDaily(store,day,tab=="sleep",record,training={
                             open(LifeTrainingActivity.intent(this@LifeHealthInsightsActivity,s,date=day))
                         },recovery={open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Recovery,date=day))})
-                        "diet"->if(meal!=null)InsightRead(meal,{store.meal(meal)}){MealNutritionRead(it)}
+                        "diet"->if(meal!=null)Column(Modifier.padding(horizontal = 20.dp)) { InsightRead(meal,{store.meal(meal)}){MealNutritionRead(it)} }
                             else DietPeriodRead(store,day,ZoneId.systemDefault(),{base,refresh->DietDiaryActions(app,s,base,refresh)}){id->
                                 open(intent(this@LifeHealthInsightsActivity,s,"diet",day,id))
                             }
-                        "labs"->LabArchiveRead(store,{id->open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Labs,id))},
-                            {open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Labs))})
+                        "labs"->Column(Modifier.padding(horizontal = 20.dp)) { LabArchiveRead(store,{id->open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Labs,id))},
+                            {open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Labs))}) }
                     } }
                 }
             }}
@@ -112,9 +115,13 @@ class LifeHealthInsightsActivity:ComponentActivity() {
     if(data!=null)ready(data) else if(error!=null)JournalError(error.orEmpty()){retry++}
     else LinearProgressIndicator(Modifier.fillMaxWidth())
 }
-@Composable internal fun InsightChoices(labels:Map<String,String>,selected:String,pick:(String)->Unit){
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp)){
-        labels.forEach{(k,title)->FilterChip(selected==k,{pick(k)},label={Text(title)})}
+@Composable internal fun InsightChoices(labels: Map<String, String>, selected: String,
+    inset: androidx.compose.ui.unit.Dp = 20.dp, pick: (String) -> Unit) {
+    LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = inset),
+        horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        items(labels.keys.toList(), key = { it }) { id ->
+            FilterChip(selected == id, { pick(id) }, label = { Text(labels.getValue(id)) })
+        }
     }
 }
 @Composable internal fun InsightWindow(days:Int,options:List<Int>,pick:(Int)->Unit){
@@ -166,13 +173,13 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
     var chosen by rememberSaveable{mutableStateOf("weight")}
     var days by rememberSaveable{mutableIntStateOf(30)}
     val metric=chosen.takeIf{it in visible} ?: visible.keys.firstOrNull()
-    TextButton(onClick={configure(null,null)}){Text("选择显示指标与参考范围")}
+    TextButton(modifier = Modifier.padding(start = 12.dp), onClick={configure(null,null)}){Text("选择显示指标与参考范围")}
     if(metric==null){Text("当前已隐藏全部身体指标。");return}
     InsightChoices(visible,metric){chosen=it}
     InsightWindow(days,listOf(7,30,90)){days=it}
     InsightRead(Triple(metric,day,days),{store.trend(metric,day,days)}){trend->
         val strips=trend.series.filter{it.key !in prefs.hidden}
-        LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=18.dp)){
+        LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(start=20.dp, end=20.dp, bottom=18.dp)){
             if(strips.isEmpty())item{Text("本期没有可显示的${visible[metric]}记录。")}
             if(trend.truncated)item{Text("本期记录超过 1000 次，仅显示最近 1000 次。")}
             for(series in strips){

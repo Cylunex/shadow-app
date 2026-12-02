@@ -59,8 +59,10 @@ internal enum class Mark(val light: Long, val dark: Long, val path: String) {
     Quick(0xFF84562C, 0xFFEAC093, "M5 16L16 5L20 9L9 20L4 21Z M14 7L18 11"),
     More(0xFF5A5C6B, 0xFFC8C7D4, "M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z");
 
+    val domainColor: Color @Composable get() = Color(if (MaterialTheme.colorScheme.surface.luminance() < .4f) dark else light)
+
     val ink: Color @Composable get() {
-        val color = Color(if (MaterialTheme.colorScheme.surface.luminance() < .4f) dark else light)
+        val color = domainColor
         return if (LocalLosnaPalette.current) color.grayTone() else color
     }
 }
@@ -200,7 +202,7 @@ internal fun recordAmountText(value: String, currency: String?): String {
 
 @Composable internal fun AskAssistantBar(label: String = "问助手", enabled: Boolean = true, onClick: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surface) {
-        Column {
+        Column(Modifier.navigationBarsPadding()) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             AskAssistantButton(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), label, enabled, onClick)
         }

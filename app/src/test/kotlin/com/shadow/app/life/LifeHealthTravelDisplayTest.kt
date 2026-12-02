@@ -107,6 +107,12 @@ class LifeHealthTravelDisplayTest {
             ui.onNodeWithText("11/29").performClick()
             await("0 步")
             ui.onAllNodesWithText("183 kcal").assertCountEquals(0)
+            val displayDate = java.time.format.DateTimeFormatter.ofPattern(
+                if (day.year == LocalDate.now().year) "M月d日 E" else "yyyy年M月d日 E", java.util.Locale.CHINA)
+            ui.onNodeWithContentDescription("前一天").performClick()
+            await(day.minusDays(1).format(displayDate))
+            ui.onNodeWithContentDescription("后一天").performClick()
+            await(day.format(displayDate))
         }
     }
 

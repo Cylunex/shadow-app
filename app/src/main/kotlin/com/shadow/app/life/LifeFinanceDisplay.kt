@@ -8,6 +8,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.text.NumberFormat
+import java.util.Currency
+import java.util.Locale
 import org.json.JSONObject
 
 /** Draw only a dimensionless ratio. The surrounding labels retain the original precision and units. */
@@ -65,14 +68,32 @@ internal fun valueFraction(value: BigDecimal?, total: BigDecimal?): Float? {
 private fun JSONObject.decimal(key: String) = reviewText(key)?.toBigDecimalOrNull()
 private fun BigDecimal.shortValue() = stripTrailingZeros().toPlainString()
 
+internal fun ledgerAmount(raw: String, code: String, symbol: Boolean = true): String {
+    val amount = raw.toBigDecimalOrNull() ?: return raw
+    val currency = runCatching { Currency.getInstance(code) }.getOrNull()
+    val places = currency?.defaultFractionDigits?.takeIf { it >= 0 } ?: return raw
+    val text = NumberFormat.getNumberInstance(Locale.CHINA).apply {
+        minimumFractionDigits = places
+        maximumFractionDigits = places
+        roundingMode = RoundingMode.HALF_UP
+    }.format(amount.abs())
+    val prefix = if (!symbol) "" else when (code) {
+        "CNY" -> "¥"
+        "USD" -> "$"
+        else -> currency.getSymbol(Locale.CHINA).takeUnless { it == code }.orEmpty()
+    }
+    val negative = amount.setScale(places, RoundingMode.HALF_UP).signum() < 0
+    return (if (negative) "−" else "") + prefix + text
+}
+
 @Composable internal fun LedgerOverview(body: JSONObject, navigation: @Composable () -> Unit) {
     val totals = body.reviewRows("totals")
     if (totals.isEmpty()) Text("本月没有已确认的收支。")
     for (total in totals) {
         val currency = total.getString("currency")
-        ValuePanel("本月净支出 · $currency", total.getString("net_spending") + " " + currency) {
-            ValueFacts(listOf("支出原额" to total.getString("gross_expense"), "退款" to total.getString("refund"),
-                "收入" to total.getString("income")) + listOfNotNull(total.reviewText("net_cashflow")?.let { "净现金流" to it }))
+        ValuePanel("本月净支出 · $currency", ledgerAmount(total.getString("net_spending"), currency)) {
+            ValueFacts(listOf("支出原额" to ledgerAmount(total.getString("gross_expense"), currency, symbol = false), "退款" to ledgerAmount(total.getString("refund"), currency, symbol = false),
+                "收入" to ledgerAmount(total.getString("income"), currency, symbol = false)) + listOfNotNull(total.reviewText("net_cashflow")?.let { "净现金流" to ledgerAmount(it, currency, symbol = false) }))
         }
     }
     navigation()
@@ -91,13 +112,13 @@ private fun BigDecimal.shortValue() = stripTrailingZeros().toPlainString()
             val maximum = matched.mapNotNull { it.decimal("net_spending") }.maxOrNull()
             for (row in matched) {
                 val amount = row.getString("net_spending")
-                ValueEntry(row.getString("on"), "$amount $currency", listOfNotNull(row.reviewText("entries")?.let { "$it 笔记录" },
+                ValueEntry(row.getString("on"), ledgerAmount(amount, currency), listOfNotNull(row.reviewText("entries")?.let { "$it 笔记录" },
                     "退款超过支出".takeIf { amount.toBigDecimal().signum() < 0 }).joinToString(" · "), valueFraction(amount.toBigDecimal(), maximum))
             }
         } else {
             val matched = categories.filter { it.reviewText("currency") == currency }.sortedByDescending { it.decimal("gross_expense") }
             if (matched.isNotEmpty()) Text("分类支出 · $currency", style = MaterialTheme.typography.titleMedium)
-            for (row in matched) ValueEntry(row.reviewText("category") ?: "未分类", row.getString("gross_expense") + " " + currency,
+            for (row in matched) ValueEntry(row.reviewText("category") ?: "未分类", ledgerAmount(row.getString("gross_expense"), currency),
                 fraction = valueFraction(row.decimal("gross_expense"), total.decimal("gross_expense")))
         }
     }

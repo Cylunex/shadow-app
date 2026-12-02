@@ -26,72 +26,80 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
     val stats=linkedMapOf("steps" to "步数","active_minutes" to "活动分钟","calories_kcal" to "活动千卡")
     if(!sleep)InsightChoices(stats,metric){metric=it} else InsightWindow(days,listOf(7,30,90)){days=it}
     LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=20.dp)){
-        if(sleep)item { InsightRead(day to days,{store.sleep(day,days)}){v->
+        if(sleep)item { Column(Modifier.padding(horizontal = 20.dp)) { InsightRead(day to days,{store.sleep(day,days)}){v->
             Text("${v.getString("from")} 至 ${v.getString("to")} · 共 ${v.getInt("nights")} 晚",style=MaterialTheme.typography.titleMedium)
             val summary=v.readings(Triple("average_minutes","平均主睡眠","分钟"),Triple("at_least_seven_hours","满七小时","晚"),
                 Triple("average_efficiency_percent","平均睡眠效率","%"),Triple("efficiency_nights","有效效率记录","晚"),
                 Triple("deep_percent","深睡占比","%"),Triple("rem_percent","快速眼动占比","%"),Triple("average_bedtime","平均入睡",""),
                 Triple("bedtime_variation_minutes","入睡时间波动","分钟"))
             LifeMetricGrid(summary)
-        }}
-        item{OutlinedButton(onClick=if(sleep)recovery else training){Text(if(sleep)"晨起恢复记录" else "打开训练计划与组次")}}
+        }}}
         item{InsightRead(day to retry,{store.week(day)}){week->
             val points=week.mapNotNull{r->
                 val v=if(sleep)r.data?.optJSONObject("sleep")?.let(::asleepMinutes)?.toString() else r.data?.optJSONObject("activity")?.reviewText(metric)
                 v?.toDoubleOrNull()?.let{r.date to it}
             }
-            Text("近七天 · ${if(sleep)"主睡眠分钟" else stats[metric]}",style=MaterialTheme.typography.titleMedium)
-            val ink = if (!sleep && metric == "steps") Mark.Health.ink else MaterialTheme.colorScheme.primary
-            InsightChart(points, daily = true, ink = ink)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Column(Modifier.padding(horizontal = 20.dp)) {
+                Text("近七天 · ${if(sleep)"主睡眠分钟" else stats[metric]}",style=MaterialTheme.typography.titleMedium)
+                val ink = if (!sleep && metric == "steps") Mark.Health.ink else MaterialTheme.colorScheme.primary
+                InsightChart(points, daily = true, ink = ink)
+            }
+            LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 items(week.asReversed(), key = { it.date.toString() }) { date ->
                     FilterChip(selected == date.date.toString(), { selected = date.date.toString() },
                         label = { Text("${date.date.monthValue}/${date.date.dayOfMonth}") })
                 }
             }
-            for(r in week.filter { it.date.toString() == selected }) {
-                HorizontalDivider(Modifier.padding(vertical=8.dp))
-                Text(r.date.toString(),style=MaterialTheme.typography.titleMedium)
-                if(r.error!=null){Text(r.error);TextButton(onClick={retry++}){Text("重读当周")};continue}
-                val data=r.data
-                if(sleep){
-                    val main=data?.optJSONObject("sleep")
-                    if(main==null){Text("没有主睡眠记录");continue}
-                    val window=main.optJSONObject("window")
-                    val zone=window?.reviewText("time_zone")?.let{runCatching{ZoneId.of(it)}.getOrNull()}
-                    fun time(field:String):String?=window?.reviewText(field)?.let {raw->
-                        runCatching{java.time.Instant.parse(raw).atZone(zone ?: return@runCatching raw).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))}.getOrDefault(raw)
-                    }
-                    val details = main.readings(
-                        Triple("deep_minutes", "深睡", "分钟"), Triple("rem_minutes", "快速眼动", "分钟"),
-                        Triple("light_minutes", "浅睡", "分钟"), Triple("awake_minutes", "清醒", "分钟"),
-                        Triple("total_day_minutes", "当日记录含小睡", "分钟"),
-                    )
-                    val asleep = asleepMinutes(main)?.let { "入睡时长" to "$it 分钟" }
-                        ?: ("记录时段" to "${main.getInt("total_minutes")} 分钟")
-                    val interval = listOfNotNull(time("started_at"), time("ended_at")).joinToString(" 至 ")
-                    InsightFactCard("主睡眠", interval, listOf(asleep) + details) { record("sleep_session", main.getString("id")) }
-                    for (nap in main.reviewRows("naps")) {
-                        val duration = asleepMinutes(nap)?.let { "入睡时长" to "$it 分钟" }
-                            ?: ("记录时段" to "${nap.getInt("total_minutes")} 分钟")
-                        InsightFactCard("小睡", nap.getString("source_type"), listOf(duration)) { record("sleep_session", nap.getString("id")) }
-                    }
-                }else{
-                    val activity=data?.optJSONObject("activity")
-                    val summary=activity?.readings(Triple("steps","步数","步"),Triple("active_minutes","活跃","分钟"),Triple("calories_kcal","活动消耗","kcal")).orEmpty()
-                    if (summary.isEmpty()) Text("没有活动汇总") else LifeMetricGrid(summary)
-                    activity?.optJSONObject("steps_reconciliation")?.reviewText("selected_origin")?.let{Text("步数来源 $it")}
-                    activity?.reviewText("calories_source")?.let{Text("能量来源 "+mapOf("device_summary" to "设备汇总","workout_sum" to "训练合计","equal" to "设备与训练合计一致").getOrDefault(it,it))}
-                    for (workout in data?.reviewRows("workouts").orEmpty()) {
-                        InsightFactCard(trainingType(workout.getString("session_type")), "",
-                            workout.readings(Triple("duration_minutes","用时","分钟"), Triple("distance_km","距离","km"),
-                                Triple("calories_kcal","消耗","kcal"))) {
-                            record("workout_session", workout.getString("id"))
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                for(r in week.filter { it.date.toString() == selected }) {
+                    HorizontalDivider(Modifier.padding(vertical=8.dp))
+                    Text(r.date.toString(),style=MaterialTheme.typography.titleMedium)
+                    if(r.error!=null){Text(r.error);TextButton(onClick={retry++}){Text("重读当周")};continue}
+                    val data=r.data
+                    if(sleep){
+                        val main=data?.optJSONObject("sleep")
+                        if(main==null){Text("没有主睡眠记录");continue}
+                        val window=main.optJSONObject("window")
+                        val zone=window?.reviewText("time_zone")?.let{runCatching{ZoneId.of(it)}.getOrNull()}
+                        fun time(field:String):String?=window?.reviewText(field)?.let {raw->
+                            runCatching{java.time.Instant.parse(raw).atZone(zone ?: return@runCatching raw).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))}.getOrDefault(raw)
+                        }
+                        val details = main.readings(
+                            Triple("deep_minutes", "深睡", "分钟"), Triple("rem_minutes", "快速眼动", "分钟"),
+                            Triple("light_minutes", "浅睡", "分钟"), Triple("awake_minutes", "清醒", "分钟"),
+                            Triple("total_day_minutes", "当日记录含小睡", "分钟"),
+                        )
+                        val asleep = asleepMinutes(main)?.let { "入睡时长" to "$it 分钟" }
+                            ?: ("记录时段" to "${main.getInt("total_minutes")} 分钟")
+                        val interval = listOfNotNull(time("started_at"), time("ended_at")).joinToString(" 至 ")
+                        InsightFactCard("主睡眠", interval, listOf(asleep) + details) { record("sleep_session", main.getString("id")) }
+                        for (nap in main.reviewRows("naps")) {
+                            val duration = asleepMinutes(nap)?.let { "入睡时长" to "$it 分钟" }
+                                ?: ("记录时段" to "${nap.getInt("total_minutes")} 分钟")
+                            InsightFactCard("小睡", nap.getString("source_type"), listOf(duration)) { record("sleep_session", nap.getString("id")) }
+                        }
+                    }else{
+                        val activity=data?.optJSONObject("activity")
+                        val summary=activity?.readings(Triple("steps","步数","步"),Triple("active_minutes","活跃","分钟"),Triple("calories_kcal","活动消耗","kcal")).orEmpty()
+                        if (summary.isEmpty()) Text("没有活动汇总") else LifeMetricGrid(summary)
+                        activity?.optJSONObject("steps_reconciliation")?.reviewText("selected_origin")?.let{Text("步数来源 $it")}
+                        activity?.reviewText("calories_source")?.let{Text("能量来源 "+mapOf("device_summary" to "设备汇总","workout_sum" to "训练合计","equal" to "设备与训练合计一致").getOrDefault(it,it))}
+                        for (workout in data?.reviewRows("workouts").orEmpty()) {
+                            InsightFactCard(trainingType(workout.getString("session_type")), "",
+                                workout.readings(Triple("duration_minutes","用时","分钟"), Triple("distance_km","距离","km"),
+                                    Triple("calories_kcal","消耗","kcal"))) {
+                                record("workout_session", workout.getString("id"))
+                            }
                         }
                     }
                 }
             }
         }}
+        item {
+            TextButton(modifier = Modifier.padding(start = 12.dp), onClick = if (sleep) recovery else training) {
+                Text(if (sleep) "晨起恢复记录" else "训练计划与组次")
+            }
+        }
     }
 }
 
@@ -136,7 +144,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
         val wellness=r.getJSONObject("wellness")
         val curr=wellness.getJSONObject("current");val nutrients=curr.getJSONObject("nutrients")
         val weight=r.optJSONObject("weight")
-        LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(bottom=18.dp)){
+        LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(start=20.dp, end=20.dp, bottom=18.dp)){
             item{Text("${curr.getString("from")} 至 ${curr.getString("to")}",style=MaterialTheme.typography.titleMedium)
                 LifeMetricGrid(listOf("餐食记录" to "${curr.getInt("meals")} 餐", "本人确认记全" to "${r.getInt("recorded_complete_days")} 天",
                     "热量可比" to "${r.getInt("complete_energy_days")} 天"))}

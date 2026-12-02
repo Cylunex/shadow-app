@@ -95,6 +95,9 @@ class FoliantWorkspaceTest {
             else -> fail(path).let { JSONObject() }
         } })
         ui.onNodeWithText("基金持仓").assertIsDisplayed()
+        ui.onNodeWithText("¥1,950.60").assertIsDisplayed()
+        ui.onNodeWithText("核算日期 · " + shortDay("2026-11-20")).assertIsDisplayed()
+        ui.onNodeWithText("+2.60 元").assertIsDisplayed()
         capture("基金持仓")
         scroll("基金乙")
         ui.onNodeWithText("基金乙").performClick()

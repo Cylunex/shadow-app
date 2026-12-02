@@ -14,8 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.ui.Alignment
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -125,24 +123,9 @@ internal fun ScaleMeasurementPanel(
                 }
             }
             ShadowCard(padding = 12.dp) {
-                ShadowRow(Mark.Scale, if (showSetup) "收起秤设置" else "秤设置与体成分档案", titleMaxLines = 2, open = { showSetup = !showSetup })
+                ShadowRow(Mark.Scale, if (showSetup) "收起秤设置" else "体脂秤与身体档案", titleMaxLines = 2, open = { showSetup = !showSetup })
             }
             if (showSetup) scaleSetup()
-        }
-    }
-}
-
-
-@Composable internal fun ScaleMeasurementShortcut(onClick: () -> Unit) {
-    Surface(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.primaryContainer) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("小米体脂秤", style = MaterialTheme.typography.labelMedium)
-                Text("直接称重", style = MaterialTheme.typography.titleMedium)
-            }
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null)
         }
     }
 }

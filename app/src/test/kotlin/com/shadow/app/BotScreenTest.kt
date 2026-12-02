@@ -85,13 +85,6 @@ class BotScreenTest {
             compose.onNodeWithText("上次称重 · 91.1 kg").assertDoesNotExist()
             app.deviceSync.recordScale(session.accountId, "63.2", "XMTZC05HM", 2000, subjectId = session.subjectId)
             compose.waitUntil(5000) { compose.onAllNodesWithText("上次称重 · 63.2 kg").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("直接称重").performClick()
-            val launched = org.robolectric.Shadows.shadowOf(compose.activity).nextStartedActivity
-            val expected = com.shadow.app.life.DeviceSettingsActivity.measurementIntent(compose.activity, session)
-            assertEquals(expected.component, launched.component)
-            assertEquals(expected.action, launched.action)
-            assertEquals(session.subjectId, launched.getStringExtra("account_subject"))
-            assertEquals(session.accountId, launched.getStringExtra("account_id"))
             for ((label, name) in listOf("浅色" to "light", "深色" to "dark")) {
                 compose.onNodeWithText("我的").performClick()
                 compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
@@ -101,9 +94,35 @@ class BotScreenTest {
                 compose.onNodeWithText("65%").assertIsDisplayed()
                 val metricCard = compose.onNodeWithText("今日净支出").getUnclippedBoundsInRoot()
                 val navigation = compose.onNodeWithText("概览").getUnclippedBoundsInRoot()
-                assertTrue("首排指标卡应完整显示在底栏上方", metricCard.bottom <= navigation.top)
                 screenshot("dashboard-$name")
+                assertTrue("首排指标卡底部 ${metricCard.bottom} 应在底栏 ${navigation.top} 上方", metricCard.bottom <= navigation.top)
             }
+            val device = org.robolectric.Shadows.shadowOf(app)
+            device.grantPermissions(android.Manifest.permission.BLUETOOTH_SCAN, android.Manifest.permission.BLUETOOTH_CONNECT)
+            compose.onNodeWithText("称重").performClick()
+            val service = requireNotNull(device.nextStartedService)
+            assertEquals(com.shadow.life.ScaleScanService::class.java.name, service.component?.className)
+            assertEquals(session.subjectId, service.getStringExtra("account_subject"))
+            assertEquals(session.accountId, service.getStringExtra("account_id"))
+            assertEquals(session.generation, service.getLongExtra("account_generation", -1))
+            assertEquals(null, org.robolectric.Shadows.shadowOf(compose.activity).nextStartedActivity)
+            compose.onNodeWithText("今日概览").assertIsDisplayed()
+            val adapter = app.getSystemService(android.bluetooth.BluetoothManager::class.java).adapter
+            org.robolectric.Shadows.shadowOf(adapter).setState(android.bluetooth.BluetoothAdapter.STATE_ON)
+            val receiver = org.robolectric.Robolectric.buildService(com.shadow.life.ScaleScanService::class.java).create()
+            try {
+                compose.runOnIdle { receiver.get().onStartCommand(service, 0, 1) }
+                compose.onNodeWithText("取消").assertIsDisplayed()
+                compose.onNodeWithText("正在扫描，三分钟内上秤即可").assertIsDisplayed()
+                screenshot("dashboard-weighing")
+                compose.onNodeWithText("取消").performClick()
+                val cancel = requireNotNull(device.nextStartedService)
+                assertEquals(com.shadow.life.ScaleScanService.ACTION_CANCEL, cancel.action)
+                compose.runOnIdle { receiver.get().onStartCommand(cancel, 0, 2) }
+                compose.waitUntil(5_000) { app.deviceSync.current(session.accountId).scaleState == "cancelled" }
+                compose.waitUntil(5_000) { compose.onAllNodesWithText("已取消接收，已保存的读数会继续同步").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("称重").assertIsEnabled()
+            } finally { receiver.destroy() }
             val list = compose.onNode(hasScrollToIndexAction())
             list.performScrollToNode(hasText("编辑"))
             compose.onNodeWithText("编辑").performClick()
@@ -136,6 +155,48 @@ class BotScreenTest {
             compose.onNodeWithText("消费").assertIsDisplayed()
             screenshot("overview-" + mode.name.lowercase())
         }
+    }
+
+    @Test @Config(application = com.shadow.life.ShadowApp::class,
+        instrumentedPackages = ["androidx.security.crypto"],
+        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class])
+    fun scaleRequestsPermissionInPlaceAndDoesNotStartForAChangedAccount() {
+        val app = compose.activity.application as com.shadow.life.ShadowApp
+        val session = com.shadow.app.life.testLifeSession(app, "inline_permission")
+        val owner = com.shadow.app.life.DeviceOwner(session.accountId, session.generation, session.subjectId)
+        val phone = org.robolectric.Shadows.shadowOf(app)
+        val scan = android.Manifest.permission.BLUETOOTH_SCAN
+        val connect = android.Manifest.permission.BLUETOOTH_CONNECT
+        phone.denyPermissions(scan, connect)
+        var request: Int? = null
+        val registry = object : androidx.activity.result.ActivityResultRegistry() {
+            override fun <I, O> onLaunch(requestCode: Int, contract: androidx.activity.result.contract.ActivityResultContract<I, O>,
+                input: I, options: androidx.core.app.ActivityOptionsCompat?) {
+                assertEquals(setOf(scan, connect), (input as Array<*>).toSet())
+                request = requestCode
+            }
+        }
+        val registryOwner = object : androidx.activity.result.ActivityResultRegistryOwner {
+            override val activityResultRegistry = registry
+        }
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.activity.compose.LocalActivityResultRegistryOwner provides registryOwner) {
+                BotTheme { com.shadow.app.life.InlineScaleCard(app, owner) }
+            }
+        }
+        compose.onNodeWithText("称重").performClick()
+        compose.onNodeWithText("等待授权").assertIsDisplayed()
+        compose.runOnIdle { registry.dispatchResult(requireNotNull(request), mapOf(scan to false, connect to false)) }
+        compose.onNodeWithText("请允许蓝牙扫描权限后再称重。").assertIsDisplayed()
+        assertEquals(null, phone.nextStartedService)
+        compose.onNodeWithText("称重").performClick()
+        compose.runOnIdle {
+            com.shadow.app.life.testLifeSession(app, "another_owner")
+            phone.grantPermissions(scan, connect)
+            registry.dispatchResult(requireNotNull(request), mapOf(scan to true, connect to true))
+        }
+        compose.onNodeWithText("生活账号已变化，请重新称重。").assertIsDisplayed()
+        assertEquals(null, phone.nextStartedService)
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi") fun personalWorkspaceOpensWithoutAnAssistantAndReturnsToTheOriginOfSettings() {

@@ -27,17 +27,18 @@ internal fun mealEnergy(foods: List<JournalFood>): Pair<String,String>? {
         food.metric("energy_kcal")?.let { it * (food.metric("consumed_fraction") ?: BigDecimal.ONE) }
     }
     if (known.isEmpty()) return null
-    val amount = known.fold(BigDecimal.ZERO, BigDecimal::add).stripTrailingZeros().toPlainString()
+    val amount = known.fold(BigDecimal.ZERO, BigDecimal::add).setScale(0, java.math.RoundingMode.HALF_UP).toPlainString()
     val estimated = foods.count { it.estimated && it.metric("energy_kcal") != null }
     return "$amount 千卡" to listOfNotNull("按食用比例 · ${known.size}/${foods.size} 项有能量记录",
         "其中 $estimated 项估算".takeIf { estimated > 0 }).joinToString(" · ")
 }
 
-internal fun MealSnapshot.recordedTime(): String? = occurredAt?.let { stamp ->
+internal fun MealSnapshot.recordedTime(viewerZone: ZoneId = ZoneId.systemDefault()): String? = occurredAt?.let { stamp ->
     runCatching {
         val local = Instant.parse(stamp).atZone(ZoneId.of(zone))
         val clock = local.format(DateTimeFormatter.ofPattern(if (local.toLocalDate() == date) "HH:mm" else "yyyy-MM-dd HH:mm"))
-        "$clock UTC" + local.offset.id.takeUnless { it == "Z" }.orEmpty()
+        if (viewerZone.rules.getOffset(local.toInstant()) == local.offset) clock
+        else "$clock UTC" + local.offset.id.takeUnless { it == "Z" }.orEmpty()
     }.getOrNull()
 }
 

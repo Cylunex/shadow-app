@@ -46,8 +46,8 @@ internal fun lifeReading(kind: Indicator, card: HomeCard): Reading {
 @Composable internal fun activeOverviewOwner(app: ShadowApp?, resumed: Boolean, retry: Int): State<Result<ProductSession?>?> {
     var revision by remember(app) { mutableIntStateOf(0) }
     if (app != null) WatchLifeBrowseOwner(app) { revision++ }
-    return key(app, resumed, revision, retry) {
-        produceState<Result<ProductSession?>?>(null) {
+    return key(app, revision, retry) {
+        produceState<Result<ProductSession?>?>(null, resumed) {
             if (resumed) value = withContext(Dispatchers.IO) { runCatching { app?.sessions?.active() } }
         }
     }
@@ -71,9 +71,9 @@ internal fun lifeReading(kind: Indicator, card: HomeCard): Reading {
     val investment by key(identity, resumed, retry) {
         produceState<Reading?>(null) {
             if (!resumed) return@produceState
-            value = if (!FoliantClient.configured) Reading(note = "从投资入口查看可用账本") else try {
+            value = if (!FoliantClient.configured) Reading(note = "点击查看账本") else try {
                 val grant = withContext(Dispatchers.IO) { FoliantClient.activeGrant(SecureStateStore(context)) }
-                if (grant == null) Reading(note = "授权投资账本后可查看估值") else {
+                if (grant == null) Reading(note = "待授权账本") else {
                     val valuation = FoliantClient.read(context, "portfolio", grant.generation).optJSONObject("valuation")
                     val amount = valuation?.folioNumber("total_mv")
                     if (amount == null) Reading(note = "暂无估值快照") else Reading(amount.moneyText(), "元",

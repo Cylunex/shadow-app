@@ -209,7 +209,7 @@ class DeviceSettingsActivityTest {
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun homeShortcutLeadsStraightToMeasurementAndRendersSeparateReadingFields() {
+    fun homeWeighsInPlaceAndTheDevicePageShowsThePreviousReading() {
         RuntimeEnvironment.setFontScale(1.45f)
         val owner = testLifeSession(app, "measure_home").copy(apiBase = "http://127.0.0.1:1")
         app.sessions.save(owner)
@@ -217,18 +217,20 @@ class DeviceSettingsActivityTest {
         val appShadow = shadowOf(app)
         appShadow.grantPermissions(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
         val home = LifeWorkspaceActivity.intent(app, LifeWorkspacePage.Today)
-        val destination = ActivityScenario.launch<LifeWorkspaceActivity>(home).use { scenario ->
-            compose.waitUntil(8_000) { compose.onAllNodesWithText("直接称重").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("直接称重").assertIsDisplayed()
+        ActivityScenario.launch<LifeWorkspaceActivity>(home).use { scenario ->
+            compose.waitUntil(8_000) { compose.onAllNodesWithText("称重").fetchSemanticsNodes().isNotEmpty() }
             scaleScreenshot(scenario, "life-home-scale-shortcut")
             assertNull(appShadow.nextStartedService)
-            compose.onNodeWithText("直接称重").performClick()
-            var launched: Intent? = null
-            scenario.onActivity { launched = shadowOf(it).nextStartedActivity }
-            requireNotNull(launched)
+            compose.onNodeWithText("称重").performClick()
+            val service = requireNotNull(appShadow.nextStartedService)
+            assertEquals(ScaleScanService::class.java.name, service.component?.className)
+            assertEquals(owner.subjectId, service.getStringExtra("account_subject"))
+            scenario.onActivity { assertNull(shadowOf(it).nextStartedActivity) }
+            app.deviceSync.updateScale(owner.accountId, "timeout", "三分钟内未收到稳定读数")
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("三分钟内未收到稳定读数").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("称重").assertIsEnabled()
         }
-        assertEquals(DeviceSettingsActivity::class.java.name, destination.component?.className)
-        assertEquals(owner.subjectId, destination.getStringExtra("account_subject"))
+        val destination = DeviceSettingsActivity.measurementIntent(app, owner)
 
         val time = java.time.Instant.parse("2026-12-02T02:30:00Z").toEpochMilli()
         app.deviceSync.recordScale(owner.accountId, "63.20", "MJTZC01YM/S400", time, subjectId = owner.subjectId)

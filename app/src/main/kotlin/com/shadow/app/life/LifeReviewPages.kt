@@ -122,7 +122,7 @@ internal fun agendaProject(row:JSONObject):DayRecordTarget? {
     val current=dates.firstOrNull{it.getString("date")==picked} ?: dates.last()
     val date=LocalDate.parse(current.getString("date"))
     Text("按日核对",style=MaterialTheme.typography.titleMedium)
-    InsightChoices(labels,date.toString()){picked=it}
+    InsightChoices(labels,date.toString(), inset = 0.dp){picked=it}
     val energy=current.getJSONObject("nutrients").getJSONObject("energy_kcal")
     ReviewRow("$date · ${current.getInt("meals")} 餐",nutrientSummary("energy_kcal",energy)){meals(date)}
     current.optJSONObject("weight")?.let{w->ReviewRow("当天体重 ${w.getString("value")} ${w.getString("unit")}","查看原测量"){

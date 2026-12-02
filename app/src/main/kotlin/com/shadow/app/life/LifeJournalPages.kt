@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,7 +38,7 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
 }.format(this)
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun JournalDateSelector(date: LocalDate, onDate: (LocalDate) -> Unit, step: Boolean = true) {
+@Composable internal fun JournalDateSelector(date: LocalDate, onDate: (LocalDate) -> Unit, step: Boolean = true, compact: Boolean = false) {
     var choosing by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val onSelect by rememberUpdatedState(onDate)
@@ -44,11 +47,20 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
             choosing = false
             onSelect(LocalDate.of(year, month + 1, day))
         }, date.year, date.monthValue - 1, date.dayOfMonth)
+        if (compact) picker.setButton(android.content.DialogInterface.BUTTON_NEUTRAL, "今天") { _, _ -> onSelect(LocalDate.now()) }
         picker.setOnDismissListener { choosing = false }
         picker.show()
         onDispose { picker.setOnDismissListener(null); picker.dismiss() }
     }
-    Column {
+    if (compact) {
+        val format = if (date.year == LocalDate.now().year) DateTimeFormatter.ofPattern("M月d日 E", Locale.CHINA) else calendarDate
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            IconButton(onClick = { onDate(date.minusDays(1)) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "前一天") }
+            OutlinedButton(onClick = { choosing = true }) { Text(date.format(format)) }
+            IconButton(onClick = { onDate(date.plusDays(1)) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "后一天") }
+        }
+    } else Column {
         OutlinedButton(onClick = { choosing = true }) { Text(date.format(calendarDate)) }
         if (step) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(onClick = { onDate(date.minusDays(1)) }) { Text("前一天") }
