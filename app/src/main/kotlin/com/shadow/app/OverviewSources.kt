@@ -35,13 +35,18 @@ import kotlinx.coroutines.withContext
 
 private class OverviewAuthorization(val explanation: String) : Exception(explanation)
 
-private data class OverviewRow(val title: String, val subtitle: String, val open: () -> Unit)
+private data class OverviewRow(
+    val title: String, val subtitle: String, val fields: List<Pair<String, String>> = emptyList(), val open: () -> Unit,
+)
 
-@Composable private fun SourceRows(query: String, source: Any?, label: String, noResults: String, status: @Composable () -> Unit = {}, read: suspend () -> List<OverviewRow>) {
+@Composable private fun <T> SourceRows(
+    query: String, source: Any?, label: String, noResults: String,
+    status: @Composable () -> Unit = {}, render: @Composable (T) -> Unit, read: suspend () -> List<T>,
+) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     if (!lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return
     var retry by remember { mutableIntStateOf(0) }
-    var result by remember(query, source, retry) { mutableStateOf<List<OverviewRow>?>(null) }
+    var result by remember(query, source, retry) { mutableStateOf<List<T>?>(null) }
     var grantMessage by remember(query, source, retry) { mutableStateOf<String?>(null) }
     var failed by remember(query, source, retry) { mutableStateOf(false) }
     LaunchedEffect(query, source, retry) {
@@ -65,18 +70,24 @@ private data class OverviewRow(val title: String, val subtitle: String, val open
             result!!.isEmpty() -> Text(noResults)
             else -> result.orEmpty().forEachIndexed { index, row ->
                 if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Row(Modifier.fillMaxWidth().clickable(onClick = row.open).padding(vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(row.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (row.subtitle.isNotBlank()) Text(row.subtitle, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                render(row)
             }
         }
         if (result != null) IconButton(onClick = { retry++ }, modifier = Modifier.align(Alignment.End)) { Icon(Icons.Outlined.Refresh, "刷新${label}摘要") }
+    }
+}
+
+@Composable private fun OverviewReading(row: OverviewRow) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = row.open).padding(vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(row.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (row.subtitle.isNotBlank()) DataCaption(row.subtitle)
+            }
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        MetricGrid(row.fields, MaterialTheme.typography.titleMedium, MaterialTheme.colorScheme.surfaceContainerLow)
     }
 }
 
@@ -105,30 +116,32 @@ private data class OverviewRow(val title: String, val subtitle: String, val open
         else if (checked) fallback()
         return
     }
+    if (query.isEmpty()) ScaleMeasurementShortcut {
+        context.startActivity(DeviceSettingsActivity.measurementIntent(context, current))
+    }
     var cachedAt by remember(query, current) { mutableStateOf<Long?>(null) }
     SourceRows(query, current, "生活", if (query.isEmpty()) "今天暂无生活记录" else "没有找到生活记录",
-        status = { LifeOfflineLabel(cachedAt) }) {
+        status = { LifeOfflineLabel(cachedAt) }, render = { row: CollectionRow ->
+            CollectionRecord(row, preview = null) {
+                val target = if (row.library) LifeReferenceActivity.forAccount(context, row.id, current.accountId, current.subjectId)
+                    else LifeDayDetailActivity.intent(context, current, requireNotNull(row.target))
+                launch.value(target)
+            }
+        }) {
         val rows = if (query.isEmpty()) {
             val zone = ZoneId.systemDefault()
             val today = LocalDate.now(zone)
             val snapshot = readLifeBrowseJson(app, current, dayPath(today, zone, null))
             val day = readDaySlice(snapshot.value, today, zone)
             cachedAt = snapshot.cachedAt
-            day.items.map { CollectionRow(it.libraryId ?: it.key, it.title,
-                listOfNotNull(it.time, it.amount).joinToString(" · "), it.detail, it.libraryId != null) }
+            day.items.map(DayEvent::collectionRow)
         } else {
             val search = LifeCollection.Search
             val snapshot = readLifeBrowseJson(app, current, search.path(query, null))
             cachedAt = snapshot.cachedAt
             search.page(snapshot.value, query).rows
         }
-        rows.filter { it.library || it.target?.path != null }.take(3).map { row ->
-            OverviewRow(row.title, row.subtitle) {
-                val target = if (row.library) LifeReferenceActivity.forAccount(context, row.id, current.accountId, current.subjectId)
-                    else LifeDayDetailActivity.intent(context, current, requireNotNull(row.target))
-                launch.value(target)
-            }
-        }
+        rows.filter { it.library || it.target?.path != null }.take(3)
     }
 }
 
@@ -136,7 +149,7 @@ private data class OverviewRow(val title: String, val subtitle: String, val open
     val context = LocalContext.current
     val store = remember(context) { SecureStateStore(context) }
     val identityRevision by FoliantClient.identityChanges.collectAsState()
-    SourceRows(query, store to identityRevision, "投资", "没有匹配的持仓或成交") {
+    SourceRows(query, store to identityRevision, "投资", "没有匹配的持仓或成交", render = { row: OverviewRow -> OverviewReading(row) }) {
         val generation = withContext(Dispatchers.IO) { FoliantClient.generation(store) }
             ?: throw OverviewAuthorization("授权后可查看投资账本。")
         val scope = withContext(Dispatchers.IO) { FoliantClient.ledgerScope(store) }
@@ -144,8 +157,9 @@ private data class OverviewRow(val title: String, val subtitle: String, val open
         val data = FoliantClient.read(context, "portfolio", generation)
         val summary = if (query.isEmpty()) {
             val valuation = data.optJSONObject("valuation")
-            listOf(OverviewRow(valuation?.let { "组合市值  ${it.get("total_mv")} 元" } ?: "暂无组合估值",
-                listOfNotNull(valuation?.optString("snap_date"), "持仓 ${data.getInt("holdings_count")} 项").joinToString(" · ")) {
+            listOf(OverviewRow("投资组合", valuation?.folioText("snap_date")?.let { "最近估值 $it" }.orEmpty(),
+                listOf("组合市值" to (valuation?.folioNumber("total_mv")?.let { "${it.investmentText()} 元" } ?: "暂无估值"),
+                    "持仓证券" to (data.folioText("holdings_count")?.let { "$it 项" } ?: "未提供"))) {
                 vm.navigate(Destination.Investments)
             })
         } else {
@@ -153,7 +167,9 @@ private data class OverviewRow(val title: String, val subtitle: String, val open
             (0 until holdings.length()).map { holdings.getJSONObject(it) }.filter {
                 it.optString("name").contains(query, true) || it.optString("code").contains(query, true)
             }.take(3).map { row ->
-                OverviewRow("持仓 · ${row.getString("name")} · ${row.getString("code")}", "数量 ${row.get("quantity")}") {
+                OverviewRow(row.getString("name"), "持仓 · ${row.getString("code")}",
+                    listOf("持仓数量" to row.folioNumber("quantity").investmentText(),
+                        "单位成本（元）" to row.folioNumber("cost_price").investmentText())) {
                     vm.navigate(Destination.InvestmentHolding(row.getString("code"), scope))
                 }
             }
@@ -163,7 +179,9 @@ private data class OverviewRow(val title: String, val subtitle: String, val open
         summary + (0 until minOf(limit, trades.length())).map { i ->
             val row = trades.getJSONObject(i)
             val target = Destination.InvestmentTrade(row.getLong("id"), scope)
-            OverviewRow("${row.getString("name")} · ${row.getString("code")}", "${row.getString("trade_type")} · ${row.getString("trade_time")}") {
+            val trade = TradeTime.parse(row.folioText("trade_time"))
+            OverviewRow(row.getString("name"), listOfNotNull(row.folioText("code"), row.folioText("trade_type")).joinToString(" · "),
+                listOf("成交时间" to "${trade.day} ${trade.time}", "成交金额（元）" to row.folioNumber("amount").investmentText())) {
                 vm.navigate(target)
             }
         }
@@ -171,9 +189,10 @@ private data class OverviewRow(val title: String, val subtitle: String, val open
 }
 
 @Composable internal fun AssistantOverview(query: String, vm: BotViewModel, roles: List<String>, state: ScreenState) {
-    SourceRows(query, vm.overviewSessionKey to roles, "助手", if (query.isEmpty()) "暂无进行中的事项" else "没有找到相关事项") {
+    SourceRows(query, vm.overviewSessionKey to roles, "助手", if (query.isEmpty()) "暂无进行中的事项" else "没有找到相关事项", render = { row: OverviewRow -> OverviewReading(row) }) {
         vm.overviewWorks(query).map { work ->
-            OverviewRow(work.goal, state.bot.roles.firstOrNull { it.id == work.entryId }?.name.orEmpty()) { vm.openOverviewWork(work) }
+            OverviewRow(work.goal, state.bot.roles.firstOrNull { it.id == work.entryId }?.name.orEmpty(),
+                listOf("进展" to if (work.paused) "已暂停" else workState(work.state))) { vm.openOverviewWork(work) }
         }
     }
 }

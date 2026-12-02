@@ -44,7 +44,7 @@ internal fun BigDecimal?.investmentText(): String {
 private val tradingZone = ZoneId.of("Asia/Shanghai")
 private val timeText = DateTimeFormatter.ofPattern("HH:mm:ss")
 
-private data class TradeTime(val day: String, val time: String) {
+internal data class TradeTime(val day: String, val time: String) {
     companion object {
         fun parse(raw: String?): TradeTime {
             val source = raw?.replace(' ', 'T') ?: return TradeTime("日期未提供", "—")
@@ -175,9 +175,9 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                         }
                         Text("${row.folioText("code") ?: "—"} · ${trade.stamp.time}", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("${row.folioNumber("amount").investmentText()} 元", style = MaterialTheme.typography.titleLarge)
-                        Text("数量 ${row.folioNumber("quantity").investmentText()} · 单价 ${row.folioNumber("price").investmentText()} 元",
-                            style = MaterialTheme.typography.bodyMedium)
+                        FolioMetrics("成交金额（元）" to row.folioNumber("amount").investmentText(),
+                            "成交数量" to row.folioNumber("quantity").investmentText(),
+                            "成交单价（元）" to row.folioNumber("price").investmentText())
                     }
                 }
             }
@@ -219,10 +219,14 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
             for ((side, trades) in sides) {
                 val amount = amounts[side]
                 val label = amount?.let { "${it.investmentText()} 元" } ?: "金额未完整"
-                Text("$side ${trades.size} 笔 · $label", style = MaterialTheme.typography.titleMedium)
-                if (comparable && amount != null) {
-                    LinearProgressIndicator(progress = { amount.divide(denominator, MathContext.DECIMAL64).toFloat() },
-                        modifier = Modifier.fillMaxWidth(), color = if (side == "买入") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary)
+                Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("$side ${trades.size} 笔 · $label", style = MaterialTheme.typography.titleMedium)
+                        if (comparable && amount != null) {
+                            LinearProgressIndicator(progress = { amount.divide(denominator, MathContext.DECIMAL64).toFloat() },
+                                modifier = Modifier.fillMaxWidth(), color = if (side == "买入") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary)
+                        }
+                    }
                 }
             }
             Text(if (expanded) "收起明细" else "查看逐笔明细", style = MaterialTheme.typography.labelLarge,

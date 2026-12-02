@@ -42,12 +42,14 @@ internal fun valueFraction(value: BigDecimal?, total: BigDecimal?): Float? {
 }
 
 @Composable internal fun ValueEntry(title: String, value: String, detail: String = "", fraction: Float? = null,
-                                     warning: Boolean = false, open: (() -> Unit)? = null) {
+                                     warning: Boolean = false, measurements: List<Pair<String, String>> = emptyList(),
+                                     open: (() -> Unit)? = null) {
     val content: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(value, style = MaterialTheme.typography.titleLarge)
             ValueBar(fraction, warning)
+            com.shadow.app.MetricGrid(measurements, MaterialTheme.typography.titleMedium, MaterialTheme.colorScheme.surfaceContainerHigh)
             if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

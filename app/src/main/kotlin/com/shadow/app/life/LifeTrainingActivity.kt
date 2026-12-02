@@ -204,7 +204,6 @@ class LifeTrainingActivity : ComponentActivity() {
         }
     }
 }
-private fun trainingType(value: String) = if (value == "strength_training") "力量训练" else lifeRecordLabel(value) ?: value
 @Composable private fun TrainingFactPage(fact: JSONObject, onPlan: (String)->Unit, discuss: @Composable ()->Unit) {
     val detail = fact.optJSONObject("detail")
     val strength = detail?.optJSONObject("strength_session")?.takeIf { it.optInt("version") == 1 }

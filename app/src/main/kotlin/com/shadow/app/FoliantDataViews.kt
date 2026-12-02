@@ -14,7 +14,7 @@ import java.math.BigDecimal
 import java.math.MathContext
 
 @Composable internal fun FolioMetrics(vararg metrics: Pair<String, String>) =
-    MetricGrid(metrics.toList(), MaterialTheme.typography.titleMedium, MaterialTheme.colorScheme.surfaceContainerLow)
+    MetricGrid(metrics.toList(), MaterialTheme.typography.titleMedium, MaterialTheme.colorScheme.surfaceContainerHigh)
 
 @Composable internal fun FolioBadge(label: String, accent: Boolean = false) {
     val colors = MaterialTheme.colorScheme

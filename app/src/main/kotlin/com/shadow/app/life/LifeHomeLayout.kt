@@ -18,7 +18,7 @@ internal enum class HomeSection(val title:String,val legacy:String?,val compacta
     Health("健康总览","health",true), Sleep("睡眠","sleep",true), Activity("当天运动","activity",true),
     Training("训练安排","training"), Agenda("到期账单","agenda"), Travel("当前行程","travel"),
     Capture("采集与回顾","capture_overview"), Items("物品","items"), Plans("生活项目","plans"),
-    Library("当天资料","library"), Scale("小米体脂秤","scale"), TravelMap("地图与到访","travel_map"),
+    Library("当天资料","library"), Scale("体脂秤最近读数","scale"), TravelMap("地图与到访","travel_map"),
     Devices("其他数据源","device_sync"), Tools("生活功能",null)
 }
 internal data class HomeTile(val section:HomeSection,val visible:Boolean,val compact:Boolean=false)

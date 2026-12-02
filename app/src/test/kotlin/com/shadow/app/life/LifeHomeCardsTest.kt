@@ -30,6 +30,8 @@ class LifeHomeCardsTest {
         val d=JSONObject("""{"occurred_on":"2026-11-30","result":{"facts":[{"kind":"measurement","id":"measure_fixture","key":"weight","value":"61.5","unit":"kg"}],"activity":{"steps":0,"active_minutes":null},"workouts":[{"session_type":"strength_training","id":"workout_fixture","duration_minutes":20}],"sleep":{"id":"sleep_original","total_minutes":360,"total_day_minutes":400,"naps":[{"id":"sleep_fixture_nap","total_minutes":40}]}}}""")
         val cards=homeHealthCards(d,date)
         assertEquals("0 步",cards.getValue(HomeSection.Activity).summary)
+        assertEquals(listOf("步数" to "0 步"), cards.getValue(HomeSection.Activity).metrics)
+        assertEquals(listOf("实测读数" to "61.5 kg"), cards.getValue(HomeSection.Body).lines.single().readings)
         assertEquals("workout_fixture",cards.getValue(HomeSection.Activity).lines.single().target!!.id)
         assertEquals(listOf("sleep_original","sleep_fixture_nap"),cards.getValue(HomeSection.Sleep).lines.map{it.target!!.id})
         assertTrue(cards.getValue(HomeSection.Sleep).summary.contains("400"))

@@ -32,6 +32,23 @@ internal data class DayEvent(
     val time: String?, val amount: String?, val related: List<String>,
     val detail: DayRecordTarget? = null, val libraryId: String? = null,
 )
+internal fun DayEvent.collectionRow() = CollectionRow(
+    id = libraryId ?: detail?.id ?: key,
+    title = title,
+    subtitle = "",
+    target = detail,
+    library = libraryId != null,
+    previewData = when {
+        key.startsWith("money/") -> CollectionPreview.Money(amount, null)
+        libraryId != null -> CollectionPreview.Library("资料", null, null)
+        else -> CollectionPreview.Event(detail?.domain ?: key.substringBefore('/'))
+    },
+    date = time,
+    kindLabel = detail?.kind?.let(::recordKindTitle) ?: domain,
+    supporting = related.takeIf { it.isNotEmpty() }?.joinToString("、"),
+    key = key,
+)
+
 internal data class DaySlice(
     val date: LocalDate, val asOf: String, val domains: Set<String>, val total: Int,
     val items: List<DayEvent>, val next: String?, val cachedAt: Long? = null,

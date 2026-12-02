@@ -143,7 +143,8 @@ class LifeValueDisplayTest {
                 ui.onNodeWithText("午间").performScrollTo().assertIsDisplayed()
                 screenshot(scene,"life-spending-times.png")
                 ui.onNodeWithText("月份").performScrollTo().performClick()
-                ui.onNodeWithText("净支出 18.12 USD",substring=true).performScrollTo().assertIsDisplayed()
+                ui.onNodeWithText("18.12 USD").performScrollTo().assertIsDisplayed()
+                ui.onNode(hasText("净支出") and hasText("18.12 USD")).assertExists()
                 ui.onNodeWithText("商品排行").performScrollTo().performClick()
                 ui.onNodeWithText("米饭").performScrollTo().performClick()
                 scene.onActivity {

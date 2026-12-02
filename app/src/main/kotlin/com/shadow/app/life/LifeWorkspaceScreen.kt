@@ -128,6 +128,8 @@ internal fun LifeWorkspaceContent(
         var tiles by remember(layout) { mutableStateOf(layout.read()) }
         val homeApp=context.applicationContext as? com.shadow.life.ShadowApp
         val onHome=page==LifeWorkspacePage.Today && mealId==null && form==null && !showQueue && !wrongOwner && !state.verifyingOwner && state.accountId!=null && onOpenHome!=null
+        val measure = onOpenHome?.takeIf { !wrongOwner && !state.verifyingOwner && state.subjectId != null && state.sessionGeneration != null }
+            ?.let { open -> { open(HomeSection.Scale, null) } }
         val activeTiles=tiles.filter(HomeTile::visible).mapTo(mutableSetOf()){it.section}
         val expandedTiles=tiles.filter{it.visible && !it.compact}.mapTo(mutableSetOf()){it.section}
         var homeRevision by remember{mutableIntStateOf(0)}
@@ -137,9 +139,23 @@ internal fun LifeWorkspaceContent(
             try{
                 val current=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){homeApp.sessions.active()}
                 check(current!=null && current.accountId==state.accountId && current.subjectId==state.subjectId && current.generation==state.sessionGeneration)
-                loadHomeCards(homeApp,current,state.date,activeTiles,expandedTiles){homeCards.putAll(it)}
+                loadHomeCards(homeApp,current,state.date,activeTiles - HomeSection.Scale,expandedTiles){homeCards.putAll(it)}
             }catch(c:kotlinx.coroutines.CancellationException){throw c}
-            catch(e:Exception){homeCards.putAll(activeTiles.associateWith{HomeCard("无法读取此账号的首页数据。",error=true)})}
+            catch(e:Exception){homeCards.putAll((activeTiles - HomeSection.Scale).associateWith{HomeCard("无法读取此账号的首页数据。",error=true)})}
+        }
+        val showScaleReading = onHome && HomeSection.Scale in activeTiles
+        LaunchedEffect(showScaleReading, homeRevision, state.accountId, state.subjectId, state.sessionGeneration, state.date) {
+            val account = state.accountId ?: return@LaunchedEffect
+            val subject = state.subjectId ?: return@LaunchedEffect
+            if (showScaleReading && homeApp != null) {
+                try {
+                    homeApp.deviceSync.observe(account).collect { status -> homeCards[HomeSection.Scale] = homeScaleCard(status, subject) }
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    homeCards[HomeSection.Scale] = HomeCard("本机读数暂时无法读取。", error = true)
+                }
+            }
         }
         LaunchedEffect(layout,state.verifyingOwner){if(!state.verifyingOwner)tiles=layout.read()}
         if (editingHome && !wrongOwner && state.accountId != null) HomeLayoutEditor(tiles, { tiles = it; layout.save(it) }) { editingHome = false }
@@ -325,6 +341,7 @@ internal fun LifeWorkspaceContent(
                             }
                             when (page) {
                                 LifeWorkspacePage.Today -> {
+                                    measure?.let { start -> item(key = "weigh") { ScaleMeasurementShortcut(start) } }
                                     item { JournalDateSelector(state.date, onDate) }
                                     if(onFeatures!=null || onSearch!=null)item{
                                         FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -376,6 +393,7 @@ internal fun LifeWorkspaceContent(
                                     mealList(state, onRefresh, onMeal = { mealId = it })
                                 }
                                 LifeWorkspacePage.Weight -> {
+                                    measure?.let { start -> item(key = "weigh") { ScaleMeasurementShortcut(start) } }
                                     item { JournalDateSelector(state.date, onDate) }
                                     weightHistory(state, onRefresh, onRecord = { form = JournalForm.Weight }, onDiscuss.takeIf { state.weightsCachedAt == null }, onWeightSample, datedWeightTrend)
                                 }

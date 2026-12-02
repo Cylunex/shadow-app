@@ -1,5 +1,7 @@
 package com.shadow.app
 
+import com.shadow.app.life.DataCaption
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -246,11 +248,10 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
                             row.folioText("txn_type")?.let { FolioBadge(it) }
                             day?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
                         }
-                        row.folioNumber("amount")?.let { Text(row.folioValue("amount", " 元"), style = MaterialTheme.typography.titleLarge) }
-                        val legs = listOfNotNull(row.folioNumber("shares")?.let { "份额 " + row.folioValue("shares", places = 6) },
-                            row.folioNumber("nav")?.let { "成交净值 " + row.folioValue("nav", places = 6) },
-                            row.folioNumber("fee")?.let { "费用 " + row.folioValue("fee", " 元") })
-                        if (legs.isNotEmpty()) Text(legs.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+                        val fields = listOf("amount" to "金额（元）", "shares" to "份额", "nav" to "成交净值", "fee" to "费用（元）")
+                            .mapNotNull { (key, label) -> row.folioNumber(key)?.let { label to it.investmentText() } }
+                        if (fields.isEmpty()) DataCaption("金额与份额未提供")
+                        else FolioMetrics(*fields.toTypedArray())
                         if (row.folioText("history_status") == "legacy_unverified") Text("历史流水 · 尚未核验",
                             style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

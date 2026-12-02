@@ -3,6 +3,9 @@ package com.shadow.app.life
 import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import java.io.File
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -25,6 +28,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], instrumentedPackages = ["androidx.security.crypto"],
@@ -201,6 +205,89 @@ class DeviceSettingsActivityTest {
             compose.onNodeWithText("生活账号已变化，请在当前账号重新操作。").assertIsDisplayed()
             assertEquals("", com.shadow.life.ScalePreferences(app).bodyProfile(checkNotNull(app.sessions.active())).heightCm)
             assertEquals("165", com.shadow.life.ScalePreferences(app).bodyProfile(owner).heightCm)
+        }
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun homeShortcutLeadsStraightToMeasurementAndRendersSeparateReadingFields() {
+        RuntimeEnvironment.setFontScale(1.45f)
+        val owner = testLifeSession(app, "measure_home").copy(apiBase = "http://127.0.0.1:1")
+        app.sessions.save(owner)
+        app.sessions.activate(owner.accountId)
+        val appShadow = shadowOf(app)
+        appShadow.grantPermissions(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        val home = LifeWorkspaceActivity.intent(app, LifeWorkspacePage.Today)
+        val destination = ActivityScenario.launch<LifeWorkspaceActivity>(home).use { scenario ->
+            compose.waitUntil(8_000) { compose.onAllNodesWithText("直接称重").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("直接称重").assertIsDisplayed()
+            scaleScreenshot(scenario, "life-home-scale-shortcut")
+            assertNull(appShadow.nextStartedService)
+            compose.onNodeWithText("直接称重").performClick()
+            var launched: Intent? = null
+            scenario.onActivity { launched = shadowOf(it).nextStartedActivity }
+            requireNotNull(launched)
+        }
+        assertEquals(DeviceSettingsActivity::class.java.name, destination.component?.className)
+        assertEquals(owner.subjectId, destination.getStringExtra("account_subject"))
+
+        val time = java.time.Instant.parse("2026-12-02T02:30:00Z").toEpochMilli()
+        app.deviceSync.recordScale(owner.accountId, "63.20", "MJTZC01YM/S400", time, subjectId = owner.subjectId)
+        runBlocking { withTimeout(5_000) { app.deviceSync.observe(owner.accountId).first { it.scaleLastWeight == "63.20" } } }
+        ActivityScenario.launch<DeviceSettingsActivity>(destination).use { scenario ->
+            val service = appShadow.nextStartedService
+            assertEquals(ScaleScanService::class.java.name, service?.component?.className)
+            assertEquals(owner.subjectId, service?.getStringExtra("account_subject"))
+            assertEquals(owner.generation, service?.getLongExtra("account_generation", -1))
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("63.20 kg").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("小米体脂秤").assertIsDisplayed()
+            compose.onNodeWithText("测量设备").assertExists()
+            compose.onNodeWithText("小米体脂秤 S400").assertExists()
+            compose.onNodeWithText("测量时间").assertExists()
+            compose.onNodeWithText("同步状态与离线队列").assertDoesNotExist()
+            scaleScreenshot(scenario, "life-scale-measurement")
+            scenario.recreate()
+            compose.onNodeWithText("小米体脂秤").assertIsDisplayed()
+            assertNull(appShadow.nextStartedService)
+        }
+    }
+
+    @Test fun staleMeasurementShortcutCannotStartForAReplacementAccount() {
+        val owner = testLifeSession(app, "scale_old")
+        val route = DeviceSettingsActivity.measurementIntent(app, owner)
+        login("scale_new")
+        ActivityScenario.launch<DeviceSettingsActivity>(route).use {
+            compose.onNodeWithText("生活账号已变化，请从当前账号重新进入称重。").assertIsDisplayed()
+            assertNull(shadowOf(app).nextStartedService)
+        }
+    }
+
+    @Test fun switchingBluetoothOnIsReachableFromTheMeasurementError() {
+        val owner = testLifeSession(app, "scale_bluetooth")
+        val appShadow = shadowOf(app)
+        appShadow.grantPermissions(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        val route = DeviceSettingsActivity.measurementIntent(app, owner)
+        ActivityScenario.launch<DeviceSettingsActivity>(route).use { scenario ->
+            requireNotNull(appShadow.nextStartedService)
+            app.deviceSync.updateScale(owner.accountId, "bluetooth_off", "蓝牙未开启")
+            compose.waitUntil(6_000) { compose.onAllNodesWithText("打开蓝牙设置").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("蓝牙未开启").assertIsDisplayed()
+            compose.onNodeWithText("打开蓝牙设置").performClick()
+            scenario.onActivity { host ->
+                assertEquals(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS, shadowOf(host).nextStartedActivity?.action)
+            }
+            assertNull(appShadow.nextStartedService)
+        }
+    }
+
+    private fun <T : androidx.activity.ComponentActivity> scaleScreenshot(scenario: ActivityScenario<T>, filename: String) {
+        val directory = System.getProperty("botScreenshots")?.let(::File) ?: return
+        scenario.onActivity { host ->
+            val view = host.window.decorView
+            val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(image))
+            directory.mkdirs()
+            File(directory, "$filename.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            image.recycle()
         }
     }
 

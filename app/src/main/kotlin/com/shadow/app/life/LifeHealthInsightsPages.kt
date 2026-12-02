@@ -13,9 +13,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import org.json.JSONObject
 
-private fun JSONObject.facts(vararg fields:Triple<String,String,String>):List<String> = fields.mapNotNull{(key,name,unit)->
-    reviewText(key)?.let{"$name $it $unit".trimEnd()}
-}
 private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
     (0 until arr.length()).joinToString("、"){i-> val k=arr.getString(i);dietGroups[k] ?: k }
 }.orEmpty()
@@ -63,20 +60,47 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
                     fun time(field:String):String?=window?.reviewText(field)?.let {raw->
                         runCatching{java.time.Instant.parse(raw).atZone(zone ?: return@runCatching raw).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))}.getOrDefault(raw)
                     }
-                    val details=main.facts(Triple("deep_minutes","深睡","分钟"),Triple("rem_minutes","快速眼动","分钟"),Triple("light_minutes","浅睡","分钟"),
-                        Triple("awake_minutes","清醒","分钟"),Triple("total_day_minutes","含小睡","分钟"))
-                    ReviewRow(asleepMinutes(main)?.let{"主睡眠 $it 分钟"} ?: "睡眠记录 ${main.getInt("total_minutes")} 分钟 · 入睡时长未知",listOfNotNull(listOfNotNull(time("started_at"),time("ended_at")).joinToString(" 至 ").ifBlank{null},details.joinToString(" · ")).joinToString("\n")){record("sleep_session",main.getString("id"))}
-                    for(nap in main.reviewRows("naps"))ReviewRow(asleepMinutes(nap)?.let{"小睡 $it 分钟"} ?: "小睡记录 ${nap.getInt("total_minutes")} 分钟 · 入睡时长未知",nap.getString("source_type")){record("sleep_session",nap.getString("id"))}
+                    val details = main.readings(
+                        Triple("deep_minutes", "深睡", "分钟"), Triple("rem_minutes", "快速眼动", "分钟"),
+                        Triple("light_minutes", "浅睡", "分钟"), Triple("awake_minutes", "清醒", "分钟"),
+                        Triple("total_day_minutes", "当日记录含小睡", "分钟"),
+                    )
+                    val asleep = asleepMinutes(main)?.let { "入睡时长" to "$it 分钟" }
+                        ?: ("记录时段" to "${main.getInt("total_minutes")} 分钟")
+                    val interval = listOfNotNull(time("started_at"), time("ended_at")).joinToString(" 至 ")
+                    InsightFactCard("主睡眠", interval, listOf(asleep) + details) { record("sleep_session", main.getString("id")) }
+                    for (nap in main.reviewRows("naps")) {
+                        val duration = asleepMinutes(nap)?.let { "入睡时长" to "$it 分钟" }
+                            ?: ("记录时段" to "${nap.getInt("total_minutes")} 分钟")
+                        InsightFactCard("小睡", nap.getString("source_type"), listOf(duration)) { record("sleep_session", nap.getString("id")) }
+                    }
                 }else{
                     val activity=data?.optJSONObject("activity")
                     val summary=activity?.readings(Triple("steps","步数","步"),Triple("active_minutes","活跃","分钟"),Triple("calories_kcal","活动消耗","kcal")).orEmpty()
                     if (summary.isEmpty()) Text("没有活动汇总") else LifeMetricGrid(summary)
                     activity?.optJSONObject("steps_reconciliation")?.reviewText("selected_origin")?.let{Text("步数来源 $it")}
                     activity?.reviewText("calories_source")?.let{Text("能量来源 "+mapOf("device_summary" to "设备汇总","workout_sum" to "训练合计","equal" to "设备与训练合计一致").getOrDefault(it,it))}
-                    for(w in data?.reviewRows("workouts").orEmpty())ReviewRow(lifeRecordLabel(w.getString("session_type")) ?: "训练",w.facts(Triple("duration_minutes","用时","分钟"),Triple("distance_km","距离","km"),Triple("calories_kcal","消耗","kcal")).joinToString(" · ")){record("workout_session",w.getString("id"))}
+                    for (workout in data?.reviewRows("workouts").orEmpty()) {
+                        InsightFactCard(trainingType(workout.getString("session_type")), "",
+                            workout.readings(Triple("duration_minutes","用时","分钟"), Triple("distance_km","距离","km"),
+                                Triple("calories_kcal","消耗","kcal"))) {
+                            record("workout_session", workout.getString("id"))
+                        }
+                    }
                 }
             }
         }}
+    }
+}
+
+@Composable private fun InsightFactCard(title: String, caption: String, fields: List<Pair<String, String>>, open: () -> Unit) {
+    Surface(onClick = open, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (caption.isNotBlank()) DataCaption(caption)
+            LifeMetricGrid(fields)
+        }
     }
 }
 
@@ -112,17 +136,29 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
         val weight=r.optJSONObject("weight")
         LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(bottom=18.dp)){
             item{Text("${curr.getString("from")} 至 ${curr.getString("to")}",style=MaterialTheme.typography.titleMedium)
-                Text("已记 ${curr.getInt("meals")} 餐 · 本人确认基本记全 ${r.getInt("recorded_complete_days")} 天 · 热量可比 ${r.getInt("complete_energy_days")} 天")}
+                LifeMetricGrid(listOf("餐食记录" to "${curr.getInt("meals")} 餐", "本人确认记全" to "${r.getInt("recorded_complete_days")} 天",
+                    "热量可比" to "${r.getInt("complete_energy_days")} 天"))}
             item { diary(DietDiaryBase.read(day,zone,r)){refresh++} }
             for((k,_) in dietNutrients)nutrients.optJSONObject(k)?.let{n->item{NutrientReading(k,n)}}
             items(r.reviewRows("micronutrients")){n->NutrientReading(n.getString("nutrient"),n)}
             item{Text("食物组",style=MaterialTheme.typography.titleMedium)}
-            items(r.reviewRows("food_groups")){g->Text("${dietGroups[g.getString("group")]} · ${g.getInt("days")} 天 · ${g.getInt("lunches")} 顿午餐")}
+            items(r.reviewRows("food_groups")) { group ->
+                val key = group.getString("group")
+                Text(dietGroups[key] ?: key, style = MaterialTheme.typography.titleSmall)
+                LifeMetricGrid(group.readings(Triple("days", "有记录天数", "天"), Triple("lunches", "覆盖午餐", "顿")))
+            }
             r.optJSONObject("next_meal")?.let{n->item{Text(n.getString("text"));n.optJSONObject("meal")?.let{x->TextButton(onClick={meal(x.getString("id"))}){Text("查看参考午餐")}}}}
-            items(r.reviewRows("lunches").asReversed()){lunch->ReviewRow("${lunch.getString("date")} 午餐",
-                listOfNotNull(lunch.labels("staples").ifBlank{null},lunch.reviewText("energy_kcal")?.let{"已知 $it kcal"},
-                    lunch.reviewText("known_staple_grams")?.let{"主食 $it g"},"${lunch.getInt("estimated_items")} 项估算").joinToString(" · ")){meal(lunch.getString("id"))}}
-            items(r.reviewRows("health_targets")){t->Text("${t.getString("name")} · ${t.getString("target_value")} ${t.getString("unit")}")}
+            items(r.reviewRows("lunches").asReversed()) { lunch ->
+                InsightFactCard("${lunch.getString("date")} 午餐", lunch.labels("staples"), lunch.readings(
+                    Triple("energy_kcal", "已知能量", "kcal"), Triple("known_staple_grams", "主食份量", "g"),
+                    Triple("estimated_items", "估算条目", "项"),
+                )) { meal(lunch.getString("id")) }
+            }
+            val targets = r.reviewRows("health_targets")
+            if (targets.isNotEmpty()) item {
+                Text("参考目标", style = MaterialTheme.typography.titleMedium)
+                LifeMetricGrid(targets.map { it.getString("name") to "${it.getString("target_value")} ${it.getString("unit")}" })
+            }
             val energy=r.getJSONObject("energy")
             energy.reviewText("reliable_kcal")?.let{v->item{Text("可比较的摄入 $v kcal · "+mapOf("above" to "高于目标","below" to "低于目标","within" to "目标范围内").getOrDefault(energy.getString("status"),"暂无可比目标"))}}
             r.optJSONObject("weight_followup")?.let{w->item{Text(w.getString("text"))}}
@@ -132,8 +168,14 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
                     if(points.isNotEmpty())item{Text("$title · kg",style=MaterialTheme.typography.titleMedium);InsightChart(points);Text("最近 ${points.last().first} · ${points.last().second} kg")}
                 }
                 items(weight.reviewRows("composition")){v->
-                    val info=listOf("previous" to "前期","current" to "本期").joinToString(" · "){(k,title)->val p=v.getJSONObject(k);"$title ${p.reviewText("mean") ?: "—"} ${v.getString("unit")}（${p.getInt("days")} 天）"}
-                    Text("${bodyMetrics[v.getString("metric")]} · ${if(v.getString("band")=="morning")"晨间" else "晚间"}\n$info")
+                    val metric = v.getString("metric")
+                    Text("${bodyMetrics[metric] ?: metric} · ${if (v.getString("band") == "morning") "晨间" else "晚间"}",
+                        style = MaterialTheme.typography.titleMedium)
+                    LifeMetricGrid(listOf("previous" to "前期", "current" to "本期").map { (key, label) ->
+                        val period = v.getJSONObject(key)
+                        val value = period.reviewText("mean")?.let { "$it ${v.getString("unit")}" } ?: "无可比读数"
+                        "$label · ${period.getInt("days")} 天" to value
+                    })
                 }
             }
             r.optJSONObject("background")?.let{bg->item{LifeMetricGrid(bg.readings(Triple("median_steps","步数中位","步"),Triple("median_active_minutes","活动时间中位","分钟"),Triple("mean_sleep_minutes","平均主睡眠","分钟")))}}

@@ -84,7 +84,13 @@ class LifeHealthTravelDisplayTest {
         val queried = uri.lastPathSegment!!
         val values = if (queried == day.toString()) JSONObject().put("steps", 6842).put("active_minutes", 42).put("calories_kcal", 183)
             else if (queried == day.minusDays(1).toString()) JSONObject().put("steps", 0) else JSONObject().put("steps", 5100)
-        JSONObject().put("occurred_on", queried).put("result", JSONObject().put("activity", values))
+        val result = JSONObject().put("activity", values)
+        if (queried == day.toString()) {
+            val workout = JSONObject().put("id", "workout_home").put("session_type","strength_training")
+                .put("duration_minutes", 32).put("distance_km","1.20").put("calories_kcal","85")
+            result.put("workouts", JSONArray().put(workout))
+        }
+        JSONObject().put("occurred_on", queried).put("result", result)
     }) { owner ->
         ActivityScenario.launch<LifeHealthInsightsActivity>(LifeHealthInsightsActivity.intent(app,owner,"activity",day)).use { scenario ->
             await("11/29")
@@ -92,6 +98,12 @@ class LifeHealthTravelDisplayTest {
             body.performScrollToNode(hasText("6842 步"))
             ui.onNodeWithText("6842 步").assertIsDisplayed()
             shot(scenario, "life-activity-week.png")
+            body.performScrollToNode(hasText("1.20 km"))
+            ui.onNodeWithText("力量训练").assertExists()
+            ui.onNode(hasText("距离") and hasText("1.20 km")).assertExists()
+            ui.onNode(hasText("用时") and hasText("32 分钟")).assertExists()
+            shot(scenario, "life-workout-day-metrics.png")
+            body.performScrollToNode(hasText("11/29"))
             ui.onNodeWithText("11/29").performClick()
             await("0 步")
             ui.onAllNodesWithText("183 kcal").assertCountEquals(0)

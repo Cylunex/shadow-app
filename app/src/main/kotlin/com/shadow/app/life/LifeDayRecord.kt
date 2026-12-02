@@ -132,7 +132,7 @@ private fun JSONObject.requireRow(key: String, id: String?) = getJSONArray(key).
     ?: error("当前账号已无法查看这条记录。")
 
 private val valueNames = mapOf(
-    "expense" to "支出", "income" to "收入", "refund" to "退款", "weight" to "体重", "body_fat" to "体脂率",
+    "expense" to "支出", "income" to "收入", "refund" to "退款", "weight" to "体重", "body_fat" to "体脂率", "body_fat_pct" to "体脂率",
     "steps" to "步数", "heart_rate" to "心率", "sleep_duration" to "睡眠时长", "temperature" to "体温",
     "owned" to "持有", "gifted" to "已赠送", "returned" to "已退货", "disposed" to "已处置", "lost" to "遗失",
     "active" to "进行中", "paused" to "已暂停", "planned" to "已计划", "completed" to "已完成", "cancelled" to "已取消",
@@ -238,7 +238,7 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
                 add(lifeRecordLabel(it.field("metric_key")) ?: "关联指标", it.numberWithUnit("value", "unit"))
             }
             label ?: when (kind) {
-                "sleep_session" -> "睡眠记录"; "workout_session" -> fact.field("session_type") ?: "运动记录"
+                "sleep_session" -> "睡眠记录"; "workout_session" -> fact.field("session_type")?.let(::trainingType) ?: "运动记录"
                 "daily_activity" -> "每日活动"; "daily_wellbeing" -> "每日感受"; "habit_log" -> "习惯记录"
                 else -> "健康详情"
             }

@@ -44,6 +44,13 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.roundToLong
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class ScaleScanProgress internal constructor(
+  val accountId: String, val subjectId: String, val generation: Long,
+  val stage: String, val message: String, val weight: String?,
+)
 
 class ScaleScanService:Service(){
   private data class Measurement(val key:String,val address:String,val frame:XiaomiScaleFrame,val broadcastIds:Set<String>,val instant:Instant,val zone:ZoneId)
@@ -84,14 +91,20 @@ class ScaleScanService:Service(){
       }
       return START_NOT_STICKY
     }
+    val requestedOwner = (application as ShadowApp).activeCaptureSession()
+      ?.takeIf { it.accountId == intent?.getStringExtra(EXTRA_ACCOUNT_ID) }?.scaleOwner()
+    if (requestedOwner == null) {
+      if (scanOwner == null) stopSelfResult(startId)
+      return START_NOT_STICKY
+    }
+    if (scanOwner == requestedOwner && liveProgress.value != null) return START_NOT_STICKY
     scanGeneration++
     handler.removeCallbacksAndMessages(null)
     pending.clear()
     s400.clear()
     accepting=true
-    accountId=intent?.getStringExtra(EXTRA_ACCOUNT_ID)
-    scanOwner=(application as ShadowApp).activeCaptureSession()?.takeIf{it.accountId==accountId}?.scaleOwner()
-    if(scanOwner==null){accepting=false;stopSelfResult(startId);return START_NOT_STICKY}
+    accountId = requestedOwner.id
+    scanOwner = requestedOwner
     sawAdvertisement=false
     scanStartedAt=SystemClock.elapsedRealtime()
     lastBindkeyWarning=null
@@ -101,7 +114,14 @@ class ScaleScanService:Service(){
     restartScan()
     return START_NOT_STICKY
   }
-  override fun onDestroy(){accepting=false;handler.removeCallbacksAndMessages(null);stopScan();scope.cancel();super.onDestroy()}
+  override fun onDestroy(){
+    accepting=false
+    liveProgress.value = null
+    handler.removeCallbacksAndMessages(null)
+    stopScan()
+    scope.cancel()
+    super.onDestroy()
+  }
 
   @SuppressLint("MissingPermission")
   private fun restartScan(){
@@ -112,7 +132,7 @@ class ScaleScanService:Service(){
     }
     val adapter=getSystemService(BluetoothManager::class.java)?.adapter
     if(adapter?.isEnabled!=true){
-      endScan("error","蓝牙未开启")
+      endScan("bluetooth_off","蓝牙未开启")
       return
     }
     val bleScanner=adapter.bluetoothLeScanner
@@ -341,6 +361,7 @@ class ScaleScanService:Service(){
         SyncScheduler.schedule(this@ScaleScanService,session.accountId)
         Log.i(TAG,"Stable measurement queued model=${measurement.frame.model} inserted=$inserted")
         if(current){
+          liveProgress.value = null
           update("已保存 ${decimal(weight)} kg${if(composition!=null)"，含体成分" else if(impedance!=null)"，请补档案以计算体成分" else ""}")
           handler.postDelayed({if(generation==scanGeneration)stopAfterWrites(generation)},4_000)
         }
@@ -352,6 +373,24 @@ class ScaleScanService:Service(){
   private fun notification(text:String):Notification{val open=PendingIntent.getActivity(this,0,lifeWorkspaceIntent(this),PendingIntent.FLAG_IMMUTABLE);return NotificationCompat.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_life_mark).setContentTitle("Shadow Life 体脂秤").setContentText(text).setContentIntent(open).setOngoing(true).build()}
   private fun update(text:String){getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID,notification(text))}
   private fun advertisement(model:String){if(sawAdvertisement)return;sawAdvertisement=true;Log.i(TAG,"BLE advertisement detected model=$model");updateStatus("detected","已发现 $model 广播，等待稳定读数")}
-  private fun updateStatus(state:String,message:String,pendingWeight:String?=null){accountId?.let{(application as ShadowApp).deviceSync.updateScale(it,state,message,pendingWeight)}}
-  companion object{const val ACTION_CANCEL="com.shadow.life.CANCEL_SCALE";const val EXTRA_ACCOUNT_ID="account_id";private const val TAG="ScaleScan";private const val CHANNEL="shadow-life-scale";private const val NOTIFICATION_ID=1201;private const val TIMEOUT_MS=3*60_000L;private const val SETTLE_MS=12_000L}
+  private fun updateStatus(state: String, message: String, pendingWeight: String? = null) {
+    val owner = scanOwner ?: return
+    (application as ShadowApp).deviceSync.updateScale(owner.id, state, message, pendingWeight)
+    liveProgress.value = if (state in activeStages) {
+      ScaleScanProgress(owner.id, owner.subject, owner.generation, state, message, pendingWeight)
+    } else null
+  }
+
+  companion object {
+    private val activeStages = setOf("scanning", "detected", "collecting", "reading", "needs_config", "key_mismatch")
+    private val liveProgress = MutableStateFlow<ScaleScanProgress?>(null)
+    val progress = liveProgress.asStateFlow()
+    const val ACTION_CANCEL = "com.shadow.life.CANCEL_SCALE"
+    const val EXTRA_ACCOUNT_ID = "account_id"
+    private const val TAG = "ScaleScan"
+    private const val CHANNEL = "shadow-life-scale"
+    private const val NOTIFICATION_ID = 1201
+    private const val TIMEOUT_MS = 3 * 60_000L
+    private const val SETTLE_MS = 12_000L
+  }
 }

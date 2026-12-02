@@ -15,6 +15,50 @@ internal fun trainingId(id: String): String = id.also { require(Regex("[a-z][a-z
 internal fun trainingCommandId() = journalCommandId(UUID.randomUUID().toString())
 internal fun JSONObject.trainingCopy() = JSONObject(toString())
 
+internal fun trainingType(value: String): String {
+    val name = value.trim()
+    return when (name.lowercase().replace(' ', '_').replace('-', '_')) {
+        "walk", "walking", "brisk_walking" -> "健走"
+        "run", "running" -> "跑步"
+        "track_running" -> "田径跑"
+        "jogging" -> "慢跑"
+        "treadmill" -> "跑步机"
+        "treadmill_running", "running_treadmill" -> "跑步机跑步"
+        "walking_treadmill" -> "跑步机健走"
+        "cycling", "biking" -> "自行车"
+        "stationary_biking", "indoor_cycling" -> "室内自行车"
+        "mountain_biking" -> "山地自行车"
+        "hiking" -> "徒步"
+        "backpacking" -> "旅行徒步"
+        "swimming", "pool_swimming" -> "游泳"
+        "open_water_swimming" -> "户外游泳"
+        "strength_training", "weight_training" -> "力量训练"
+        "circuit_training" -> "循环训练"
+        "weightlifting" -> "举重"
+        "weight_machine" -> "器械训练"
+        "hiit" -> "高强度间歇训练"
+        "elliptical" -> "椭圆机"
+        "rowing" -> "划船"
+        "rowing_machine" -> "划船机"
+        "stair_climbing" -> "爬楼梯"
+        "stair_climbing_machine" -> "登阶机"
+        "step_machine" -> "踏步机"
+        "yoga" -> "瑜伽"
+        "pilates" -> "普拉提"
+        "stretching" -> "拉伸"
+        "dance", "dancing" -> "舞蹈"
+        "aerobics" -> "有氧操"
+        "jump_rope" -> "跳绳"
+        "soccer", "football" -> "足球"
+        "basketball" -> "篮球"
+        "badminton" -> "羽毛球"
+        "tennis" -> "网球"
+        "table_tennis" -> "乒乓球"
+        "other" -> "其他运动"
+        else -> name.replace('_', ' ').ifBlank { "运动记录" }
+    }
+}
+
 internal data class TrainingPlan(val source: JSONObject) {
     val id = trainingId(source.getString("id"))
     val title = source.getString("title")

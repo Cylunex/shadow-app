@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -31,14 +32,17 @@ import com.shadow.life.LifeLocationService
 import com.shadow.life.LifeLocationState
 import com.shadow.life.LifeRecordingService
 import com.shadow.life.LifeRecordingState
+import com.shadow.life.ProductSession
 import com.shadow.life.SamsungHealthBridge
 import com.shadow.life.ScaleProfileSettings
 import com.shadow.life.ScalePreferences
+import com.shadow.life.ScaleScanProgress
 import com.shadow.life.ScaleScanService
 import com.shadow.life.ShadowApp
 import com.shadow.life.recoverLocationCheckpoint
 import com.shadow.life.recoverRecordingSegments
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
@@ -70,6 +74,24 @@ internal fun DeviceCapture.serviceIntent(context: Context, owner: DeviceOwner, s
 }
 
 class DeviceSettingsActivity : ComponentActivity() {
+    companion object {
+        private const val MEASURE = "com.shadow.app.life.MEASURE_SCALE"
+
+        internal fun measurementIntent(context: Context, owner: ProductSession) =
+            Intent(context, DeviceSettingsActivity::class.java).setAction(MEASURE)
+                .putExtra("account_id", owner.accountId)
+                .putExtra("account_generation", owner.generation)
+                .putExtra("account_subject", owner.subjectId)
+    }
+
+    private val measuring get() = intent.action == MEASURE
+    private var startOnResume = false
+    private var scaleRequest by mutableLongStateOf(0)
+    private val boundOwner: DeviceOwner? get() {
+        val account = intent.getStringExtra("account_id") ?: return null
+        val subject = intent.getStringExtra("account_subject") ?: return null
+        return DeviceOwner(account, intent.getLongExtra("account_generation", -1), subject)
+    }
     private val app get() = application as ShadowApp
     private var owner by mutableStateOf<DeviceOwner?>(null)
     private var notice by mutableStateOf<String?>(null)
@@ -99,6 +121,7 @@ class DeviceSettingsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        startOnResume = measuring && (savedInstanceState?.getBoolean("start-measure") ?: true)
         pendingOwner = savedInstanceState?.getString("permission-owner")?.let {
             val subject = savedInstanceState.getString("permission-subject")
             subject?.let { sub -> DeviceOwner(it, savedInstanceState.getLong("permission-generation"), sub) }
@@ -110,6 +133,7 @@ class DeviceSettingsActivity : ComponentActivity() {
         }
         setContent {
             BotTheme { Surface(Modifier.fillMaxSize()) {
+                if (measuring) WatchLifeBrowseOwner(app) { refreshOwner() }
                 val current = owner
                 if (current == null) Column(Modifier.safeDrawingPadding().padding(20.dp)) {
                     Text(notice ?: "请在生活工作区登录后打开设备。")
@@ -129,46 +153,84 @@ class DeviceSettingsActivity : ComponentActivity() {
                             }
                         }
                         val devices by flow.collectAsStateWithLifecycle(initialValue = DeviceSyncStatus())
-                        val launch = rememberLifeChildLauncher(this@DeviceSettingsActivity)
-                        DevicePanel(current, devices, hasScaleKey, bodyProfile, notice, ::finish,
-                            captureSettings = { LifeCaptureDeviceControls(current, app, onNotice = { notice = it }, open = { session ->
-                                launch(LifeCaptureActivity.intent(this@DeviceSettingsActivity, session))
-                            }) },
-                            onSyncDetails = { syncDetails = true },
-                            onRecordingPause = { paused ->
-                                if (matches(current)) runCatching { changeRecordingPause(this, current, paused) }
-                                    .onFailure { notice = "录音状态已变化，请检查权限和当前录音。" }
-                            },
-                            onProfile = { profile -> saveBodyProfile(current, profile) },
-                            recovering = recovering, onRecover = { capture -> recover(current, capture) },
-                            onControl = { capture, stop ->
-                                if (stop) control(capture, current, true) else start(capture, current)
-                            },
-                            onKey = { key -> saveKey(current, key) },
-                            healthAvailable = HealthConnectSync.enabled(),
-                            onHealth = { scheduleHealth(current, requestMissing = true) },
-                            samsungAvailable = SamsungHealthBridge.available(),
-                            onSamsung = { resume ->
-                                if (matches(current)) {
-                                    val result = if (resume) SamsungHealthBridge.startIfAuthorized(this, current.id)
-                                        else SamsungHealthBridge.enable(this, current.id)
-                                    notice = if (result.isFailure) "Samsung Health 无法处理请求，请检查设备、授权和服务方登记。"
-                                    else if (resume) "已请求检查 Samsung Health 的同步状态。" else "已请求 Samsung Health 授权。"
-                                }
-                            })
+                        val live by ScaleScanService.progress.collectAsStateWithLifecycle()
+                        val progress = live?.takeIf {
+                            it.accountId == current.id && it.subjectId == current.subject && it.generation == current.generation
+                        }
+                        if (measuring) {
+                            MeasurementContent(current, devices, progress)
+                        } else {
+                            val launch = rememberLifeChildLauncher(this@DeviceSettingsActivity)
+                            DevicePanel(current, devices, progress, hasScaleKey, bodyProfile, notice, ::finish,
+                                captureSettings = { LifeCaptureDeviceControls(current, app, onNotice = { notice = it }, open = { session ->
+                                    launch(LifeCaptureActivity.intent(this@DeviceSettingsActivity, session))
+                                }) },
+                                onSyncDetails = { syncDetails = true },
+                                onRecordingPause = { paused ->
+                                    if (matches(current)) runCatching { changeRecordingPause(this, current, paused) }
+                                        .onFailure { notice = "录音状态已变化，请检查权限和当前录音。" }
+                                },
+                                onProfile = { profile -> saveBodyProfile(current, profile) },
+                                recovering = recovering, onRecover = { capture -> recover(current, capture) },
+                                onControl = { capture, stop ->
+                                    if (stop) control(capture, current, true) else start(capture, current)
+                                },
+                                onKey = { key -> saveKey(current, key) },
+                                healthAvailable = HealthConnectSync.enabled(),
+                                onHealth = { scheduleHealth(current, requestMissing = true) },
+                                samsungAvailable = SamsungHealthBridge.available(),
+                                onSamsung = { resume ->
+                                    if (matches(current)) {
+                                        val result = if (resume) SamsungHealthBridge.startIfAuthorized(this, current.id)
+                                            else SamsungHealthBridge.enable(this, current.id)
+                                        notice = if (result.isFailure) "Samsung Health 无法处理请求，请检查设备、授权和服务方登记。"
+                                        else if (resume) "已请求检查 Samsung Health 的同步状态。" else "已请求 Samsung Health 授权。"
+                                    }
+                                })
+                        }
                     }
                 }
             } }
         }
     }
 
+    @Composable private fun MeasurementContent(current: DeviceOwner, devices: DeviceSyncStatus, progress: ScaleScanProgress?) {
+        LaunchedEffect(scaleRequest, progress, devices.scaleUpdatedAt) {
+            val requested = scaleRequest
+            if (requested != 0L) {
+                if (progress == null && devices.scaleUpdatedAt < requested) {
+                    delay(4000)
+                    notice = "暂未收到扫描状态，可以重新开始。"
+                }
+                scaleRequest = 0
+            }
+        }
+        ScaleMeasurementPanel(current, devices, progress, scaleRequest > 0L, notice, ::finish,
+            start = { start(DeviceCapture.Scale, current) },
+            stop = { control(DeviceCapture.Scale, current, true) },
+            bluetoothSettings = ::openBluetoothSettings,
+            scaleSetup = {
+                DeviceSection("秤设置") { ScaleKeySettings(hasScaleKey) { saveKey(current, it) } }
+                DeviceSection("体成分档案") {
+                    val profile = bodyProfile
+                    if (profile == null) Text("暂时无法读取本账号的本机档案。")
+                    else ScaleProfileEditor(profile) { saveBodyProfile(current, it) }
+                }
+            })
+    }
+
     override fun onResume() {
         super.onResume()
         refreshOwner()
+        if (startOnResume) {
+            startOnResume = false
+            owner?.let { start(DeviceCapture.Scale, it) }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean("start-measure",startOnResume)
         pendingOwner?.let { outState.putString("permission-owner", it.id); outState.putLong("permission-generation", it.generation); outState.putString("permission-subject", it.subject) }
         outState.putString("capture", pendingCapture?.name)
         healthOwner?.let { outState.putString("health-owner", it.id); outState.putLong("health-generation", it.generation); outState.putString("health-subject", it.subject) }
@@ -185,6 +247,14 @@ class DeviceSettingsActivity : ComponentActivity() {
             return
         }
         val current = session?.let { DeviceOwner(it.accountId, it.generation, it.subjectId) }
+        if (measuring && (current == null || current != boundOwner)) {
+            owner = null
+            bodyProfile = null
+            hasScaleKey = null
+            scaleRequest = 0
+            notice = "生活账号已变化，请从当前账号重新进入称重。"
+            return
+        }
         if (owner != current) notice = null
         owner = current
         val preferences = if (session == null) null else runCatching { ScalePreferences(this) }.getOrNull()
@@ -220,14 +290,20 @@ class DeviceSettingsActivity : ComponentActivity() {
         if (!matches(current)) return
         try {
             val intent = capture.serviceIntent(this, current, stop)
-            if (stop) startService(intent) else ContextCompat.startForegroundService(this, intent)
-            if (capture == DeviceCapture.Scale && stop) {
-                app.deviceSync.updateScale(current.id, "cancelled", "已结束接收，已记录的读数仍会同步。")
+            if (stop) startService(intent) else {
+                if (measuring) scaleRequest = System.currentTimeMillis()
+                ContextCompat.startForegroundService(this, intent)
             }
-            notice = if (stop) "已请求停止。" else "已请求启动，请查看设备状态。"
+            notice = if (measuring) null else if (stop) "已请求停止。" else "已请求启动，请查看设备状态。"
         } catch (_: RuntimeException) {
+            scaleRequest = 0
             notice = "系统未能启动或停止服务，请确认权限后重试。"
         }
+    }
+
+    private fun openBluetoothSettings() {
+        runCatching { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+            .onFailure { notice = "无法打开蓝牙设置，请在系统设置中开启蓝牙。" }
     }
 
     private fun saveKey(current: DeviceOwner, input: String): Boolean {
@@ -318,14 +394,12 @@ class DeviceSettingsActivity : ComponentActivity() {
 }
 
 @Composable private fun DevicePanel(
-    owner: DeviceOwner, devices: DeviceSyncStatus, hasScaleKey: Boolean?, bodyProfile: ScaleProfileSettings?, notice: String?, onBack: () -> Unit,
+    owner: DeviceOwner, devices: DeviceSyncStatus, scale: ScaleScanProgress?, hasScaleKey: Boolean?, bodyProfile: ScaleProfileSettings?, notice: String?, onBack: () -> Unit,
     onSyncDetails: () -> Unit, onRecordingPause: (Boolean) -> Unit,
     onProfile: (ScaleProfileSettings) -> Boolean, recovering: Boolean, onRecover: (DeviceCapture) -> Unit,
     onControl: (DeviceCapture, Boolean) -> Unit, onKey: (String) -> Boolean, healthAvailable: Boolean, onHealth: () -> Unit,
     samsungAvailable: Boolean, onSamsung: (Boolean) -> Unit, captureSettings: @Composable () -> Unit,
 ) {
-    var editingKey by remember { mutableStateOf(false) }
-    var keyInput by remember { mutableStateOf("") }
     val recording = owner.hasRecording()
     val recordState = if (recording) LifeRecordingState.status else "idle"
     val locationOwner = owner.hasLocation()
@@ -340,23 +414,11 @@ class DeviceSettingsActivity : ComponentActivity() {
             item { FilledTonalButton(onClick = onSyncDetails) { Text("同步状态与离线队列") } }
             item {
                 DeviceSection("蓝牙体脂秤") {
-                    Text(devices.scaleMessage)
+                    Text(scale?.message ?: if (devices.scaleActive) "上次测量已中断，可重新开始。" else devices.scaleMessage)
                     if (devices.scaleMeasurementSubject == owner.subject) devices.scaleLastWeight?.let { Text("上次读数  ${it} kg") }
-                    if (devices.scaleActive) OutlinedButton(onClick = { onControl(DeviceCapture.Scale, true) }) { Text("停止扫描") }
+                    if (scale != null) OutlinedButton(onClick = { onControl(DeviceCapture.Scale, true) }, enabled = scale.stage != "reading") { Text("停止扫描") }
                     else Button(onClick = { onControl(DeviceCapture.Scale, false) }) { Text("开始称重") }
-                    if (hasScaleKey != null) {
-                        TextButton(onClick = { editingKey = !editingKey; keyInput = "" }) {
-                            Text(if (hasScaleKey) "更换 S400 配对密钥" else "设置 S400 配对密钥")
-                        }
-                        if (editingKey) {
-                            OutlinedTextField(value = keyInput, onValueChange = { keyInput = it },
-                                modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("S400 配对密钥") },
-                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false),
-                                visualTransformation = PasswordVisualTransformation())
-                            OutlinedButton(onClick = { if (onKey(keyInput.trim())) { keyInput = ""; editingKey = false } }) { Text("保存密钥") }
-                        }
-                    } else Text("暂时无法读取本机秤档案。")
+                    ScaleKeySettings(hasScaleKey, onKey)
                 }
             }
             item {
@@ -407,6 +469,24 @@ class DeviceSettingsActivity : ComponentActivity() {
             }
         }
     }
+}
+
+@Composable private fun ScaleKeySettings(hasScaleKey: Boolean?, onKey: (String) -> Boolean) {
+    var editingKey by remember { mutableStateOf(false) }
+    var keyInput by remember { mutableStateOf("") }
+    if (hasScaleKey != null) {
+        TextButton(onClick = { editingKey = !editingKey; keyInput = "" }) {
+            Text(if (hasScaleKey) "更换 S400 配对密钥" else "设置 S400 配对密钥")
+        }
+        if (editingKey) {
+            OutlinedTextField(value = keyInput, onValueChange = { keyInput = it },
+                modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("S400 配对密钥") },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false),
+                visualTransformation = PasswordVisualTransformation())
+            OutlinedButton(onClick = { if (onKey(keyInput.trim())) { keyInput = ""; editingKey = false } }) { Text("保存密钥") }
+        }
+    } else Text("暂时无法读取本机秤档案。")
 }
 
 @OptIn(ExperimentalLayoutApi::class)

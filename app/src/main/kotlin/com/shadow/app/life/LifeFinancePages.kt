@@ -125,18 +125,24 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
         }
         val value = if (counts == null) values[index]?.let { "$it CNY" } ?: "无 CNY 金额"
             else row.getString(counts) + if (counts == "confirmed_consumptions") " 次确认摄入" else " 笔订单"
-        val detail = buildList {
+        val measurements = buildList {
             if (report == "items") {
-                if (counts != "purchased_orders") add("${row.getInt("purchased_orders")} 笔购买")
-                if (counts != "confirmed_consumptions") add("${row.getInt("confirmed_consumptions")} 次确认摄入")
-                addAll(row.reviewRows("line_spend").mapNotNull { moneyLine(it, "amount")?.let { amount -> "商品金额 $amount" } })
+                if (counts != "purchased_orders") add("购买订单" to "${row.getInt("purchased_orders")} 笔")
+                if (counts != "confirmed_consumptions") add("确认摄入" to "${row.getInt("confirmed_consumptions")} 次")
+                row.reviewRows("line_spend").forEach { entry ->
+                    moneyLine(entry, "amount")?.let { amount -> add("商品金额" to amount) }
+                }
             } else {
-                if (counts != "orders") add("${row.getInt("orders")} 笔订单")
-                row.reviewText("confirmed_meals")?.let { add("$it 餐") }
-                addAll(row.reviewRows("spend").mapNotNull { moneyLine(it, "net")?.let { amount -> "净支出 $amount" } })
+                if (counts != "orders") add("订单" to "${row.getInt("orders")} 笔")
+                row.reviewText("confirmed_meals")?.let { add("确认餐食" to "$it 餐") }
+                row.reviewRows("spend").forEach { entry ->
+                    val currency = entry.reviewText("currency")
+                    if (counts == null && currency == "CNY" && moneyKey == "net") return@forEach
+                    moneyLine(entry, "net")?.let { amount -> add("净支出" to amount) }
+                }
             }
-        }.joinToString(" · ")
+        }
         val open: (() -> Unit)? = when(report) { "merchants" -> ({ m.search(title) }); "items" -> ({ product(title) }); else -> null }
-        ValueEntry(title, value, detail, valueFraction(values[index], maximum), open = open)
+        ValueEntry(title, value, fraction = valueFraction(values[index], maximum), measurements = measurements, open = open)
     }
 }
