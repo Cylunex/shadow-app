@@ -140,19 +140,21 @@ class EcosystemScreenTest {
         var collected = ""
         compose.setContent {
             BotTheme {
-                if (opened.value) ResourcePageContent(page, true, { selected = page.ref }, {}, { collected = it })
+                if (opened.value) ResourcePageContent(page, true, { selected = page.ref }, {}, { collected = it }, onBack = { opened.value = false })
                 else NativeRecordRow(ref, ProjectRecord(page.title, page.subtitle, ref)) { opened.value = true }
             }
         }
         compose.onNodeWithText("合成藏书").performClick()
         compose.onNodeWithText("三十章").assertIsDisplayed()
         assertNull(selected)
-        compose.onNodeWithText("更多操作").performClick()
+        compose.onNodeWithContentDescription("更多操作").performClick()
         compose.onNodeWithText("收藏摘要").performClick()
         assertEquals("合成藏书\n来源  Novel · 书架藏书摘要\n记录编号  book_18\n阅读中\n阅读进度  三十章", collected)
         assertNull(selected)
         compose.onNodeWithText("问助手").performClick()
         assertEquals(ref, selected)
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithContentDescription("更多操作").assertDoesNotExist()
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -161,7 +163,7 @@ class EcosystemScreenTest {
             ResourcePoint(java.time.LocalDate.of(2026, 11, 7), 63.1), ResourcePoint(java.time.LocalDate.of(2026, 11, 12), 63.4),
             ResourcePoint(java.time.LocalDate.of(2026, 11, 17), 62.5))
         val page = mutableStateOf(ResourcePage(ResourceRef.weightTrend, "近 30 天体重", "", emptyList(), points))
-        compose.setContent { BotTheme { androidx.compose.material3.Surface { ResourcePageContent(page.value, false, {}, {}, {}) } } }
+        compose.setContent { BotTheme { androidx.compose.material3.Surface { ResourcePageContent(page.value, false, {}, {}, {}, onBack = {}) } } }
         compose.onNodeWithContentDescription("体重趋势，4 天有测量，最低 62.5 kg，最高 63.8 kg").assertExists()
         System.getProperty("botScreenshots")?.let { directory ->
             val bitmap = compose.runOnIdle {
@@ -174,7 +176,8 @@ class EcosystemScreenTest {
         }
         val list = compose.onNode(hasScrollToIndexAction())
         list.performScrollToNode(hasText("每日测量"))
-        assertTrue(compose.onAllNodesWithText("62.5 kg").fetchSemanticsNodes().isNotEmpty())
+        compose.onNodeWithText(shortDay("2026-11-17")!!).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("62.5 kg").assertIsDisplayed()
         compose.onNodeWithText("问助手").assertDoesNotExist()
         compose.runOnIdle { page.value = page.value.copy(points = emptyList()) }
         list.performScrollToIndex(0)

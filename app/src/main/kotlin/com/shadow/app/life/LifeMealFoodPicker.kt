@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowSearchBar
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -94,8 +96,8 @@ internal fun mergeMealFoods(foods: JSONArray, add: List<JSONObject>): JSONArray 
         finally { adding=false }
     }
     Column(Modifier.fillMaxSize().imePadding().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(input,{ input=it.take(160) },Modifier.fillMaxWidth(),singleLine=true,label={Text("搜索门店菜品")},
-            trailingIcon={TextButton(onClick={query=input.trim();retry++}, enabled=!adding && !loading){Text("搜索")}})
+        ShadowSearchBar(input, { input = it.take(160) }, "搜索门店菜品", submitEnabled = !adding && !loading,
+            onSubmit = { query = input.trim(); retry++ }, onClear = { input = ""; query = "" })
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             Text(if(query.isEmpty()) "常吃菜品" else "搜索结果",style=MaterialTheme.typography.titleMedium)
             if(query.isNotEmpty())TextButton(onClick={input="";query=""},enabled=!adding){Text("回到常吃菜品")}

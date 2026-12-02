@@ -192,12 +192,15 @@ class MainActivity : ComponentActivity() {
         is Destination.Resource -> current.ref.kind == "foliant.trade" && FoliantClient.configured
         else -> false
     }
+    val resource = state.destination as? Destination.Resource
+    val nativeResource = resource != null &&
+        !(resource.ref.kind == "foliant.trade" && '_' in resource.ref.id && FoliantClient.configured)
     BackHandler(state.destination != Destination.Ecosystem) { back() }
     var menuOpen by remember(state.destination) { mutableStateOf(false) }
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
         if (state.destination.isHomeTab) ShadowNavigation(state.destination) { if (it == Destination.Conversations) vm.enterAssistant() else vm.navigate(it) }
     }, topBar = {
-        if (state.destination != Destination.Ecosystem && state.destination != Destination.Profile) TopAppBar(title = {
+        if (!nativeResource && state.destination != Destination.Ecosystem && state.destination != Destination.Profile) TopAppBar(title = {
             if (state.destination == Destination.Chat) Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BotAvatar(role?.name ?: "S", role?.id.orEmpty(), 34.dp)
@@ -272,8 +275,8 @@ class MainActivity : ComponentActivity() {
                 Destination.Investments -> overviewPages.SaveableStateProvider("investments") { FoliantScreen(vm) }
                 is Destination.InvestmentTrade -> FoliantScreen(vm, "${destination.id}_${destination.ledger}")
                 is Destination.InvestmentHolding -> FoliantScreen(vm, initialHolding = destination)
-                is Destination.Resource -> if (destination.ref.kind == "foliant.trade" && '_' in destination.ref.id && FoliantClient.configured)
-                    FoliantScreen(vm, destination.ref.id) else ResourceScreen(state, vm, destination.ref, projectBrowser::refresh)
+                is Destination.Resource -> if (nativeResource) ResourceScreen(state, vm, destination.ref, back, projectBrowser::refresh)
+                    else FoliantScreen(vm, destination.ref.id)
                 Destination.Library -> PersonalLibraryScreen(vm::discussInAssistant, state.libraryIncomingText, vm::libraryTextHandled)
                 Destination.Conversations -> Contacts(state, vm)
                 Destination.Chat -> key(state.bot.selected) { Chat(state, vm, chatListState) }

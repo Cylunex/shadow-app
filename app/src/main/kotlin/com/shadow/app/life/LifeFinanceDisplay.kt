@@ -17,8 +17,11 @@ internal fun valueFraction(value: BigDecimal?, total: BigDecimal?): Float? {
 }
 
 @Composable internal fun ValueBar(fraction: Float?, warning: Boolean = false) {
-    if (fraction != null) LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth(),
-        color = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+    if (fraction == null) return
+    val ink = if (warning) MaterialTheme.colorScheme.error else com.shadow.app.Mark.Money.ink
+    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        color = ink, trackColor = ink.copy(alpha = .14f), strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
+        drawStopIndicator = {})
 }
 
 @OptIn(ExperimentalLayoutApi::class)

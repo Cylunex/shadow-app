@@ -240,9 +240,10 @@ class DeviceSettingsActivityTest {
             assertEquals(owner.generation, service?.getLongExtra("account_generation", -1))
             compose.waitUntil(5_000) { compose.onAllNodesWithText("63.20 kg").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("小米体脂秤").assertIsDisplayed()
-            compose.onNodeWithText("测量设备").assertExists()
-            compose.onNodeWithText("小米体脂秤 S400").assertExists()
-            compose.onNodeWithText("测量时间").assertExists()
+            val localTime = java.time.Instant.ofEpochMilli(time).atZone(java.time.ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+            compose.onNodeWithText("小米体脂秤 S400").assertIsDisplayed()
+            compose.onNodeWithText("${com.shadow.app.dayLabel(time)} $localTime").assertIsDisplayed()
             compose.onNodeWithText("同步状态与离线队列").assertDoesNotExist()
             scaleScreenshot(scenario, "life-scale-measurement")
             scenario.recreate()

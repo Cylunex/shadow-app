@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowSearchBar
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -82,8 +84,8 @@ internal fun AssistantEditor(m:LifeAssistantModel) {
         Text("来源  ${r.getString("kind")} · ${r.getString("id")} · 版本 ${r.getInt("revision")}")
         TextButton(onClick={m.field("object_refs",JSONArray(refs.filterNot{it===r}))}){Text("移除这条依据")}
     }
-    OutlinedTextField(query,{query=it.take(200)},Modifier.fillMaxWidth(),label={Text("查找已有的生活记录作为依据")})
-    TextButton(onClick={m.search(query)},enabled=query.isNotBlank() && !m.busy){Text("查找依据")}
+    ShadowSearchBar(query, { query = it.take(200) }, "查找已有的生活记录作为依据",
+        submitEnabled = query.isNotBlank() && !m.busy, onSubmit = { m.search(query) })
     m.evidence.forEach { node->
         val ref=node.getJSONObject("ref");val has=refs.any { it.getString("kind")==ref.getString("kind") && it.getString("id")==ref.getString("id") }
         OutlinedButton(onClick={m.field("object_refs",JSONArray(refs+ref))},enabled=!has && refs.size<20){Text(node.getString("title"))}

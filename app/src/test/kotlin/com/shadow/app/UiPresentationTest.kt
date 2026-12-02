@@ -16,6 +16,14 @@ class UiPresentationTest {
         }
     }
     private val zone = ZoneId.of("Asia/Shanghai")
+    @Test fun recordAmountsUseTheSourceCurrencyAndKeepItsPrecision() {
+        assertEquals("¥1,234.50", recordAmountText("1234.50", "CNY"))
+        assertEquals("¥0.0015", recordAmountText("0.0015 CNY", null))
+        assertEquals("52.30 USD", recordAmountText("52.30 USD", "CNY"))
+        assertEquals("52.30", recordAmountText("52.30", null))
+        assertEquals("未提供", recordAmountText("未提供", "CNY"))
+    }
+
     private fun at(value: String) = Instant.parse(value).toEpochMilli()
 
     @Test fun contactTimesUseLocalCalendarDay() {

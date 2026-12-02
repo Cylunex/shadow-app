@@ -298,7 +298,7 @@ import kotlinx.coroutines.launch
                             style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         inner()
                     })
-                FilledIconButton(onClick = onSend, enabled = (text.isNotBlank() || attachments.isNotEmpty() || hasResource) && (!hasResource || canPickResource) && enabled && attachments.all { it.uploaded != null }, modifier = Modifier.size(48.dp)) {
+                FilledIconButton(onClick = onSend, enabled = (text.isNotBlank() || attachments.isNotEmpty() || hasResource) && (!hasResource || canPickResource) && enabled && attachments.all { it.uploaded != null }, modifier = Modifier.padding(4.dp).size(40.dp)) {
                     Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "发送消息", modifier = Modifier.size(21.dp))
                 }
             }
@@ -337,7 +337,7 @@ import kotlinx.coroutines.launch
                 Spacer(Modifier.height(6.dp))
             }
             if (text.isNotBlank()) {
-                if (own) Surface(shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                if (own) Surface(shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp), color = Mark.Assistant.ink, contentColor = MaterialTheme.colorScheme.onTertiary) {
                     SelectionContainer { Text(text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp)) }
                 } else SelectionContainer {

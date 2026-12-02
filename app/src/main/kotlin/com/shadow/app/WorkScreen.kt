@@ -166,7 +166,7 @@ import com.shadow.bot.BotState
             val finished = detail.plan.count { it.status == "completed" }
             val label = if (detail.planTruncated) "已展示的计划步骤" else "当前计划"
             SectionTitle("$label · $finished / ${detail.plan.size}")
-            LinearProgressIndicator(progress = { finished.toFloat() / detail.plan.size }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            LinearProgressIndicator(progress = { finished.toFloat() / detail.plan.size }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), drawStopIndicator = {})
         }
         items(detail.plan.size) { index ->
             val step = detail.plan[index]
@@ -200,7 +200,10 @@ import com.shadow.bot.BotState
                 SectionTitle("继续这件事")
                 OutlinedTextField(draft, vm::workDraft, label = { Text("补充要求或继续方向") }, minLines = 2, maxLines = 6,
                     isError = draft.length > 4000, supportingText = { if (draft.length > 3600) Text("${draft.length} / 4000") },
-                    shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth())
+                    shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant))
                 Button(onClick = { vm.submitWork("work.resume") }, enabled = draft.isNotBlank() && draft.length <= 4000 && !state.bot.busy && !state.bot.needsLogin && pending.isEmpty(),
                     modifier = Modifier.fillMaxWidth()) { Text("继续处理") }
             }

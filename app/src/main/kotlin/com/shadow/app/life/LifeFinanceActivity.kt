@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowSearchBar
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -141,8 +143,13 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
     }
     if(s in listOf(LifeFinanceSection.Cards,LifeFinanceSection.Prices,LifeFinanceSection.Stats) && id==null){
         var filter by rememberSaveable(model.query){mutableStateOf(model.query)}
-        OutlinedTextField(filter,{filter=it.take(200)},Modifier.fillMaxWidth(),label={Text(when(s){LifeFinanceSection.Prices->"搜索商品";LifeFinanceSection.Stats->"按商户查看订单";else->"搜索次卡"})},
-            singleLine=true,trailingIcon={TextButton(onClick={model.search(filter)}){Text("查找")}})
+        val hint = when (s) {
+            LifeFinanceSection.Prices -> "搜索商品"
+            LifeFinanceSection.Stats -> "按商户查看订单"
+            else -> "搜索次卡"
+        }
+        ShadowSearchBar(filter, { filter = it.take(200) }, hint, onSubmit = { model.search(filter) },
+            onClear = { filter = ""; model.search("") })
     }
     if(s==LifeFinanceSection.Stats){
         FinanceStats(model,p,source){name->open(LifeFinanceSection.Prices,null,name)}

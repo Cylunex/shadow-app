@@ -54,15 +54,15 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
         val history = remember(data) { runCatching { snapshotHistory(data) }.getOrNull() }
         if (history == null || history.isEmpty()) {
             Column(Modifier.padding(16.dp)) {
+                FolioHeading("估值走势", refresh)
                 Text(if (history == null) "暂时无法解析这份估值记录。" else "还没有股票组合估值记录。")
-                TextButton(onClick = refresh) { Text("刷新估值") }
             }
         } else if (selected != null) {
             val index = history.indexOfFirst { it.day.toString() == selected }
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item { Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { selected = null }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回估值历史") }
-                    Text("单日估值", style = MaterialTheme.typography.titleLarge)
+                    FolioHeading("单日估值", refresh)
                 } }
                 if (index < 0) item { Text("所选日期已不在当前估值历史中。") }
                 else {
@@ -83,9 +83,9 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
             }
             LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item(key = "heading") { FolioHeading("估值走势", refresh) }
                 item(key = "latest") { SnapshotHeader(history.last()) }
                 item(key = "range") {
-                    Text("估值走势", style = MaterialTheme.typography.titleMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         for ((period, label) in listOf(30 to "近30天", 90 to "近90天", 0 to "全部")) {
                             FilterChip(selected = days == period, onClick = { days = period }, label = { Text(label) })
@@ -106,7 +106,6 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                         }
                     }
                 }
-                item(key = "refresh") { TextButton(onClick = refresh) { Text("刷新估值") } }
             }
         }
     }

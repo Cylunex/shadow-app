@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowSearchBar
+
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -301,8 +303,17 @@ class LifeMealItemsActivity : ComponentActivity() {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             TextButton(onClick = close) { Text("返回编辑") }
-            OutlinedTextField(text, { text = it }, label = { Text(if (photo) "搜索资料" else "搜索支出") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-            TextButton(onClick = { query = text.trim(); cursor = null; used.clear(); rows = emptyList(); next = null; originals = null; revision++ }, enabled = !loading) { Text("搜索") }
+            fun search(value: String) {
+                query = value.trim()
+                cursor = null
+                used.clear()
+                rows = emptyList()
+                next = null
+                originals = null
+                revision++
+            }
+            ShadowSearchBar(text, { text = it }, if (photo) "搜索资料" else "搜索支出", submitEnabled = !loading,
+                onSubmit = { search(text) }, onClear = { text = ""; search("") })
         }
         if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }

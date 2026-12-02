@@ -50,7 +50,7 @@ class LifeFeatureDirectoryTest {
             assertEquals("体检",q)
             CollectionPage(listOf(CollectionRow("library_checkup","体检原报告","2026-11-30",null,true)),null,false)
         },open={opened=it}) } }
-        ui.onNodeWithText("搜索功能或记录").performTextInput("体检")
+        ui.onNodeWithContentDescription("搜索功能或记录").performTextInput("体检")
         ui.waitUntil(6_000){ui.onAllNodesWithText("体检原报告").fetchSemanticsNodes().isNotEmpty()}
         ui.onNodeWithText("体检原报告").performScrollTo().performClick()
         assertEquals("shadow://life/library/library_checkup",opened?.dataString)
@@ -74,7 +74,7 @@ class LifeFeatureDirectoryTest {
                 CollectionPage(listOf(CollectionRow(name, name, "", null, false)), if (cursor == null) "next" else null, false)
             }, open = {})
         } }
-        ui.onNodeWithText("搜索功能或记录").performTextInput("记录")
+        ui.onNodeWithContentDescription("搜索功能或记录").performTextInput("记录")
         ui.waitUntil(6_000) { ui.onAllNodesWithText("更多业务记录").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("更多业务记录").performClick()
         ui.onNodeWithText("第二条").assertExists()

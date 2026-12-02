@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowSearchBar
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -119,9 +121,9 @@ private fun JSONObject.qty(key: String = "quantity", unit: String = "unit") =
         when {
             tab == null -> item { Text("当前生活账号没有厨房读取权限。") }
             tab == "recipes" -> item {
-                OutlinedTextField(search,{ search = it.take(200) },Modifier.fillMaxWidth(),singleLine = true,label = { Text("食谱名称") })
+                ShadowSearchBar(search, { search = it.take(200) }, "食谱名称", onSubmit = { model.filterRecipes(search) },
+                    onClear = { search = ""; model.filterRecipes("") })
                 Row {
-                    TextButton(onClick = { model.filterRecipes(search) }) { Text("搜索") }
                     if (KitchenAction.Recipe.capability in model.caps) TextButton(onClick = { model.begin(KitchenAction.Recipe) }) { Text("新建食谱") }
                 }
             }

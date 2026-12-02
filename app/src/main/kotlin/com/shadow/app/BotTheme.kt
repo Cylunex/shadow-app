@@ -30,6 +30,7 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -249,10 +250,11 @@ internal fun android.app.Activity.applyShadowTheme() {
 
 @Composable internal fun BotAvatar(name: String, id: String, size: Dp = 48.dp) {
     val colors = MaterialTheme.colorScheme
-    val tones = if (LocalLosnaPalette.current) listOf(
-        colors.onSurface to colors.surface, colors.secondaryContainer to colors.onSecondaryContainer,
-        colors.onSurfaceVariant to colors.surface, colors.surfaceContainerHighest to colors.onSurface,
-    ) else listOf(colors.primaryContainer to colors.onPrimaryContainer,
+    val tones = if (LocalLosnaPalette.current) {
+        listOf(.08f, .12f, .16f, .20f).map { alpha ->
+            colors.onSurface.copy(alpha = alpha).compositeOver(colors.surface) to colors.onSurface
+        }
+    } else listOf(colors.primaryContainer to colors.onPrimaryContainer,
         colors.secondaryContainer to colors.onSecondaryContainer, colors.tertiaryContainer to colors.onTertiaryContainer)
     val (background, foreground) = tones[Math.floorMod(id.hashCode(), tones.size)]
     Box(Modifier.size(size).background(background, RoundedCornerShape(size * .34f)), contentAlignment = Alignment.Center) {

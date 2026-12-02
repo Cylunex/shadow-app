@@ -36,10 +36,10 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
     return values.fold(BigDecimal.ZERO, BigDecimal::add).takeIf { it.signum() > 0 }
 }
 
-@Composable internal fun FolioHeading(title: String, refresh: () -> Unit) {
+@Composable internal fun FolioHeading(title: String, refresh: () -> Unit, enabled: Boolean = true) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-        IconButton(onClick = refresh) { Icon(Icons.Outlined.Refresh, "刷新$title") }
+        IconButton(onClick = refresh, enabled = enabled) { Icon(Icons.Outlined.Refresh, "刷新$title") }
     }
 }
 

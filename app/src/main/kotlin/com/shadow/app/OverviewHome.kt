@@ -32,6 +32,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import kotlin.math.roundToInt
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -116,8 +117,8 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
         Shortcut("生活功能目录", Mark.More) { openLife { LifeFeatureDirectoryActivity.intent(context, it, day) } })
     val largeType = LocalDensity.current.fontScale > 1.3f
     val secondary = order.filterNot { it == hero }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)) {
         item(key = "header") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -128,8 +129,10 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                 IconButton(onClick = { vm.navigate(Destination.Profile) }, modifier = Modifier.semantics { contentDescription = "打开我的" }) {
                     Box {
                         BotAvatar(state.loginName ?: "我", state.loginName.orEmpty(), 36.dp)
-                        if (state.bot.connected && !state.bot.needsLogin && !state.bot.offline && state.bot.syncIssue == null)
-                            Spacer(Modifier.align(Alignment.BottomEnd).size(11.dp).background(Mark.Assistant.ink, CircleShape).border(2.dp, MaterialTheme.colorScheme.background, CircleShape))
+                        if (state.bot.needsLogin || state.bot.offline || state.bot.syncIssue != null)
+                            Spacer(Modifier.align(Alignment.BottomEnd).size(11.dp).background(Mark.Quick.ink, CircleShape)
+                                .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
+                                .semantics { stateDescription = if (state.bot.needsLogin) "需要重新连接" else "连接中断" })
                     }
                 }
             }
@@ -140,7 +143,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                 measure = { current -> context.startActivity(DeviceSettingsActivity.measurementIntent(context, current)) })
         }
         item(key = "services") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("常用", style = MaterialTheme.typography.titleLarge)
                 ShortcutGrid(listOf(money, health, portfolio, Shortcut("全部", Mark.More) { sheet = "services" }))
             }
@@ -244,8 +247,18 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
         weight != null -> "上次称重 · $weight"
         else -> "蓝牙称重"
     }
-    ShadowCard(padding = 14.dp) {
-        ShadowRow(Mark.Scale, "小米体脂秤", caption, value = if (owner != null) "直接称重" else "", open = action)
+    ShadowCard(onClick = action, padding = 0.dp) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MarkTile(Mark.Scale, 32.dp)
+            Column(Modifier.weight(1f)) {
+                Text("小米体脂秤", style = MaterialTheme.typography.titleMedium)
+                DataCaption(caption)
+            }
+            if (owner != null) Surface(shape = CircleShape, color = Mark.Scale.ink.copy(alpha = .10f), contentColor = Mark.Scale.ink) {
+                Text("直接称重", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge)
+            }
+        }
     }
 }
 
@@ -311,7 +324,7 @@ private fun Reading.displayValue() = when {
     Surface(onClick = open, shape = MaterialTheme.shapes.extraLarge, color = colors.surface,
         border = BorderStroke(1.dp, ink.copy(alpha = .18f))) {
         Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(ink.copy(alpha = .13f), ink.copy(alpha = .06f))))
-            .padding(22.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            .padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MarkIcon(kind.mark, Modifier.size(18.dp))
@@ -360,11 +373,11 @@ private fun Reading.displayValue() = when {
     val ready = bot.connected && !bot.needsLogin && !state.connecting && !bot.offline && bot.syncIssue == null
     val roles = bot.roles.filterNot { it.archived }
     val latest = roles.filter { it.preview.isNotBlank() }.maxByOrNull { it.lastMessageAt }
-    ShadowCard(padding = 14.dp) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    ShadowCard(padding = 10.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { vm.enterAssistant() }.heightIn(min = 40.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                MarkTile(Mark.Assistant, 30.dp)
+                MarkTile(Mark.Assistant, 26.dp)
                 Text("Losna", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 if (!ready) DataCaption("查看助手会话")
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp))
@@ -376,7 +389,7 @@ private fun Reading.displayValue() = when {
                 if (!state.directGateway || "chat" in bot.capabilities) {
                     Surface(onClick = { vm.enterAssistant() }, shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                        Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Text("向 Losna 提问或交代事项…", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)

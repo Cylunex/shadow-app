@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowSearchBar
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -112,8 +114,8 @@ import java.time.format.DateTimeFormatter
     var page by remember(store,query,cursor) {mutableStateOf<ReviewPage?>(null)}
     var error by remember(store,query,cursor){mutableStateOf<String?>(null)}
     LaunchedEffect(store,query,cursor,tries){error=null;try{page=store.reports(query,cursor)}catch(cancel:CancellationException){throw cancel}catch(e:Exception){error=e.message ?: "资料读取失败。"}}
-    OutlinedTextField(text,{text=it.take(200)},Modifier.fillMaxWidth(),label={Text("搜索自己的资料")},singleLine=true,
-        trailingIcon={TextButton(onClick={query=text.trim();cursor=null;tries++}){Text("搜索")}})
+    fun search(value: String) { query = value.trim(); cursor = null; tries++ }
+    ShadowSearchBar(text, { text = it.take(200) }, "搜索自己的资料", onSubmit = { search(text) }, onClear = { text = ""; search("") })
     error?.let{JournalError(it){tries++}}
     page?.let{
         if(it.rows.isEmpty())Text("没有匹配的报告。")

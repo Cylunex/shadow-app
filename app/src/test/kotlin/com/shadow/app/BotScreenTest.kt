@@ -99,6 +99,9 @@ class BotScreenTest {
                 compose.onNodeWithText("概览").performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("5,214 步").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("65%").assertIsDisplayed()
+                val metricCard = compose.onNodeWithText("今日净支出").getUnclippedBoundsInRoot()
+                val navigation = compose.onNodeWithText("概览").getUnclippedBoundsInRoot()
+                assertTrue("首排指标卡应完整显示在底栏上方", metricCard.bottom <= navigation.top)
                 screenshot("dashboard-$name")
             }
             val list = compose.onNode(hasScrollToIndexAction())

@@ -200,7 +200,7 @@ class LifeCaptureBrowseTest {
                 ui.onNodeWithContentDescription("返回").performClick()
                 ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("当天没有符合筛选条件的订单。"))
                 ui.onNodeWithContentDescription("搜索来源").performClick()
-                ui.onNodeWithText("原文或标题").performTextInput("书店")
+                ui.onNodeWithContentDescription("原文或标题").performTextInput("书店")
                 ui.onNodeWithText("搜索采集来源").performClick()
                 awaitItem("activity_first")
                 ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("更多搜索结果"))

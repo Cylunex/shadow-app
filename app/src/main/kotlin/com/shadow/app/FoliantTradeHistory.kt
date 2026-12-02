@@ -139,6 +139,10 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item(key = "search") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FolioHeading("成交记录", refresh = {
+                    seen.clear(); loaded = 0; next = null; rows = emptyList()
+                    depth = 1; retry++; anchor = 0; offset = 0
+                }, enabled = !busy)
                 ShadowSearchBar(input, { input = it.take(120) }, "搜索成交")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(daily, { daily = true }, label = { Text("按日汇总") })
@@ -178,12 +182,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                 rows.isEmpty() -> Text(if (query.isBlank()) "暂无成交记录" else "没有匹配的成交记录")
             }
         }
-        if (!busy) item {
-            TextButton(onClick = {
-                seen.clear(); loaded = 0; next = null; rows = emptyList()
-                depth = 1; retry++; anchor = 0; offset = 0
-            }) { Text("刷新成交") }
-        }
+
     }
 }
 
@@ -224,6 +223,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
 
 @Composable internal fun FoliantReadPage(
     path: String, read: suspend (String, String) -> JSONObject, onDenied: (ApiFailure) -> Unit,
+    header: @Composable (refresh: () -> Unit, enabled: Boolean) -> Unit = { _, _ -> },
     content: @Composable (JSONObject, () -> Unit) -> Unit,
 ) {
     val currentRead by rememberUpdatedState(read)
@@ -242,6 +242,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
         }
     }
     val data = value
+    header({ attempt++ }, data != null || error != null)
     if (data != null) content(data) { attempt++ }
     else Column(Modifier.fillMaxWidth().padding(16.dp)) {
         val message = error
@@ -259,15 +260,15 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     val scope = rememberCoroutineScope()
     var asking by remember(tradeId) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回成交记录") }
-            Text("成交详情", style = MaterialTheme.typography.titleLarge)
-        }
-        FoliantReadPage("trades/$tradeId", read, onDenied) { row, refresh ->
+        FoliantReadPage("trades/$tradeId", read, onDenied, header = { refresh, enabled ->
+            Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回成交记录") }
+                FolioHeading("成交详情", refresh, enabled)
+            }
+        }) { row, _ ->
             if (row.optLong("id", -1L) != tradeId) {
                 Column(Modifier.padding(16.dp)) {
                     Text("成交编号与所选记录不同，请重新读取。")
-                    TextButton(onClick = refresh) { Text("重新读取") }
                 }
             } else Column(Modifier.fillMaxSize()) {
                 val stamp = TradeTime.parse(row.folioText("trade_time"))
@@ -280,7 +281,6 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                 item { FolioMetrics("佣金（元）" to row.folioNumber("commission").investmentText(),
                     "税费（元）" to row.folioNumber("tax").investmentText()) }
                 item { InvestmentFact("成交编号", tradeId.toString()) }
-                item { TextButton(onClick = refresh) { Text("刷新成交详情") } }
                 }
                 AskAssistantBar(label = if (asking) "正在核对账本…" else "问助手", enabled = !asking) {
                     if (!asking) {

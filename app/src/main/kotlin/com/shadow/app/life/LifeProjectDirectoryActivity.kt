@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowSearchBar
+
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -172,7 +174,7 @@ class LifeProjectDirectoryActivity:ComponentActivity() {
                             }
                         }
                     } else if(postSlug==null && posts!=null){
-                        item{OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("搜索标题或标签")})}
+                        item{ShadowSearchBar(query, { query = it }, "搜索标题或标签")}
                         val filtered=posts.orEmpty().filter{query.isBlank()||it.title.contains(query,true)||it.tags.any{tag->tag.contains(query,true)}}
                         if(filtered.isEmpty())item{Text(if(query.isBlank())"还没有公开文章。" else "没有匹配的公开文章。")}
                         items(filtered,key={it.id}){ post->OutlinedCard(onClick={postId=post.id;postSlug=post.slug},modifier=Modifier.fillMaxWidth()){

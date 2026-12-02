@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowSearchBar
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -122,8 +123,7 @@ internal fun ImportCandidatePage(m: LifeImportModel,b: ImportBatch,r: ImportCand
         if(value("entry_type")=="refund") {
             Text("退款对应的原支出",style=MaterialTheme.typography.titleMedium)
             if(original!=null) Text("已选  $originalLabel")
-            OutlinedTextField(query,{ query=it },Modifier.fillMaxWidth(),label={ Text("按交易内容查找原支出") },singleLine=true)
-            TextButton(enabled=!m.busy,onClick={ m.searchExpenses(query) }) { Text("查找原支出") }
+            ShadowSearchBar(query, { query = it }, "按交易内容查找原支出", submitEnabled = !m.busy, onSubmit = { m.searchExpenses(query) })
             m.expenses.forEach { e -> OutlinedButton(onClick={ original=e.id; originalLabel=listOf(e.title,e.subtitle).filter(String::isNotBlank).joinToString(" · ") }) {
                 Text(listOf(e.title,e.subtitle).filter(String::isNotBlank).joinToString(" · "))
             } }

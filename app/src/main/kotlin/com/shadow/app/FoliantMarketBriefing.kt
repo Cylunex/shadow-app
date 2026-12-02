@@ -52,6 +52,7 @@ private fun JSONObject.quotePercent(): String {
         holder.SaveableStateProvider(section) {
             LazyColumn(state = rememberLazyListState(), modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item(key = "heading") { FolioHeading("市场晨报", refresh) }
                 if (stamp != null) {
                     item {
                         Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
@@ -110,7 +111,6 @@ private fun JSONObject.quotePercent(): String {
                         }
                     }
                 } else item { Text("暂时没有已保存的晨报。", style = MaterialTheme.typography.bodyLarge) }
-                item { TextButton(onClick = refresh) { Text("重新读取晨报") } }
             }
         }
     }

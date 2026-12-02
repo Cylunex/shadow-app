@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowSearchBar
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -11,7 +13,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Search
@@ -144,12 +145,7 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
             IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回生活") }
             Text("全部功能", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
         }
-        OutlinedTextField(input, { input = it.take(200) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            singleLine = true, label = { Text("搜索功能或记录") }, shape = MaterialTheme.shapes.large,
-            leadingIcon = { Icon(Icons.Outlined.Search, null) },
-            trailingIcon = if (input.isEmpty()) null else ({
-                IconButton(onClick = { input = "" }) { Icon(Icons.Outlined.Close, "清除搜索") }
-            }))
+        ShadowSearchBar(input, { input = it.take(200) }, "搜索功能或记录", Modifier.padding(horizontal = 16.dp))
         key(query) {
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (query.isNotEmpty()) {

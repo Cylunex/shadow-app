@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -37,7 +40,7 @@ import android.content.Intent
 import java.time.LocalDate
 import java.text.NumberFormat
 
-@Composable internal fun ResourceScreen(state: ScreenState, vm: BotViewModel, ref: ResourceRef, invalidateList: () -> Unit = {}) {
+@Composable internal fun ResourceScreen(state: ScreenState, vm: BotViewModel, ref: ResourceRef, onBack: () -> Unit, invalidateList: () -> Unit = {}) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val directory = state.bot.projectDirectory
     val allowed = directory?.nativeResources == true && directory.projects.any { it.provides(ref) } && ref.supportsLifeCard(state.bot.capabilities)
@@ -84,19 +87,21 @@ import java.text.NumberFormat
             onShare = { if (vm.state.value.bot.projectDirectory == directory && !vm.state.value.connecting) vm.shareResource(ref, page.title) },
             reader = if (ref.kind == "novel.book" && "novelReader" in state.bot.capabilities) ({ NovelReaderEntry(state, vm, ref) }) else null,
             onOpenLife = openLife.takeIf { supportsLife },
-            openingLife = opening, openError = openError,
+            openingLife = opening, openError = openError, onBack = onBack,
             onRefresh = { revision++ }, onCollect = { summary ->
                 if (vm.state.value.bot.projectDirectory == directory && !vm.state.value.connecting) vm.collectReference(summary)
             })
-    } else Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(ref.label, style = MaterialTheme.typography.headlineSmall)
-        when {
-            !online -> Text(if (state.bot.needsLogin) "登录已过期，重新连接后可读取原记录。" else "连接恢复后会重新读取原记录。")
-            !allowed -> Text("当前连接未提供这项记录。")
-            result.error != null -> Text(result.error, color = MaterialTheme.colorScheme.error)
-            else -> LinearProgressIndicator(Modifier.fillMaxWidth())
+    } else Column {
+        ResourceHeader(ref.label, onBack)
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            when {
+                !online -> Text(if (state.bot.needsLogin) "登录已过期，重新连接后可读取原记录。" else "连接恢复后会重新读取原记录。")
+                !allowed -> Text("当前连接未提供这项记录。")
+                result.error != null -> Text(result.error, color = MaterialTheme.colorScheme.error)
+                else -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            if (!online || !allowed || result.error != null) TextButton(onClick = { if (readable) revision++ else vm.refresh() }) { Text("重新读取") }
         }
-        if (!online || !allowed || result.error != null) TextButton(onClick = { if (readable) revision++ else vm.refresh() }) { Text("重新读取") }
     }
 }
 
@@ -136,10 +141,18 @@ internal fun ResourcePage.librarySummary(): String = buildList {
     points.lastOrNull()?.let { add("最近测量  ${it.date} · ${it.weightText()} kg（共 ${points.size} 个测量日）") }
 }.joinToString("\n")
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun ResourceHeader(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
+    TopAppBar(title = { Text(title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+        navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
+        actions = actions, windowInsets = WindowInsets(0),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background))
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun ResourcePageContent(page: ResourcePage, canShare: Boolean, onShare: () -> Unit,
     onRefresh: () -> Unit, onCollect: (String) -> Unit, onOpenLife: (() -> Unit)? = null,
-    openingLife: Boolean = false, openError: String? = null, reader: (@Composable () -> Unit)? = null) {
+    openingLife: Boolean = false, openError: String? = null, reader: (@Composable () -> Unit)? = null, onBack: () -> Unit) {
     val project = page.ref.projectName()
     var actions by remember(page.ref) { mutableStateOf(false) }
     val mark = when (page.ref.projectId) {
@@ -149,6 +162,15 @@ internal fun ResourcePage.librarySummary(): String = buildList {
     }
     val amount = page.fields.firstOrNull { it.label in setOf("成交金额", "金额", "实际支付", "总额") }
     Column(Modifier.fillMaxSize()) {
+        ResourceHeader(page.ref.label, onBack) {
+            Box {
+                IconButton(onClick = { actions = true }) { Icon(Icons.Outlined.MoreVert, "更多操作") }
+                DropdownMenu(actions, { actions = false }) {
+                    DropdownMenuItem(text = { Text("收藏摘要") }, onClick = { actions = false; onCollect(page.librarySummary()) })
+                    DropdownMenuItem(text = { Text("重新读取") }, onClick = { actions = false; onRefresh() })
+                }
+            }
+        }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item { ShadowCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -157,20 +179,17 @@ internal fun ResourcePage.librarySummary(): String = buildList {
                 }
                 SelectionContainer { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
                 if (page.subtitle.isNotBlank()) Text(page.subtitle, style = MaterialTheme.typography.bodyMedium)
-                amount?.let { RecordAmount(it.label, it.value, mark) }
+                amount?.let {
+                    val currency = page.fields.firstOrNull { field -> field.label == "币种" }?.value
+                        ?: "CNY".takeIf { page.ref.kind == "foliant.trade" }
+                    RecordAmount(it.label, it.value, mark, currency)
+                }
             } }
-            item {
+            if (reader != null || onOpenLife != null) item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     reader?.invoke()
                     if (onOpenLife != null) FilledTonalButton(onClick = onOpenLife, enabled = !openingLife) {
                         Text(when { page.ref.isWeightTrend -> "打开生活体重趋势"; page.ref.kind == "life.meal" -> "打开生活里的这餐"; else -> "打开生活记录" })
-                    }
-                    Box {
-                        TextButton(onClick = { actions = true }) { Text("更多操作") }
-                        DropdownMenu(actions, { actions = false }) {
-                            DropdownMenuItem(text = { Text("收藏摘要") }, onClick = { actions = false; onCollect(page.librarySummary()) })
-                            DropdownMenuItem(text = { Text("重新读取") }, onClick = { actions = false; onRefresh() })
-                        }
                     }
                 }
             }
@@ -203,12 +222,15 @@ internal fun ResourcePage.librarySummary(): String = buildList {
                     }
                 }
             }
-            if (page.points.isNotEmpty()) {
-                item { Text("每日测量", style = MaterialTheme.typography.titleMedium) }
-                items(page.points.asReversed(), key = { it.date.toString() }) { point ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(point.date.toString(), Modifier.weight(1f))
-                        Text("${point.weightText()} kg")
+            if (page.points.isNotEmpty()) item {
+                ShadowCard {
+                    Text("每日测量", style = MaterialTheme.typography.titleMedium)
+                    page.points.asReversed().forEachIndexed { index, point ->
+                        if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(shortDay(point.date.toString()).orEmpty(), Modifier.weight(1f))
+                            Text("${point.weightText()} kg", style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"))
+                        }
                     }
                 }
             }

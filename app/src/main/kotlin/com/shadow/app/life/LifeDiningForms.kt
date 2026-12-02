@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowSearchBar
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -14,9 +15,9 @@ import java.time.LocalDate
 @Composable internal fun DiningBrowseForm(merchant:String,query:String,showQuery:Boolean,enabled:Boolean,search:(String,String)->Unit) {
     var shop by rememberSaveable(merchant) { mutableStateOf(merchant) }
     var name by rememberSaveable(query) { mutableStateOf(query) }
-    OutlinedTextField(shop,{ shop=it },modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("门店")})
-    if(showQuery) OutlinedTextField(name,{name=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("菜名或别名")})
-    OutlinedButton(enabled=enabled,onClick={search(shop.trim(),name.trim())}) { Text("查找") }
+    val submit = { search(shop.trim(), name.trim()) }
+    ShadowSearchBar(shop, { shop = it }, "门店", onSubmit = submit, submitEnabled = enabled)
+    if (showQuery) ShadowSearchBar(name, { name = it }, "菜名或别名", onSubmit = submit, submitEnabled = enabled)
 }
 
 @Composable internal fun DiningDishDetail(body:JSONObject,row:JSONObject,open:(String,String)->Unit) {

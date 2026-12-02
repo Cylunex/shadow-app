@@ -143,8 +143,8 @@ class LifeCollectionTest {
                 CollectionPage(rows, if (cursor == null) "page2" else null, false)
             }) {}
         } }
-        compose.onNodeWithText("搜索账本与购买").performTextInput("出行")
-        compose.onNodeWithText("查找").performClick()
+        compose.onNodeWithContentDescription("搜索账本与购买").performTextInput("出行")
+        compose.onNodeWithContentDescription("搜索").performClick()
         val list = compose.onNode(hasScrollToIndexAction())
         list.performScrollToNode(hasText("更多记录"))
         compose.onNodeWithText("更多记录").performClick()

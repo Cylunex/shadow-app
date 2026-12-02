@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowSearchBar
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -148,7 +150,7 @@ class LifeTravelActivity:ComponentActivity(){
                 for((section,kind) in listOf("maps" to "travel_map","places" to "place")){
                     item{TravelHeading(if(kind=="place")"地点" else "主题地图")}
                     if(kind=="place")item{
-                        OutlinedTextField(placeQuery,{placeQuery=it.take(200)},Modifier.fillMaxWidth(),label={Text("搜索名称、地址或标签")},singleLine=true)
+                        ShadowSearchBar(placeQuery, { placeQuery = it.take(200) }, "搜索名称、地址或标签")
                         FilterChip(favorites,{favorites=!favorites},label={Text("仅喜欢的地点")})
                     }
                     val visible=data.rows(section).filter{kind!="place" || travelPlaceMatches(it,placeQuery,favorites)}

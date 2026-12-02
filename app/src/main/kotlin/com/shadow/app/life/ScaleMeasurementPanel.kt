@@ -1,6 +1,15 @@
 package com.shadow.app.life
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.sp
+import com.shadow.app.Mark
+import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowRow
+import com.shadow.app.dayLabel
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -56,6 +65,32 @@ internal fun ScaleMeasurementPanel(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            val liveWeight = progress?.weight
+            val weight = liveWeight ?: latest?.scaleLastWeight
+            if (weight != null) ShadowCard {
+                Text(if (liveWeight != null) "本次测量" else "最近一次本机读数", style = MaterialTheme.typography.labelLarge)
+                Text(buildAnnotatedString {
+                    append(weight)
+                    withStyle(SpanStyle(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(" kg") }
+                }, style = MaterialTheme.typography.headlineLarge.copy(fontSize = 36.sp, lineHeight = 42.sp,
+                    letterSpacing = (-.6).sp, fontFeatureSettings = "tnum"))
+                if (liveWeight == null && latest != null) {
+                    val device = when (latest.scaleLastModel) {
+                        "XMTZC05HM" -> "小米体脂秤 2"
+                        "MJTZC01YM/S400" -> "小米体脂秤 S400"
+                        else -> latest.scaleLastModel
+                    }
+                    val time = latest.scaleMeasuredAt.takeIf { it > 0 }?.let {
+                        dayLabel(it) + " " + Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
+                    }
+                    if (!device.isNullOrBlank() || time != null) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (!device.isNullOrBlank()) DataCaption(device)
+                            if (time != null) DataCaption(time)
+                        }
+                    }
+                } else latest?.scaleLastWeight?.let { DataCaption("上次称重 · $it kg") }
+            }
             Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val heading = when (progress?.stage) {
@@ -72,7 +107,6 @@ internal fun ScaleMeasurementPanel(
                         }
                     }
                     Text(heading, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.headlineSmall)
-                    progress?.weight?.let { Text("$it kg", style = MaterialTheme.typography.headlineLarge) }
                     when {
                         starting && progress == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                         progress != null -> Text(progress.message)
@@ -82,27 +116,17 @@ internal fun ScaleMeasurementPanel(
                         else -> Text(status.scaleMessage)
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (active) OutlinedButton(onClick = stop, enabled = progress != null && progress.stage != "reading") { Text("停止扫描") }
+                        if (active) OutlinedButton(onClick = stop, enabled = progress != null && progress.stage != "reading",
+                            colors = ButtonDefaults.outlinedButtonColors(disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) { Text("停止扫描") }
                         else Button(onClick = start) { Text("开始称重") }
                         if (needsBluetooth) TextButton(onClick = bluetoothSettings) { Text("打开蓝牙设置") }
                     }
                 }
             }
-            latest?.scaleLastWeight?.let { weight ->
-                Text("最近一次本机读数", style = MaterialTheme.typography.titleMedium)
-                val device = when (latest.scaleLastModel) {
-                    "XMTZC05HM" -> "小米体脂秤 2"
-                    "MJTZC01YM/S400" -> "小米体脂秤 S400"
-                    else -> latest.scaleLastModel
-                }
-                val time = latest.scaleMeasuredAt.takeIf { it > 0 }?.let {
-                    Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-                }
-                LifeMetricGrid(listOf("体重" to "$weight kg") + listOfNotNull(
-                    device?.let { "测量设备" to it }, time?.let { "测量时间" to it },
-                ))
+            ShadowCard(padding = 12.dp) {
+                ShadowRow(Mark.Scale, if (showSetup) "收起秤设置" else "秤设置与体成分档案", titleMaxLines = 2, open = { showSetup = !showSetup })
             }
-            TextButton(onClick = { showSetup = !showSetup }) { Text(if (showSetup) "收起秤设置" else "秤设置与体成分档案") }
             if (showSetup) scaleSetup()
         }
     }

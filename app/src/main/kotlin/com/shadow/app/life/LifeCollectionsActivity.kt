@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowSearchBar
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -13,8 +15,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
@@ -22,7 +22,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
 import com.shadow.life.ProductSession
@@ -242,12 +241,13 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
         }
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
             item(key = "search") {
-                OutlinedTextField(value = text, onValueChange = { text = it.take(200) },
-                    label = { Text(when (section) { LifeCollection.Plans -> "筛选最近项目"; LifeCollection.Search -> "搜索生活记录"; else -> "搜索${section.title}" }) },
-                    singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    trailingIcon = { TextButton(onClick = search) { Text("查找") } },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { search() }))
+                val hint = when (section) {
+                    LifeCollection.Plans -> "筛选最近项目"
+                    LifeCollection.Search -> "搜索生活记录"
+                    else -> "搜索${section.title}"
+                }
+                ShadowSearchBar(text, { text = it.take(200) }, hint, onSubmit = search,
+                    onClear = { text = ""; search() })
             }
             if (browse != null) item(key = "filters") {
                 LifeBrowseControls(facts, domain, period, { facts = it }, { domain = it }, { period = it })

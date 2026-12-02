@@ -87,13 +87,13 @@ internal enum class Mark(val light: Long, val dark: Long, val path: String) {
     }
 }
 
-@Composable internal fun ShadowRow(mark: Mark, title: String, note: String = "", value: String = "", status: String? = null, open: (() -> Unit)? = null) {
+@Composable internal fun ShadowRow(mark: Mark, title: String, note: String = "", value: String = "", status: String? = null, titleMaxLines: Int = 1, open: (() -> Unit)? = null) {
     val action = if (open != null) Modifier.clickable(onClick = open) else Modifier
     Row(Modifier.fillMaxWidth().then(action).heightIn(min = 48.dp).padding(vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         MarkTile(mark)
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis)
             if (note.isNotBlank()) DataCaption(note)
         }
         if (status != null) Surface(shape = CircleShape, color = mark.ink.copy(alpha = .10f), contentColor = mark.ink) {
@@ -113,12 +113,13 @@ internal enum class Mark(val light: Long, val dark: Long, val path: String) {
 
 @Composable internal fun ShadowSearchBar(
     value: String, change: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier,
-    autofocus: Boolean = false, onSubmit: (() -> Unit)? = null, onClear: () -> Unit = { change("") },
+    autofocus: Boolean = false, submitEnabled: Boolean = true, onSubmit: (() -> Unit)? = null, onClear: () -> Unit = { change("") },
 ) {
     val colors = MaterialTheme.colorScheme
     val requester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     fun submit() {
+        if (!submitEnabled) return
         onSubmit?.invoke()
         keyboard?.hide()
     }
@@ -129,7 +130,7 @@ internal enum class Mark(val light: Long, val dark: Long, val path: String) {
         keyboardActions = KeyboardActions(onSearch = { submit() }), decorationBox = { field ->
             Row(Modifier.fillMaxWidth().background(colors.surfaceContainerLow, CircleShape).heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                if (onSubmit != null) IconButton(onClick = ::submit) { Icon(Icons.Outlined.Search, "搜索", tint = colors.onSurfaceVariant) }
+                if (onSubmit != null) IconButton(onClick = ::submit, enabled = submitEnabled) { Icon(Icons.Outlined.Search, "搜索", tint = colors.onSurfaceVariant) }
                 else Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Search, null, tint = colors.onSurfaceVariant) }
                 Box(Modifier.weight(1f).padding(vertical = 6.dp)) {
                     if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge,
@@ -149,22 +150,41 @@ internal enum class Mark(val light: Long, val dark: Long, val path: String) {
 }
 
 @Composable internal fun AssistantActivityRow(title: String, subtitle: String, status: String = "", open: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable(onClick = open)
-        .heightIn(min = 44.dp).padding(horizontal = 4.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(Modifier.weight(1f)) {
+    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+        .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = .55f)).clickable(onClick = open)
+        .heightIn(min = 40.dp).padding(horizontal = 10.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column {
             Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val detail = listOf(status, subtitle).filter(String::isNotBlank).joinToString(" · ")
             if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-@Composable internal fun RecordAmount(label: String, value: String, mark: Mark) {
+internal fun recordAmountText(value: String, currency: String?): String {
+    val raw = value.trim()
+    val suffix = raw.substringAfterLast(' ', "")
+    val amount = if (suffix.isEmpty()) raw else raw.substringBeforeLast(' ')
+    if (amount.any { it !in "0123456789+-." }) return value
+    val number = amount.toBigDecimalOrNull() ?: return value
+    val unit = suffix.ifEmpty { currency.orEmpty() }
+    val precision = number.scale().coerceAtLeast(2)
+    val text = NumberFormat.getNumberInstance(Locale.CHINA).apply {
+        minimumFractionDigits = precision
+        maximumFractionDigits = precision
+    }.format(number)
+    return when (unit.uppercase(Locale.ROOT)) {
+        "CNY", "RMB", "人民币", "元" -> "¥$text"
+        "" -> text
+        else -> "$text $unit"
+    }
+}
+
+@Composable internal fun RecordAmount(label: String, value: String, mark: Mark, currency: String? = null) {
     Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Text(value.toBigDecimalOrNull()?.moneyText() ?: value, color = mark.ink,
+    Text(recordAmountText(value, currency), color = mark.ink,
         style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"))
 }
 

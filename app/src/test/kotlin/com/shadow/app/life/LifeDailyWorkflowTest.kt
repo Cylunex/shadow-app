@@ -43,8 +43,8 @@ class LifeDailyWorkflowTest {
             LifeCollection.Search.page(result, q)
         }) { opened = it } } }
         assertTrue(queries.isEmpty())
-        compose.onNodeWithText("搜索生活记录").performTextInput("票")
-        compose.onNodeWithText("查找").performClick()
+        compose.onNodeWithContentDescription("搜索生活记录").performTextInput("票")
+        compose.onNodeWithContentDescription("搜索").performClick()
         compose.onNodeWithText("回程车票").performClick()
         assertEquals(listOf("票"), queries)
         assertEquals(DayRecordTarget("travel", "reservation", "reservation_late", "trip_weekend"), opened?.target)

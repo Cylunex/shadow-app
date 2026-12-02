@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowSearchBar
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -53,7 +55,7 @@ import java.time.LocalDate
         var match by rememberSaveable(replacing){mutableStateOf("")}
         AlertDialog(onDismissRequest={replacing=-1}, title={Text("替换未完成的组次")}, text={
             Column {
-                OutlinedTextField(match,{match=it},label={Text("搜索动作")},singleLine=true)
+                ShadowSearchBar(match, { match = it }, "搜索动作")
                 LazyColumn(Modifier.heightIn(max=320.dp)) {
                     val options=choices.filter { row -> row.getString("id")!=selected.getOrNull(replacing) &&
                         row.getString("name").contains(match.trim(),true) }
@@ -145,7 +147,7 @@ import java.time.LocalDate
             item { OutlinedButton(onClick = {picker = !picker;replacing=-1},enabled = enabled) { Text(if (picker) "收起动作库" else "从动作库选择") } }
             if (picker) {
                 item {
-                    OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("查找动作或部位")})
+                    ShadowSearchBar(query, { query = it }, "查找动作或部位")
                     TrainingFilter("器械",trainingEquipment,equipment){equipment=it}
                     TrainingFilter("难度",trainingDifficulty,difficulty){difficulty=it}
                     TextButton(onClick = {custom=true},enabled=enabled) { Text("录入自定义动作") }

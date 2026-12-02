@@ -54,9 +54,9 @@ class AssistantDataViewsTest {
             ResourceField("成交金额", "52.30"), ResourceField("方向", "买入"), ResourceField("成交时间", "2026-11-21 09:50"),
             ResourceField("来源说明", "按原文件记录"), ResourceField("佣金", "0")))
         var selections = 0
-        render { ResourcePageContent(page, true, { selections++ }, {}, {}) }
+        render { ResourcePageContent(page, true, { selections++ }, {}, {}, onBack = {}) }
         show("成交量价")
-        show("52.30")
+        show("¥52.30")
         capture("助手卡片成交依据")
         show("0")
         show("2026-11-21 09:50")

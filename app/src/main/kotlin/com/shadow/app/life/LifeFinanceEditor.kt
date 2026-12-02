@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowSearchBar
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -106,8 +108,8 @@ import org.json.JSONObject
     var page by remember(store,query,cursor){mutableStateOf<FinancePage?>(null)};var error by remember(store,query,cursor){mutableStateOf<String?>(null)}
     var attempt by remember{mutableIntStateOf(0)};val scope=rememberCoroutineScope()
     LaunchedEffect(store,query,cursor,attempt){error=null;try{page=store.actualRecords(query,cursor)}catch(c:CancellationException){throw c}catch(e:Exception){error=e.message}}
-    OutlinedTextField(text,{text=it.take(200)},Modifier.fillMaxWidth(),label={Text("查找已确认支出")},singleLine=true,
-        trailingIcon={TextButton(onClick={query=text.trim();cursor=null;attempt++}){Text("搜索")}})
+    fun search(value: String) { query = value.trim(); cursor = null; attempt++ }
+    ShadowSearchBar(text, { text = it.take(200) }, "查找已确认支出", onSubmit = { search(text) }, onClear = { text = ""; search("") })
     error?.let{JournalError(it){attempt++}}
     for(row in page?.rows.orEmpty()){
         ReviewRow(row.getString("title"),listOfNotNull(row.reviewText("occurred_on"),moneyLine(row,"amount")).joinToString(" · ")){
