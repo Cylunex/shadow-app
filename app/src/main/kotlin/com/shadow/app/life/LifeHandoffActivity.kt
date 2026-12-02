@@ -99,6 +99,26 @@ internal class HandoffModel(application: Application, private val saved: SavedSt
             exportIntent(current)
         } catch (e:Exception) { message=e.localizedMessage; null }
     }
+    fun importScaleKey() {
+        val current = owner ?: return
+        if (busy) return
+        busy = true
+        message = null
+        val started = epoch
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { importLifeScaleKey(app, current) }
+                if (started == epoch) message = result
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (started == epoch) message = "未能从 Life 读取体脂秤密钥，请检查两边的登录状态后重试。"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     fun cancelled() {
         saved.remove<String>("expected");saved.remove<Long>("generation")
         message="本次交接已取消，可以重新开始。"
@@ -158,6 +178,7 @@ class LifeHandoffActivity : ComponentActivity() {
                         if(owner!=null) {
                             Text("生活账号 · "+owner.displayName.orEmpty().ifBlank{owner.subjectId},Modifier.padding(vertical=8.dp))
                             Button(onClick={model.begin()?.let{intent->runCatching{fromLife.launch(intent)}.onFailure{model.cancelled()}}},enabled=model.available && !model.busy){Text("打开旧 Life 选择交接")}
+                            OutlinedButton(onClick=model::importScaleKey, enabled=!model.busy){Text("从 Life 导入体脂秤密钥")}
                             if(!model.available)Text("此台手机没有检测到支持交接且签名受信任的旧 Life。")
                         }
                         if(model.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
