@@ -30,14 +30,14 @@ import kotlinx.coroutines.withContext
     }
     var confirming by remember { mutableStateOf(false) }
     Column {
-        TextButton(onClick = { life(LifeWorkspacePage.Today) }) { Text("Life · $lifeStatus") }
-        TextButton(onClick = { vm.navigate(Destination.Investments) }) { Text("Foliant · $foliantStatus") }
-        Text("Losna · " + when {
+        ShadowRow(Mark.Life, "Life · 生活", value = lifeStatus, open = { life(LifeWorkspacePage.Today) })
+        ShadowRow(Mark.Investment, "Foliant · 投资", value = foliantStatus, open = { vm.navigate(Destination.Investments) })
+        ShadowRow(Mark.Assistant, "Losna · 助手", value = when {
             state.bot.needsLogin -> "授权已失效"
             state.bot.connected -> state.loginName ?: "已连接"
             state.baseUrl.isBlank() -> "服务未配置"
             else -> "待连接"
-        })
+        }, open = { vm.navigate(Destination.Settings) })
         if (state.baseUrl.isNotEmpty() || lifeStatus == "已连接" || foliantStatus == "已保存授权") {
             if (confirming) {
                 Text("退出此手机上的三个来源？原账号的待发记录将在重新登录后恢复。")

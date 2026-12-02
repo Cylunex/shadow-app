@@ -23,11 +23,13 @@ import java.util.UUID
 
 sealed interface Destination {
     data object Investments : Destination
-    data class InvestmentTrade(val id: Long, val ledger: String) : Destination
-    data class InvestmentHolding(val code: String, val ledger: String) : Destination
+    data class InvestmentTrade(val id: Long, val ledger: String, val origin: Destination = Ecosystem) : Destination
+    data class InvestmentHolding(val code: String, val ledger: String, val origin: Destination = Ecosystem) : Destination
     data object Ecosystem : Destination
+    data object OverviewSearch : Destination
+    data object Profile : Destination
     data object ResourcePicker : Destination
-    data class Project(val id: String, val picking: Boolean = false) : Destination
+    data class Project(val id: String, val picking: Boolean = false, val origin: Destination = Ecosystem) : Destination
     data class Resource(val ref: ResourceRef, val origin: Destination) : Destination
     data object Library : Destination
     data object Conversations : Destination
@@ -47,7 +49,7 @@ sealed interface Destination {
     data object AttachmentPreview : Destination
 }
 internal val Destination.isHomeTab: Boolean
-    get() = this == Destination.Ecosystem || this == Destination.Library || this == Destination.Conversations
+    get() = this == Destination.Ecosystem || this == Destination.Profile || this == Destination.Conversations
 typealias AttachmentDraft = com.shadow.bot.AttachmentDraft
 data class ScreenState(val bot: BotState = BotState(), val destination: Destination = Destination.Ecosystem,
     val baseUrl: String = "", val loginName: String? = null, val directGateway: Boolean = false, val connecting: Boolean = false, val notice: String? = null,
@@ -56,7 +58,7 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
     val persona: PersonaSettings? = null, val personaDraft: PersonaSettings? = null, val storageError: Boolean = false,
     val attachmentDrafts: Map<String, List<AttachmentDraft>> = emptyMap(), val sharedUris: List<String> = emptyList(),
     val attachmentPreview: AttachmentPreviewData? = null, val attachmentLoading: Boolean = false, val speaking: Boolean = false, val devices: List<BotDevice> = emptyList(), val deviceManaged: Boolean = false, val deviceBusy: Boolean = false,
-    val settingsOrigin: Destination = Destination.Ecosystem, val libraryIncomingText: String? = null, val systemShare: Boolean = false,
+    val investmentOrigin: Destination = Destination.Ecosystem, val chatOrigin: Destination = Destination.Conversations, val settingsOrigin: Destination = Destination.Ecosystem, val libraryIncomingText: String? = null, val systemShare: Boolean = false,
     val confirmingDraftRemoval: Boolean = false, val resourceDrafts: Map<String, ResourceDraft> = emptyMap(),
     val sharedResource: ResourceDraft? = null)
 
@@ -636,7 +638,22 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             mutable.value.bot.roles.find { it.id == entry }?.let(::open)
         }
     }
-    fun open(role: BotRole) {
+    fun enterAssistant(prompt: String? = null) {
+        val current = mutable.value
+        if (current.connecting) return
+        if (current.directGateway && current.bot.connected && "chat" !in current.bot.capabilities) {
+            if (prompt == null) navigate(Destination.Conversations) else canDiscuss()
+            return
+        }
+        val single = current.bot.roles.filterNot { it.archived }.singleOrNull()
+        if (prompt != null) discussInAssistant(prompt)
+        if (single != null && current.bot.connected && !current.bot.needsLogin) open(single, current.destination)
+        else if (prompt == null) navigate(Destination.Conversations)
+    }
+
+    fun open(role: BotRole) = open(role, Destination.Conversations)
+
+    private fun open(role: BotRole, origin: Destination) {
         if (mutable.value.connecting) return
         val shared = mutable.value.sharedText
         val card = mutable.value.sharedResource
@@ -656,6 +673,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 if (!saveDrafts(mutable.value.copy(drafts = mutable.value.drafts + (role.id to draft), sharedText = null, systemShare = false))) return
             } catch (error: IllegalArgumentException) { mutable.value = mutable.value.copy(notice = error.message); return }
         }
+        mutable.value = mutable.value.copy(chatOrigin = origin)
         navigate(Destination.Chat)
         if (sharedUris.isNotEmpty()) { mutable.value = mutable.value.copy(sharedUris = emptyList()); addAttachments(sharedUris.map(Uri::parse), role.id) }
         viewModelScope.launch { repository?.select(role.id) }
@@ -712,13 +730,13 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         val epoch = navigationEpoch
         viewModelScope.launch {
             repo.select(work.entryId)
-            if (repository === repo && epoch == navigationEpoch && mutable.value.destination == Destination.Ecosystem &&
+            if (repository === repo && epoch == navigationEpoch && mutable.value.destination in setOf(Destination.Ecosystem, Destination.OverviewSearch) &&
                 repo.state.value.selected == work.entryId && !repo.state.value.needsLogin) openWork(work.id)
         }
     }
     fun openWork(id: String) {
         if (mutable.value.connecting) return
-        mutable.value = mutable.value.copy(viewedWorkId = id, viewedArtifactId = null, workOrigin = when (mutable.value.destination) { Destination.Ecosystem -> Destination.Ecosystem; Destination.Commitments -> Destination.Commitments; Destination.Browser -> Destination.Browser; else -> Destination.Progress })
+        mutable.value = mutable.value.copy(viewedWorkId = id, viewedArtifactId = null, workOrigin = when (mutable.value.destination) { Destination.Ecosystem, Destination.OverviewSearch -> mutable.value.destination; Destination.Commitments -> Destination.Commitments; Destination.Browser -> Destination.Browser; else -> Destination.Progress })
         navigate(Destination.WorkDetail)
         viewModelScope.launch { repository?.openWork(id) }
     }
@@ -747,6 +765,8 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         navigationEpoch++
         stopSpeaking()
         if (mutable.value.connecting) return
+        if (destination == Destination.Investments && mutable.value.destination.isHomeTab)
+            mutable.value = mutable.value.copy(investmentOrigin = mutable.value.destination)
         if (destination == Destination.Settings && mutable.value.destination.isHomeTab)
             mutable.value = mutable.value.copy(settingsOrigin = mutable.value.destination)
         if (!mutable.value.systemShare && (destination == Destination.Library || destination == Destination.Ecosystem)) dismissShare()
@@ -758,7 +778,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         mutable.value.attachmentPreview?.close()
         mutable.value = mutable.value.copy(destination = destination, confirmingDraftRemoval = false, notice = null, persona = null, personaDraft = null, attachmentPreview = null, attachmentLoading = false)
         if (destination == Destination.Settings && "deviceSessions" in mutable.value.bot.capabilities) loadDevices()
-        if (destination.isHomeTab && mutable.value.bot.selected != null) viewModelScope.launch { repository?.select(null) }
+        if ((destination.isHomeTab || destination == Destination.OverviewSearch || destination == Destination.Library) && mutable.value.bot.selected != null) viewModelScope.launch { repository?.select(null) }
         repository?.clearMemories(close = true)
         if (destination == Destination.Memories) searchMemories("", "")
         if (destination == Destination.Progress) openWorks()

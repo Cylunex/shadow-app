@@ -41,24 +41,16 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
 }
 
 @Composable internal fun FolioRow(title: String, note: String?, trailing: String? = null, click: (() -> Unit)? = null) {
-    val action = if (click == null) Modifier else Modifier.clickable(onClick = click)
-    Row(Modifier.fillMaxWidth().then(action).padding(horizontal = 2.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            note?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            trailing?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-        }
-        if (click != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline)
-    }
+    ShadowRow(Mark.Investment, title, note.orEmpty(), trailing.orEmpty(), click)
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 @Composable internal fun FolioBanner(label: String, value: String, details: List<String>) {
-    Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.large) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    ShadowCard {
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            MarkTile(Mark.Investment)
             Text(label, style = MaterialTheme.typography.titleMedium)
-            Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+            Text(value, color = Mark.Investment.ink, style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.SemiBold)
             details.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
     }
@@ -78,8 +70,8 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
             }
         }
     }
-    FolioBanner("股票组合市值 · CNY", valuation?.folioNumber("total_mv")?.display(2) ?: "暂无估值", listOfNotNull(
-        valuation?.folioText("snap_date")?.let { "估值日期 · $it" }, costLabel))
+    FolioBanner("股票组合市值 · CNY", valuation?.folioNumber("total_mv")?.moneyText() ?: "暂无估值", listOfNotNull(
+        valuation?.folioText("snap_date")?.let { "估值截至 ${shortDay(it)}" }, costLabel))
 }
 
 @Composable internal fun PortfolioOverview(data: JSONObject, available: Set<String>, go: (String) -> Unit, openStock: (String) -> Unit,
@@ -97,7 +89,11 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
         }
         if (total != null) item {
             val leaders = holdings.take(3).mapNotNull { it.costAmount() }.fold(BigDecimal.ZERO, BigDecimal::add)
-            Text("前 ${minOf(3, holdings.size)} 只占成本 ${leaders.divide(total, 6, RoundingMode.HALF_UP).movePointRight(2).display(1)}%",
+            val leaderShare = leaders.divide(total, 6, RoundingMode.HALF_UP)
+            LinearProgressIndicator(progress = { leaderShare.toFloat().coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), color = Mark.Investment.ink,
+                trackColor = Mark.Investment.ink.copy(alpha = .14f))
+            Text("前 ${minOf(3, holdings.size)} 只占成本 ${leaderShare.movePointRight(2).display(1)}%",
                 style = MaterialTheme.typography.labelLarge)
         }
         if (holdings.isEmpty()) item { Text("暂无股票持仓。", style = MaterialTheme.typography.bodyMedium) }

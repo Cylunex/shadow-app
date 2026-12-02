@@ -30,30 +30,27 @@ import org.robolectric.annotation.GraphicsMode
 class EcosystemScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun overviewCanFilterAQueryWithoutConnectingTheAssistant() {
+    @Test fun overviewSearchIsSeparateAndWorksWithoutConnectingTheAssistant() {
         val vm = BotViewModel(compose.activity.application)
-        compose.setContent { BotTheme { EcosystemScreen(ScreenState(), vm) } }
+        compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
+        compose.onNodeWithContentDescription("搜索记录或事项").performClick()
         compose.onNodeWithText("搜索记录或事项").performTextInput("工资")
-        compose.onNodeWithText("投资").performClick()
-        compose.onNodeWithText("Foliant · 投资").assertIsDisplayed()
-        compose.onNodeWithText("Life · 生活").assertDoesNotExist()
+        compose.onNodeWithText("生活记录").assertIsDisplayed()
         compose.onNodeWithContentDescription("清除搜索").performClick()
-        compose.onNodeWithText("投资").assertIsSelected()
-        compose.onNodeWithText("Foliant · 投资").assertIsDisplayed()
-        compose.onNodeWithText("Life · 生活").assertDoesNotExist()
-        compose.onNodeWithText("全部").performClick()
-        compose.onNodeWithText("Life · 生活").assertIsDisplayed()
+        compose.onNodeWithText("生活记录").assertDoesNotExist()
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithText("今日概览").assertIsDisplayed()
     }
 
     @Test fun portfolioCardShowsLastValuationDateAndKeepsCostWhenNoSnapshotExists() {
         val value = mutableStateOf(org.json.JSONObject("""{"total_cost":80,"valuation":{"snap_date":"2026-11-20","total_mv":90}}"""))
         compose.setContent { BotTheme { InvestmentValuation(value.value) } }
-        compose.onNodeWithText("估值日期 · 2026-11-20").assertIsDisplayed()
-        compose.onNodeWithText("90").assertIsDisplayed()
+        compose.onNodeWithText("估值截至 ${shortDay("2026-11-20")}").assertIsDisplayed()
+        compose.onNodeWithText("90.00").assertIsDisplayed()
         compose.runOnIdle { value.value = org.json.JSONObject("""{"total_cost":80,"valuation":null}""") }
         compose.onNodeWithText("暂无估值").assertIsDisplayed()
         compose.onNodeWithText("当前持仓成本 · 80 元").assertIsDisplayed()
-        compose.onNodeWithText("90").assertDoesNotExist()
+        compose.onNodeWithText("90.00").assertDoesNotExist()
     }
 
     @Test fun websiteAddedOnTheHomeScreenIsPortableAndOpensTheSavedPage() {
@@ -88,18 +85,15 @@ class EcosystemScreenTest {
             }
         }
         val list = compose.onAllNodes(hasScrollToIndexAction())[0]
-        list.performScrollToNode(hasText("Life · 生活"))
-        compose.onNodeWithText("Life · 生活").assertIsDisplayed()
-        for ((label, target) in listOf("进入生活" to LifeWorkspacePage.Today, "体重趋势" to LifeWorkspacePage.Weight)) {
-            list.performScrollToNode(hasText(label))
-            compose.onNodeWithText(label).performClick()
+        for ((label, target) in listOf("生活首页" to LifeWorkspacePage.Today, "体重趋势" to LifeWorkspacePage.Weight)) {
+            list.performScrollToNode(hasText("全部"))
+            compose.onNodeWithText("全部").performClick()
+            compose.onNodeWithText(label).performScrollTo().performClick()
             val launched = shadowOf(compose.activity).nextStartedActivity
             val expected = LifeWorkspaceActivity.intent(compose.activity, target)
             assertEquals(expected.component, launched.component)
             assertEquals(target.name, launched.extras?.getString(LifeWorkspaceActivity.PAGE))
         }
-        list.performScrollToNode(hasText("当前服务未提供项目目录。"))
-        compose.onNodeWithText("当前服务未提供项目目录。").assertIsDisplayed()
         val connected = initial.copy(bot = initial.bot.copy(projectDirectory = ProjectDirectory("host", 0, listOf(entry))))
         compose.runOnIdle { state.value = connected }
         compose.onNodeWithText("快速记录").assertDoesNotExist()
@@ -116,9 +110,11 @@ class EcosystemScreenTest {
         compose.onNodeWithText("返回项目目录").performClick()
         compose.runOnIdle { state.value = initial.copy(bot = initial.bot.copy(offline = true)) }
         compose.onNodeWithText("查看近期成交").assertDoesNotExist()
-        list.performScrollToNode(hasText("Losna · 助手"))
+        list.performScrollToNode(hasText("Losna"))
         compose.onNodeWithText("Media").assertDoesNotExist()
-        list.performScrollToNode(hasText("暂时无法读取项目目录。"))
+        list.performScrollToNode(hasText("全部"))
+        compose.onNodeWithText("全部").performClick()
+        compose.onNodeWithText("暂时无法读取项目目录。").performScrollTo()
         compose.onNodeWithText("暂时无法读取项目目录。").assertIsDisplayed()
     }
 
@@ -128,8 +124,10 @@ class EcosystemScreenTest {
         val item = ProjectRecord("合成午餐", "11 月 27 日")
         compose.setContent { BotTheme { ProjectRecordCard("Life · 近期餐食", item, { collected = it }, { discussed = it }) } }
         val expected = "Life · 近期餐食\n合成午餐\n11 月 27 日"
+        compose.onNodeWithContentDescription("记录操作").performClick()
         compose.onNodeWithText("存入资料").performClick()
         compose.runOnIdle { assertEquals(expected, collected); assertEquals("", discussed) }
+        compose.onNodeWithContentDescription("记录操作").performClick()
         compose.onNodeWithText("带到助手草稿").performClick()
         compose.runOnIdle { assertEquals(expected, discussed) }
     }
@@ -149,10 +147,11 @@ class EcosystemScreenTest {
         compose.onNodeWithText("合成藏书").performClick()
         compose.onNodeWithText("三十章").assertIsDisplayed()
         assertNull(selected)
+        compose.onNodeWithText("更多操作").performClick()
         compose.onNodeWithText("收藏摘要").performClick()
         assertEquals("合成藏书\n来源  Novel · 书架藏书摘要\n记录编号  book_18\n阅读中\n阅读进度  三十章", collected)
         assertNull(selected)
-        compose.onNodeWithText("发送到对话").performClick()
+        compose.onNodeWithText("问助手").performClick()
         assertEquals(ref, selected)
     }
 
@@ -176,7 +175,7 @@ class EcosystemScreenTest {
         val list = compose.onNode(hasScrollToIndexAction())
         list.performScrollToNode(hasText("每日测量"))
         assertTrue(compose.onAllNodesWithText("62.5 kg").fetchSemanticsNodes().isNotEmpty())
-        compose.onNodeWithText("发送到对话").assertDoesNotExist()
+        compose.onNodeWithText("问助手").assertDoesNotExist()
         compose.runOnIdle { page.value = page.value.copy(points = emptyList()) }
         list.performScrollToIndex(0)
         compose.onNodeWithText("近 30 天暂无体重测量。").assertIsDisplayed()
@@ -251,9 +250,9 @@ class EcosystemScreenTest {
         val directory = ProjectDirectory("host", 1, listOf(garden), projectActivity = true)
         compose.setContent { BotTheme { EcosystemScreen(ScreenState(bot = BotState(connected = true, projectDirectory = directory)), vm) } }
         val list = compose.onNode(hasScrollToIndexAction())
-        list.performScrollToNode(hasText("查看助手会话"))
+        list.performScrollToNode(hasText("Losna"))
         compose.onNodeWithText("Garden · 私人创作").assertDoesNotExist()
-        compose.onNodeWithText("查看助手会话").performClick()
+        compose.onNodeWithText("Losna").performClick()
         assertEquals(Destination.Conversations, vm.state.value.destination)
     }
 
@@ -265,10 +264,12 @@ class EcosystemScreenTest {
             EcosystemScreen(ScreenState(bot = BotState(connected = true, projectDirectory = directory)), vm)
         } }
         val list = compose.onAllNodes(hasScrollToIndexAction())[0]
-        list.performScrollToNode(hasText("进入生活"))
-        compose.onNodeWithText("进入生活").performClick()
+        list.performScrollToNode(hasText("全部"))
+        compose.onNodeWithText("全部").performClick()
+        compose.onNodeWithText("生活首页").performScrollTo().performClick()
         assertEquals(LifeWorkspaceActivity.intent(compose.activity, LifeWorkspacePage.Today).component, shadowOf(compose.activity).nextStartedActivity.component)
-        list.performScrollToNode(hasText("项目记录与对话"))
+        compose.onNodeWithText("全部").performClick()
+        compose.onNodeWithText("项目记录与对话").performScrollTo()
         compose.onNodeWithText("项目记录与对话").performClick()
         assertEquals(Destination.Project("life"), vm.state.value.destination)
     }

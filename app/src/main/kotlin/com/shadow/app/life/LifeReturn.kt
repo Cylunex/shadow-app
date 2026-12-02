@@ -53,11 +53,13 @@ private fun ResourceRef.encodeRef() = Bundle().apply { putString("kind", kind); 
 private fun Bundle.ref() = ResourceRef(requireNotNull(getString("kind")), requireNotNull(getString("id")), getString("scope"), getString("parent"))
 private fun Destination.encodeRoute(): Bundle = Bundle().also { out ->
     val name = when (this) {
+        Destination.Profile -> "profile"
+        Destination.OverviewSearch -> "overview-search"
         Destination.Chat -> "chat"
         Destination.Search -> "search"
         Destination.MessageContext -> "context"
         Destination.ResourcePicker -> "picker"
-        is Destination.Project -> { out.putString("id", id); out.putBoolean("picking", picking); "project" }
+        is Destination.Project -> { out.putString("id", id); out.putBoolean("picking", picking); out.putBundle("origin", origin.encodeRoute()); "project" }
         is Destination.Resource -> { out.putBundle("ref", ref.encodeRef()); out.putBundle("origin", origin.encodeRoute()); "resource" }
         else -> "ecosystem"
     }
@@ -69,8 +71,10 @@ private fun Bundle.route(): Destination = when (getString("name")) {
     "search" -> Destination.Search
     "context" -> Destination.MessageContext
     "picker" -> Destination.ResourcePicker
-    "project" -> Destination.Project(requireNotNull(getString("id")), getBoolean("picking"))
+    "project" -> Destination.Project(requireNotNull(getString("id")), getBoolean("picking"), getBundle("origin")?.route() ?: Destination.Ecosystem)
     "resource" -> Destination.Resource(requireNotNull(getBundle("ref")).ref(), requireNotNull(getBundle("origin")).route())
+    "profile" -> Destination.Profile
+    "overview-search" -> Destination.OverviewSearch
     "ecosystem" -> Destination.Ecosystem
     else -> error("无法恢复原入口。")
 }

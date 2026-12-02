@@ -20,6 +20,8 @@ import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import com.shadow.life.Appearance
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,35 +35,35 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 internal object LifeColors {
-  val BackgroundDark=Color(0xFF0C100E)
-  val SurfaceDark=Color(0xFF161B18)
-  val RaisedDark=Color(0xFF202722)
-  val InputDark=Color(0xFF161B18)
-  val TextDark=Color(0xFFEDF2EB)
-  val SecondaryDark=Color(0xFFB8C3B9)
-  val MutedDark=Color(0xFFA3AEA4)
-  val OutlineDark=Color(0xFF859289)
-  val AccentDark=Color(0xFFB5D999)
-  val OnAccentDark=Color(0xFF19331E)
-  val AccentContainerDark=Color(0xFF293E2C)
+  val BackgroundDark=Color(0xFF111217)
+  val SurfaceDark=Color(0xFF1B1C23)
+  val RaisedDark=Color(0xFF272831)
+  val InputDark=Color(0xFF1B1C23)
+  val TextDark=Color(0xFFF2F1F6)
+  val SecondaryDark=Color(0xFFC6C5CF)
+  val MutedDark=Color(0xFFAAA9B5)
+  val OutlineDark=Color(0xFF92919F)
+  val AccentDark=Color(0xFFBBC1FF)
+  val OnAccentDark=Color(0xFF232954)
+  val AccentContainerDark=Color(0xFF33395D)
   val InformationDark=Color(0xFF9FCFEA)
   val WarmDark=Color(0xFFE4BB91)
-  val ReflectionDark=Color(0xFFF7C5E3)
+  val ReflectionDark=Color(0xFFE5E5E5)
   val ErrorDark=Color(0xFFFF9E9E)
-  val BackgroundLight=Color(0xFFF4F6F0)
+  val BackgroundLight=Color(0xFFF7F6F5)
   val SurfaceLight=Color(0xFFFFFFFF)
-  val RaisedLight=Color(0xFFEBF0E7)
-  val InputLight=Color(0xFFEEF2EA)
-  val TextLight=Color(0xFF1A251E)
-  val SecondaryLight=Color(0xFF4E5E53)
-  val MutedLight=Color(0xFF58665C)
-  val OutlineLight=Color(0xFF738175)
-  val AccentLight=Color(0xFF2E6042)
+  val RaisedLight=Color(0xFFEBEBF0)
+  val InputLight=Color(0xFFF0F0F4)
+  val TextLight=Color(0xFF20212A)
+  val SecondaryLight=Color(0xFF535463)
+  val MutedLight=Color(0xFF636573)
+  val OutlineLight=Color(0xFF797B8B)
+  val AccentLight=Color(0xFF474F8D)
   val OnAccentLight=Color.White
-  val AccentContainerLight=Color(0xFFDBEBD5)
+  val AccentContainerLight=Color(0xFFE3E6FB)
   val InformationLight=Color(0xFF276583)
   val WarmLight=Color(0xFF9A521B)
-  val ReflectionLight=Color(0xFF963D70)
+  val ReflectionLight=Color(0xFF333333)
   val ErrorLight=Color(0xFFA63426)
 }
 
@@ -86,16 +88,16 @@ private val dark = darkColorScheme(
   secondaryContainer=Color(0xFF203F50),
   onSecondaryContainer=Color(0xFFD8EDF9),
   onSecondary=Color(0xFF103549),
-  onTertiary=Color(0xFF432039),
-  tertiaryContainer=Color(0xFF3D2736),
+  onTertiary=Color(0xFF1D1D1D),
+  tertiaryContainer=Color(0xFF363636),
   onTertiaryContainer=LifeColors.TextDark,
-  surfaceContainerLowest=Color(0xFF0C100E),
-  surfaceContainerLow=Color(0xFF121713),
-  surfaceContainerHigh=Color(0xFF202722),
-  surfaceContainerHighest=Color(0xFF2B332D),
+  surfaceContainerLowest=Color(0xFF111217),
+  surfaceContainerLow=Color(0xFF17181E),
+  surfaceContainerHigh=Color(0xFF272831),
+  surfaceContainerHighest=Color(0xFF32333D),
   surfaceDim=LifeColors.BackgroundDark,
   surfaceBright=LifeColors.RaisedDark,
-  outlineVariant=Color(0xFF465148),
+  outlineVariant=Color(0xFF3B3C47),
   surfaceTint=LifeColors.AccentDark
 )
 private val light = lightColorScheme(
@@ -120,17 +122,52 @@ private val light = lightColorScheme(
   onSecondaryContainer=Color(0xFF143A4F),
   onSecondary=Color.White,
   onTertiary=Color.White,
-  tertiaryContainer=Color(0xFFF5E4EE),
+  tertiaryContainer=Color(0xFFECECEC),
   onTertiaryContainer=LifeColors.TextLight,
   surfaceContainerLowest=Color.White,
-  surfaceContainerLow=Color(0xFFEEF2EA),
-  surfaceContainerHigh=Color(0xFFEBF0E7),
-  surfaceContainerHighest=Color(0xFFE2E8DF),
-  surfaceDim=Color(0xFFDCE2D9),
+  surfaceContainerLow=Color(0xFFF0F0F4),
+  surfaceContainerHigh=Color(0xFFEBEBF0),
+  surfaceContainerHighest=Color(0xFFE4E4EB),
+  surfaceDim=Color(0xFFDEDEE6),
   surfaceBright=Color.White,
-  outlineVariant=Color(0xFFBEC9BD),
+  outlineVariant=Color(0xFFDCDCE3),
   surfaceTint=LifeColors.AccentLight
 )
+internal val LocalLosnaPalette = staticCompositionLocalOf { false }
+
+internal fun Color.grayTone(): Color {
+    val gray = red * .2126f + green * .7152f + blue * .0722f
+    return Color(gray, gray, gray, alpha)
+}
+
+private fun ColorScheme.losnaPalette() = copy(
+    primary = tertiary, onPrimary = onTertiary, primaryContainer = primaryContainer.grayTone(),
+    onPrimaryContainer = onPrimaryContainer.grayTone(), inversePrimary = inversePrimary.grayTone(),
+    secondary = secondary.grayTone(), onSecondary = onSecondary.grayTone(),
+    secondaryContainer = secondaryContainer.grayTone(), onSecondaryContainer = onSecondaryContainer.grayTone(),
+    onTertiaryContainer = onTertiaryContainer.grayTone(), background = background.grayTone(), onBackground = onBackground.grayTone(),
+    surface = surface.grayTone(), onSurface = onSurface.grayTone(), surfaceVariant = surfaceVariant.grayTone(),
+    onSurfaceVariant = onSurfaceVariant.grayTone(), surfaceTint = tertiary, inverseSurface = inverseSurface.grayTone(),
+    inverseOnSurface = inverseOnSurface.grayTone(), error = error.grayTone(), onError = onError.grayTone(),
+    errorContainer = errorContainer.grayTone(), onErrorContainer = onErrorContainer.grayTone(),
+    outline = outline.grayTone(), outlineVariant = outlineVariant.grayTone(),
+    surfaceDim = surfaceDim.grayTone(), surfaceBright = surfaceBright.grayTone(),
+    surfaceContainer = surfaceContainer.grayTone(), surfaceContainerLowest = surfaceContainerLowest.grayTone(),
+    surfaceContainerLow = surfaceContainerLow.grayTone(), surfaceContainerHigh = surfaceContainerHigh.grayTone(),
+    surfaceContainerHighest = surfaceContainerHighest.grayTone(),
+)
+
+private val losnaLight = light.losnaPalette()
+private val losnaDark = dark.losnaPalette()
+
+@Composable internal fun LosnaTheme(active: Boolean = true, content: @Composable () -> Unit) {
+    val base = MaterialTheme.colorScheme
+    val scheme = if (!active) base else if (base.surface.luminance() < .4f) losnaDark else losnaLight
+    CompositionLocalProvider(LocalLosnaPalette provides active) {
+        MaterialTheme(colorScheme = scheme, content = content)
+    }
+}
+
 private val typography=Typography(
   headlineLarge=TextStyle(fontSize=30.sp,lineHeight=38.sp,fontWeight=FontWeight.SemiBold),
   headlineMedium=TextStyle(fontSize=24.sp,lineHeight=32.sp,fontWeight=FontWeight.SemiBold),

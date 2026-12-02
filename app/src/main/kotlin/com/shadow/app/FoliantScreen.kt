@@ -103,7 +103,12 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
                     FoliantWorkspace(start, read = { path, query -> FoliantClient.read(context, path, current.generation, query) },
                         onDenied = { issue = it.message; grant = null },
                         onDisconnect = { scope.launch { FoliantClient.logout(store) } },
-                        onExit = { vm.navigate((vm.state.value.destination as? Destination.Resource)?.origin ?: Destination.Ecosystem) },
+                        onExit = { vm.navigate(when (val route = vm.state.value.destination) {
+                            is Destination.Resource -> route.origin
+                            is Destination.InvestmentTrade -> route.origin
+                            is Destination.InvestmentHolding -> route.origin
+                            else -> vm.state.value.investmentOrigin
+                        }) },
                         onAsk = { row ->
                             val ref = runCatching { ResourceRef("foliant.trade", "${row.getLong("id")}_${current.ledger}") }.getOrNull()
                             val directory = vm.state.value.bot.projectDirectory
@@ -145,10 +150,24 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
     BackHandler(stack.size > 1) { back() }
     Column(Modifier.fillMaxSize()) {
         if (kind in investmentPages && (start in investmentPages || stack.size > 1)) {
-            @Suppress("DEPRECATION")
-            ScrollableTabRow(available.keys.indexOf(section).coerceAtLeast(0), edgePadding = 12.dp) {
-                available.forEach { (key, label) ->
-                    Tab(selected = key == section, onClick = { if (key != section) selectPage(key) }, text = { Text(label, maxLines = 1) })
+            val primary = listOf("overview" to "组合", "stocks" to "持仓", "trades" to "成交")
+            val selected = when (section) {
+                "stocks", "funds" -> "stocks"
+                "trades" -> "trades"
+                else -> "overview"
+            }
+            PrimaryTabRow(primary.indexOfFirst { it.first == selected }) {
+                primary.forEach { (key, label) -> Tab(selected = key == selected,
+                    onClick = { if (section != key) selectPage(key) }, text = { Text(label) }) }
+            }
+            if (section == "stocks" || section == "funds") {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if ("funds" in available) {
+                        FilterChip(section == "stocks", { selectPage("stocks") }, label = { Text("股票") })
+                        FilterChip(section == "funds", { selectPage("funds") }, label = { Text("基金") })
+                    }
+                    if (section == "funds" && "plans" in available)
+                        TextButton(onClick = { selectPage("plans") }) { Text("定投") }
                 }
             }
         }

@@ -160,6 +160,7 @@ class LifeTimelineTest {
 class LifeTimelineReturnTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     @Test fun openingARecordOnPageTwoReturnsToTheSamePlaceAndRetriesInterruptedPages() {
         val app = ui.activity.application as ShadowApp
         val date = LocalDate.parse("2026-11-21")
@@ -201,8 +202,13 @@ class LifeTimelineReturnTest {
             app.sessions.save(owner)
             var opened: String? = null
             ui.setContent { BotTheme { LifeTimelineScreen({}, {}, date) { opened = it.getStringExtra("id") } } }
-            ui.waitUntil(10_000) { ui.onAllNodesWithText("Record 0").fetchSemanticsNodes().isNotEmpty() }
+            ui.waitUntil(10_000) {
+                ui.waitForIdle()
+                ui.onAllNodesWithText("当日记录 · 60").fetchSemanticsNodes().isNotEmpty()
+            }
             val list = ui.onNode(hasScrollToIndexAction())
+            list.performScrollToNode(hasText("Record 0"))
+            ui.onNodeWithText("Record 0").assertIsDisplayed()
             list.performScrollToNode(hasText("加载更多"))
             ui.onNodeWithText("加载更多").performClick()
             ui.waitUntil(10_000) { ui.onAllNodesWithText("重新读取").fetchSemanticsNodes().isNotEmpty() }

@@ -62,8 +62,8 @@ class AssistantDataViewsTest {
         show("2026-11-21 09:50")
         show("按原文件记录")
         assertEquals(0, selections)
-        show("发送到对话")
-        ui.onNodeWithText("发送到对话").performClick()
+        ui.onNodeWithText("问助手").assertIsDisplayed()
+        ui.onNodeWithText("问助手").performClick()
         assertEquals(1, selections)
     }
 

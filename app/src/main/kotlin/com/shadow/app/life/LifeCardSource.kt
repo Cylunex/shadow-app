@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxWidth
 import android.app.Activity
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -111,7 +113,7 @@ internal suspend fun returnVerifiedLifeCard(host: ComponentActivity, owner: Prod
 
 @Composable
 internal fun LifeRecordDiscussion(
-    host: ComponentActivity, owner: ProductSession, ref: ResourceRef, label: String = "问助手",
+    host: ComponentActivity, owner: ProductSession, ref: ResourceRef, label: String = "问助手", fullWidth: Boolean = false,
 ) {
     val gateway = host.intent.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION) ?: return
     if (!host.intent.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false) || host.callingActivity?.packageName != host.packageName) return
@@ -120,7 +122,8 @@ internal fun LifeRecordDiscussion(
     var selecting by remember(ref, owner, gateway) { mutableStateOf(false) }
     var message by remember(ref, owner, gateway) { mutableStateOf<String?>(null) }
     androidx.compose.foundation.layout.Column {
-        FilledTonalButton(enabled = !selecting, onClick = {
+        com.shadow.app.AskAssistantButton(if (fullWidth) Modifier.fillMaxWidth() else Modifier,
+            label = if (selecting) "正在核对来源…" else label, enabled = !selecting) {
             if (!selecting) {
                 selecting = true
                 message = null
@@ -136,7 +139,7 @@ internal fun LifeRecordDiscussion(
                     }
                 }
             }
-        }) { Text(if (selecting) "正在核对来源…" else label) }
+        }
         message?.let { Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
     }
 }

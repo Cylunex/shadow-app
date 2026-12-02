@@ -121,14 +121,14 @@ class LifeHealthInsightsActivity:ComponentActivity() {
     InsightChoices(options.associate{it.toString() to if(it==1)"当天" else "$it 天"},days.toString()){pick(it.toInt())}
 }
 internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value).trimEnd('0').trimEnd('.')
-@Composable internal fun InsightChart(values: List<Pair<LocalDate, Double>>, daily: Boolean = false) {
+@Composable internal fun InsightChart(values: List<Pair<LocalDate, Double>>, daily: Boolean = false,
+    ink: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary) {
     if (values.isEmpty()) return
     val first = values.minOf { it.first }
     val last = values.maxOf { it.first }
     val low = values.minOf { it.second }
     val high = values.maxOf { it.second }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val ink = MaterialTheme.colorScheme.primary
     val rule = MaterialTheme.colorScheme.outlineVariant
     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         Column(Modifier.height(96.dp), verticalArrangement = if (low == high) Arrangement.Center else Arrangement.SpaceBetween) {

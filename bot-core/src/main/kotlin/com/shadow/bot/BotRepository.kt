@@ -234,17 +234,16 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
     }
     suspend fun overviewWorks(query: String): List<Work> {
         require(query == query.trim() && query.length <= 120)
-        val status = if (query.isEmpty()) "ongoing" else ""
         val initial = mutable.value
         check(currentSession() && initial.connected && !initial.needsLogin && "workBrowse" in initial.capabilities)
         val version = generation
         val epoch = memoryEpoch
         val rows = mutableListOf<Work>()
         for (role in initial.roles.filterNot { it.archived }) {
-            val page = api.workPage(role.id, query, status, limit = 3)
+            val page = api.workPage(role.id, query, "", limit = 3)
             check(currentSession() && generation == version && memoryEpoch == epoch && !mutable.value.needsLogin &&
                 page.generation == version && page.epoch == epoch && role.id == page.entryId && page.query == query &&
-                page.status == status && page.items.all { it.entryId == role.id })
+                page.status.isEmpty() && page.items.all { it.entryId == role.id })
             rows.addAll(page.items)
             if (rows.size >= 3) break
         }

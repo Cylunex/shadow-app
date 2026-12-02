@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
+import com.shadow.app.Mark
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -40,7 +41,8 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
                 v?.toDoubleOrNull()?.let{r.date to it}
             }
             Text("近七天 · ${if(sleep)"主睡眠分钟" else stats[metric]}",style=MaterialTheme.typography.titleMedium)
-            InsightChart(points, daily = true)
+            val ink = if (!sleep && metric == "steps") Mark.Health.ink else MaterialTheme.colorScheme.primary
+            InsightChart(points, daily = true, ink = ink)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 items(week.asReversed(), key = { it.date.toString() }) { date ->
                     FilterChip(selected == date.date.toString(), { selected = date.date.toString() },

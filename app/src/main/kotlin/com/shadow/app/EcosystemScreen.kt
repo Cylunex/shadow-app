@@ -1,17 +1,10 @@
 package com.shadow.app
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.List
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Face
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Search
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,11 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -85,7 +76,7 @@ internal class ProjectBrowseMemory {
     val project = catalog?.projects?.firstOrNull { it.id == route?.id && canEnter(it) }
     if (route != null) {
         if (catalog != null && project != null && (!picking || native)) {
-            ProjectDataView(catalog, project, readable, native, picking, vm, memory)
+            ProjectDataView(catalog, project, readable, native, route, vm, memory)
         } else {
             val message = when {
                 bot.needsLogin -> "当前连接已失效，重新连接后可查看此项目。"
@@ -95,7 +86,7 @@ internal class ProjectBrowseMemory {
             }
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = { vm.navigate(if (picking) Destination.ResourcePicker else Destination.Ecosystem) }) {
+                TextButton(onClick = { vm.navigate(if (picking) Destination.ResourcePicker else route.origin) }) {
                     Text("返回项目目录")
                 }
             }
@@ -131,78 +122,10 @@ internal class ProjectBrowseMemory {
     }
     val life = entries.firstOrNull { it.id == "life" && canEnter(it) }
     val foliant = entries.firstOrNull { it.id == "foliant" && canEnter(it) }
-    var search by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-    var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("全部") }
-    val term = search.trim()
-    fun show(label: String) = filter == "全部" || filter == label
-    val colors = MaterialTheme.colorScheme
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            OutlinedTextField(search, { search = it.take(120) }, Modifier.fillMaxWidth(),
-                label = { Text("搜索记录或事项") }, singleLine = true,
-                shape = MaterialTheme.shapes.large,
-                leadingIcon = { Icon(Icons.Outlined.Search, null) },
-                trailingIcon = if (search.isEmpty()) null else ({
-                    IconButton(onClick = { search = "" }) { Icon(Icons.Outlined.Close, "清除搜索") }
-                }))
-            Spacer(Modifier.height(4.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (label in listOf("全部", "生活", "投资", "助手")) {
-                    FilterChip(selected = filter == label, onClick = { filter = label }, label = { Text(if (label == "助手") "助手事项" else label) })
-                }
-            }
-        }
-        if (show("生活")) item(key = "life") {
-            OverviewCard("Life · 生活", Icons.Outlined.Home, colors.primaryContainer) {
-                LocalLifeOverview(term, vm, state) {
-                    if (term.isEmpty()) RecentProjectRecord(directory, life, vm)
-                }
-                Button(onClick = { launchLife(LifeWorkspacePage.Today) }) { Text("进入生活") }
-                TextButton(onClick = { launchLife(LifeWorkspacePage.Weight) }) { Text("体重趋势") }
-                if (life != null) TextButton(onClick = { vm.navigate(Destination.Project(life.id)) }) {
-                    Text(if (directory?.projectActivity == true) "项目记录与对话" else "查看项目记录")
-                }
-            }
-        }
-        if (show("投资")) item(key = "foliant") {
-            OverviewCard("Foliant · 投资", Icons.AutoMirrored.Outlined.List, colors.secondaryContainer) {
-                if (FoliantClient.configured) {
-                    InvestmentOverview(term, vm)
-                    TextButton(onClick = { vm.navigate(Destination.Investments) }) { Text("查看本人投资组合") }
-                } else {
-                    if (foliant != null) Text("来自助手连接", Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelMedium)
-                    if (term.isEmpty()) RecentProjectRecord(directory, foliant, vm)
-                    else if (foliant != null) Text("此助手连接支持浏览近期成交。", Modifier.fillMaxWidth())
-                    if (foliant != null) TextButton(onClick = { vm.navigate(Destination.Project(foliant.id)) }) {
-                        Text(foliant.preview ?: "项目对话与事项")
-                    } else {
-                        Text(if (directory == null) unavailable else "当前连接未开放投资记录。", Modifier.fillMaxWidth())
-                        if (bot.needsLogin || state.baseUrl.isEmpty()) TextButton(onClick = { vm.navigate(Destination.Settings) }) { Text("连接设置") }
-                        else TextButton(onClick = vm::refresh, enabled = !state.connecting && !bot.busy) { Text("重新读取") }
-                    }
-                }
-            }
-        }
-        if (show("助手")) item(key = "losna") {
-            OverviewCard("Losna · 助手", Icons.Outlined.Face, colors.tertiaryContainer) {
-                val roles = bot.roles.filterNot { it.archived }
-                if (readable && !state.connecting && !bot.needsLogin && roles.isNotEmpty()) {
-                    if ("workBrowse" in bot.capabilities) AssistantOverview(term, vm, roles.map { it.id }, state)
-                    Text("进行中的事项 · ${roles.sumOf { it.activeWorks }}", Modifier.fillMaxWidth())
-                } else Text(when {
-                    bot.needsLogin -> "请重新连接助手账号。"
-                    state.baseUrl.isBlank() -> "连接助手后可查看事项。"
-                    bot.offline || bot.syncIssue != null -> "助手暂时离线。"
-                    readable -> "暂无助手事项。"
-                    else -> "正在连接助手。"
-                }, Modifier.fillMaxWidth())
-                TextButton(onClick = { vm.navigate(Destination.Conversations) }) { Text("查看助手会话") }
-            }
-        }
-    }
+    OverviewHome(state, vm, directory, life, foliant, unavailable)
 }
 
-@Composable private fun RecentProjectRecord(directory: ProjectDirectory?, project: EcosystemProject?, vm: BotViewModel) {
+@Composable internal fun RecentProjectRecord(directory: ProjectDirectory?, project: EcosystemProject?, vm: BotViewModel) {
     if (directory == null || project?.preview == null) return
     var attempt by remember(directory, project) { mutableIntStateOf(0) }
     var record by remember(directory, project, attempt) { mutableStateOf<ProjectRecord?>(null) }
@@ -234,28 +157,9 @@ internal class ProjectBrowseMemory {
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun OverviewCard(title: String, icon: ImageVector, tint: Color, actions: @Composable () -> Unit) {
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-        Column {
-            Surface(color = tint) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(icon, contentDescription = null)
-                    Text(title, style = MaterialTheme.typography.titleLarge)
-                }
-            }
-            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                actions()
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun ProjectDataView(directory: ProjectDirectory, project: EcosystemProject,
-    readable: Boolean, native: Boolean, picking: Boolean, vm: BotViewModel, memory: ProjectBrowseMemory) {
+    readable: Boolean, native: Boolean, route: Destination.Project, vm: BotViewModel, memory: ProjectBrowseMemory) {
+    val picking = route.picking
     fun current() = vm.state.value.bot.projectDirectory == directory && !vm.state.value.connecting
     val domains = project.preview != null || native && project.weightTrend
     var activityTab by remember(directory, project, picking) { mutableStateOf(!domains) }
@@ -267,12 +171,12 @@ internal class ProjectBrowseMemory {
         }
         if (!picking && directory.projectActivity && activityTab) {
             ProjectActivityView(directory, project, readable, read = { vm.readProjectActivity(directory, project) },
-                onBack = { vm.navigate(Destination.Ecosystem) }, onRefreshConnection = vm::refresh)
+                onBack = { vm.navigate(route.origin) }, onRefreshConnection = vm::refresh)
         } else {
         ProjectRecords(directory, project, readable, native, picking, read = { cursor ->
             if (directory.resourceLists) vm.readResourceList(directory, project, cursor)
             else vm.readProjectPreview(directory, project).let { ResourceListPage(it.projectId, it.title, it.items, null) }
-        }, onBack = { vm.navigate(if (picking) Destination.ResourcePicker else Destination.Ecosystem) },
+        }, onBack = { vm.navigate(if (picking) Destination.ResourcePicker else route.origin) },
             onRefreshConnection = vm::refresh, onOpen = { if (current()) vm.openProjectResource(directory,it) },
             onCollect = { if (current()) vm.collectReference(it) }, onDiscuss = { if (current()) vm.discussInAssistant(it) }, memory = memory)
         }
@@ -376,19 +280,9 @@ internal data class ProjectPages(
 }
 
 @Composable internal fun NativeRecordRow(ref: ResourceRef, record: ProjectRecord, open: () -> Unit) {
-    val tint = when (ref.projectId) {
-        "life" -> MaterialTheme.colorScheme.primaryContainer
-        "foliant" -> MaterialTheme.colorScheme.secondaryContainer
-        else -> MaterialTheme.colorScheme.tertiaryContainer
-    }
-    Surface(onClick = open, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Surface(shape = MaterialTheme.shapes.small, color = tint) {
-                Text("查看${ref.label}", Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium)
-            }
-            Text(record.title, style = MaterialTheme.typography.titleMedium)
-            if (record.detail.isNotBlank()) Text(record.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+    ShadowCard(onClick = open) {
+        val mark = when (ref.projectId) { "life" -> Mark.Life; "foliant" -> Mark.Investment; else -> Mark.Library }
+        ShadowRow(mark, record.title, listOf(ref.label, record.detail).filter(String::isNotBlank).joinToString(" · "))
     }
 }
 
@@ -405,7 +299,7 @@ internal data class DomainRead<T>(val value: T? = null, val error: String? = nul
     return result.value
 }
 
-private fun domainReadError(failure: Exception) = when ((failure as? ApiFailure)?.status) {
+internal fun domainReadError(failure: Exception) = when ((failure as? ApiFailure)?.status) {
     401 -> "登录已过期，请重新连接。"
     403 -> "当前连接没有读取此记录的权限。"
     404 -> "原记录已移除或来源已关闭。"
@@ -416,14 +310,18 @@ private fun domainReadError(failure: Exception) = when ((failure as? ApiFailure)
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun ProjectRecordCard(source: String, record: ProjectRecord, onCollect: (String) -> Unit, onDiscuss: (String) -> Unit) {
     val text = listOf(source, record.title, record.detail).filter(String::isNotBlank).joinToString("\n")
-    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(record.title, style = MaterialTheme.typography.titleMedium)
-            if (record.detail.isNotBlank()) Text(record.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FlowRow {
-                TextButton(onClick = { onCollect(text) }) { Text("存入资料") }
-                TextButton(onClick = { onDiscuss(text) }) { Text("带到助手草稿") }
+    var menu by remember(record) { mutableStateOf(false) }
+    ShadowCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(record.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "记录操作") }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(text = { Text("存入资料") }, onClick = { menu = false; onCollect(text) })
+                    DropdownMenuItem(text = { Text("带到助手草稿") }, onClick = { menu = false; onDiscuss(text) })
+                }
             }
         }
+        if (record.detail.isNotBlank()) DataCaption(record.detail)
     }
 }

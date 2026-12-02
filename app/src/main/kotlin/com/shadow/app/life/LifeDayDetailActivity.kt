@@ -159,6 +159,14 @@ class LifeDayDetailActivity : ComponentActivity() {
                 TopAppBar(title = { Text("记录详情") }, navigationIcon = {
                     IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
                 })
+            }, bottomBar = {
+                val session = owner
+                if (session != null && detail != null && error == null && cachedAt == null)
+                    selectedTarget.cardRef()?.let { ref ->
+                        Column(Modifier.navigationBarsPadding().padding(horizontal = 20.dp)) {
+                            LifeRecordDiscussion(this@LifeDayDetailActivity, session, ref, fullWidth = true)
+                        }
+                    }
             }) { padding ->
                 LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -169,8 +177,19 @@ class LifeDayDetailActivity : ComponentActivity() {
                             LifeOfflineLabel(cachedAt)
                             TextButton(onClick = { attempt++ }) { Text("重新联网读取") }
                         }
-                        item { Text(record.title, style = MaterialTheme.typography.headlineSmall) }
-                        dayDetailFacts(selectedTarget, record)
+                        val amount = record.fields.firstOrNull { (label, _) -> target.domain == "money" && label in setOf("金额", "实际支付", "总额") }
+                        item { com.shadow.app.ShadowCard {
+                            com.shadow.app.MarkTile(when (selectedTarget.domain) {
+                                "money", "finance" -> com.shadow.app.Mark.Money
+                                "meals" -> com.shadow.app.Mark.Meal
+                                "travel" -> com.shadow.app.Mark.Travel
+                                else -> com.shadow.app.Mark.Life
+                            })
+                            DataCaption("Life · " + (recordKindTitle(selectedTarget.kind) ?: "生活记录"))
+                            Text(record.title, style = MaterialTheme.typography.headlineMedium)
+                            amount?.let { (label, value) -> com.shadow.app.RecordAmount(label, value, com.shadow.app.Mark.Money) }
+                        } }
+                        dayDetailFacts(selectedTarget, if (amount == null) record else record.copy(fields = record.fields.filterNot { it === amount }))
                         sleepFact?.let { fact -> item { LifeHealthSleepFacts(fact) } }
                         val session = owner
                         if (session != null && cachedAt == null) {
@@ -181,7 +200,6 @@ class LifeDayDetailActivity : ComponentActivity() {
                                 OutlinedButton(onClick={ launchChild(LifeReferenceActivity.forAccount(this@LifeDayDetailActivity,
                                     requireNotNull(target.parentId),session.accountId,session.subjectId).putExtra("focusAnnotation",target.id)) }) { Text("在原资料中定位批注") }
                             }
-                            selectedTarget.cardRef()?.let { ref -> item { LifeRecordDiscussion(this@LifeDayDetailActivity, session, ref) } }
                             if (target.kind == "owned_item" || target.kind == "project") item {
                                 val section = if (target.domain == "items") LifeCollection.Items else LifeCollection.Plans
                                 OutlinedButton(onClick = {

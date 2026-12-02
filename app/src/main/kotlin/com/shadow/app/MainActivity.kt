@@ -18,9 +18,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.List
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Add
@@ -136,6 +133,18 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun BotScreen(state: ScreenState, vm: BotViewModel) {
+    val assistant = when (state.destination) {
+        Destination.Conversations, Destination.Chat, Destination.Search, Destination.MessageContext,
+        Destination.CreateRole, Destination.Progress, Destination.WorkDetail, Destination.ArtifactPreview,
+        Destination.AttachmentPreview, Destination.Persona, Destination.Memories, Destination.Browser,
+        Destination.Commitments, Destination.Growth -> true
+        else -> false
+    }
+    LosnaTheme(assistant) { WorkspaceScreen(state, vm) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun WorkspaceScreen(state: ScreenState, vm: BotViewModel) {
     val overviewPages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val projectBrowser = rememberProjectBrowseMemory(state)
     val chatListState = remember(state.baseUrl, state.bot.selected, state.bot.projectDirectory?.connectionId) { LazyListState() }
@@ -148,9 +157,14 @@ class MainActivity : ComponentActivity() {
         if (state.destination == Destination.Memories && state.bot.memoryBrowser.detail != null) vm.closeMemory()
         else vm.navigate(when (val destination = state.destination) {
             is Destination.Resource -> destination.origin
-            is Destination.Project -> if (destination.picking) Destination.ResourcePicker else Destination.Ecosystem
+            is Destination.Project -> if (destination.picking) Destination.ResourcePicker else destination.origin
             Destination.ResourcePicker -> Destination.Chat
-            is Destination.InvestmentTrade, is Destination.InvestmentHolding, Destination.Investments, Destination.Library, Destination.Conversations -> Destination.Ecosystem
+            is Destination.InvestmentTrade -> destination.origin
+            is Destination.InvestmentHolding -> destination.origin
+            Destination.Library -> Destination.Profile
+            Destination.Chat -> state.chatOrigin
+            Destination.Investments -> state.investmentOrigin
+            Destination.OverviewSearch, Destination.Profile, Destination.Conversations -> Destination.Ecosystem
             Destination.Settings -> state.settingsOrigin
             Destination.MessageContext -> Destination.Search
             Destination.WorkDetail -> state.workOrigin
@@ -168,9 +182,9 @@ class MainActivity : ComponentActivity() {
     BackHandler(state.destination != Destination.Ecosystem) { back() }
     var menuOpen by remember(state.destination) { mutableStateOf(false) }
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
-        if (state.destination.isHomeTab) ShadowNavigation(state.destination, vm::navigate)
+        if (state.destination.isHomeTab) ShadowNavigation(state.destination) { if (it == Destination.Conversations) vm.enterAssistant() else vm.navigate(it) }
     }, topBar = {
-        TopAppBar(title = {
+        if (state.destination != Destination.Ecosystem && state.destination != Destination.Profile) TopAppBar(title = {
             if (state.destination == Destination.Chat) Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BotAvatar(role?.name ?: "S", role?.id.orEmpty(), 34.dp)
@@ -187,7 +201,9 @@ class MainActivity : ComponentActivity() {
             is Destination.InvestmentTrade -> "成交详情"
             is Destination.InvestmentHolding -> "持仓详情"
             Destination.Investments -> "投资组合"
-            Destination.Ecosystem -> "个人概览"
+            Destination.Ecosystem -> "今日概览"
+            Destination.OverviewSearch -> "搜索"
+            Destination.Profile -> "我的"
             Destination.Library -> "我的资料"
             Destination.Conversations -> "我的助手"
             Destination.Chat -> role?.name ?: "聊天"
@@ -216,6 +232,7 @@ class MainActivity : ComponentActivity() {
                 Box {
                     IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.MoreVert, "聊天选项") }
                     DropdownMenu(menuOpen, { menuOpen = false }) {
+                        DropdownMenuItem(text = { Text("我的伙伴") }, onClick = { menuOpen = false; vm.navigate(Destination.Conversations) })
                         if ("messageHistory" in state.bot.capabilities) DropdownMenuItem(text = { Text("搜索聊天记录") }, onClick = { menuOpen = false; vm.navigate(Destination.Search) })
                         if (!state.directGateway || "work" in state.bot.capabilities) DropdownMenuItem(text = { Text("事项与成果") }, onClick = { menuOpen = false; vm.navigate(Destination.Progress) })
                         if ("contactArchive" in state.bot.capabilities) DropdownMenuItem(text = { Text(if (role?.archived == true) "移回聊天列表" else "归档聊天") }, onClick = { menuOpen = false; vm.archiveContact() })
@@ -231,14 +248,16 @@ class MainActivity : ComponentActivity() {
     }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()) {
             val error = state.notice ?: state.bot.error.takeUnless { state.destination == Destination.Library }
-            if (error != null) Surface(color = MaterialTheme.colorScheme.errorContainer) {
-                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (error != null) Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(error, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = { if (state.bot.needsLogin) vm.navigate(Destination.Settings) else vm.refresh() }) { Text(if (state.bot.needsLogin) "重连" else "刷新") }
                 }
             }
             when (val destination = state.destination) {
                 Destination.Ecosystem -> overviewPages.SaveableStateProvider("overview-" + vm.overviewSessionKey) { EcosystemScreen(state, vm, projectBrowser) }
+                Destination.Profile -> overviewPages.SaveableStateProvider("profile") { ProfileScreen(state, vm) }
+                Destination.OverviewSearch -> overviewPages.SaveableStateProvider("search-" + vm.overviewSessionKey) { OverviewSearchScreen(state, vm) }
                 Destination.ResourcePicker, is Destination.Project -> EcosystemScreen(state, vm, projectBrowser)
                 Destination.Investments -> overviewPages.SaveableStateProvider("investments") { FoliantScreen(vm) }
                 is Destination.InvestmentTrade -> FoliantScreen(vm, "${destination.id}_${destination.ledger}")
@@ -267,14 +286,25 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable private fun ShadowNavigation(selected: Destination, navigate: (Destination) -> Unit) {
-    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-        listOf(
-            Triple(Destination.Ecosystem, "概览", Icons.Outlined.Home),
-            Triple(Destination.Library, "资料", Icons.AutoMirrored.Outlined.List),
-            Triple(Destination.Conversations, "助手", Icons.Outlined.Face),
-        ).forEach { (tab, name, symbol) ->
-            NavigationBarItem(selected = selected == tab, onClick = { if (selected != tab) navigate(tab) },
-                icon = { Icon(symbol, contentDescription = null) }, label = { Text(name) })
+    val colors = MaterialTheme.colorScheme
+    Column {
+        HorizontalDivider(color = colors.outlineVariant)
+        NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp) {
+            listOf(
+                Triple(Destination.Ecosystem, "概览", Mark.Overview),
+                Triple(Destination.Conversations, "助手", Mark.Assistant),
+                Triple(Destination.Profile, "我的", Mark.Profile),
+            ).forEach { (tab, name, mark) ->
+                NavigationBarItem(selected = selected == tab, onClick = { if (selected != tab) navigate(tab) },
+                    colors = NavigationBarItemDefaults.colors(indicatorColor = mark.ink.copy(alpha = .13f)),
+                    icon = {
+                        if (tab == Destination.Conversations) {
+                            Surface(shape = androidx.compose.foundation.shape.CircleShape, color = mark.ink) {
+                                MarkIcon(mark, Modifier.padding(7.dp).size(23.dp), colors.onTertiary)
+                            }
+                        } else MarkIcon(mark, tint = if (selected == tab) mark.ink else colors.onSurfaceVariant)
+                    }, label = { Text(name) })
+            }
         }
     }
 }
@@ -289,12 +319,52 @@ class MainActivity : ComponentActivity() {
         Button(onClick = { vm.createRole(id, name) }, enabled = name.isNotBlank() && !state.bot.busy, modifier = Modifier.fillMaxWidth()) { Text("开始聊天") }
     }
 }
-@Composable private fun Settings(state: ScreenState, vm: BotViewModel) {
+@Composable private fun ProfileScreen(state: ScreenState, vm: BotViewModel) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            BotAvatar(state.loginName ?: "我", state.loginName.orEmpty(), 56.dp)
+            Column {
+                Text(state.loginName ?: "我的", style = MaterialTheme.typography.headlineMedium)
+                com.shadow.app.life.DataCaption(if (state.loginName == null) "本机个人空间" else "统一账号")
+            }
+        } }
+        item { ShadowCard { Text("账号与服务", style = MaterialTheme.typography.titleLarge); AccountSources(state, vm) } }
+        item { ShadowCard { ShadowRow(Mark.Library, "资料库", "笔记、收藏与站点", open = { vm.navigate(Destination.Library) }) } }
+        item { ShadowCard { AppearanceSettings() } }
+        item { ProfileNotifications(state) }
+        item { com.shadow.app.life.DataCaption("Shadow  ·  " + androidx.compose.ui.platform.LocalContext.current.let { context ->
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+        }) }
+    }
+}
+
+@Composable private fun ProfileNotifications(state: ScreenState) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var notifications by remember { mutableStateOf(BackgroundChecks.enabled(context)) }
     val permission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
         notifications = granted; BackgroundChecks.configure(context, granted)
     }
+    if (state.baseUrl.isNotBlank() && (!state.directGateway || "inbox" in state.bot.capabilities || notifications)) {
+        ShadowCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("后台提醒", style = MaterialTheme.typography.titleMedium)
+                    com.shadow.app.life.DataCaption("定期检查新回复和事项进展，强制停止后需再次打开。")
+                }
+                Switch(notifications, { enabled ->
+                    if (enabled && android.os.Build.VERSION.SDK_INT >= 33) permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    else {
+                        notifications = enabled
+                        BackgroundChecks.configure(context, enabled)
+                    }
+                })
+            }
+        }
+    }
+}
+
+@Composable private fun Settings(state: ScreenState, vm: BotViewModel) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val login = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
         vm.finishUnifiedLogin(result.resultCode == android.app.Activity.RESULT_OK, result.data?.getBooleanExtra("cleanup-incomplete", false) == true)
     }
@@ -303,9 +373,6 @@ class MainActivity : ComponentActivity() {
     var address by remember(state.baseUrl, direct) { mutableStateOf(if (direct == state.directGateway) state.baseUrl else "") }
     var token by remember(direct) { mutableStateOf("") }
     LazyColumn(contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item { Text("统一账号", style = MaterialTheme.typography.headlineSmall) }
-        item { AccountSources(state, vm) }
-        item { AppearanceSettings() }
         item { Text("连接我的助手", style = MaterialTheme.typography.headlineSmall) }
         item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = !direct, onClick = { direct = false }, label = { Text("Losna / DSH") }, enabled = !state.connecting)
@@ -335,18 +402,6 @@ class MainActivity : ComponentActivity() {
             } }
         }
         item { Text("聊天记录由助手服务保存。个人笔记和站点保存在这台设备上。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (state.baseUrl.isNotBlank() && (!state.directGateway || "inbox" in state.bot.capabilities || notifications)) item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("后台提醒")
-                    Text("定期检查新回复和事项进展，可能延迟；强制停止后需再次打开。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Switch(notifications, { enabled ->
-                    if (enabled && android.os.Build.VERSION.SDK_INT >= 33) permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                    else { notifications = enabled; BackgroundChecks.configure(context, enabled) }
-                })
-            }
-        }
         if ("deviceSessions" in state.bot.capabilities) item { MobileSettings(state, vm) }
         if (state.baseUrl.isNotBlank()) item {
             if (state.confirmingDraftRemoval) {

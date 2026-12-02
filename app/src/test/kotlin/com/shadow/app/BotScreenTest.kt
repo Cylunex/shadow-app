@@ -44,17 +44,75 @@ class BotScreenTest {
         }
     }
 
+    @Test @Config(application = com.shadow.life.ShadowApp::class,
+        instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
+        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, com.shadow.app.life.JournalTestKeys::class])
+    fun homePromotesRealReadingsAndPersistsCardOrderAcrossNavigation() {
+        val app = compose.activity.application as com.shadow.life.ShadowApp
+        val day = java.time.LocalDate.now()
+        val server = java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))
+        val worker = kotlin.concurrent.thread(isDaemon = true) {
+            try {
+                while (!server.isClosed) server.accept().use { socket ->
+                    val headers = socket.getInputStream().bufferedReader()
+                    val path = android.net.Uri.parse(headers.readLine().split(" ")[1]).path
+                    while (!headers.readLine().isNullOrEmpty()) { /* consume the HTTP headers */ }
+                    val body = when (path) {
+                        "/api/health/daily/$day" -> """{"occurred_on":"$day","result":{"facts":[],"workouts":[],"activity":{"steps":5214}}}"""
+                        "/api/today" -> """{"date":"$day","domains":{"money":{"entries":1,"due_items":[],"totals":[{"net_spending":"86.5","income":"0","currency":"CNY"}]}}}"""
+                        else -> """{"date":"$day","time_zone":"${java.time.ZoneId.systemDefault().id}","authorized_domains":[],"as_of":"fixture","total":0,"items":[]}"""
+                    }.toByteArray()
+                    socket.getOutputStream().apply {
+                        write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: ${body.size}\r\n\r\n".toByteArray())
+                        write(body)
+                    }
+                }
+            } catch (closed: java.net.SocketException) {
+                if (!server.isClosed) throw closed
+            }
+        }
+        try {
+            val owner = com.shadow.app.life.testLifeSession(app, "overview")
+            app.sessions.save(owner.copy(apiBase = "http://127.0.0.1:${server.localPort}"))
+            val vm = model()
+            compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value.copy(bot = bot), vm) } }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("5,214  步").fetchSemanticsNodes().isNotEmpty() }
+            for ((label, name) in listOf("浅色" to "light", "深色" to "dark")) {
+                compose.onNodeWithText("我的").performClick()
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+                compose.onNodeWithText(label).performClick()
+                compose.onNodeWithText("概览").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithText("5,214  步").fetchSemanticsNodes().isNotEmpty() }
+                screenshot("dashboard-$name")
+            }
+            val list = compose.onNode(hasScrollToIndexAction())
+            list.performScrollToNode(hasText("编辑"))
+            compose.onNodeWithText("编辑").performClick()
+            compose.onAllNodesWithText("上移")[0].performClick()
+            compose.onNodeWithText("完成").performClick()
+            compose.onNodeWithText("我的").performClick()
+            compose.onNodeWithText("概览").performClick()
+            list.performScrollToIndex(0)
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("86.50  CNY").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("86.50  CNY").assertIsDisplayed()
+        } finally {
+            server.close()
+            worker.join(2000)
+        }
+    }
+
     @Test fun appearanceSelectionPersistsAcrossSettingsAndChangesTheOverview() {
         val vm = model()
         compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value.copy(bot = bot), vm) } }
         for ((label, mode) in listOf("浅色" to com.shadow.life.Appearance.Light, "深色" to com.shadow.life.Appearance.Dark)) {
-            compose.onNodeWithContentDescription("连接设置").performClick()
+            compose.onNodeWithContentDescription("打开我的").performClick()
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
             compose.onNodeWithText(label).performClick().assertIsSelected()
             compose.runOnIdle { assertEquals(mode, appearance(compose.activity)) }
-            compose.onNodeWithContentDescription("返回").performClick()
-            compose.onNodeWithText("Life · 生活").assertIsDisplayed()
-            compose.onNodeWithText("Foliant · 投资").assertIsDisplayed()
-            compose.onNodeWithText("Losna · 助手").assertIsDisplayed()
+            compose.onNodeWithText("概览").performClick()
+            compose.onNodeWithText("今日概览").assertIsDisplayed()
+            compose.onNodeWithText("今日步数").assertIsDisplayed()
+            compose.onNodeWithText("消费").assertIsDisplayed()
             screenshot("overview-" + mode.name.lowercase())
         }
     }
@@ -62,13 +120,14 @@ class BotScreenTest {
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi") fun personalWorkspaceOpensWithoutAnAssistantAndReturnsToTheOriginOfSettings() {
         val vm = model()
         compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
-        compose.onNodeWithText("个人概览").assertIsDisplayed()
+        compose.onNodeWithText("今日概览").assertIsDisplayed()
         screenshot("ecosystem-offline-320")
-        compose.onNodeWithText("资料").performClick()
+        compose.onNodeWithText("我的").performClick()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("资料库"))
+        compose.onNodeWithText("资料库").performClick()
         compose.onNodeWithText("我的资料").assertIsDisplayed()
-        compose.onNodeWithContentDescription("连接设置").performClick()
         compose.onNodeWithContentDescription("返回").performClick()
-        compose.onNodeWithText("我的资料").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(Destination.Profile, vm.state.value.destination) }
         compose.onNodeWithText("助手").performClick()
         compose.onNodeWithText("设置连接").performClick()
         compose.onNodeWithContentDescription("返回").performClick()

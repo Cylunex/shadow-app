@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.dp
                             if (fits(value, slightlySmaller, fullWidth)) slightlySmaller
                             else valueStyle.copy(fontSize = valueStyle.fontSize * 0.875f)
                         } else valueStyle
-                        SelectionContainer { Text(value, style = fittedStyle) }
+                        SelectionContainer { Text(value, style = fittedStyle.copy(fontFeatureSettings = "tnum")) }
                     }
                 }
             }

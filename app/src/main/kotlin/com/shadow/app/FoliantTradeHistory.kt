@@ -29,6 +29,7 @@ import java.math.MathContext
 import java.text.NumberFormat
 import java.util.Locale
 import java.time.LocalDateTime
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -45,6 +46,15 @@ private val tradingZone = ZoneId.of("Asia/Shanghai")
 private val timeText = DateTimeFormatter.ofPattern("HH:mm:ss")
 
 internal data class TradeTime(val day: String, val time: String) {
+    fun overviewTime(today: LocalDate = LocalDate.now(tradingZone)): String {
+        val date = runCatching { LocalDate.parse(day) }.getOrNull() ?: return day
+        val label = when (date) {
+            today -> "今天"
+            today.minusDays(1) -> "昨天"
+            else -> shortDay(day, today).orEmpty()
+        }
+        return "$label ${time.take(5)}"
+    }
     companion object {
         fun parse(raw: String?): TradeTime {
             val source = raw?.replace(' ', 'T') ?: return TradeTime("日期未提供", "—")
@@ -162,23 +172,12 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
             if (daily && expanded != day) continue
             items(batch, key = DatedTrade::id) { trade ->
                 val row = trade.row
-                Card(onClick = {
+                ShadowRow(Mark.Investment, row.folioText("name") ?: row.folioText("code") ?: "成交记录",
+                    listOfNotNull(row.folioText("trade_type"), row.folioText("code"), trade.stamp.time).joinToString(" · "),
+                    row.folioNumber("amount")?.let { it.moneyText() + " 元" }.orEmpty()) {
                     anchor = list.firstVisibleItemIndex
                     offset = list.firstVisibleItemScrollOffset
                     onOpen(trade.id)
-                }, modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            FolioBadge(row.folioText("trade_type") ?: "成交", row.folioText("trade_type") == "买入")
-                            Text(row.folioText("name") ?: row.folioText("code") ?: "成交记录", style = MaterialTheme.typography.titleMedium)
-                        }
-                        Text("${row.folioText("code") ?: "—"} · ${trade.stamp.time}", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        FolioMetrics("成交金额（元）" to row.folioNumber("amount").investmentText(),
-                            "成交数量" to row.folioNumber("quantity").investmentText(),
-                            "成交单价（元）" to row.folioNumber("price").investmentText())
-                    }
                 }
             }
         }
@@ -282,31 +281,25 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                     Text("成交编号与所选记录不同，请重新读取。")
                     TextButton(onClick = refresh) { Text("重新读取") }
                 }
-            } else LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            } else Column(Modifier.fillMaxSize()) {
                 val stamp = TradeTime.parse(row.folioText("trade_time"))
-                item { Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer) {
-                    Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(row.folioText("name") ?: "成交记录", style = MaterialTheme.typography.headlineSmall)
-                        Text("${row.folioText("code") ?: "—"} · ${row.folioText("trade_type") ?: "成交"}")
-                        Text("成交金额（元）", style = MaterialTheme.typography.labelMedium)
-                        Text(row.folioNumber("amount").investmentText(), style = MaterialTheme.typography.headlineMedium)
-                    }
-                } }
+                LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    item { FolioBanner(row.folioText("name") ?: "成交记录", row.folioNumber("amount")?.let { it.moneyText() + " 元" } ?: "金额未提供",
+                        listOf(listOfNotNull(row.folioText("code"), row.folioText("trade_type")).joinToString(" · "))) }
                 item { InvestmentFact("成交时间（北京时间）", "${stamp.day}  ${stamp.time}") }
                 item { FolioMetrics("成交价（元）" to row.folioNumber("price").investmentText(),
                     "成交数量" to row.folioNumber("quantity").investmentText()) }
                 item { FolioMetrics("佣金（元）" to row.folioNumber("commission").investmentText(),
                     "税费（元）" to row.folioNumber("tax").investmentText()) }
                 item { InvestmentFact("成交编号", tradeId.toString()) }
-                item {
-                    FilledTonalButton(enabled = !asking, onClick = {
-                        if (!asking) {
-                            asking = true
-                            scope.launch { try { onAsk(row) } finally { asking = false } }
-                        }
-                    }) { Text(if (asking) "正在核对账本…" else "问助手") }
-                }
                 item { TextButton(onClick = refresh) { Text("刷新成交详情") } }
+                }
+                AskAssistantButton(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), label = if (asking) "正在核对账本…" else "问助手", enabled = !asking) {
+                    if (!asking) {
+                        asking = true
+                        scope.launch { try { onAsk(row) } finally { asking = false } }
+                    }
+                }
             }
         }
     }

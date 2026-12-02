@@ -112,7 +112,7 @@ class FoliantWorkspaceTest {
         scroll("历史流水 · 尚未核验")
         back()
         back()
-        ui.onNodeWithText("定投").performScrollTo().performClick()
+        ui.onNodeWithText("定投").assertIsDisplayed().performClick()
         ui.onNodeWithText("待确认").performClick()
         scroll("100 元 · 部分确认")
         ui.onNodeWithText("100 元 · 部分确认").performClick()

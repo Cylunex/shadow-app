@@ -102,7 +102,13 @@ import com.shadow.bot.BotState
 }
 
 @Composable private fun StatusPill(label: String) {
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(50)) {
+    val ink = when (label) {
+        "已完成", "已核对" -> Mark.Life.ink
+        "等待继续", "已暂停", "待补充" -> Mark.Meal.ink
+        "暂未完成", "执行中断" -> MaterialTheme.colorScheme.error
+        else -> Mark.Assistant.ink
+    }
+    Surface(color = ink.copy(alpha = .13f), contentColor = ink, shape = RoundedCornerShape(50)) {
         Text(label, Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
     }
 }

@@ -78,7 +78,7 @@ class FoliantHistoryTest {
         ui.onNodeWithText("示例股票 33").performClick()
         ui.onNodeWithText("成交详情").assertIsDisplayed()
         capture("foliant-trade-detail-large")
-        list.performScrollToNode(hasText("问助手"))
+        ui.onNodeWithText("问助手").assertIsDisplayed()
         assertNull(asked)
         ui.onNodeWithText("问助手").performClick()
         assertEquals(33L, asked)
@@ -164,7 +164,7 @@ class FoliantHistoryTest {
             }, { fail(it.message) }, { detail = false })
         } }
         val list = ui.onNode(hasScrollToIndexAction())
-        list.performScrollToNode(hasText("问助手"))
+        ui.onNodeWithText("问助手").assertIsDisplayed()
         ui.onNodeWithText("问助手").performClick()
         ui.onNodeWithText("正在核对账本…").assertIsNotEnabled()
         ui.onNodeWithContentDescription("返回成交记录").performClick()

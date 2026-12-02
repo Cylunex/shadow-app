@@ -138,61 +138,77 @@ internal fun ResourcePage.librarySummary(): String = buildList {
     onRefresh: () -> Unit, onCollect: (String) -> Unit, onOpenLife: (() -> Unit)? = null,
     openingLife: Boolean = false, openError: String? = null, reader: (@Composable () -> Unit)? = null) {
     val project = page.ref.projectName()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item {
-            Text("$project · ${page.ref.label}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            SelectionContainer { Text(page.title, style = MaterialTheme.typography.headlineSmall) }
-            if (page.subtitle.isNotBlank()) Text(page.subtitle, style = MaterialTheme.typography.bodyMedium)
-        }
-        item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                reader?.invoke()
-                if (onOpenLife != null) FilledTonalButton(onClick = onOpenLife, enabled = !openingLife) {
-                    Text(when { page.ref.isWeightTrend -> "打开生活体重趋势"; page.ref.kind == "life.meal" -> "打开生活里的这餐"; else -> "打开生活记录" })
+    var actions by remember(page.ref) { mutableStateOf(false) }
+    val mark = when (page.ref.projectId) {
+        "foliant" -> Mark.Investment
+        "life" -> if (page.ref.kind == "life.money_entry" || page.ref.kind == "life.purchase") Mark.Money else Mark.Life
+        else -> Mark.Library
+    }
+    val amount = page.fields.firstOrNull { it.label in setOf("成交金额", "金额", "实际支付", "总额") }
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            item { ShadowCard {
+                MarkTile(mark)
+                Text("$project · ${page.ref.label}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SelectionContainer { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
+                if (page.subtitle.isNotBlank()) Text(page.subtitle, style = MaterialTheme.typography.bodyMedium)
+                amount?.let { RecordAmount(it.label, it.value, mark) }
+            } }
+            item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    reader?.invoke()
+                    if (onOpenLife != null) FilledTonalButton(onClick = onOpenLife, enabled = !openingLife) {
+                        Text(when { page.ref.isWeightTrend -> "打开生活体重趋势"; page.ref.kind == "life.meal" -> "打开生活里的这餐"; else -> "打开生活记录" })
+                    }
+                    Box {
+                        TextButton(onClick = { actions = true }) { Text("更多操作") }
+                        DropdownMenu(actions, { actions = false }) {
+                            DropdownMenuItem(text = { Text("收藏摘要") }, onClick = { actions = false; onCollect(page.librarySummary()) })
+                            DropdownMenuItem(text = { Text("重新读取") }, onClick = { actions = false; onRefresh() })
+                        }
+                    }
                 }
-                if (canShare) Button(onClick = onShare) { Text("发送到对话") }
-                FilledTonalButton(onClick = { onCollect(page.librarySummary()) }) { Text("收藏摘要") }
-                TextButton(onClick = onRefresh) { Text("重新读取") }
             }
-        }
-        if (openError != null) item { Text(openError, color = MaterialTheme.colorScheme.error) }
-        if (page.ref.isWeightTrend) item {
-            if (page.points.isEmpty()) Text("近 30 天暂无体重测量。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            else WeightTrendChart(page.points)
-        }
-        val sections = page.fields.groupBy { classifyCardField(page.ref.kind, it.label) }
-        for ((section, fields) in sections) {
-            if (sections.size > 1) item { Text(section, style = MaterialTheme.typography.titleMedium) }
-            if (section == "来源与备注") {
-                items(fields) { EvidenceExcerpt(it.label, it.value) }
-            } else {
-                item { CardFacts(fields) }
+            if (openError != null) item { Text(openError, color = MaterialTheme.colorScheme.error) }
+            if (page.ref.isWeightTrend) item {
+                if (page.points.isEmpty()) Text("近 30 天暂无体重测量。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else WeightTrendChart(page.points)
             }
-        }
-        if (page.foods.isNotEmpty()) {
-            item { Text("食物明细 · ${page.foods.size}", style = MaterialTheme.typography.titleMedium) }
-            items(page.foods) { food ->
-                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SelectionContainer { Text(food.name, style = MaterialTheme.typography.titleMedium) }
-                        if (food.detail.isNotBlank()) SelectionContainer {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                food.detail.split(" · ").forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            val sections = page.fields.filterNot { it === amount }.groupBy { classifyCardField(page.ref.kind, it.label) }
+            for ((section, fields) in sections) {
+                if (sections.size > 1) item { Text(section, style = MaterialTheme.typography.titleMedium) }
+                if (section == "来源与备注") {
+                    items(fields) { EvidenceExcerpt(it.label, it.value) }
+                } else {
+                    item { CardFacts(fields) }
+                }
+            }
+            if (page.foods.isNotEmpty()) {
+                item { Text("食物明细 · ${page.foods.size}", style = MaterialTheme.typography.titleMedium) }
+                items(page.foods) { food ->
+                    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SelectionContainer { Text(food.name, style = MaterialTheme.typography.titleMedium) }
+                            if (food.detail.isNotBlank()) SelectionContainer {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    food.detail.split(" · ").forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        if (page.points.isNotEmpty()) {
-            item { Text("每日测量", style = MaterialTheme.typography.titleMedium) }
-            items(page.points.asReversed(), key = { it.date.toString() }) { point ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(point.date.toString(), Modifier.weight(1f))
-                    Text("${point.weightText()} kg")
+            if (page.points.isNotEmpty()) {
+                item { Text("每日测量", style = MaterialTheme.typography.titleMedium) }
+                items(page.points.asReversed(), key = { it.date.toString() }) { point ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(point.date.toString(), Modifier.weight(1f))
+                        Text("${point.weightText()} kg")
+                    }
                 }
             }
         }
+        if (canShare) AskAssistantButton(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), onClick = onShare)
     }
 }
 
