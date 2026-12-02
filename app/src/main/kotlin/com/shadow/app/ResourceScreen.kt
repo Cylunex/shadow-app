@@ -10,6 +10,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -141,15 +144,17 @@ internal fun ResourcePage.librarySummary(): String = buildList {
     var actions by remember(page.ref) { mutableStateOf(false) }
     val mark = when (page.ref.projectId) {
         "foliant" -> Mark.Investment
-        "life" -> if (page.ref.kind == "life.money_entry" || page.ref.kind == "life.purchase") Mark.Money else Mark.Life
+        "life" -> if (page.ref.kind == "life.money_entry" || page.ref.kind == "life.purchase") Mark.Money else if (page.ref.isWeightTrend) Mark.Health else Mark.Life
         else -> Mark.Library
     }
     val amount = page.fields.firstOrNull { it.label in setOf("成交金额", "金额", "实际支付", "总额") }
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item { ShadowCard {
-                MarkTile(mark)
-                Text("$project · ${page.ref.label}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MarkTile(mark, 28.dp)
+                    Text("$project · ${page.ref.label}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 SelectionContainer { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
                 if (page.subtitle.isNotBlank()) Text(page.subtitle, style = MaterialTheme.typography.bodyMedium)
                 amount?.let { RecordAmount(it.label, it.value, mark) }
@@ -208,7 +213,7 @@ internal fun ResourcePage.librarySummary(): String = buildList {
                 }
             }
         }
-        if (canShare) AskAssistantButton(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), onClick = onShare)
+        if (canShare) AskAssistantBar(onClick = onShare)
     }
 }
 
@@ -230,7 +235,7 @@ private fun classifyCardField(kind: String, label: String): String = when {
     val density = androidx.compose.ui.platform.LocalDensity.current
     val measure = androidx.compose.ui.text.rememberTextMeasurer()
     val labelStyle = MaterialTheme.typography.labelMedium
-    val valueStyle = MaterialTheme.typography.bodyLarge
+    val valueStyle = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum")
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val columnWidth = with(density) { ((maxWidth - 6.dp) / 2 - 20.dp).roundToPx() }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -246,7 +251,7 @@ private fun classifyCardField(kind: String, label: String): String = when {
                             Surface(Modifier.weight(1f), shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                                 Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(field.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    SelectionContainer { Text(field.value, style = MaterialTheme.typography.bodyLarge) }
+                                    SelectionContainer { Text(field.value, style = valueStyle) }
                                 }
                             }
                         }
@@ -268,10 +273,11 @@ private fun ResourcePoint.weightText(): String = NumberFormat.getNumberInstance(
     val minPoint = points.minBy { it.value }
     val maxPoint = points.maxBy { it.value }
     val days = (last.date.toEpochDay() - first.date.toEpochDay()).toDouble()
-    val measure = MaterialTheme.colorScheme.primary
+    val measure = Mark.Health.ink
+    val center = MaterialTheme.colorScheme.surface
     val grid = MaterialTheme.colorScheme.outlineVariant
     val description = "体重趋势，${points.size} 天有测量，最低 ${minPoint.weightText()} kg，最高 ${maxPoint.weightText()} kg"
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    ShadowCard {
         Text("体重（kg）", style = MaterialTheme.typography.labelLarge)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(Modifier.height(144.dp), verticalArrangement = if (minPoint.value != maxPoint.value) Arrangement.SpaceBetween else Arrangement.Center) {
@@ -281,15 +287,26 @@ private fun ResourcePoint.weightText(): String = NumberFormat.getNumberInstance(
             Canvas(Modifier.weight(1f).height(144.dp).semantics { contentDescription = description }.padding(5.dp)) {
                 if (size.width <= 0f || size.height <= 0f) return@Canvas
                 for (y in listOf(0f, size.height / 2, size.height)) drawLine(grid, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
-                var previous: Offset? = null
-                for (point in points) {
+                val positions = points.map { point ->
                     val x = if (days == 0.0) 0.5 else (point.date.toEpochDay() - first.date.toEpochDay()) / days
                     val y = if (maxPoint.value == minPoint.value) 0.5 else (maxPoint.value - point.value) / (maxPoint.value - minPoint.value)
-                    val position = Offset(x.toFloat() * size.width, y.toFloat() * size.height)
-                    previous?.let { drawLine(measure, it, position, 2.dp.toPx(), StrokeCap.Round) }
-                    drawCircle(measure, 3.dp.toPx(), position)
-                    previous = position
+                    Offset(x.toFloat() * size.width, y.toFloat() * size.height)
                 }
+                val line = Path().apply {
+                    moveTo(positions.first().x, positions.first().y)
+                    positions.drop(1).forEach { lineTo(it.x, it.y) }
+                }
+                val area = Path().apply {
+                    addPath(line)
+                    lineTo(positions.last().x, size.height)
+                    lineTo(positions.first().x, size.height)
+                    close()
+                }
+                drawPath(area, Brush.verticalGradient(listOf(measure.copy(alpha = .15f), measure.copy(alpha = 0f))))
+                drawPath(line, measure, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+                positions.forEach { drawCircle(measure, 2.5.dp.toPx(), it) }
+                drawCircle(measure, 4.5.dp.toPx(), positions.last())
+                drawCircle(center, 2.5.dp.toPx(), positions.last())
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

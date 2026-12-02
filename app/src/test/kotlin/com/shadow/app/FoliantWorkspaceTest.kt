@@ -61,7 +61,7 @@ class FoliantWorkspaceTest {
         capture("投资概览")
         scroll("全部持仓")
         ui.onNodeWithText("全部持仓").performClick()
-        ui.onNodeWithText("搜索名称或代码").performTextInput("证券乙")
+        ui.onNodeWithContentDescription("搜索名称或代码").performTextInput("证券乙")
         scroll("持仓成本占比 66.7%")
         ui.onNodeWithText("持仓成本占比 66.7%").assertIsDisplayed()
         capture("股票成本占比")

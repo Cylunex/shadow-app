@@ -73,28 +73,34 @@ class BotScreenTest {
         }
         try {
             val owner = com.shadow.app.life.testLifeSession(app, "overview")
-            app.sessions.save(owner.copy(apiBase = "http://127.0.0.1:${server.localPort}"))
+            val session = owner.copy(apiBase = "http://127.0.0.1:${server.localPort}")
+            app.sessions.save(session)
+            val health = com.shadow.app.life.HomeHealthPreferences(app, session)
+            health.update("steps", health.read(), true, com.shadow.app.life.HomeHealthRange(8000.0, null, "步", "自定目标"))
             val vm = model()
             compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value.copy(bot = bot), vm) } }
-            compose.waitUntil(10_000) { compose.onAllNodesWithText("5,214  步").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("5,214 步").fetchSemanticsNodes().isNotEmpty() }
             for ((label, name) in listOf("浅色" to "light", "深色" to "dark")) {
                 compose.onNodeWithText("我的").performClick()
                 compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
                 compose.onNodeWithText(label).performClick()
                 compose.onNodeWithText("概览").performClick()
-                compose.waitUntil(10_000) { compose.onAllNodesWithText("5,214  步").fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(10_000) { compose.onAllNodesWithText("5,214 步").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("65%").assertIsDisplayed()
                 screenshot("dashboard-$name")
             }
             val list = compose.onNode(hasScrollToIndexAction())
             list.performScrollToNode(hasText("编辑"))
             compose.onNodeWithText("编辑").performClick()
-            compose.onAllNodesWithText("上移")[0].performClick()
+            compose.onNodeWithContentDescription("上移今日步数").assertIsNotEnabled()
+            compose.onNodeWithContentDescription("下移进行中的事项").assertIsNotEnabled()
+            compose.onNodeWithContentDescription("下移今日步数").performClick()
             compose.onNodeWithText("完成").performClick()
             compose.onNodeWithText("我的").performClick()
             compose.onNodeWithText("概览").performClick()
             list.performScrollToIndex(0)
-            compose.waitUntil(10_000) { compose.onAllNodesWithText("86.50  CNY").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("86.50  CNY").assertIsDisplayed()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("¥86.50").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("¥86.50").assertIsDisplayed()
         } finally {
             server.close()
             worker.join(2000)
@@ -234,9 +240,9 @@ class BotScreenTest {
         val state = ScreenState(destination = Destination.Progress, bot = bot.copy(selected = "assistant", capabilities = bot.capabilities + "workBrowse",
             workBrowser = WorkBrowserState(active = true, query = "合成资料", status = "ended", items = listOf(work), next = "next", revision = "r1", total = 127, loaded = true)))
         compose.setContent { BotTheme { BotScreen(state, vm) } }
-        compose.onNodeWithText("搜索全部事项").assertIsDisplayed()
-        compose.onNodeWithText("搜索", substring = false).assertIsDisplayed()
-        compose.onNodeWithText("清除").assertIsDisplayed()
+        compose.onNodeWithContentDescription("搜索全部事项").assertIsDisplayed()
+        compose.onNodeWithContentDescription("搜索").assertIsDisplayed()
+        compose.onNodeWithContentDescription("清除搜索").assertIsDisplayed()
         compose.onNodeWithText("已结束", substring = false).assertIsDisplayed()
         compose.onNodeWithText(work.match).assertIsDisplayed()
         screenshot("works-search-320")
@@ -267,8 +273,8 @@ class BotScreenTest {
                     workBrowser = WorkBrowserState(active = true, query = "不存在", loaded = true))), vm) }
             }
         }
-        compose.onNodeWithText("搜索全部事项").assertIsDisplayed()
-        compose.onNodeWithText("清除").assertIsDisplayed()
+        compose.onNodeWithContentDescription("搜索全部事项").assertIsDisplayed()
+        compose.onNodeWithContentDescription("清除搜索").assertIsDisplayed()
         compose.onNodeWithText("没有找到相关事项，试试其他关键词或状态。").assertIsDisplayed()
         screenshot("works-large-type-320")
     }
@@ -420,7 +426,7 @@ class BotScreenTest {
             memoryBrowser = MemoryBrowserState(active = true, query = "茶", kind = "preference", loaded = true, revision = "r1", next = "next",
                 items = listOf(MemoryItem("tea", "周末读书时喜欢喝红茶。", "preference", 1)))), destination = Destination.Memories)
         compose.setContent { BotTheme { BotScreen(state, vm) } }
-        compose.onNodeWithText("搜索全部有效记忆").assertIsDisplayed()
+        compose.onNodeWithContentDescription("搜索全部有效记忆").assertIsDisplayed()
         compose.onNodeWithText("周末读书时喜欢喝红茶。").assertIsDisplayed()
         compose.onNodeWithText("加载更多记忆").performScrollTo().assertIsDisplayed()
         screenshot("memory-search-320")
@@ -435,7 +441,7 @@ class BotScreenTest {
         compose.onNodeWithText("没有找到相关记忆，试试其他关键词或类型。").assertIsDisplayed()
         compose.runOnIdle { state.value = state.value.copy(bot = bot.copy(memoryBrowser = MemoryBrowserState(active = true, loaded = true))) }
         compose.onNodeWithText("当前服务显示最近 100 条有效记忆；升级服务后可搜索和翻页。").assertIsDisplayed()
-        compose.onNodeWithText("搜索全部有效记忆").assertDoesNotExist()
+        compose.onNodeWithContentDescription("搜索全部有效记忆").assertDoesNotExist()
     }
     @Test fun archivedContactsDoNotDisappearAndSearchResultsShowFullText() {
         val vm = model()
@@ -559,7 +565,7 @@ class BotScreenTest {
         val state = ScreenState(bot = bot.copy(selected = "assistant", capabilities = bot.capabilities + setOf("commitments", "commitmentDetails", "commitmentBrowse"),
             commitments = CommitmentState(active = true, page = page, query = "阅读")), destination = Destination.Commitments)
         compose.setContent { BotTheme { BotScreen(state, model()) } }
-        compose.onNodeWithText("搜索目标、结果和等待条件").assertIsDisplayed()
+        compose.onNodeWithContentDescription("搜索目标、结果和等待条件").assertIsDisplayed()
         compose.onNodeWithText("共 123 项，已加载 1 项").performScrollTo().assertIsDisplayed()
         screenshot("commitments-search-320")
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("加载更多持续事项"))

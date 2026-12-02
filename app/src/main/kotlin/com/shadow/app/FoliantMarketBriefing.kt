@@ -30,8 +30,12 @@ private fun JSONObject.quoteLabel(key: String): String? = (opt(key) as? String)?
 
 private fun JSONObject.quotePercent(): String {
     val number = folioNumber("change_pct") ?: return "—"
-    val sign = if (number.signum() > 0) "+" else ""
-    return sign + number.investmentText() + "%"
+    val value = number.investmentText()
+    return when (number.signum()) {
+        1 -> "+$value% 上涨"
+        -1 -> "$value% 下跌"
+        else -> "0% 持平"
+    }
 }
 
 @Composable internal fun FoliantMarketBriefingView(
@@ -72,7 +76,7 @@ private fun JSONObject.quotePercent(): String {
                             items(rows) { row ->
                                 QuoteCard(row.quoteLabel("name").orEmpty()) {
                                     Text(row.folioNumber("value").investmentText(), style = MaterialTheme.typography.headlineSmall)
-                                    Text("涨跌幅 ${row.quotePercent()}", style = MaterialTheme.typography.labelLarge)
+                                    Text("涨跌幅 ${row.quotePercent()}", color = investmentChangeColor(row.folioNumber("change_pct")), style = MaterialTheme.typography.labelLarge)
                                     PercentBar(row.folioNumber("change_pct"), max)
                                 }
                             }
@@ -117,7 +121,7 @@ private fun LazyListScope.sectorQuotes(title: String, rows: List<JSONObject>, ma
     if (rows.isEmpty()) item { Text("未记录板块行情。") }
     items(rows) { row ->
         QuoteCard(row.quoteLabel("name").orEmpty()) {
-            Text("涨跌幅 ${row.quotePercent()}", style = MaterialTheme.typography.titleMedium)
+            Text("涨跌幅 ${row.quotePercent()}", color = investmentChangeColor(row.folioNumber("change_pct")), style = MaterialTheme.typography.titleMedium)
             PercentBar(row.folioNumber("change_pct"), max)
             row.quoteLabel("leader")?.let { Text("领涨股 · $it") }
         }

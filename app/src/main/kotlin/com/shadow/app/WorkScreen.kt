@@ -8,8 +8,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -23,7 +21,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,13 +36,9 @@ import com.shadow.bot.BotState
     val works = if (browsing) browser.items else bot.works.filter { when (filter) { 1 -> it.isOngoing(); 2 -> !it.isOngoing(); else -> true } }
     Column(Modifier.fillMaxSize()) {
         if (browsing) Column(Modifier.padding(horizontal = 20.dp)) {
-            OutlinedTextField(query, { query = it.take(200) }, label = { Text("搜索全部事项") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); vm.searchWorks(query, browser.status) }), modifier = Modifier.fillMaxWidth())
-            Row {
-                TextButton(onClick = { keyboard?.hide(); vm.searchWorks(query, browser.status) }, enabled = !browser.loading) { Text("搜索") }
-                if (browser.query.isNotEmpty() || browser.status.isNotEmpty()) TextButton(onClick = { query = ""; vm.searchWorks("", "") }) { Text("清除") }
-            }
+            ShadowSearchBar(query, { query = it.take(200) }, "搜索全部事项",
+                onSubmit = { vm.searchWorks(query, browser.status) },
+                onClear = { query = ""; vm.searchWorks("", browser.status) })
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val labels = if (browsing) listOf("全部", "进行中", "已结束") else listOf("全部 ${bot.works.size}", "进行中 $ongoing", "已结束 ${bot.works.size - ongoing}")
@@ -72,20 +65,18 @@ import com.shadow.bot.BotState
                         color = MaterialTheme.colorScheme.primary)
                 }
                 items(group, key = { it.id }) { work ->
-                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.fillMaxWidth().clickable(enabled = "workDetails" in bot.capabilities) { vm.openWork(work.id) }) {
-                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (boardState == null) StatusPill(if (work.paused) "已暂停" else workState(work.state))
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(work.goal, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                                    maxLines = 3, overflow = TextOverflow.Ellipsis)
-                                if ("workDetails" in bot.capabilities) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "查看事项", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            val summary = if (work.isOngoing()) work.nextStep.ifBlank { work.result } else work.result.ifBlank { work.nextStep }
-                            if (summary.isNotBlank() && (!browsing || browser.query.isEmpty())) Text(summary, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (browsing && work.match.isNotBlank()) SearchMessageText(work.match, browser.query)
+                    val open = if ("workDetails" in bot.capabilities) ({ vm.openWork(work.id) }) else null
+                    ShadowCard(onClick = open) {
+                        if (boardState == null) StatusPill(if (work.paused) "已暂停" else workState(work.state))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(work.goal, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                                maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            if ("workDetails" in bot.capabilities) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "查看事项", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        val summary = if (work.isOngoing()) work.nextStep.ifBlank { work.result } else work.result.ifBlank { work.nextStep }
+                        if (summary.isNotBlank() && (!browsing || browser.query.isEmpty())) Text(summary, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (browsing && work.match.isNotBlank()) SearchMessageText(work.match, browser.query)
                     }
                 }
             }

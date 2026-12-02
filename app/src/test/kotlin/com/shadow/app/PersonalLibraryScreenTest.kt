@@ -47,9 +47,9 @@ class PersonalLibraryScreenTest {
         compose.onNodeWithText("摘录").assertExists()
         compose.onNodeWithText("保存笔记").performClick()
         awaitState { model.editor == null && model.notes.size == 1 && draft.isNullOrEmpty() }
-        compose.onNodeWithText("搜索标题或正文").performTextInput("不匹配")
+        compose.onNodeWithContentDescription("搜索标题或正文").performTextInput("不匹配")
         compose.onNodeWithText("没有找到匹配的笔记。").assertExists()
-        compose.onNodeWithText("搜索标题或正文").performTextClearance()
+        compose.onNodeWithContentDescription("搜索标题或正文").performTextClearance()
         assertNull(handoff)
         compose.onNodeWithContentDescription("摘录的操作").performClick()
         compose.onNodeWithText("加入助手草稿").performClick()

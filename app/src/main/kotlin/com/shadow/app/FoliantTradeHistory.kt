@@ -3,20 +3,15 @@ package com.shadow.app
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.ApiFailure
 import kotlinx.coroutines.CancellationException
@@ -80,7 +75,6 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     val query = input.trim()
     var daily by rememberSaveable { mutableStateOf(initialQuery.isBlank()) }
     var expanded by rememberSaveable(query) { mutableStateOf<String?>(null) }
-    val focus = LocalFocusManager.current
     val readLatest by rememberUpdatedState(read)
     val deny by rememberUpdatedState(onDenied)
     val list = rememberLazyListState()
@@ -145,14 +139,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item(key = "search") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedTextField(input, { input = it.take(120) }, Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text("搜索成交") }, placeholder = { Text("代码、名称或买卖方向") },
-                    shape = MaterialTheme.shapes.large,
-                    leadingIcon = { Icon(Icons.Outlined.Search, null) },
-                    trailingIcon = if (input.isEmpty()) null else ({
-                        IconButton(onClick = { input = "" }) { Icon(Icons.Outlined.Close, "清除成交搜索") }
-                    }), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }))
+                ShadowSearchBar(input, { input = it.take(120) }, "搜索成交")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(daily, { daily = true }, label = { Text("按日汇总") })
                     FilterChip(!daily, { daily = false }, label = { Text("逐笔明细") })
@@ -170,7 +157,8 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                 }
             }
             if (daily && expanded != day) continue
-            items(batch, key = DatedTrade::id) { trade ->
+            itemsIndexed(batch, key = { _, trade -> trade.id }) { index, trade ->
+                if (index > 0) ShadowRowDivider()
                 val row = trade.row
                 ShadowRow(Mark.Investment, row.folioText("name") ?: row.folioText("code") ?: "成交记录",
                     listOfNotNull(row.folioText("trade_type"), row.folioText("code"), trade.stamp.time).joinToString(" · "),
@@ -294,7 +282,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                 item { InvestmentFact("成交编号", tradeId.toString()) }
                 item { TextButton(onClick = refresh) { Text("刷新成交详情") } }
                 }
-                AskAssistantButton(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), label = if (asking) "正在核对账本…" else "问助手", enabled = !asking) {
+                AskAssistantBar(label = if (asking) "正在核对账本…" else "问助手", enabled = !asking) {
                     if (!asking) {
                         asking = true
                         scope.launch { try { onAsk(row) } finally { asking = false } }
@@ -305,9 +293,9 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     }
 }
 
-@Composable internal fun InvestmentFact(label: String, value: String) {
+@Composable internal fun InvestmentFact(label: String, value: String, color: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified) {
     Column(Modifier.fillMaxWidth()) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodyLarge)
+        Text(value, color = color, style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"))
     }
 }

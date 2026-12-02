@@ -31,7 +31,7 @@ internal data class HomeLine(
 )
 internal data class HomePoint(val date:LocalDate,val value:Double?,val failed:Boolean=false)
 internal data class HomeCard(val summary:String,val lines:List<HomeLine> = emptyList(),val error:Boolean=false,
-    val history:List<HomePoint> = emptyList(),val unit:String="",val authorized:Boolean=true, val cachedAt: Long? = null, val metrics: List<Pair<String,String>> = emptyList())
+    val history:List<HomePoint> = emptyList(),val unit:String="",val authorized:Boolean=true, val cachedAt: Long? = null, val metrics: List<Pair<String,String>> = emptyList(), val stepGoal: Double? = null)
 private val denied=HomeCard("当前账号未获此分类的读取权限。",authorized=false)
 private fun record(text: String, domain: String, kind: String, id: String,
     readings: List<Pair<String, String>> = emptyList(), caption: String? = null): HomeLine {
@@ -131,7 +131,8 @@ internal fun homeHealthCards(data:JSONObject,day:LocalDate,settings:HomeHealthSe
             listOfNotNull(if (label == "活跃") "$label $value" else value, annotation).joinToString(" · ")
         }.ifBlank {
             if (workouts.isEmpty()) "当天没有运动汇总。" else "当天 ${workouts.size} 次训练"
-        }, workouts, metrics = movement.map { (label, value, annotation) -> (annotation?.let { "$label · $it" } ?: label) to value }),
+        }, workouts, stepGoal = settings.reference("steps")?.takeIf { it.unit == "步" && it.high == null }?.low?.takeIf { it > 0 },
+            metrics = movement.map { (label, value, annotation) -> (annotation?.let { "$label · $it" } ?: label) to value }),
         HomeSection.Sleep to HomeCard(
             when {
                 "sleep_minutes" in settings.hidden -> "已在健康设置中隐藏睡眠时长。"

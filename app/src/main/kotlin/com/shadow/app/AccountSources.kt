@@ -30,11 +30,15 @@ import kotlinx.coroutines.withContext
     }
     var confirming by remember { mutableStateOf(false) }
     Column {
-        ShadowRow(Mark.Life, "Life · 生活", value = lifeStatus, open = { life(LifeWorkspacePage.Today) })
-        ShadowRow(Mark.Investment, "Foliant · 投资", value = foliantStatus, open = { vm.navigate(Destination.Investments) })
-        ShadowRow(Mark.Assistant, "Losna · 助手", value = when {
+        ShadowRow(Mark.Life, "Life · 生活", status = lifeStatus, open = { life(LifeWorkspacePage.Today) })
+        ShadowRowDivider()
+        ShadowRow(Mark.Investment, "Foliant · 投资", status = foliantStatus, open = { vm.navigate(Destination.Investments) })
+        ShadowRowDivider()
+        ShadowRow(Mark.Assistant, "Losna · 助手", status = when {
             state.bot.needsLogin -> "授权已失效"
-            state.bot.connected -> state.loginName ?: "已连接"
+            state.connecting -> "正在连接"
+            state.bot.offline || state.bot.syncIssue != null -> "离线"
+            state.bot.connected -> "已连接"
             state.baseUrl.isBlank() -> "服务未配置"
             else -> "待连接"
         }, open = { vm.navigate(Destination.Settings) })

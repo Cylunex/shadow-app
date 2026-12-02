@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 
 /** A value and its unit occupy a full row when either cell would wrap at the current font scale. */
-@Composable internal fun MetricGrid(values: List<Pair<String, String>>, valueStyle: TextStyle, color: Color) {
+@Composable internal fun MetricGrid(values: List<Pair<String, String>>, valueStyle: TextStyle, color: Color, valueColors: Map<String, Color> = emptyMap()) {
     if (values.isEmpty()) return
     val measure = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.dp
                             if (fits(value, slightlySmaller, fullWidth)) slightlySmaller
                             else valueStyle.copy(fontSize = valueStyle.fontSize * 0.875f)
                         } else valueStyle
-                        SelectionContainer { Text(value, style = fittedStyle.copy(fontFeatureSettings = "tnum")) }
+                        SelectionContainer { Text(value, color = valueColors[label] ?: Color.Unspecified, style = fittedStyle.copy(fontFeatureSettings = "tnum")) }
                     }
                 }
             }

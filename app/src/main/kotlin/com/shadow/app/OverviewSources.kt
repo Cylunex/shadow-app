@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -42,7 +41,7 @@ private data class OverviewRow(
 
 @Composable private fun <T> SourceRows(
     query: String, source: Any?, label: String, noResults: String,
-    status: @Composable () -> Unit = {}, refresh: Boolean = true, render: @Composable (T) -> Unit, read: suspend () -> List<T>,
+    status: @Composable () -> Unit = {}, refresh: Boolean = true, inset: Boolean = false, render: @Composable (T) -> Unit, read: suspend () -> List<T>,
 ) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     if (!lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return
@@ -70,7 +69,9 @@ private data class OverviewRow(
             result == null -> ReadingSkeleton()
             result!!.isEmpty() -> Text(noResults)
             else -> result.orEmpty().forEachIndexed { index, row ->
-                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (index > 0) {
+                    if (inset) ShadowRowDivider() else HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
                 render(row)
             }
         }
@@ -92,7 +93,7 @@ private data class OverviewRow(
     }
 }
 
-@Composable internal fun LocalLifeOverview(query: String, vm: BotViewModel, state: ScreenState, day: LocalDate = LocalDate.now(), fallback: @Composable () -> Unit) {
+@Composable internal fun LocalLifeOverview(query: String, vm: BotViewModel, state: ScreenState, day: LocalDate = LocalDate.now(), refresh: Boolean = true, fallback: @Composable () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as? ShadowApp
     if (app == null) { fallback(); return }
@@ -119,7 +120,7 @@ private data class OverviewRow(
     }
     var cachedAt by remember(query, current) { mutableStateOf<Long?>(null) }
     SourceRows(query, current to day, "生活", if (query.isEmpty()) "今天暂无生活记录" else "没有找到生活记录",
-        status = { LifeOfflineLabel(cachedAt) }, render = { row: CollectionRow ->
+        status = { LifeOfflineLabel(cachedAt) }, refresh = refresh, render = { row: CollectionRow ->
             CollectionRecord(row, preview = null) {
                 val target = if (row.library) LifeReferenceActivity.forAccount(context, row.id, current.accountId, current.subjectId)
                     else LifeDayDetailActivity.intent(context, current, requireNotNull(row.target))
@@ -143,13 +144,13 @@ private data class OverviewRow(
     }
 }
 
-@Composable internal fun InvestmentOverview(query: String, vm: BotViewModel) {
+@Composable internal fun InvestmentOverview(query: String, vm: BotViewModel, refresh: Boolean = true) {
     val context = LocalContext.current
     val store = remember(context) { SecureStateStore(context) }
     val identityRevision by FoliantClient.identityChanges.collectAsState()
-    SourceRows(query, store to identityRevision, "投资", if (query.isEmpty()) "暂无成交记录" else "没有匹配的持仓或成交", render = { row: OverviewRow ->
+    SourceRows(query, store to identityRevision, "投资", if (query.isEmpty()) "暂无成交记录" else "没有匹配的持仓或成交", refresh = refresh, inset = query.isEmpty(), render = { row: OverviewRow ->
         if (query.isEmpty()) ShadowRow(Mark.Investment, row.title, row.subtitle + " · " + row.fields.first().second,
-            row.fields.last().second, row.open)
+            row.fields.last().second, open = row.open)
         else OverviewReading(row)
     }) {
         val generation = withContext(Dispatchers.IO) { FoliantClient.generation(store) }
@@ -205,34 +206,30 @@ private data class OverviewRow(
     var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val query = input.trim()
     val stateOfList = androidx.compose.foundation.lazy.rememberLazyListState()
-    androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth(), state = stateOfList,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item {
-            androidx.compose.material3.OutlinedTextField(input, { input = it.take(120) }, Modifier.fillMaxWidth(),
-                label = { Text("搜索记录或事项") }, singleLine = true, shape = MaterialTheme.shapes.large,
-                trailingIcon = if (input.isEmpty()) null else ({
-                    IconButton(onClick = { input = "" }) { Icon(Icons.Outlined.Close, "清除搜索") }
-                }))
-        }
-        if (query.isNotEmpty()) {
-            item { ShadowCard { Text("生活记录", style = MaterialTheme.typography.titleLarge)
-                LocalLifeOverview(query, vm, state) { DataCaption("连接生活账号后可搜索") } } }
-            if (FoliantClient.configured) item { ShadowCard { Text("持仓与成交", style = MaterialTheme.typography.titleLarge)
-                InvestmentOverview(query, vm) } }
-            val bot = state.bot
-            val directory = bot.projectDirectory
-            val gateway = directory?.projects?.firstOrNull { it.id == "foliant" && (it.preview != null || directory.projectActivity) }
-            if (!FoliantClient.configured && gateway != null && bot.connected && !state.connecting && !bot.needsLogin &&
-                !bot.offline && bot.syncIssue == null) item {
-                ShadowCard {
-                    ShadowRow(Mark.Investment, gateway.preview ?: "投资项目", "当前助手连接支持浏览项目记录",
-                        open = { vm.navigate(Destination.Project(gateway.id, origin = Destination.OverviewSearch)) })
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+        ShadowSearchBar(input, { input = it.take(120) }, "搜索记录或事项", autofocus = true)
+        androidx.compose.foundation.lazy.LazyColumn(state = stateOfList,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (query.isNotEmpty()) {
+                item { ShadowCard { Text("生活记录", style = MaterialTheme.typography.titleLarge)
+                    LocalLifeOverview(query, vm, state) { DataCaption("连接生活账号后可搜索") } } }
+                if (FoliantClient.configured) item { ShadowCard { Text("持仓与成交", style = MaterialTheme.typography.titleLarge)
+                    InvestmentOverview(query, vm) } }
+                val bot = state.bot
+                val directory = bot.projectDirectory
+                val gateway = directory?.projects?.firstOrNull { it.id == "foliant" && (it.preview != null || directory.projectActivity) }
+                if (!FoliantClient.configured && gateway != null && bot.connected && !state.connecting && !bot.needsLogin &&
+                    !bot.offline && bot.syncIssue == null) item {
+                    ShadowCard {
+                        ShadowRow(Mark.Investment, gateway.preview ?: "投资项目", "当前助手连接支持浏览项目记录",
+                            open = { vm.navigate(Destination.Project(gateway.id, origin = Destination.OverviewSearch)) })
+                    }
                 }
+                if (bot.connected && !bot.needsLogin && !bot.offline && bot.syncIssue == null && !state.connecting && "workBrowse" in bot.capabilities)
+                    item { ShadowCard { Text("助手事项", style = MaterialTheme.typography.titleLarge)
+                        AssistantOverview(query, vm, bot.roles.filterNot { it.archived }.map { it.id }, state) } }
             }
-            if (bot.connected && !bot.needsLogin && !bot.offline && bot.syncIssue == null && !state.connecting && "workBrowse" in bot.capabilities)
-                item { ShadowCard { Text("助手事项", style = MaterialTheme.typography.titleLarge)
-                    AssistantOverview(query, vm, bot.roles.filterNot { it.archived }.map { it.id }, state) } }
         }
     }
 }

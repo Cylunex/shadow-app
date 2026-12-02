@@ -41,22 +41,14 @@ class FoliantMarketBriefingTest {
         }
         ui.onNodeWithText("2023-11-15 06:13").assertIsDisplayed()
         ui.onNodeWithText("上证指数").assertIsDisplayed()
-        ui.onNodeWithText("涨跌幅 +1.2%").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("涨跌幅 +1.2% 上涨").performScrollTo().assertIsDisplayed()
         val list = ui.onNode(hasScrollToIndexAction())
         list.performScrollToNode(hasText("板块"))
         ui.onNodeWithText("板块").performClick()
         ui.onNodeWithText("银行").assertIsDisplayed()
-        System.getProperty("botScreenshots")?.let { dir ->
-            val bitmap = ui.runOnIdle {
-                val view = ui.activity.window.decorView
-                Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
-            }
-            File(dir).mkdirs()
-            File(dir, "foliant-market-large.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            bitmap.recycle()
-        }
-        list.performScrollToNode(hasText("涨跌幅 -1.2%"))
-        ui.onNodeWithText("涨跌幅 -1.2%").assertIsDisplayed()
+        capture("foliant-market-large")
+        list.performScrollToNode(hasText("涨跌幅 -1.2% 下跌"))
+        ui.onNodeWithText("涨跌幅 -1.2% 下跌").assertIsDisplayed()
         list.performScrollToNode(hasText("候选股"))
         ui.onNodeWithText("候选股").performClick()
         ui.onNodeWithText("第1名").assertIsDisplayed()
@@ -64,6 +56,41 @@ class FoliantMarketBriefingTest {
         list.performScrollToNode(hasText("记录价格（元） —"))
         ui.onNodeWithText("综合分 0").assertIsDisplayed()
         assertEquals(listOf("market-briefing" to ""), calls)
+    }
+
+    private fun bitmap() = ui.runOnIdle {
+        val view = ui.activity.window.decorView
+        Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
+    }
+
+    private fun capture(name: String) {
+        System.getProperty("botScreenshots")?.let { dir ->
+            val image = bitmap()
+            File(dir).mkdirs()
+            File(dir, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            image.recycle()
+        }
+    }
+
+    @Test @Config(qualifiers = "w393dp-h852dp-mdpi") fun gainsAndLossesUseRedAndGreenInBothAppearances() {
+        ui.setContent { BotTheme { androidx.compose.material3.Surface {
+            FoliantMarketBriefingView({ _, _ -> saved }, { fail(it.message) })
+        } } }
+        ui.onNodeWithText("板块").performClick()
+        for (mode in listOf(com.shadow.life.Appearance.Light, com.shadow.life.Appearance.Dark)) {
+            ui.runOnIdle { appearancePreferences(ui.activity).edit().putString("theme", mode.name).apply() }
+            ui.onNodeWithText("涨跌幅 +2.31% 上涨").assertIsDisplayed()
+            ui.onNodeWithText("涨跌幅 -1.2% 下跌").assertIsDisplayed()
+            val image = bitmap()
+            val pixels = IntArray(image.width * image.height)
+            image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+            image.recycle()
+            val gain = if (mode == com.shadow.life.Appearance.Light) 0xFFB23E32 else 0xFFFFA497
+            val loss = if (mode == com.shadow.life.Appearance.Light) 0xFF24734B else 0xFF87D5A8
+            assertTrue("上涨区应显示红色", pixels.contains(gain.toInt()))
+            assertTrue("下跌区应显示绿色", pixels.contains(loss.toInt()))
+            capture("market-" + mode.name.lowercase())
+        }
     }
 
     @Test fun missingBriefingCanBeReadAgainAndRevokedPermissionRetractsSavedRows() {

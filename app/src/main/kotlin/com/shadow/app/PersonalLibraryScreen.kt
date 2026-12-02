@@ -2,7 +2,6 @@ package com.shadow.app
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -107,7 +106,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
                     }
                 }
                 if (vm.notes.isNotEmpty()) item {
-                    OutlinedTextField(query, { query = it }, label = { Text("搜索标题或正文") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    ShadowSearchBar(query, { query = it }, "搜索标题或正文")
                 }
                 if (results.isEmpty()) item {
                     Text(if (vm.notes.isEmpty()) "在这里记下想法、收藏片段，或导入已有笔记。资料会加密保存在本机。"
@@ -128,9 +127,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     val context = LocalContext.current
     val address = remember(note.body) { personalSiteAddress(note.body) }
     var menu by remember { mutableStateOf(false) }
-    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+    ShadowCard(onClick = onEdit.takeUnless { busy }, padding = 16.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            Column(Modifier.weight(1f).clickable(enabled = !busy, onClick = onEdit).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (address != null) Text(address.host, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Text(note.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(note.body, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)

@@ -6,14 +6,11 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 
 @Composable internal fun MemoryScreen(state: ScreenState, vm: BotViewModel) {
@@ -30,18 +27,16 @@ import androidx.compose.ui.unit.dp
     var correction by remember(detail?.item?.id) { mutableStateOf(detail?.item?.text.orEmpty()) }
     Column(Modifier.fillMaxSize()) {
         if (detail == null && browsing) Column(Modifier.padding(horizontal = 20.dp)) {
-            OutlinedTextField(query, { query = it.take(200) }, singleLine = true, label = { Text("搜索全部有效记忆") },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); vm.searchMemories(query, browser.kind) }), modifier = Modifier.fillMaxWidth())
+            ShadowSearchBar(query, { query = it.take(200) }, "搜索全部有效记忆",
+                onSubmit = { vm.searchMemories(query, browser.kind) }, onClear = { query = ""; vm.searchMemories("", browser.kind) })
             Row {
-                TextButton(onClick = { keyboard?.hide(); vm.searchMemories(query, browser.kind) }, enabled = !browser.loading) { Text("搜索") }
                 Box {
                     TextButton(onClick = { kindMenu = true }) { Text(kinds[browser.kind] ?: "全部类型") }
                     DropdownMenu(expanded = kindMenu, onDismissRequest = { kindMenu = false }) {
                         kinds.forEach { (kind, label) -> DropdownMenuItem(text = { Text(label) }, onClick = { kindMenu = false; keyboard?.hide(); vm.searchMemories(query, kind) }) }
                     }
                 }
-                if (browser.query.isNotEmpty() || browser.kind.isNotEmpty()) TextButton(onClick = { query = ""; vm.searchMemories("", "") }) { Text("清除") }
+                if (browser.kind.isNotEmpty()) TextButton(onClick = { query = ""; vm.searchMemories("", "") }) { Text("清除") }
             }
         }
         LazyColumn(Modifier.weight(1f), state = if (detail == null) listState else detailState, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {

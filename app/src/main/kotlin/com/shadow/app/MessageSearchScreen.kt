@@ -5,8 +5,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -15,7 +13,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 
 internal fun highlightedMessage(text: String, query: String, style: SpanStyle): AnnotatedString = buildAnnotatedString {
@@ -43,10 +40,8 @@ internal fun highlightedMessage(text: String, query: String, style: SpanStyle): 
     val keyboard = LocalSoftwareKeyboardController.current
     fun search() { if (query.isNotBlank() && !state.bot.busy) { keyboard?.hide(); vm.searchMessages(query.trim()) } }
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        OutlinedTextField(query, { query = it.take(200) }, label = { Text("搜索这个聊天的全部记录") },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { search() }),
-            singleLine = true, modifier = Modifier.fillMaxWidth())
-        TextButton(onClick = { search() }, enabled = query.isNotBlank() && !state.bot.busy) { Text("搜索") }
+        ShadowSearchBar(query, { query = it.take(200) }, "搜索这个聊天的全部记录", autofocus = state.bot.searchQuery.isEmpty(), onSubmit = ::search)
+        if (query.isBlank() || query.trim() != state.bot.searchQuery) return@Column
         if (state.bot.searchDone && state.bot.searchResults.isNotEmpty()) Text("已找到 ${state.bot.searchResults.size} 条${if (state.bot.searchCursor != null) "，可继续加载" else ""}",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 12.dp))
         LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {

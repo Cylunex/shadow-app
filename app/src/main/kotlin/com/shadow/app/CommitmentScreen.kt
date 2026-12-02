@@ -32,14 +32,9 @@ import java.time.ZoneId
             if (data.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             data.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
             if (browse) item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(query, { if (it.length <= 200) query = it }, modifier = Modifier.fillMaxWidth(),
-                        label = { Text("搜索目标、结果和等待条件") }, singleLine = true)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { vm.searchCommitments(query, data.status) }, enabled = enabled) { Text("搜索持续事项") }
-                        if (query.isNotEmpty() || data.query.isNotEmpty()) TextButton(onClick = { query = ""; vm.searchCommitments("", data.status) }, enabled = enabled) { Text("清除搜索") }
-                    }
-                }
+                ShadowSearchBar(query, { if (it.length <= 200) query = it }, "搜索目标、结果和等待条件",
+                    onSubmit = { if (enabled) vm.searchCommitments(query, data.status) },
+                    onClear = { query = ""; if (enabled) vm.searchCommitments("", data.status) })
             }
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

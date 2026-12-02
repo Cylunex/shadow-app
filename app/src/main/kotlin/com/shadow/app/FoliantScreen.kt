@@ -6,6 +6,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -156,9 +163,18 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
                 "trades" -> "trades"
                 else -> "overview"
             }
-            PrimaryTabRow(primary.indexOfFirst { it.first == selected }) {
-                primary.forEach { (key, label) -> Tab(selected = key == selected,
-                    onClick = { if (section != key) selectPage(key) }, text = { Text(label) }) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)
+                .background(MaterialTheme.colorScheme.surfaceContainer, CircleShape).selectableGroup().padding(3.dp)) {
+                primary.forEach { (key, label) ->
+                    val active = key == selected
+                    val color = if (active) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent
+                    Box(Modifier.weight(1f).clip(CircleShape).background(color)
+                        .selectable(active, role = Role.Tab) { if (section != key) selectPage(key) }
+                        .heightIn(min = 42.dp), contentAlignment = Alignment.Center) {
+                        Text(label, style = MaterialTheme.typography.labelLarge,
+                            color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
             if (section == "stocks" || section == "funds") {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

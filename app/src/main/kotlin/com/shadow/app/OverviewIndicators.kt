@@ -16,7 +16,7 @@ internal enum class Indicator(val label: String, val mark: Mark) {
 
 internal data class Reading(
     val value: String = "", val unit: String = "", val note: String = "", val cachedAt: Long? = null,
-    val failed: Boolean = false,
+    val failed: Boolean = false, val goalProgress: Float? = null,
 )
 
 internal fun indicatorOrder(saved: String?): List<Indicator> {
@@ -36,9 +36,11 @@ internal fun lifeReading(kind: Indicator, card: HomeCard): Reading {
         else -> "当天暂无收支记录"
     }, cachedAt = card.cachedAt, failed = card.error)
     val unit = first.substringAfter(' ', "")
-    val extra = values.drop(1).joinToString(" · ") { (_, amount) -> amount }
+    val goal = card.stepGoal.takeIf { kind == Indicator.Steps }
+    val extra = if (goal != null) "每日目标 " + goal.toBigDecimal().investmentText() + " 步"
+        else values.drop(1).joinToString(" · ") { (_, amount) -> amount }
     return Reading(if (kind == Indicator.Steps) number.investmentText() else number.moneyText(), unit,
-        note = extra, cachedAt = card.cachedAt)
+        note = extra, cachedAt = card.cachedAt, goalProgress = goal?.let { (number.toDouble() / it).coerceIn(0.0, 1.0).toFloat() })
 }
 
 @Composable internal fun activeOverviewOwner(app: ShadowApp?, resumed: Boolean, retry: Int): State<Result<ProductSession?>?> {

@@ -69,9 +69,9 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                     val point = history[index]
                     item { SnapshotHeader(point) }
                     item { FolioMetrics("持仓成本（元）" to point.cost.investmentText(),
-                        "持仓盈亏率" to point.percent, "持仓股票数" to point.count.investmentText()) }
+                        "持仓盈亏率" to point.percent, "持仓股票数" to point.count.investmentText(), changes = mapOf("持仓盈亏率" to point.pnlRatio)) }
                     if (index > 0 && point.valueChange != null) item {
-                        InvestmentFact("快照记录的市值变动（元）", point.valueChange.investmentText())
+                        InvestmentFact("快照记录的市值变动（元）", point.valueChange.investmentText(), investmentChangeColor(point.valueChange))
                         Text("${history[index - 1].day} 至 ${point.day}", style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -102,7 +102,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(point.day.toString(), style = MaterialTheme.typography.titleSmall)
                             Text("市值 ${point.marketValue.investmentText()} 元", style = MaterialTheme.typography.bodyLarge)
-                            Text("持仓盈亏率 ${point.percent}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("持仓盈亏率 ${point.percent}", style = MaterialTheme.typography.labelMedium, color = investmentChangeColor(point.pnlRatio))
                         }
                     }
                 }
@@ -130,7 +130,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
     val span = high - low
     val first = points.first().first.toEpochDay()
     val last = points.last().first.toEpochDay()
-    val color = MaterialTheme.colorScheme.primary
+    val color = Mark.Investment.ink
     val grid = MaterialTheme.colorScheme.outlineVariant
     val hasGaps = points.any { it.second == null } || points.zipWithNext().any { (a, b) -> b.first.toEpochDay() - a.first.toEpochDay() > 1 }
     val gapNote = if (hasGaps) "未记录的日期留白。" else ""

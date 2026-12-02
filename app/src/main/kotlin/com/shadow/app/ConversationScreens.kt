@@ -33,7 +33,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.graphics.Color
 import com.shadow.bot.BotRole
 import com.shadow.bot.supportedBy
 import com.shadow.bot.Attachment
@@ -81,20 +80,12 @@ import kotlinx.coroutines.launch
             }
             return@Column
         }
-        OutlinedTextField(query, { query = it }, placeholder = { Text("搜索伙伴或最近消息") },
-            leadingIcon = { Icon(Icons.Outlined.Search, null) },
-            trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, "清空搜索") } },
-            singleLine = true, shape = CircleShape, colors = OutlinedTextFieldDefaults.colors(
-                unfocusedBorderColor = Color.Transparent,
-                focusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                focusedContainerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp))
+        ShadowSearchBar(query, { query = it }, "搜索伙伴或最近消息", Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(!activeOnly && !archived, { activeOnly = false; archived = false }, label = { Text("全部 ${state.bot.roles.count { !it.archived }}") })
-            if ("contactArchive" in state.bot.capabilities) FilterChip(archived, { archived = !archived; activeOnly = false }, label = { Text("已归档") })
-            FilterChip(activeOnly, { activeOnly = true; archived = false }, label = { Text("进行中 ${state.bot.roles.count { it.activeWorks > 0 }}") })
+            ContactFilter(!activeOnly && !archived, "全部 ${state.bot.roles.count { !it.archived }}") { activeOnly = false; archived = false }
+            if ("contactArchive" in state.bot.capabilities) ContactFilter(archived, "已归档") { archived = !archived; activeOnly = false }
+            ContactFilter(activeOnly, "进行中 ${state.bot.roles.count { !it.archived && it.activeWorks > 0 }}") { activeOnly = true; archived = false }
             Spacer(Modifier.weight(1f))
             IconButton(onClick = vm::refresh, enabled = !state.bot.busy) { Icon(Icons.Outlined.Refresh, "刷新会话") }
         }
@@ -124,7 +115,8 @@ import kotlinx.coroutines.launch
                     else if ("createRole" in state.bot.capabilities) Button(onClick = { vm.navigate(Destination.CreateRole) }) { Text("添加伙伴") }
                 }
             }
-            items(roles, key = { it.id }) { role ->
+            itemsIndexed(roles, key = { _, role -> role.id }) { index, role ->
+                if (index > 0) HorizontalDivider(Modifier.padding(start = 86.dp, end = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 val draft = state.drafts[role.id].orEmpty().ifBlank {
                     state.resourceDrafts[role.id]?.let { "卡片 · ${it.title.ifBlank { it.ref.label }}" }.orEmpty()
                 }
@@ -134,6 +126,13 @@ import kotlinx.coroutines.launch
             }
         }
     }
+}
+
+@Composable private fun ContactFilter(selected: Boolean, label: String, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    FilterChip(selected, onClick, label = { Text(label) }, shape = CircleShape, border = null,
+        colors = FilterChipDefaults.filterChipColors(containerColor = colors.surfaceContainerLow,
+            selectedContainerColor = colors.onSurface, selectedLabelColor = colors.surface))
 }
 
 @Composable private fun ContactRow(role: BotRole, pending: Int, draft: String, attachmentCount: Int, replacingCard: String?, onClick: () -> Unit) {
@@ -338,7 +337,7 @@ import kotlinx.coroutines.launch
                 Spacer(Modifier.height(6.dp))
             }
             if (text.isNotBlank()) {
-                if (own) Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                if (own) Surface(shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp), color = MaterialTheme.colorScheme.primaryContainer) {
                     SelectionContainer { Text(text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp)) }
                 } else SelectionContainer {

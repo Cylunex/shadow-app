@@ -18,6 +18,19 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Add
@@ -248,11 +261,8 @@ class MainActivity : ComponentActivity() {
     }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()) {
             val error = state.notice ?: state.bot.error.takeUnless { state.destination == Destination.Library }
-            if (error != null) Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(error, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { if (state.bot.needsLogin) vm.navigate(Destination.Settings) else vm.refresh() }) { Text(if (state.bot.needsLogin) "重连" else "刷新") }
-                }
+            NoticeBanner(error, state.bot.needsLogin) {
+                if (state.bot.needsLogin) vm.navigate(Destination.Settings) else vm.refresh()
             }
             when (val destination = state.destination) {
                 Destination.Ecosystem -> overviewPages.SaveableStateProvider("overview-" + vm.overviewSessionKey) { EcosystemScreen(state, vm, projectBrowser) }
@@ -285,6 +295,30 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@Composable private fun NoticeBanner(message: String?, needsLogin: Boolean, retry: () -> Unit) {
+    var dismissed by remember(message, needsLogin) { mutableStateOf(false) }
+    AnimatedContent(message.takeUnless { dismissed }, transitionSpec = {
+        (fadeIn() + slideInVertically { -it / 2 }) togetherWith (fadeOut() + slideOutVertically { -it / 2 })
+    }, label = "全局提示") { visible ->
+        if (visible != null) {
+            val swipe = rememberSwipeToDismissBoxState()
+            SwipeToDismissBox(state = swipe, backgroundContent = {}, onDismiss = { if (message == visible) dismissed = true }) {
+                Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                    Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Info, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(visible, Modifier.weight(1f).padding(start = 8.dp, top = 6.dp, bottom = 6.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = retry) { Text(if (needsLogin) "重连" else "刷新") }
+                        IconButton(onClick = { dismissed = true }) { Icon(Icons.Outlined.Close, "关闭提示", Modifier.size(18.dp)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable private fun ShadowNavigation(selected: Destination, navigate: (Destination) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column {
@@ -296,13 +330,19 @@ class MainActivity : ComponentActivity() {
                 Triple(Destination.Profile, "我的", Mark.Profile),
             ).forEach { (tab, name, mark) ->
                 NavigationBarItem(selected = selected == tab, onClick = { if (selected != tab) navigate(tab) },
-                    colors = NavigationBarItemDefaults.colors(indicatorColor = mark.ink.copy(alpha = .13f)),
+                    colors = NavigationBarItemDefaults.colors(
+                        indicatorColor = if (tab == Destination.Conversations) Mark.Assistant.ink else colors.surfaceContainer,
+                        selectedTextColor = colors.onSurface, unselectedTextColor = colors.onSurfaceVariant),
                     icon = {
-                        if (tab == Destination.Conversations) {
-                            Surface(shape = androidx.compose.foundation.shape.CircleShape, color = mark.ink) {
-                                MarkIcon(mark, Modifier.padding(7.dp).size(23.dp), colors.onTertiary)
+                        if (tab == Destination.Conversations && selected != tab) {
+                            Surface(shape = CircleShape, color = colors.tertiaryContainer) {
+                                MarkIcon(mark, Modifier.padding(horizontal = 10.dp, vertical = 3.dp).size(22.dp))
                             }
-                        } else MarkIcon(mark, tint = if (selected == tab) mark.ink else colors.onSurfaceVariant)
+                        } else MarkIcon(mark, tint = when {
+                            tab == Destination.Conversations -> colors.onTertiary
+                            selected == tab -> colors.onSurface
+                            else -> colors.onSurfaceVariant
+                        })
                     }, label = { Text(name) })
             }
         }

@@ -1,12 +1,15 @@
 package com.shadow.app
 
 import android.net.Uri
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -40,16 +43,13 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
     }
 }
 
-@Composable internal fun FolioRow(title: String, note: String?, trailing: String? = null, click: (() -> Unit)? = null) {
-    ShadowRow(Mark.Investment, title, note.orEmpty(), trailing.orEmpty(), click)
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-}
-
 @Composable internal fun FolioBanner(label: String, value: String, details: List<String>) {
-    ShadowCard {
+    ShadowCard(color = Mark.Investment.ink.copy(alpha = .09f).compositeOver(MaterialTheme.colorScheme.surface)) {
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            MarkTile(Mark.Investment)
-            Text(label, style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MarkIcon(Mark.Investment, Modifier.size(18.dp))
+                Text(label, style = MaterialTheme.typography.labelLarge, color = Mark.Investment.ink)
+            }
             Text(value, color = Mark.Investment.ink, style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.SemiBold)
             details.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
@@ -70,7 +70,7 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
             }
         }
     }
-    FolioBanner("股票组合市值 · CNY", valuation?.folioNumber("total_mv")?.moneyText() ?: "暂无估值", listOfNotNull(
+    FolioBanner("股票组合市值", valuation?.folioNumber("total_mv")?.let { "¥" + it.moneyText() } ?: "暂无估值", listOfNotNull(
         valuation?.folioText("snap_date")?.let { "估值截至 ${shortDay(it)}" }, costLabel))
 }
 
@@ -78,49 +78,77 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
     refresh: () -> Unit, disconnect: () -> Unit) {
     val holdings = remember(data) { data.folioRows("holdings").sortedByDescending { it.costAmount() } }
     val total = remember(holdings) { stockCostTotal(holdings) }
-    LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { FolioHeading("账本概览", refresh) }
         item { InvestmentValuation(data) }
+        if (total != null) item {
+            val leaders = holdings.take(3).map { (it.folioText("name") ?: it.getString("code")) to requireNotNull(it.costAmount()) }
+            val remainder = total - leaders.sumOf { it.second }
+            val slices = if (remainder.signum() > 0) leaders + ("其他" to remainder) else leaders
+            val ink = Mark.Investment.ink
+            ShadowCard(padding = 16.dp) {
+                Text("持仓成本分布", style = MaterialTheme.typography.titleMedium)
+                Row(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
+                    slices.forEachIndexed { index, (_, cost) ->
+                        val weight = cost.divide(total, java.math.MathContext.DECIMAL64).toFloat()
+                        if (weight > 0) Spacer(Modifier.weight(weight).fillMaxHeight().background(ink.copy(alpha = 1f - .2f * index)))
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    slices.forEachIndexed { index, (name, cost) ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Spacer(Modifier.size(7.dp).background(ink.copy(alpha = 1f - .2f * index), CircleShape))
+                            val share = cost.movePointRight(2).divide(total, 1, RoundingMode.HALF_UP)
+                            Text("$name ${share.investmentText()}%", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        }
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("股票持仓 · ${holdings.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 TextButton(onClick = { go("stocks") }) { Text("全部持仓") }
             }
         }
-        if (total != null) item {
-            val leaders = holdings.take(3).mapNotNull { it.costAmount() }.fold(BigDecimal.ZERO, BigDecimal::add)
-            val leaderShare = leaders.divide(total, 6, RoundingMode.HALF_UP)
-            LinearProgressIndicator(progress = { leaderShare.toFloat().coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), color = Mark.Investment.ink,
-                trackColor = Mark.Investment.ink.copy(alpha = .14f))
-            Text("前 ${minOf(3, holdings.size)} 只占成本 ${leaderShare.movePointRight(2).display(1)}%",
-                style = MaterialTheme.typography.labelLarge)
-        }
         if (holdings.isEmpty()) item { Text("暂无股票持仓。", style = MaterialTheme.typography.bodyMedium) }
         items(holdings.take(3), key = { it.getString("code") }) { row ->
             val cost = row.costAmount()
             val weight = if (total != null && cost != null) cost.divide(total, 6, RoundingMode.HALF_UP) else null
-            Card(onClick = { openStock(row.getString("code")) }, modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(row.folioText("name") ?: row.getString("code"), style = MaterialTheme.typography.titleMedium)
-                    Text(row.getString("code") + " · 成本 " + (cost?.display(2)?.plus(" 元") ?: "暂无"),
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (weight != null) {
-                        Text("成本占比 ${weight.movePointRight(2).display(1)}%", style = MaterialTheme.typography.labelMedium)
-                        LinearProgressIndicator(progress = { weight.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-                    }
+            ShadowCard(onClick = { openStock(row.getString("code")) }, padding = 16.dp) {
+                Text(row.folioText("name") ?: row.getString("code"), style = MaterialTheme.typography.titleMedium)
+                Text(row.getString("code") + " · 成本 " + (cost?.display(2)?.plus(" 元") ?: "暂无"),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (weight != null) {
+                    Text("成本占比 ${weight.movePointRight(2).display(1)}%", style = MaterialTheme.typography.labelMedium)
+                    CostShareBar(weight)
                 }
             }
         }
-        item { FolioRow("成交明细", "按代码、名称或方向查找原始成交", click = { go("trades") }) }
-        if ("snapshots" in available) item { FolioRow("估值走势", "查看历史市值和对应日期的持仓成本", click = { go("snapshots") }) }
-        if ("funds" in available) item { FolioRow("基金持仓", "查看份额、净值披露和持有盈亏", click = { go("funds") }) }
-        if ("plans" in available) item { FolioRow("定投计划", "查看周期、计划金额和待确认期次", click = { go("plans") }) }
-        if ("intraday" in available) item { FolioRow("盘中观察", "查看已生成的持仓观察和候选名单", click = { go("intraday") }) }
-        if ("market" in available) item { FolioRow("市场晨报", "查看市场指数、板块强弱和当期候选", click = { go("market") }) }
+        item {
+            ShadowCard(padding = 16.dp) {
+                val links = listOf(
+                    Triple("trades", "成交明细", "按代码、名称或方向查找原始成交"),
+                    Triple("snapshots", "估值走势", "查看历史市值和对应日期的持仓成本"),
+                    Triple("funds", "基金持仓", "查看份额、净值披露和持有盈亏"),
+                    Triple("plans", "定投计划", "查看周期、计划金额和待确认期次"),
+                    Triple("intraday", "盘中观察", "查看已生成的持仓观察和候选名单"),
+                    Triple("market", "市场晨报", "查看市场指数、板块强弱和当期候选"),
+                ).filter { it.first == "trades" || it.first in available }
+                links.forEachIndexed { index, (key, title, note) ->
+                    if (index > 0) ShadowRowDivider()
+                    ShadowRow(Mark.Investment, title, note, open = { go(key) })
+                }
+            }
+        }
         item { TextButton(onClick = disconnect) { Text("断开投资授权") } }
     }
+}
+
+@Composable private fun CostShareBar(share: BigDecimal) {
+    val ink = Mark.Investment.ink
+    LinearProgressIndicator(progress = { share.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(),
+        color = ink, trackColor = ink.copy(alpha = .14f), strokeCap = StrokeCap.Round, drawStopIndicator = {})
 }
 
 private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "待披露", "partial" to "数据不全",
@@ -152,7 +180,7 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
             if (funds) it.folioNumber("mv") else it.costAmount()
         }.thenBy { it.folioText("code") })
     }
-    LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { FolioHeading(if (funds) "基金持仓" else "股票持仓", refresh) }
         if (funds) item {
             FolioBanner("已估值基金市值 · CNY", data.folioValue("total_mv"), listOfNotNull(
@@ -160,10 +188,10 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
                 "有估值 ${data.folioValue("valuation_count")} / ${data.folioValue("total_count")} 只"))
             Spacer(Modifier.height(8.dp))
             FolioMetrics("已披露当日盈亏" to data.folioValue("confirmed_daily_pnl", " 元"),
-                "盈亏披露覆盖" to "${data.folioValue("fresh_count")} / ${data.folioValue("total_count")} 只")
+                "盈亏披露覆盖" to "${data.folioValue("fresh_count")} / ${data.folioValue("total_count")} 只",
+                changes = mapOf("已披露当日盈亏" to data.folioNumber("confirmed_daily_pnl")))
         }
-        item { OutlinedTextField(query, { query = it.take(120) }, Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text("搜索名称或代码") }, shape = MaterialTheme.shapes.large) }
+        item { ShadowSearchBar(query, { query = it.take(120) }, "搜索名称或代码") }
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(!byCode, { byCode = false }, label = { Text(if (funds) "按市值" else "按成本金额") })
@@ -186,7 +214,7 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
                     if (share != null) {
                         Text((if (funds) "已估值市值占比 " else "持仓成本占比 ") + share.movePointRight(2).display(1) + "%",
                             style = MaterialTheme.typography.labelMedium)
-                        LinearProgressIndicator(progress = { share.toFloat() }, modifier = Modifier.fillMaxWidth())
+                        CostShareBar(share)
                     }
                     if (funds) navStatus[row.folioText("state")]?.let { FolioBadge(it, row.folioText("state") == "ready") }
                 }
@@ -201,7 +229,7 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
         "披露日期" to (row.folioText("nav_date") ?: "待披露"), "当日盈亏" to row.folioValue("today_pnl", " 元"),
         "持有盈亏" to row.folioValue("pnl", " 元"), "持有收益率" to (row.folioNumber("pnl_pct")?.movePointRight(2)?.display(2)?.plus("%") ?: "暂无"))
     else listOf("持仓数量" to row.folioValue("quantity", "", 6), "单位成本" to row.folioValue("cost_price", " 元", 6))
-    LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { FolioHeading(row.folioText("name") ?: row.getString("code"), refresh) }
         item { FolioBanner(if (funds) "最近估值 · CNY" else "持仓成本 · CNY",
             if (funds) row.folioValue("mv") else row.costAmount()?.display(2) ?: "暂无", listOfNotNull(
@@ -221,7 +249,8 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
                 FolioMetrics("每万份收益（元）" to row.disclosureText("income_per_10000"),
                     "七日年化收益率" to row.disclosureText("yield_7d", "%"))
             }
-            item { Text("盈亏", style = MaterialTheme.typography.titleMedium); FolioMetrics(*fields.drop(5).toTypedArray()) }
+            item { Text("盈亏", style = MaterialTheme.typography.titleMedium); FolioMetrics(*fields.drop(5).toTypedArray(), changes = mapOf(
+                "当日盈亏" to row.folioNumber("today_pnl"), "持有盈亏" to row.folioNumber("pnl"), "持有收益率" to row.folioNumber("pnl_pct"))) }
         }
         if (funds && row.optBoolean("unknown_cost_history")) item { Text("期初成本历史不全。", style = MaterialTheme.typography.bodySmall) }
     }
