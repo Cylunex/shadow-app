@@ -1,6 +1,9 @@
 package com.shadow.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -19,6 +22,7 @@ import androidx.compose.ui.unit.dp
     val kinds = linkedMapOf("" to "全部类型", "episode" to "共同经历", "preference" to "偏好", "profile" to "个人资料", "thread" to "持续话题", "relationship" to "相处关系", "play" to "虚构情境")
     var query by remember(browser.query) { mutableStateOf(browser.query) }
     var kindMenu by remember { mutableStateOf(false) }
+    var collapsed by remember(state.bot.selected, browser.query, browser.kind) { mutableStateOf(emptySet<String>()) }
     val keyboard = LocalSoftwareKeyboardController.current
     val listState = remember(browser.query, browser.kind, browser.revision) { LazyListState() }
     val detailState = rememberLazyListState()
@@ -39,13 +43,13 @@ import androidx.compose.ui.unit.dp
             }
         }
         LazyColumn(Modifier.weight(1f), state = if (detail == null) listState else detailState, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { Text("你与伙伴共享的有效记忆。更正事实、减少主动提及，或停止使用相关来源。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if (browser.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         browser.error?.let { error -> item { Text(error, color = MaterialTheme.colorScheme.error); TextButton(onClick = vm::reloadMemories, enabled = !browser.loading) { Text("重新读取") } } }
         if (detail != null) {
             item {
                 ShadowCard(padding = 16.dp) {
-                    SelectionContainer { Text(detail.item.text) }
+                    Text(kinds[detail.item.kind] ?: "记忆", style = MaterialTheme.typography.labelLarge, color = Mark.Assistant.ink)
+                    SelectionContainer { Text(detail.item.text, style = MaterialTheme.typography.titleLarge) }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("correct" to "更正", "quiet" to "少提", "forget" to "遗忘").forEach { (value, label) ->
                             ShadowFilterChip(action == value, { action = value }, label = { Text(label) })
@@ -62,7 +66,8 @@ import androidx.compose.ui.unit.dp
                     TextButton(onClick = vm::closeMemory) { Text("收起详情") }
                 }
             }
-            item { Text("来源", style = MaterialTheme.typography.titleMedium) }
+            item { Text("原始依据 · ${detail.sources.size}", style = MaterialTheme.typography.titleMedium) }
+            if (detail.sources.isEmpty()) item { Text("这条记忆暂无可回查的来源。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             items(detail.sources, key = { it.id }) { source ->
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     EvidenceExcerpt(source.at, source.text)
@@ -75,12 +80,24 @@ import androidx.compose.ui.unit.dp
                 kinds[it.kind] ?: "记忆"
             }
             for ((section, group) in sections) {
-                if (section != null) item { Text("$section · 已载入 ${group.size} 条", style = MaterialTheme.typography.titleMedium) }
-                items(group, key = { it.id }) { memory ->
-                    ShadowCard(padding = 16.dp) {
+                if (section != null) {
+                    val openGroup = section !in collapsed
+                    item(key = "kind:$section") {
+                        AssistantGroupHeading("$section · 已载入 ${group.size} 条", Mark.Assistant.ink, openGroup) {
+                            collapsed = if (openGroup) collapsed + section else collapsed - section
+                        }
+                    }
+                    if (!openGroup) continue
+                }
+                items(group, key = { "memory:${it.id}" }) { memory ->
+                    val inspect = "memoryActions" in state.bot.capabilities
+                    ShadowCard(padding = 16.dp, onClick = if (inspect) ({ vm.inspectMemory(memory.id) }) else null) {
                         if (section == null) Text(kinds[memory.kind] ?: "记忆", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         SearchMessageText(memory.text, browser.query)
-                        if ("memoryActions" in state.bot.capabilities) TextButton(onClick = { vm.inspectMemory(memory.id) }) { Text("来源与修改") }
+                        if (inspect) Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("来源与修改", style = MaterialTheme.typography.labelMedium, color = Mark.Assistant.ink)
+                            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = Mark.Assistant.ink)
+                        }
                     }
                 }
             }

@@ -16,7 +16,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -73,14 +72,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
     var retry by remember { mutableIntStateOf(0) }
     var recentRefresh by remember { mutableIntStateOf(0) }
     val ownerResult by activeOverviewOwner(app, resumed, retry)
-    val sourceReadings = overviewReadings(app, ownerResult, day, resumed, retry)
-    val assistants = state.bot.roles.filterNot { it.archived }
-    val assistantReady = state.bot.connected && !state.bot.needsLogin && !state.bot.offline &&
-        state.bot.syncIssue == null && !state.connecting
-    val progress = if (assistantReady && "inbox" in state.bot.capabilities && assistants.isNotEmpty())
-        Reading(assistants.sumOf { it.activeWorks }.toBigDecimal().investmentText(), "项", "Losna")
-    else Reading(note = if (assistantReady) "打开助手查看事项" else "连接助手后可查看")
-    val readings = sourceReadings + (Indicator.Workload to progress)
+    val readings = overviewReadings(app, ownerResult, day, resumed, retry)
     val owner = ownerResult?.getOrNull()
     val launch = rememberLifeIntentLauncher(vm, state)
     val workspace = rememberLifeLauncher(vm, state)
@@ -102,7 +94,6 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
         Indicator.Steps -> health.open()
         Indicator.Spending -> money.open()
         Indicator.Portfolio -> investments()
-        Indicator.Workload -> vm.enterAssistant()
     }
     val all = listOf(money, health, portfolio,
         Shortcut("生活首页", Mark.Life) { workspace(LifeWorkspacePage.Today) },
@@ -135,16 +126,15 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
             }
         }
         item(key = "lead") { IndicatorCard(hero, readings[hero], true, { retry++ }) { openCard(hero) } }
-        item(key = "scale") {
-            OverviewScaleCard(app, ownerResult, retry = { retry++ }, connect = { workspace(LifeWorkspacePage.Today) })
-        }
         item(key = "services") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("常用", style = MaterialTheme.typography.titleLarge)
                 ShortcutGrid(listOf(money, health, portfolio, Shortcut("全部", Mark.More) { sheet = "services" }))
             }
         }
-        item(key = "assistant") { LosnaTheme { HomeAssistant(state, vm) } }
+        item(key = "scale") {
+            OverviewScaleCard(app, ownerResult, retry = { retry++ }, connect = { workspace(LifeWorkspacePage.Today) })
+        }
         item(key = "cards") { SectionTitle("我的卡片", "编辑") { sheet = "cards" } }
         secondary.chunked(2).forEach { pair ->
             item(key = pair.joinToString { it.name }) {
@@ -317,7 +307,6 @@ private fun Reading.displayValue() = when {
                 if (!reading?.note.isNullOrBlank()) DataCaption(reading!!.note)
                 if (reading != null && reading.value.isEmpty() && !reading.failed) Text(when (kind) {
                     Indicator.Portfolio -> "打开投资"
-                    Indicator.Workload -> "打开助手"
                     else -> "打开生活"
                 }, style = MaterialTheme.typography.labelLarge, color = ink)
                 if (reading?.failed == true) TextButton(onClick = retry) { Text("重试") }
@@ -338,46 +327,5 @@ private fun Reading.displayValue() = when {
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Spacer(Modifier.fillMaxWidth(.48f).height(15.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape))
         Spacer(Modifier.fillMaxWidth(.31f).height(9.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape))
-    }
-}
-
-@Composable private fun HomeAssistant(state: ScreenState, vm: BotViewModel) {
-    val bot = state.bot
-    val ready = bot.connected && !bot.needsLogin && !state.connecting && !bot.offline && bot.syncIssue == null
-    val roles = bot.roles.filterNot { it.archived }
-    val latest = roles.filter { it.preview.isNotBlank() }.maxByOrNull { it.lastMessageAt }
-    val canAsk = ready && roles.isNotEmpty() && (!state.directGateway || "chat" in bot.capabilities)
-    ShadowCard(padding = 12.dp) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
-                .clickable(role = androidx.compose.ui.semantics.Role.Button) { vm.enterAssistant() }.heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MarkTile(Mark.Assistant, 36.dp)
-                Column(Modifier.weight(1f)) {
-                    Text("Losna", style = MaterialTheme.typography.titleMedium)
-                    if (canAsk) DataCaption("提问或交代事项")
-                    else if (!ready) DataCaption("查看助手会话")
-                }
-                if (canAsk) {
-                    Box(Modifier.size(32.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
-                        contentAlignment = Alignment.Center) {
-                        Icon(Icons.AutoMirrored.Outlined.Send, null, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onPrimary)
-                    }
-                } else Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp))
-            }
-            if (ready && roles.isNotEmpty()) {
-                if ("workBrowse" in bot.capabilities) AssistantOverview("", vm, roles.map { it.id }, state, compact = true)
-                else if (latest != null) AssistantActivityRow(latest.preview, latest.name, open = { vm.open(latest) })
-                else DataCaption("进行中的事项 · " + roles.sumOf { it.activeWorks })
-            }
-            if (canAsk) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("核对今天开支" to Mark.Money, "看看本周持仓" to Mark.Investment).forEach { (prompt, mark) ->
-                    SuggestionChip(onClick = { vm.enterAssistant(prompt) }, shape = CircleShape, border = null,
-                        label = { Text(prompt, style = MaterialTheme.typography.labelMedium) },
-                        icon = { MarkIcon(mark, Modifier.size(14.dp)) },
-                        colors = SuggestionChipDefaults.suggestionChipColors(containerColor = mark.wash, labelColor = mark.ink))
-                }
-            }
-        }
     }
 }

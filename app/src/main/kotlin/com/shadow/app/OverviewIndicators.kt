@@ -11,7 +11,7 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 internal enum class Indicator(val label: String, val mark: Mark) {
-    Steps("今日步数", Mark.Health), Spending("今日净支出", Mark.Money), Portfolio("股票组合市值", Mark.Investment), Workload("进行中的事项", Mark.Assistant)
+    Steps("今日步数", Mark.Health), Spending("今日净支出", Mark.Money), Portfolio("股票组合市值", Mark.Investment)
 }
 
 internal data class Reading(

@@ -34,12 +34,6 @@ internal fun openPersonalSite(context: Context, address: URI, onError: (String) 
     catch (_: SecurityException) { onError("系统未允许打开此地址。") }
 }
 
-@Composable internal fun PersonalSites(onError: (String) -> Unit) {
-    val context = LocalContext.current
-    val store = remember(context) { PersonalLibraryStore(SecureStateStore(context)) }
-    PersonalSites(store, onError)
-}
-
 @Composable internal fun PersonalSites(store: PersonalLibraryStore, onError: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -67,10 +61,16 @@ internal fun openPersonalSite(context: Context, address: URI, onError: (String) 
             notes == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             sites.isEmpty() -> item { Text("收藏常用的个人网站和自建服务。", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            else -> items(sites, key = { it.first.id }) { (note, address) ->
-                ShadowCard(padding = 14.dp) {
-                    ShadowRow(Mark.Library, note.title, note = address.host, titleMaxLines = 2,
-                        open = { openPersonalSite(context, address, onError) })
+            else -> for ((host, bookmarks) in sites.groupBy { it.second.rawAuthority.lowercase(java.util.Locale.ROOT) }) {
+                item(key = "host:$host") {
+                    Text(host, style = MaterialTheme.typography.titleMedium, color = Mark.Library.ink)
+                }
+                items(bookmarks, key = { it.first.id }) { (note, address) ->
+                    ShadowCard(padding = 10.dp) {
+                        val path = address.rawPath.orEmpty().ifBlank { "/" }
+                        ShadowRow(Mark.Library, note.title, note = path,
+                            titleMaxLines = 2, open = { openPersonalSite(context, address, onError) })
+                    }
                 }
             }
         }

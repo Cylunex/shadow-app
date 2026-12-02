@@ -1,5 +1,9 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowFilterChip
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.shadow.app.Mark
+
 import com.shadow.app.ShadowTextField
 
 import android.app.DatePickerDialog
@@ -44,7 +48,7 @@ class LifeAfterSaleActivity : ComponentActivity() {
     private val model by viewModels<LifeAfterSaleModel>()
     override fun onResume() { super.onResume(); model.resume() }
 
-    @OptIn(ExperimentalMaterial3Api::class)
+    @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -52,6 +56,7 @@ class LifeAfterSaleActivity : ComponentActivity() {
         setContent { BotTheme {
             val launch = rememberLifeChildLauncher(this@LifeAfterSaleActivity)
             val owner = model.owner
+            var pendingOnly by rememberSaveable { mutableStateOf(false) }
             val back = { if (model.draft != null && model.receipt == null && owner != null && !model.busy) model.cancelDraft() else finish() }
             BackHandler(onBack = back)
             val title = when {
@@ -136,13 +141,27 @@ class LifeAfterSaleActivity : ComponentActivity() {
                                 item.lineAmount?.let { Text("商品金额  ${lifeMoneyText(it,item.currency)}") }
                                 Button(onClick = model::edit,enabled = !model.busy) { Text("新建售后") } }
                             if (model.cases.isEmpty()) item { Text("暂无售后单。") }
-                            items(model.cases,key = { it.id }) { c ->
-                                OutlinedCard(onClick = { launch(intent(this@LifeAfterSaleActivity,owner,c.product.record,c.product.id,c.id)) }, modifier = Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(16.dp),verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(c.product.name,style = MaterialTheme.typography.titleMedium)
-                                        Text("${c.progress} · 预计 ${lifeMoneyText(c.expected,c.product.currency)}")
-                                        if (c.note.isNotEmpty()) Text(c.note, maxLines = 2)
-                                    }
+                            val pending = model.cases.filter { it.progress != "已足额到账" }
+                            if (model.cases.isNotEmpty()) item {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    ShadowFilterChip(!pendingOnly, { pendingOnly = false }, { Text("全部售后") })
+                                    ShadowFilterChip(pendingOnly, { pendingOnly = true }, { Text("待跟进 · ${pending.size}") })
+                                }
+                                if (pendingOnly && pending.isEmpty()) Text("当前已加载的售后均已足额到账。")
+                            }
+                            items(if (pendingOnly) pending else model.cases,key = { it.id }) { c ->
+                                val currency = c.product.currency
+                                val reliable = c.refunds.none { it.needsReview }
+                                val remaining = c.remaining.toBigDecimal()
+                                val amounts = if (reliable && remaining.signum() != 0) listOf(
+                                    (if (remaining.signum() < 0) "多到账" else "待到账") to lifeMoneyText(remaining.abs().toPlainString(),currency)
+                                ) else emptyList()
+                                ValueEntry(c.product.name, c.progress, listOfNotNull(
+                                    c.returned.takeIf(String::isNotBlank)?.let { "寄回 $it" }, c.note.takeIf(String::isNotBlank)
+                                ).joinToString(" · "), if (reliable) valueFraction(c.received.toBigDecimal(),c.expected.toBigDecimal()) else null,
+                                    warning = !reliable || remaining.signum() < 0, mark = Mark.Health,
+                                    measurements = listOf("预计退款" to lifeMoneyText(c.expected,currency)) + amounts) {
+                                    launch(intent(this@LifeAfterSaleActivity,owner,c.product.record,c.product.id,c.id))
                                 }
                             }
                             if (model.nextCases != null) item { OutlinedButton(onClick = model::more,enabled = !model.busy) { Text("更多售后单") } }

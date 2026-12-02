@@ -1,6 +1,10 @@
 package com.shadow.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Alignment
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -25,7 +29,7 @@ import java.time.ZoneId
     val pending = state.bot.pending.filter { it.entryId == state.bot.selected && it.commitmentId != null }
     val enabled = !state.bot.busy && !state.bot.needsLogin && !state.connecting && !data.loading
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item { Text("持续跟进的委托保留目标、等待条件和关联工作。新委托可在聊天里说明。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (page == null && !data.loading) item { Text("新委托可在伙伴聊天里说明。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if ("commitmentDetails" !in state.bot.capabilities) item { Text("当前服务尚未开放手机持续事项管理，可在聊天中继续处理。") }
         else {
             if (data.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -53,17 +57,22 @@ import java.time.ZoneId
                     else next?.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toString() } ?: "未约定检查时间"
                 }.toSortedMap(compareBy<String> { when (it) { "未约定检查时间" -> 1; "已结束" -> 2; else -> 0 } }.thenBy { it })
                 for ((date, group) in schedule) {
+                    val scheduledDay = group.firstOrNull()?.nextCheckAt?.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+                        ?.takeIf { it.toString() == date }
                     if (date != null) item {
-                        Text("$date · 已载入 ${group.size} 项", style = MaterialTheme.typography.titleMedium)
+                        if (scheduledDay == null) Text("$date · 已载入 ${group.size} 项", style = MaterialTheme.typography.titleMedium)
+                        else CheckDayHeading(scheduledDay, group.size)
                     }
-                    items(group, key = { it.id }) { item ->
+                    val ordered = if (scheduledDay == null) group else group.sortedBy { it.nextCheckAt }
+                    items(ordered, key = { it.id }) { item ->
                         ShadowCard(padding = 16.dp) {
                             WorkStatusPill(when (item.state) { "active" -> "跟进中"; "waiting" -> "等待条件"; "paused" -> "已暂停"; "completed" -> "已完成"; "cancelled" -> "已停止"; else -> item.state })
                             if (item.match.isNotBlank()) Text(item.match, color = MaterialTheme.colorScheme.primary)
                             Text(item.goal, style = MaterialTheme.typography.titleMedium)
                             if (item.waitReason.isNotBlank()) EvidenceExcerpt("等待原因", item.waitReason)
                             item.nextCheckAt?.takeIf { it > 0 }?.let {
-                                Text((if (item.state in setOf("completed", "cancelled")) "已记录检查时间" else "下次检查") + " · " + time(it),
+                                val checkTime = if (scheduledDay == null) time(it) else Instant.ofEpochMilli(it).atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm"))
+                                Text((if (item.state in setOf("completed", "cancelled")) "已记录检查时间" else "下次检查") + " · " + checkTime,
                                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                             }
                             if (item.result.isNotBlank()) Text(item.result)
@@ -106,6 +115,20 @@ import java.time.ZoneId
                 TextButton(onClick = { vm.removePending(command.id) }, enabled = !state.bot.busy) { Text("移除待发记录") }
                 Text("移除本机记录不会撤回服务端已执行的操作；版本冲突时先刷新核对。", style = MaterialTheme.typography.bodySmall)
             }
+        }
+    }
+}
+
+
+@Composable private fun CheckDayHeading(day: LocalDate, count: Int) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Surface(shape = MaterialTheme.shapes.small, color = Mark.Assistant.wash, contentColor = Mark.Assistant.ink) {
+            Text(day.dayOfMonth.toString(), Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"))
+        }
+        Column {
+            Text(day.format(DateTimeFormatter.ofPattern("yyyy年M月 · EEEE", Locale.CHINA)), style = MaterialTheme.typography.titleMedium)
+            Text("已载入 $count 项", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

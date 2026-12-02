@@ -27,7 +27,7 @@ class FoliantMarketBriefingTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
     private val saved = JSONObject("""{"saved_at":1700000000,
-        "indices":[{"name":"上证指数","value":3201.24,"change_pct":1.2}],
+        "indices":[{"name":"上证指数","value":3201.24,"change_pct":1.2},{"name":"深证成指","value":10010,"change_pct":-0.4},{"name":"样本指数","value":1000,"change_pct":0}],
         "sectors_up":[{"name":"银行","change_pct":2.31,"leader":"样例银行"}],
         "sectors_down":[{"name":"运输","change_pct":-1.2,"leader":null}],
         "candidates":[{"rank":1,"code":"000001","name":"示例股份","price":null,"score":0}]}""")
@@ -40,9 +40,12 @@ class FoliantMarketBriefingTest {
             }
         }
         ui.onNodeWithText("2023-11-15 06:13").assertIsDisplayed()
-        ui.onNodeWithText("上证指数").assertIsDisplayed()
-        ui.onNodeWithText("涨跌幅 +1.2% 上涨").performScrollTo().assertIsDisplayed()
         val list = ui.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("已收录指数 · 3"))
+        for (label in listOf("上涨 1", "下跌 1", "持平 1")) ui.onNodeWithText(label).assertIsDisplayed()
+        capture("晨报指数分布")
+        list.performScrollToNode(hasText("上证指数"))
+        ui.onNodeWithText("涨跌幅 +1.2% 上涨").performScrollTo().assertIsDisplayed()
         list.performScrollToNode(hasText("板块"))
         ui.onNodeWithText("板块").performClick()
         ui.onNodeWithText("银行").assertIsDisplayed()

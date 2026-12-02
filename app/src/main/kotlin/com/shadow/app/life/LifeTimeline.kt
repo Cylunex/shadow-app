@@ -262,25 +262,28 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
             for ((heading, entries) in sections) {
                 if (heading != null) item(key = "domain/$heading") { Text(heading, style = MaterialTheme.typography.titleLarge) }
                 items(entries, key = { it.key }) { row ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        DataCaption(listOfNotNull(row.detail?.kind?.let(::recordKindTitle) ?: row.domain, row.time).joinToString(" · "))
-                        Text(row.title, style = MaterialTheme.typography.titleMedium)
-                        row.amount?.let { Text(it, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) }
-                        if (row.related.isNotEmpty()) Text("关联记录 · " + row.related.joinToString("、"), style = MaterialTheme.typography.bodySmall)
-                        if (row.detail != null || row.libraryId != null) {
-                            TextButton(onClick = {
-                                anchor = list.firstVisibleItemIndex
-                                offset = list.firstVisibleItemScrollOffset
-                                onOpen(row)
-                            }) {
-                                Text(when {
+                    val target = row.detail != null || row.libraryId != null
+                    val open = if (target) ({
+                        anchor = list.firstVisibleItemIndex
+                        offset = list.firstVisibleItemScrollOffset
+                        onOpen(row)
+                    }) else null
+                    val mark = lifeDomainMark(row.key.substringBefore('/'))
+                    com.shadow.app.ShadowCard(onClick = open, padding = 12.dp) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            com.shadow.app.MarkTile(mark, 36.dp)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                DataCaption(listOfNotNull(row.time, row.detail?.kind?.let(::recordKindTitle) ?: row.domain).joinToString(" · "))
+                                Text(row.title, style = MaterialTheme.typography.titleMedium)
+                                row.amount?.let { Text(it, style = MaterialTheme.typography.titleLarge, color = mark.ink) }
+                                if (row.related.isNotEmpty()) DataCaption("关联记录 · " + row.related.joinToString("、"))
+                                if (open != null) Text(when {
                                     row.detail?.domain == "meals" -> "查看这餐"
                                     row.libraryId != null -> "查看资料"
                                     else -> "查看详情"
-                                })
+                                }, style = MaterialTheme.typography.labelMedium, color = mark.ink)
                             }
                         }
-                        HorizontalDivider(Modifier.padding(top = 4.dp))
                     }
                 }
             }

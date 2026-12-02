@@ -98,7 +98,20 @@ internal fun ImportCandidatePage(m: LifeImportModel,b: ImportBatch,r: ImportCand
         r.proposed.importText("payment_method")?.let { Text("支付方式  ${importPayments[it] ?: it}") }
         (r.issues+r.warnings).distinct().forEach { Text(importIssue(it),color=MaterialTheme.colorScheme.tertiary) }
         r.original?.let { OutlinedButton(onClick={ ledger(it) }) { Text("查看已记账交易") } }
-        r.duplicateRecord?.let { OutlinedButton(onClick={ ledger(it) }) { Text("查看重复交易原记录") } }
+        r.duplicateRecord?.let { id ->
+            var comparing by rememberSaveable(r.id, r.revision) { mutableStateOf(false) }
+            TextButton(onClick = { comparing = !comparing }) { Text(if (comparing) "收起差异" else "对照已有流水") }
+            val owner = m.owner
+            if (comparing && owner != null) InsightRead(Triple(owner, id, r.revision), { m.matchedEntry(owner, id) }) { entry ->
+                ImportDifferenceView(r.proposed, entry)
+            }
+            OutlinedButton(onClick={ ledger(id) }) { Text("查看重复交易原记录") }
+        }
+        b.rows.firstOrNull { it.id == r.duplicateCandidate }?.let { priorRow ->
+            var comparing by rememberSaveable(r.id, r.revision) { mutableStateOf(false) }
+            TextButton(onClick = { comparing = !comparing }) { Text(if (comparing) "收起差异" else "对照批次内候选") }
+            if (comparing) ImportDifferenceView(r.proposed, priorRow.proposed, "第 ${priorRow.position + 1} 行")
+        }
         r.duplicateCandidate?.let { TextButton(enabled=!m.busy,onClick={ prior(it) }) { Text("查看对应的重复候选") } }
         TextButton(onClick={ showRaw=!showRaw }) { Text(if(showRaw) "收起来源内容" else "查看平台原始行") }
         if(showRaw) {
@@ -136,5 +149,40 @@ internal fun ImportCandidatePage(m: LifeImportModel,b: ImportBatch,r: ImportCand
             m.decide(mapOf(r.id to r.revision),"confirm",edits,original.takeIf { value("entry_type")=="refund" },rememberRule && value("entry_type")!="refund",reason.ifBlank { "在 Shadow 核对并确认入账" })
         }) { Text("确认这笔账目") }
         OutlinedButton(enabled=!m.busy,onClick={ m.decide(mapOf(r.id to r.revision),"ignore",JSONObject(),null,false,reason.ifBlank { "在 Shadow 核对后忽略此行" }) }) { Text("忽略这笔候选") }
+    }
+}
+
+private val comparisonFields = linkedMapOf("amount" to "金额", "currency" to "币种", "entry_type" to "收支类型",
+    "occurred_on" to "交易日期", "occurred_at" to "交易时刻", "time_zone" to "交易时区", "counterparty" to "交易对方",
+    "category" to "分类", "payment_method" to "支付方式", "note" to "备注")
+
+@Composable internal fun ImportDifferenceView(candidate: JSONObject, matched: JSONObject, source: String = "已有流水") {
+    val fields = comparisonFields.keys.filter { candidate.importText(it) != null || matched.importText(it) != null }
+    val (same, changed) = fields.partition { key ->
+        val left = candidate.importText(key)
+        val right = matched.importText(key)
+        left == right || when {
+            left == null || right == null -> false
+            key == "amount" -> left.toBigDecimalOrNull()?.let { right.toBigDecimalOrNull()?.compareTo(it) == 0 } == true
+            key == "occurred_at" -> runCatching { java.time.Instant.parse(left) == java.time.Instant.parse(right) }.getOrDefault(false)
+            else -> false
+        }
+    }
+    var all by rememberSaveable { mutableStateOf(false) }
+    fun field(row: JSONObject, key: String): String {
+        val raw = row.importText(key) ?: return "未提供"
+        return when (key) { "entry_type" -> importKinds[raw]; "payment_method" -> importPayments[raw]; else -> raw } ?: raw
+    }
+    com.shadow.app.ShadowCard(padding = 14.dp) {
+        Text("字段差异 · ${changed.size} 项", style = MaterialTheme.typography.titleMedium)
+        for (key in changed) {
+            Text(comparisonFields.getValue(key), style = MaterialTheme.typography.labelLarge)
+            LifeMetricGrid(listOf("本条候选" to field(candidate, key), source to field(matched, key)))
+        }
+        if (fields.isEmpty()) Text("没有可对照的账目字段。")
+        if (same.isNotEmpty()) {
+            TextButton(onClick = { all = !all }) { Text(if (all) "收起相同字段" else "相同字段 · ${same.size} 项") }
+            if (all) for (key in same) LabelValue(comparisonFields.getValue(key), field(candidate, key))
+        }
     }
 }

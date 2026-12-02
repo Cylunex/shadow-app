@@ -100,22 +100,11 @@ class LifeTrainingActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun TrainingHome(model: TrainingModel) {
     var history by rememberSaveable { mutableStateOf(false) }
     val kind = if (history) "workout_session" else "workout_plan"
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        JournalDateSelector(model.date,model::selectTrainingDate,step = false)
-        Row {
-            TextButton(onClick = { model.navigate(TrainingScreen.PlanEditor) }) { Text("新建计划") }
-            TextButton(onClick = { model.navigate(TrainingScreen.Session) }) { Text("自由训练") }
-        }
-        model.recent?.let { slot ->
-            FilledTonalButton(onClick = { model.navigate(TrainingScreen.Session,slot.substringAfter('/').takeUnless { it == "new" }) }) { Text("继续上次训练") }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ShadowFilterChip(!history,{history=false},{Text("我的计划")})
-            ShadowFilterChip(history,{history=true},{Text("训练历史")})
-        }
         key(kind) {
             var rows by remember { mutableStateOf(emptyList<JSONObject>()) }
             var next by remember { mutableStateOf<String?>(null) }
@@ -135,18 +124,34 @@ class LifeTrainingActivity : ComponentActivity() {
                 catch (problem: Exception) { failure = problem.message ?: "无法读取训练列表。" }
                 finally { loading = false }
             }
-            LazyColumn(Modifier.fillMaxSize(),verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item {
+                    JournalDateSelector(model.date, model::selectTrainingDate, step = false)
+                    ShadowCard(padding = 14.dp) {
+                        model.recent?.let { slot ->
+                            Button(onClick = { model.navigate(TrainingScreen.Session,slot.substringAfter('/').takeUnless { it == "new" }) }) { Text("继续上次训练") }
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(onClick = { model.navigate(TrainingScreen.Session) }) { Text("自由训练") }
+                            OutlinedButton(onClick = { model.navigate(TrainingScreen.PlanEditor) }) { Text("新建计划") }
+                        }
+                    }
+                }
+                item {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ShadowFilterChip(!history,{history=false},{Text("我的计划")})
+                        ShadowFilterChip(history,{history=true},{Text("训练历史")})
+                    }
+                }
                 for ((group, groupRows) in rows.groupBy { row ->
                     if (history) row.mealText("happened_on") ?: "日期未记录"
                     else trainingStates[row.mealText("state")] ?: "训练计划"
                 }) {
                 item { Text(group, style = MaterialTheme.typography.titleMedium) }
                 items(groupRows,key = { it.getString("id") }) { row ->
-                    OutlinedButton(onClick = { model.navigate(if (history) TrainingScreen.Fact else TrainingScreen.Plan,row.getString("id")) },modifier = Modifier.fillMaxWidth()) {
-                        Column {
-                            Text(row.getString("title"))
-                            row.mealText("summary")?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        }
+                    ShadowCard(onClick = { model.navigate(if (history) TrainingScreen.Fact else TrainingScreen.Plan,row.getString("id")) },padding = 14.dp) {
+                        Text(row.getString("title"), style = MaterialTheme.typography.titleMedium)
+                        row.mealText("summary")?.let { DataCaption(it) }
                     }
                 }
                 }
@@ -186,8 +191,14 @@ class LifeTrainingActivity : ComponentActivity() {
             }
         }
         if (plan.state == "active") item {
-            JournalDateSelector(model.date,model::selectTrainingDate,step = false)
-            Button(onClick = { model.navigate(TrainingScreen.Session,plan.id) }) { Text("按计划开始训练") }
+            ShadowCard(padding = 14.dp) {
+                JournalDateSelector(model.date,model::selectTrainingDate,step = false)
+                val focus = menu?.getJSONArray("days")?.mealRows()?.find { it.getInt("weekday") == model.date.dayOfWeek.value }
+                    ?.mealText("focus")
+                if (menu != null) Text(focus?.let { "当天安排 · ${trainingFocus[it] ?: it}" } ?: "所选日期没有固定训练安排",
+                    style = MaterialTheme.typography.titleMedium)
+                Button(onClick = { model.navigate(TrainingScreen.Session,plan.id) }) { Text("按计划开始训练") }
+            }
         }
         item { OutlinedButton(onClick = { model.navigate(TrainingScreen.PlanEditor,plan.id) }) { Text("编辑计划") }; discuss() }
         if (menu != null) {
@@ -231,8 +242,17 @@ class LifeTrainingActivity : ComponentActivity() {
             WorkoutRecordingChart(recording)
         }
         strength?.let {
-            item { Text(trainingFocus[it.getString("focus")] ?: "实际动作",style = MaterialTheme.typography.titleLarge) }
-            items(it.getJSONArray("exercises").mealRows()) { row ->
+            val exercises = it.getJSONArray("exercises").mealRows()
+            val sets = exercises.flatMap { exercise -> exercise.getJSONArray("sets").mealRows() }
+            item {
+                Text(trainingFocus[it.getString("focus")] ?: "实际动作",style = MaterialTheme.typography.titleLarge)
+                val totals = listOf("reps" to "次", "seconds" to "秒").mapNotNull { (field, unit) ->
+                    sets.mapNotNull { set -> set.mealText(field)?.toIntOrNull() }.takeIf { values -> values.isNotEmpty() }
+                        ?.let { values -> "${values.sum()} $unit" }
+                }
+                DataCaption((listOf("${exercises.size} 个动作", "${sets.size} 组") + totals).joinToString(" · "))
+            }
+            items(exercises) { row ->
                 ShadowCard(padding = 14.dp) {
                     TrainingExerciseInfo(row.getJSONObject("exercise"))
                     TrainingSetTable(row.getJSONArray("sets").mealRows())

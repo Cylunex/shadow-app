@@ -73,11 +73,12 @@ class AssistantDataViewsTest {
         val due = day.atTime(10, 30).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         val task = Commitment("read", "entry", "询问验收结果", "waiting", "commitment", "ongoing", 1,
             "", false, "user_input", "收到回执后复核", due, null, emptySet())
-        val page = CommitmentPage("entry", "source", 1, "r1", listOf(task, task.copy(id = "later", nextCheckAt = null, goal = "等待排期")), false)
+        val page = CommitmentPage("entry", "source", 1, "r1", listOf(task, task.copy(id = "later", nextCheckAt = null, goal = "等待排期", waitReason = "等伙伴给出可用时间")), false)
         val bot = BotState(selected = "entry", capabilities = setOf("commitmentDetails"),
             commitments = CommitmentState(active = true, page = page))
         render { CommitmentScreen(ScreenState(bot = bot), vm) }
-        show("2026-12-03 · 已载入 1 项")
+        show("2026年12月 · 星期四")
+        show("下次检查 · 10:30")
         show("收到回执后复核")
         capture("助手检查日程")
         show("未约定检查时间 · 已载入 1 项")
@@ -93,6 +94,9 @@ class AssistantDataViewsTest {
         render { Progress(BotState(selected = "entry", workBrowser = browser, capabilities = setOf("workBrowse")), vm) }
         show("${workState("running")} · 已载入 2 项")
         capture("助手事项状态分组")
+        ui.onNodeWithText("${workState("running")} · 已载入 2 项").performClick()
+        ui.onNodeWithText("核对附件").assertDoesNotExist()
+        ui.onNodeWithText("${workState("running")} · 已载入 2 项").performClick()
         show("整理下一次清单")
         show("归档出行记录")
         show("已显示 3 / 150 项")

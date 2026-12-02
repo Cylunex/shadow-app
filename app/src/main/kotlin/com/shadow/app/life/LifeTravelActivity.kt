@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 
 import com.shadow.app.ShadowFilterChip
 
@@ -133,6 +135,7 @@ class LifeTravelActivity:ComponentActivity(){
     val choices=if(trip==null)linkedMapOf("trips" to "旅程","map" to "地图","places" to "收藏") else linkedMapOf("plan" to "行程","map" to "地图",
         "bags" to "行李","diary" to "旅记","money" to "账目票据","offline" to "离线")
     var placeQuery by rememberSaveable { mutableStateOf("") };var favorites by rememberSaveable { mutableStateOf(false) }
+    var dayKey by rememberSaveable(id) { mutableStateOf("") }
     var mapDay by rememberSaveable { mutableStateOf<String?>(null) }
     fun child(kind:String,row:JSONObject)=open(TravelTarget(if(kind in setOf("place","travel_map"))null else id,kind,row.getString("id")))
     fun form(kind:TravelEdit,extra:JSONObject=travelForm(data,kind))=model.start(kind,extra)
@@ -147,8 +150,26 @@ class LifeTravelActivity:ComponentActivity(){
         when(tab){
             "trips"->{
                 if(TravelEdit.Trip.cap in caps)item{TravelButton("创建旅程"){form(TravelEdit.Trip)}}
-                items(data.rows("trips")){row->OutlinedCard(onClick={open(TravelTarget(row.getString("id")))},modifier=Modifier.fillMaxWidth()){
-                    Column(Modifier.padding(12.dp)){TravelHeading(row.getString("title"));Text("${row.getString("starts_on")} 至 ${row.getString("ends_on")}")}}}
+                val grouped = data.rows("trips").groupBy { row ->
+                    val zone = row.travelText("time_zone")?.let { runCatching { java.time.ZoneId.of(it) }.getOrNull() } ?: data.zone
+                    val today = LocalDate.now(zone).toString()
+                    when { today < row.getString("starts_on") -> "即将出发"; today > row.getString("ends_on") -> "过往旅程"; else -> "旅途中" }
+                }
+                for (phase in listOf("旅途中", "即将出发", "过往旅程")) {
+                    val trips = grouped[phase] ?: continue
+                    item { TravelHeading("$phase · ${trips.size}") }
+                    val sorted = if (phase == "过往旅程") trips.sortedByDescending { it.getString("ends_on") } else trips.sortedBy { it.getString("starts_on") }
+                    items(sorted,key = { it.getString("id") }) { row ->
+                        val from = LocalDate.parse(row.getString("starts_on"))
+                        val to = LocalDate.parse(row.getString("ends_on"))
+                        val duration = to.toEpochDay() - from.toEpochDay() + 1
+                        com.shadow.app.ShadowCard(onClick = { open(TravelTarget(row.getString("id"))) },padding = 14.dp) {
+                            Text(row.getString("title"), style = MaterialTheme.typography.titleLarge)
+                            Text("$from 至 $to", style = MaterialTheme.typography.bodyMedium)
+                            DataCaption(listOfNotNull("$duration 天", row.travelText("time_zone")).joinToString(" · "))
+                        }
+                    }
+                }
                 if(data.rows("trips").isEmpty())item{Text("暂无可见旅程。")}
                 if(data.rows("trips").size==50)item{Text("当前展示最近的 50 趟旅程，较早旅程可从行程记录或已有卡片打开。")}
             }
@@ -206,8 +227,20 @@ class LifeTravelActivity:ComponentActivity(){
                 if(edit && "travel.record_visit" in caps)item{TravelButton("记录到访",visit)}
                 for (section in listOf("connections","destinations")) data.errors[section]?.let { item { Text(it) } }
                 val events = travelItinerary(data)
+                val byDay = events.groupBy { it.day }
+                val selectedDay = dayKey.takeIf { key -> key.isNotEmpty() && byDay.keys.any { (it?.toString() ?: "undated") == key } }
+                if (byDay.size > 1) item {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ShadowFilterChip(selectedDay == null, { dayKey = "" }, { Text("全程") })
+                        for (date in byDay.keys) {
+                            val key = date?.toString() ?: "undated"
+                            ShadowFilterChip(key == selectedDay, { dayKey = key }, { Text(date?.let { "${it.monthValue}/${it.dayOfMonth}" } ?: "未定日期") })
+                        }
+                    }
+                }
                 if (events.isEmpty()) item { Text("尚未安排行程或记录到访。") }
-                for ((date, entries) in events.groupBy { it.day }) {
+                for ((date, entries) in byDay) {
+                    if (selectedDay != null && (date?.toString() ?: "undated") != selectedDay) continue
                     item { TravelHeading(date?.toString() ?: "日期未记录") }
                     items(entries) { event ->
                         val record = event.id

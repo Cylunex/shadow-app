@@ -84,9 +84,13 @@ internal data class LibraryPdfPlace(val asset: String, val page: Int) {
     }
 }
 internal data class LibraryNote(val id: String, val text: String, val revision: Long?, val start: Int? = null, val end: Int? = null, val pdf: LibraryPdfPlace? = null)
-internal fun LibraryNote.textPart(article: LifeArticle, parts: List<LibraryPart>): Int? {
+internal fun LibraryNote.textRange(article: LifeArticle): IntRange? {
     if (revision != article.revision || start == null || end == null || start !in 0 until end || end > article.text.orEmpty().length) return null
-    return parts.indexOfLast { it.offset <= start }.takeIf { it >= 0 }
+    return start until end
+}
+internal fun LibraryNote.textPart(article: LifeArticle, parts: List<LibraryPart>): Int? {
+    val range = textRange(article) ?: return null
+    return parts.indexOfLast { it.offset <= range.first }.takeIf { it >= 0 }
 }
 internal data class LibraryPart(val offset: Int, val text: String)
 internal data class LibraryPosition(val revision: Long, val progress: Double, val offset: Int?, val pdf: LibraryPdfPlace? = null) {
@@ -106,18 +110,23 @@ internal data class LibraryPosition(val revision: Long, val progress: Double, va
     }
 }
 
-// Text offsets retain the original UTF-16 indices across line breaks and supplementary characters.
+private val libraryParagraphBreak = Regex("""(?:\r?\n[ \t]*){2,}""")
+
+// Keep paragraph separators in the preceding part so saved UTF-16 offsets retain their meaning.
 internal fun libraryParts(text: String): List<LibraryPart> = buildList {
+    val breaks = libraryParagraphBreak.findAll(text).iterator()
+    var nextBreak = if (breaks.hasNext()) breaks.next().range.last + 1 else text.length
     var offset = 0
     while (offset < text.length) {
-        var end = minOf(offset + 900, text.length)
-        if (end < text.length) {
+        var end = minOf(offset + 900, nextBreak)
+        if (end < nextBreak) {
             val line = text.lastIndexOf('\n', end - 1)
             if (line >= offset + 300) end = line + 1
             if (Character.isHighSurrogate(text[end - 1]) && Character.isLowSurrogate(text[end])) end--
         }
         add(LibraryPart(offset, text.substring(offset, end)))
         offset = end
+        if (offset == nextBreak) nextBreak = if (breaks.hasNext()) breaks.next().range.last + 1 else text.length
     }
 }
 

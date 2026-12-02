@@ -2,6 +2,8 @@ package com.shadow.app.life
 
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowFilterChip
+import com.shadow.app.Mark
+import com.shadow.app.ShadowCard
 
 import android.app.DatePickerDialog
 import android.content.Context
@@ -14,9 +16,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.DateRange
@@ -50,19 +55,16 @@ class LifeManagedActivity : ComponentActivity() {
             val launchChild = rememberLifeChildLauncher(this@LifeManagedActivity)
             ManagedScreen(model, ::finish, openSource = {kind,id,revision->
                 model.owner?.let { managedSourceIntent(this@LifeManagedActivity,it,kind,id,revision) }?.let(launchChild)
-            }) {
+            }) { target ->
                 val session = model.owner ?: return@ManagedScreen
-                val collection = model.collection ?: return@ManagedScreen
-                val id = model.recordId ?: return@ManagedScreen
-                val kind = if (collection == LifeCollection.Items) "owned_item" else "project"
-                launchChild(LifeDayDetailActivity.intent(this@LifeManagedActivity, session, DayRecordTarget(collection.domain,kind,id,null)))
+                launchChild(LifeDayDetailActivity.intent(this@LifeManagedActivity, session, target))
             }
         } }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun ManagedScreen(model: LifeManagedModel, exit: () -> Unit, openSource:(String,String,Int)->Unit, detail: () -> Unit) {
+@Composable private fun ManagedScreen(model: LifeManagedModel, exit: () -> Unit, openSource:(String,String,Int)->Unit, detail: (DayRecordTarget) -> Unit) {
     val edit = model.mode
     val item = model.collection == LifeCollection.Items
     val title = when {
@@ -111,9 +113,13 @@ class LifeManagedActivity : ComponentActivity() {
                 model.message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary) } }
                 model.row?.let { source ->
                     item { Text(source.getString(if (item) "name" else "title"), style = MaterialTheme.typography.headlineSmall) }
-                    item { OutlinedButton(onClick = detail) { Text("查看详情") } }
+                    item { OutlinedButton(onClick = {
+                        val kind = if (item) "owned_item" else "project"
+                        detail(dayRecordForCard(kind, source.getString("id"), null))
+                    }) { Text("查看详情") } }
                     if (item) {
-                        managedItem(source, model::begin, model.busy)
+                        managedItem(source, model::begin, model.busy, detail)
+                        if (source.reviewRows("documents").isNotEmpty()) item { Text("随附资料", style = MaterialTheme.typography.titleMedium) }
                         for (doc in source.reviewRows("documents")) item {
                             val role = itemDocumentRoles[doc.getString("role")] ?: "资料"
                             ReviewRow(doc.reviewText("title") ?: role,"$role · 原件第 ${doc.getInt("library_revision")} 版") {
@@ -137,24 +143,44 @@ class LifeManagedActivity : ComponentActivity() {
     }
 }
 
-private fun LazyListScope.managedItem(row: JSONObject, begin: (ManagedEdit, JSONObject?) -> Unit, busy: Boolean) {
+internal fun LazyListScope.managedItem(row: JSONObject, begin: (ManagedEdit, JSONObject?) -> Unit, busy: Boolean,
+    detail: (DayRecordTarget) -> Unit) {
     item {
-        Text(listOfNotNull(itemStates[row.getString("ownership_state")], row.managedText("location").ifBlank { null }).joinToString(" · "))
-        row.optJSONObject("purchase")?.managedText("raw_name")?.takeIf { it.isNotBlank() }?.let { Text("购入记录 · $it") }
-        TextButton(onClick = { begin(ManagedEdit.Item, null) }, enabled = !busy) { Text("编辑物品资料") }
+        ShadowCard(padding = 16.dp) {
+            val path = row.optJSONArray("location_path")?.let { a -> (0 until a.length()).map(a::getString) }.orEmpty()
+            val location = path.takeIf { it.isNotEmpty() }?.joinToString(" › ") ?: row.managedText("location")
+            Text(listOfNotNull(itemStates[row.getString("ownership_state")], location.ifBlank { null }).joinToString(" · "),
+                style = MaterialTheme.typography.titleMedium)
+            val dates = listOf("started_on" to "购入或开始", "return_by" to "可退至", "warranty_ends_on" to "保修至")
+                .mapNotNull { (field, label) -> row.reviewText(field)?.let { label to it } }
+            if (dates.isNotEmpty()) LifeMetricGrid(dates)
+            row.optJSONObject("purchase")?.let { purchase ->
+                val id = purchase.reviewText("record_id") ?: purchase.reviewText("purchase_id")
+                val target = id?.let { DayRecordTarget("money", "purchase", it, null) }?.takeIf { it.path != null }
+                ReviewRow(purchase.reviewText("raw_name") ?: "购入记录", "原订单与凭证", target?.let { { detail(it) } })
+            }
+            TextButton(onClick = { begin(ManagedEdit.Item, null) }, enabled = !busy) { Text("编辑物品资料") }
+        }
     }
     item { Button(onClick = { begin(ManagedEdit.Event,null) }, enabled = !busy) { Text("记录事件") } }
     val events = row.children("events")
     if (events.isNotEmpty()) item { Text("物品经历", style = MaterialTheme.typography.titleMedium) }
-    items(events, key = { it.getString("id") }) { event ->
-        Column {
-            Text("${event.getString("occurred_on")} · ${managedEvents[event.getString("event_kind")] ?: event.getString("event_kind")}")
-            Text(event.getString("note"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    for ((day, entries) in events.groupBy { it.getString("occurred_on") }.toSortedMap(reverseOrder())) {
+        item { Text(day, style = MaterialTheme.typography.labelLarge, color = Mark.Library.ink) }
+        items(entries, key = { it.getString("id") }) { event ->
+            val kind = event.getString("event_kind")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Spacer(Modifier.size(8.dp).background(Mark.Library.ink, CircleShape))
+                Column {
+                    Text(managedEvents[kind] ?: kind, style = MaterialTheme.typography.titleMedium)
+                    event.reviewText("note")?.let { DataCaption(it) }
+                }
+            }
         }
     }
 }
 
-private fun LazyListScope.managedProject(row: JSONObject, begin: (ManagedEdit, JSONObject?) -> Unit, busy: Boolean) {
+internal fun LazyListScope.managedProject(row: JSONObject, begin: (ManagedEdit, JSONObject?) -> Unit, busy: Boolean) {
     item {
         Text(row.getString("goal"))
         Text(listOf(projectStates[row.getString("state")],row.managedText("starts_on"),row.managedText("ends_on"))
@@ -172,12 +198,27 @@ private fun LazyListScope.managedProject(row: JSONObject, begin: (ManagedEdit, J
                 TextButton(onClick = { begin(edit, null) },enabled = !busy) { Text("新增${edit.label}") }
             }
         }
-        items(children, key = { group + it.getString("id") }) { entry ->
-            Surface(onClick = { begin(edit,entry) }, enabled = !busy, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
-                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(entry.getString("title"), style = MaterialTheme.typography.titleSmall)
-                    Text(listOfNotNull(states[entry.getString("state")],entry.managedText("due_on").ifBlank { null }).joinToString(" · "),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+        itemsIndexed(children, key = { _, entry -> group + entry.getString("id") }) { index, entry ->
+            val state = entry.getString("state")
+            val mark = when(state) { "completed" -> Mark.Health; "cancelled" -> Mark.Overview; else -> Mark.Life }
+            ShadowCard(onClick = if (busy) null else ({ begin(edit, entry) }), padding = 14.dp) {
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(32.dp).background(mark.wash, CircleShape), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                        Text(if (state == "completed") "✓" else if (edit == ManagedEdit.Milestone) "${index + 1}" else "•",
+                            color = mark.ink, style = MaterialTheme.typography.titleSmall)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(entry.getString("title"), style = MaterialTheme.typography.titleSmall)
+                        val date = entry.reviewText("due_on")
+                        val stamp = entry.reviewText("scheduled_at")
+                        val zone = entry.reviewText("scheduled_time_zone")
+                        val scheduled = if (stamp == null || zone == null) date else runCatching {
+                            java.time.OffsetDateTime.parse(stamp).atZoneSameInstant(java.time.ZoneId.of(zone))
+                                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) + " · $zone"
+                        }.getOrDefault(date ?: stamp)
+                        Text(listOfNotNull(states[state], scheduled).joinToString(" · "),
+                            color = mark.ink, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
         }
@@ -191,7 +232,7 @@ private fun LazyListScope.managedForm(edit: ManagedEdit, fields: Map<String,Stri
             label = { Text(label) }, singleLine = !multiline, minLines = if (multiline) 2 else 1, enabled = !busy) }
     }
     fun dateField(key: String, label: String) {
-        item(key) { ManagedDate(fields[key].orEmpty(),label,!busy) { change(key,it) } }
+        item(key) { LifeDateField(fields[key].orEmpty(),label,!busy) { change(key,it) } }
     }
     fun choices(key: String, label: String, options: Map<String,String>) {
         item(key) { ManagedChoices(label,options,fields[key],!busy) { change(key,it) } }
@@ -236,7 +277,7 @@ private fun LazyListScope.managedForm(edit: ManagedEdit, fields: Map<String,Stri
     }
 }
 
-@Composable private fun ManagedDate(value: String, label: String, enabled: Boolean, change: (String) -> Unit) {
+@Composable internal fun LifeDateField(value: String, label: String, enabled: Boolean, change: (String) -> Unit) {
     val context = LocalContext.current
     ShadowTextField(value,{ if (it.length <= 10) change(it) },Modifier.fillMaxWidth(),enabled = enabled,singleLine = true,
         label = { Text(label) },placeholder = { Text("YYYY-MM-DD") },trailingIcon = {

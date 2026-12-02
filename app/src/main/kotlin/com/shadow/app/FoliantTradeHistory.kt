@@ -1,6 +1,9 @@
 package com.shadow.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -202,24 +205,32 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     }
     val denominator = amounts.values.filterNotNull().fold(BigDecimal.ZERO, BigDecimal::add)
     val comparable = denominator.signum() > 0 && amounts.values.all { it != null && it.signum() >= 0 }
+    val buySell = comparable && sides.keys.all { it == "买入" || it == "卖出" }
     ShadowCard(onClick = toggle, padding = 16.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(day, style = MaterialTheme.typography.titleLarge)
             Text("已载入 ${rows.size} 笔", style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (buySell) {
+                val buy = amounts["买入"] ?: BigDecimal.ZERO
+                val sell = amounts["卖出"] ?: BigDecimal.ZERO
+                val difference = buy - sell
+                val label = when (difference.signum()) { 1 -> "净买入成交额"; -1 -> "净卖出成交额"; else -> "买卖成交额差" }
+                Text("$label ${difference.abs().moneyText()} 元", style = MaterialTheme.typography.titleMedium)
+                Row(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape)) {
+                    for ((amount, mark) in listOf(buy to Mark.Investment, sell to Mark.Assistant)) {
+                        val share = amount.divide(denominator, MathContext.DECIMAL64).toFloat()
+                        if (share > 0) Spacer(Modifier.weight(share).fillMaxHeight().background(mark.ink))
+                    }
+                }
+            }
             for ((side, trades) in sides) {
                 val amount = amounts[side]
                 val label = amount?.let { "${it.investmentText()} 元" } ?: "金额未完整"
-                HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                Text("$side ${trades.size} 笔 · $label", style = MaterialTheme.typography.titleMedium)
-                if (comparable && amount != null) {
-                    val mark = when (side) {
-                        "买入" -> Mark.Investment
-                        "卖出" -> Mark.Assistant
-                        else -> Mark.Overview
-                    }
-                    LinearProgressIndicator(progress = { amount.divide(denominator, MathContext.DECIMAL64).toFloat() },
-                        modifier = Modifier.fillMaxWidth(), color = mark.ink, trackColor = mark.wash, drawStopIndicator = {})
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val color = when (side) { "买入" -> Mark.Investment.ink; "卖出" -> Mark.Assistant.ink; else -> Mark.Overview.ink }
+                    Spacer(Modifier.size(8.dp).background(color, CircleShape))
+                    Text("$side ${trades.size} 笔 · $label", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             Text(if (expanded) "收起明细" else "查看逐笔明细", style = MaterialTheme.typography.labelLarge,

@@ -1,5 +1,11 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowFilterChip
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+
 import com.shadow.app.ShadowCard
 import com.shadow.app.Mark
 
@@ -45,22 +51,33 @@ internal fun MealSnapshot.recordedTime(viewerZone: ZoneId = ZoneId.systemDefault
     }.getOrNull()
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun MealFoodRow(food: JournalFood, actions: (@Composable () -> Unit)? = null) {
     ShadowCard(padding = 0.dp) {
         Column(Modifier.padding(14.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SelectionContainer { Text(food.name,style = MaterialTheme.typography.titleMedium) }
             val portion = listOfNotNull(food.quantity,food.unit).joinToString(" ")
             if (portion.isNotBlank()) Text(portion,style = MaterialTheme.typography.titleLarge)
-            food.metric("consumed_fraction")?.let { fraction ->
+            val portionFraction = food.metric("consumed_fraction")
+            portionFraction?.let { fraction ->
                 Text("食用 ${fraction.movePointRight(2).stripTrailingZeros().toPlainString()}%",style = MaterialTheme.typography.labelLarge)
                 ValueBar(valueFraction(fraction,BigDecimal.ONE), Mark.Meal)
             }
             val measures = food.nutrients.filter { it.first != nutrientFields["consumed_fraction"] }
             if (measures.isNotEmpty()) {
-                Text(if (food.estimated) "原份量计量 · 估算" else "原份量计量",style = MaterialTheme.typography.labelMedium)
+                var consumed by rememberSaveable(food.name, portionFraction?.toPlainString()) { mutableStateOf(false) }
+                if (portionFraction != null && portionFraction >= BigDecimal.ZERO && portionFraction < BigDecimal.ONE) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ShadowFilterChip(!consumed, { consumed = false }, { Text("原份量") })
+                        ShadowFilterChip(consumed, { consumed = true }, { Text("实际食用") })
+                    }
+                }
+                val basis = if (consumed) "按食用比例折算" else "原份量计量"
+                Text(if (food.estimated) "$basis · 估算" else basis, style = MaterialTheme.typography.labelMedium)
                 ValueFacts(measures.map { (label,value) ->
                     val unit = label.substringAfter("（","").substringBefore("）")
-                    label.substringBefore("（") to listOf(value,unit).filter(String::isNotBlank).joinToString(" ")
+                    val actual = if (consumed && portionFraction != null) value.toBigDecimalOrNull()?.multiply(portionFraction)?.stripTrailingZeros()?.toPlainString() else null
+                    label.substringBefore("（") to listOf(actual ?: value,unit).filter(String::isNotBlank).joinToString(" ")
                 })
             }
             food.evidence?.let { Text("依据 · $it",style = MaterialTheme.typography.bodySmall) }

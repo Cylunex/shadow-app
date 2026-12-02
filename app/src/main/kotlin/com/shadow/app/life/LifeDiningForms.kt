@@ -20,8 +20,10 @@ import java.time.LocalDate
     var shop by rememberSaveable(merchant) { mutableStateOf(merchant) }
     var name by rememberSaveable(query) { mutableStateOf(query) }
     val submit = { search(shop.trim(), name.trim()) }
-    ShadowSearchBar(shop, { shop = it }, "门店", onSubmit = submit, submitEnabled = enabled)
-    if (showQuery) ShadowSearchBar(name, { name = it }, "菜名或别名", onSubmit = submit, submitEnabled = enabled)
+    ShadowSearchBar(shop, { shop = it.take(160) }, "门店", onSubmit = submit, submitEnabled = enabled,
+        onClear = { shop = ""; search("", name.trim()) })
+    if (showQuery) ShadowSearchBar(name, { name = it.take(160) }, "菜名或别名", onSubmit = submit, submitEnabled = enabled,
+        onClear = { name = ""; search(shop.trim(), "") })
 }
 
 @Composable internal fun DiningDishDetail(body:JSONObject,row:JSONObject,open:(String,String)->Unit) {

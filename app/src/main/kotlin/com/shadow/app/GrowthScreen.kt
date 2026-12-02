@@ -7,17 +7,20 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 @Composable internal fun GrowthScreen(state: ScreenState, vm: BotViewModel) {
     val growth = state.bot.growth
     val page = growth.page?.takeIf { it.entryId == state.bot.selected }
-    // Equality preserves reading position across unchanged legacy full responses too.
-    val list = remember(page) { LazyListState() }
+    // The initial tab follows available material. Selections are scoped to the current persona.
+    var readingChoice by rememberSaveable(state.bot.selected, page?.personaId) { mutableStateOf<Boolean?>(null) }
+    val reading = readingChoice ?: (page != null && page.habits.isEmpty() && page.views.isNotEmpty())
+    val list = remember(page, reading) { LazyListState() }
     var expanded by remember(page) { mutableStateOf<Set<Int>>(emptySet()) }
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item { Text("从真实相处中沿用的习惯，以及从阅读中形成的看法。它们会随你的补充和新材料变化。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if ("growth" !in state.bot.capabilities) item { Text("当前服务尚未开放成长手记。") }
         else {
             if (growth.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -25,38 +28,50 @@ import androidx.compose.ui.unit.dp
             if (page == null && growth.error == null && state.bot.syncIssue != null) item { Text("连接暂时不可用，恢复后会重新读取手记。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (page != null) {
                 item {
-                    Text("${page.personaName}的相处习惯", style = MaterialTheme.typography.titleLarge)
-                    Text("来自你明确说过的聊天偏好。仅列出现在仍适用的部分。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (page.habits.isEmpty()) item { Text("暂时没有可沿用的相处习惯，不代表没有共同记忆。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                itemsIndexed(page.habits, key = { index, _ -> "habit:$index" }) { index, habit ->
-                    ShadowCard(padding = 16.dp) {
-                        Text(if (habit.scope == "day") "今天适用" else if (habit.scope == "persistent") "持续沿用" else "当前适用", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(habit.text, style = MaterialTheme.typography.titleMedium)
-                        if (habit.quote.isNotBlank()) {
-                            EvidenceExcerpt("依据原话", habit.quote)
-                        }
-                        AssistantAction("带回聊天补充", { vm.discussGrowth(page, "habit", index) })
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        BotAvatar(page.personaName, page.personaId)
+                        Text("${page.personaName}的手记", style = MaterialTheme.typography.headlineSmall)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ShadowFilterChip(!reading, { readingChoice = false }, label = { Text("相处习惯 ${page.habits.size}") })
+                        ShadowFilterChip(reading, { readingChoice = true }, label = { Text("阅读看法 ${page.views.size}") })
                     }
                 }
-                item {
-                    Text("阅读中形成的看法", style = MaterialTheme.typography.titleLarge)
-                    Text("这是伙伴的看法，材料摘录是依据，不代表亲身经历。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (page.views.isEmpty()) item { Text("暂时没有可回查材料的阅读看法。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                itemsIndexed(page.views, key = { index, _ -> "view:$index" }) { index, view ->
-                    ShadowCard(padding = 16.dp) {
-                        Text(view.topic, style = MaterialTheme.typography.titleMedium)
-                        Text(if (view.maturity == "established") "有多份材料支持" else "初步看法", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        SelectionContainer { Text(view.text) }
-                        TextButton(onClick = { expanded = if (index in expanded) expanded - index else expanded + index }) { Text(if (index in expanded) "收起阅读依据" else "查看阅读依据") }
-                        if (index in expanded) {
-                            EvidenceExcerpt(view.sourceTitle.ifBlank { "阅读材料" }, view.evidenceQuote.ifBlank { "暂无可显示的摘录。" })
+                if (!reading) {
+                    if (page.habits.isEmpty()) item { Text("暂时没有可沿用的相处习惯，不代表没有共同记忆。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    val habits = page.habits.withIndex().groupBy { it.value.scope }.entries.sortedBy {
+                        when (it.key) { "day" -> 0; "persistent" -> 2; else -> 1 }
+                    }
+                    for ((scope, group) in habits) {
+                        item { Text(when (scope) { "day" -> "今天适用"; "persistent" -> "持续沿用"; else -> "当前适用" },
+                            style = MaterialTheme.typography.titleMedium, color = Mark.Assistant.ink) }
+                        items(group.size, key = { "habit:${group[it].index}" }) { offset ->
+                            val (index, habit) = group[offset]
+                            ShadowCard(padding = 16.dp) {
+                                Text(habit.text, style = MaterialTheme.typography.titleLarge)
+                                if (habit.quote.isNotBlank()) EvidenceExcerpt("你当时说", habit.quote)
+                                AssistantAction("带回聊天补充", { vm.discussGrowth(page, "habit", index) })
+                            }
                         }
-                        AssistantAction("带回聊天讨论", { vm.discussGrowth(page, "view", index) })
+                    }
+                } else {
+                    if (page.views.isEmpty()) item { Text("暂时没有可回查材料的阅读看法。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    itemsIndexed(page.views, key = { index, _ -> "view:$index" }) { index, view ->
+                        ShadowCard(padding = 16.dp) {
+                            Text(if (view.maturity == "established") "有多份材料支持" else "初步看法",
+                                style = MaterialTheme.typography.labelMedium, color = Mark.Library.ink)
+                            Text(view.topic, style = MaterialTheme.typography.titleLarge)
+                            SelectionContainer { Text(view.text) }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            TextButton(onClick = { expanded = if (index in expanded) expanded - index else expanded + index }) {
+                                Text(if (index in expanded) "收起阅读依据" else "查看阅读依据")
+                            }
+                            if (index in expanded) EvidenceExcerpt(view.sourceTitle.ifBlank { "阅读材料" }, view.evidenceQuote.ifBlank { "暂无可显示的摘录。" })
+                            AssistantAction("带回聊天讨论", { vm.discussGrowth(page, "view", index) })
+                        }
                     }
                 }
-                item { Text("只展示当前人格可用的少量手记。带回聊天后可编辑，再由你发送。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             item { TextButton(onClick = vm::reloadGrowth, enabled = !growth.loading && !state.bot.needsLogin) { Text("重新读取手记") } }
         }

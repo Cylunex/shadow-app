@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -59,6 +60,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
 
 @Composable internal fun FoliantPerformanceView(read: suspend (String, String) -> JSONObject, onDenied: (ApiFailure) -> Unit) {
     var days by rememberSaveable { mutableIntStateOf(30) }
+    var series by rememberSaveable { mutableStateOf("市值") }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val list = key(days) { rememberLazyListState() }
     BackHandler(selected != null) { selected = null }
@@ -98,12 +100,31 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                 item(key = "heading") { FolioHeading("估值走势", refresh) }
                 item(key = "latest") { SnapshotHeader(history.last()) }
                 item(key = "range") {
+                    val choices = listOf("市值", "持仓成本", "持仓盈亏率")
+                    var choosing by remember { mutableStateOf(false) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("估值历史", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        Box {
+                            TextButton(onClick = { choosing = true }) {
+                                Text(series); Icon(Icons.Outlined.ArrowDropDown, "选择趋势指标")
+                            }
+                            DropdownMenu(choosing, { choosing = false }) {
+                                choices.forEach { choice -> DropdownMenuItem(text = { Text(choice) },
+                                    onClick = { series = choice; choosing = false }) }
+                            }
+                        }
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         for ((period, label) in listOf(30 to "近30天", 90 to "近90天", 0 to "全部")) {
                             ShadowFilterChip(selected = days == period, onClick = { days = period }, label = { Text(label) })
                         }
                     }
-                    DatedInvestmentChart(visible.map { it.day to it.marketValue }, "市值", " 元")
+                    val points = visible.map { point -> point.day to when (series) {
+                        "持仓成本" -> point.cost
+                        "持仓盈亏率" -> point.pnlRatio?.movePointRight(2)
+                        else -> point.marketValue
+                    } }
+                    DatedInvestmentChart(points, series, if (series == "持仓盈亏率") "%" else " 元")
                 }
                 item(key = "header") {
                     Text("估值记录 · ${visible.size} 份", style = MaterialTheme.typography.titleMedium)

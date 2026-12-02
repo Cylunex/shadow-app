@@ -49,6 +49,8 @@ class BotScreenTest {
         shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, com.shadow.app.life.JournalTestKeys::class])
     fun homePromotesRealReadingsAndPersistsCardOrderAcrossNavigation() {
         val app = compose.activity.application as com.shadow.life.ShadowApp
+        app.getSharedPreferences("shadow_overview_layout", android.content.Context.MODE_PRIVATE).edit()
+            .putString("order", "Workload,Steps,Spending,Portfolio").apply()
         val day = java.time.LocalDate.now()
         val server = java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))
         val worker = kotlin.concurrent.thread(isDaemon = true) {
@@ -92,6 +94,10 @@ class BotScreenTest {
                 compose.onNodeWithText("概览").performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("5,214 步").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("65%").assertIsDisplayed()
+                val shortcuts = compose.onNodeWithText("全部").getUnclippedBoundsInRoot()
+                val scale = compose.onNodeWithText("称重").getUnclippedBoundsInRoot()
+                assertTrue("称重入口应在常用入口下方", scale.top >= shortcuts.bottom)
+                compose.onNodeWithText("Losna").assertDoesNotExist()
                 val metricCard = compose.onNodeWithText("今日净支出").getUnclippedBoundsInRoot()
                 val navigation = compose.onNodeWithText("概览").getUnclippedBoundsInRoot()
                 screenshot("dashboard-$name")
@@ -127,7 +133,7 @@ class BotScreenTest {
             list.performScrollToNode(hasText("编辑"))
             compose.onNodeWithText("编辑").performClick()
             compose.onNodeWithContentDescription("上移今日步数").assertIsNotEnabled()
-            compose.onNodeWithContentDescription("下移进行中的事项").assertIsNotEnabled()
+            compose.onNodeWithContentDescription("下移股票组合市值").assertIsNotEnabled()
             compose.onNodeWithContentDescription("下移今日步数").performClick()
             compose.onNodeWithText("完成").performClick()
             compose.onNodeWithText("我的").performClick()
@@ -426,6 +432,7 @@ class BotScreenTest {
         compose.onNodeWithText("今天适用").assertIsDisplayed()
         compose.onNodeWithText("今天回复简短一点。").assertIsDisplayed()
         screenshot("growth-habits-320")
+        compose.onNodeWithText("阅读看法 1").performClick()
         compose.onNodeWithText("查看阅读依据").performScrollTo().performClick()
         compose.onNodeWithText("合成电台录音").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("材料里保留了钟声之间的短暂安静。").performScrollTo().assertIsDisplayed()
@@ -437,6 +444,7 @@ class BotScreenTest {
         val state = mutableStateOf(ScreenState(destination = Destination.Growth,
             bot = bot.copy(selected = "assistant", capabilities = bot.capabilities + "growth", growth = GrowthState(active = true, page = page))))
         compose.setContent { BotTheme { BotScreen(state.value, vm) } }
+        compose.onNodeWithText("阅读看法 1").performClick()
         compose.onNodeWithText("查看阅读依据").performScrollTo().performClick()
         compose.onNodeWithText("合成电台录音").performScrollTo().assertIsDisplayed()
         compose.runOnIdle { state.value = state.value.copy(bot = state.value.bot.copy(growth = state.value.bot.growth.copy(page = page.copy()))) }

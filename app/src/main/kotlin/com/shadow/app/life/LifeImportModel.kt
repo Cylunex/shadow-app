@@ -112,6 +112,20 @@ internal class LifeImportModel(application: Application, private val saved: Save
         val data = get(account, "/api/money/import-month?period=$month")
         return importMonthSummary(data, month)
     }
+    suspend fun matchedEntry(account: ProductSession, id: String): JSONObject {
+        require(owner == account) { "生活账号已变化。" }
+        val target = DayRecordTarget("money", "money_entry", importId(id), null)
+        val record = get(account, requireNotNull(target.path))
+        val entry = record.getJSONObject("money_entry")
+        require(record.getString("record_id") == entry.getString("record_id") && id in setOf(entry.getString("id"), entry.getString("record_id"))) {
+            "已有流水与所选记录不符。"
+        }
+        return JSONObject(entry.toString()).apply {
+            for (key in listOf("occurred_on", "occurred_at", "time_zone")) {
+                if (isNull(key)) record.importText(key)?.let { put(key, it) }
+            }
+        }
+    }
 
     private suspend fun loadHistory(o: ProductSession, next: String?) {
         val data = get(o,"/api/money/imports?limit=25"+(next?.let { "&cursor=${Uri.encode(it)}" } ?: ""))

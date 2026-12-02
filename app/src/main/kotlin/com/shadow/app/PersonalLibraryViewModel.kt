@@ -17,7 +17,7 @@ import org.json.JSONObject
 
 internal class PersonalLibraryViewModel(
     application: Application,
-    private val store: PersonalLibraryStore,
+    val store: PersonalLibraryStore,
     private val readDraftText: () -> String?,
     private val writeDraftText: (String) -> Unit,
 ) : AndroidViewModel(application) {

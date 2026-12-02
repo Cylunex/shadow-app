@@ -57,6 +57,7 @@ import kotlinx.coroutines.launch
         it.archived == archived && (query.isBlank() || it.name.contains(query.trim(), true) || it.preview.contains(query.trim(), true)) &&
             (!activeOnly || it.activeWorks > 0)
     }.sortedByDescending { it.lastMessageAt }
+    val pendingCounts = remember(state.bot.pending) { state.bot.pending.groupingBy { it.entryId }.eachCount() }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         if (state.sharedText != null || state.sharedUris.isNotEmpty() || state.sharedResource != null) Surface(color = Mark.Assistant.wash) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
@@ -123,14 +124,28 @@ import kotlinx.coroutines.launch
                     else if ("createRole" in state.bot.capabilities) Button(onClick = { vm.navigate(Destination.CreateRole) }) { Text("添加伙伴") }
                 }
             }
-            itemsIndexed(roles, key = { _, role -> role.id }) { index, role ->
-                if (index > 0) HorizontalDivider(Modifier.padding(start = 86.dp, end = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                val draft = state.drafts[role.id].orEmpty().ifBlank {
-                    state.resourceDrafts[role.id]?.let { "卡片 · ${it.title.ifBlank { it.ref.label }}" }.orEmpty()
+            val priority = roles.groupBy { role ->
+                when {
+                    role.id in pendingCounts -> "待确认"
+                    !state.drafts[role.id].isNullOrBlank() || state.resourceDrafts[role.id] != null || !state.attachmentDrafts[role.id].isNullOrEmpty() -> "草稿"
+                    else -> "最近对话"
                 }
-                val replacement = state.resourceDrafts[role.id]?.takeIf { state.sharedResource != null && it.ref != state.sharedResource.ref }
-                ContactRow(role, state.bot.pending.count { it.entryId == role.id }, draft, state.attachmentDrafts[role.id].orEmpty().size,
-                    replacement?.let { it.title.ifBlank { it.ref.label } }) { vm.open(role) }
+            }
+            for (label in listOf("待确认", "草稿", "最近对话")) {
+                val group = priority[label] ?: continue
+                if (priority.size > 1) item(key = "section:$label") {
+                    Text(label, Modifier.padding(start = 20.dp, top = 14.dp, bottom = 2.dp),
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                itemsIndexed(group, key = { _, role -> "contact:${role.id}" }) { index, role ->
+                    if (index > 0) HorizontalDivider(Modifier.padding(start = 86.dp, end = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    val draft = state.drafts[role.id].orEmpty().ifBlank {
+                        state.resourceDrafts[role.id]?.let { "卡片 · ${it.title.ifBlank { it.ref.label }}" }.orEmpty()
+                    }
+                    val replacement = state.resourceDrafts[role.id]?.takeIf { state.sharedResource != null && it.ref != state.sharedResource.ref }
+                    ContactRow(role, pendingCounts[role.id] ?: 0, draft, state.attachmentDrafts[role.id].orEmpty().size,
+                        replacement?.let { it.title.ifBlank { it.ref.label } }) { vm.open(role) }
+                }
             }
         }
     }

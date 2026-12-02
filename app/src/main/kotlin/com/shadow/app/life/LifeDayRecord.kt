@@ -117,9 +117,12 @@ internal fun dayRecordForCard(kind: String, id: String, parent: String?): DayRec
 }
 
 internal data class RefundSource(val id: String, val currency: String)
+internal data class PurchasedLine(val name: String, val quantity: String?, val amount: String?)
+internal data class RelatedReading(val id: String?, val label: String, val value: String, val automatic: Boolean)
 internal data class DayRecordDetail(
     val title: String, val fields: List<Pair<String, String>>, val mealDate: LocalDate? = null,
     val links: List<Pair<String, DayRecordTarget>> = emptyList(), val refundable: RefundSource? = null, val timeZone: String? = null,
+    val goods: List<PurchasedLine> = emptyList(), val observations: List<RelatedReading> = emptyList(),
 )
 
 private fun JSONObject.field(key: String): String? = when (val value = opt(key)) {
@@ -143,7 +146,7 @@ private val valueNames = mapOf(
     "confirmed" to "已确认", "pending" to "待确认", "changed" to "已变更", "refunded" to "已退款", "waitlisted" to "候补",
     "app_usage" to "应用使用", "screen_text" to "屏幕文字", "stay" to "停留", "manual" to "手动记录", "recording" to "录音",
 )
-internal fun lifeRecordLabel(value: String?) = value?.let { valueNames[it] ?: it }
+internal fun lifeRecordLabel(value: String?) = value?.let { valueNames[it] ?: bodyMetrics[it] ?: it }
 
 private val stamp = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm")
 private fun timeOf(value: String?, zone: ZoneId): String? = value?.let { Instant.parse(it).atZone(zone).format(stamp) }
@@ -157,6 +160,8 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
     check(path != null)
     val fields = mutableListOf<Pair<String, String>>()
     val links = mutableListOf<Pair<String, DayRecordTarget>>()
+    val goods = mutableListOf<PurchasedLine>()
+    val observations = mutableListOf<RelatedReading>()
     var refundable: RefundSource? = null
     var timeZone: String? = null
     fun link(label: String, next: DayRecordTarget) { if (next.path != null && next != this) links += label to next }
@@ -205,7 +210,7 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
             for (line in json.getJSONArray("purchase_items").objects()) {
                 val quantity = line.numberWithUnit("quantity", "unit")
                 val amount = line.field("line_amount")?.let { lifeMoneyText(it, purchase.getString("currency")) }
-                add("商品", listOfNotNull(line.getString("raw_name"), quantity, amount).joinToString(" · "))
+                goods += PurchasedLine(line.getString("raw_name"), quantity, amount)
             }
             purchase.field("merchant") ?: "购买详情"
         } else {
@@ -224,7 +229,13 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
         "health" -> {
             val fact = json.getJSONObject("fact")
             check(json.getString("kind") == kind && (fact.field("id") == id || kind == "observation" && fact.field("raw_id") == id))
-            val label = lifeRecordLabel(fact.field("label") ?: fact.field("metric") ?: fact.field("metric_key"))
+            fun metricName(row: JSONObject): String? {
+                val key = row.field("metric") ?: row.field("metric_key")
+                return if (key in setOf("lab_value", "fitness_value")) row.field("original_field") ?: lifeRecordLabel(key)
+                    else lifeRecordLabel(row.field("label") ?: key)
+            }
+            val label = metricName(fact)
+            if (fact.optBoolean("autofilled")) add("数值来源", "自动填入")
             add("测量值", fact.numberWithUnit("value", "unit"))
             append(fact, "记录日期" to "occurred_on", "起床日期" to "wake_date", "总时长（分钟）" to "total_minutes",
                 "步数" to "steps", "活动分钟数" to "active_minutes", "运动时长（分钟）" to "duration_minutes",
@@ -235,7 +246,8 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
                 add(caption, timeOf(fact.field(key), fact.zone()))
             }
             fact.optJSONArray("related_observations")?.objects()?.filter { it.field("id") != fact.field("id") }?.forEach {
-                add(lifeRecordLabel(it.field("metric_key")) ?: "关联指标", it.numberWithUnit("value", "unit"))
+                val value = it.numberWithUnit("value", "unit")
+                if (value != null) observations += RelatedReading(it.field("id"), metricName(it) ?: "关联指标", value, it.optBoolean("autofilled"))
             }
             label ?: when (kind) {
                 "sleep_session" -> "睡眠记录"; "workout_session" -> fact.field("session_type")?.let(::trainingType) ?: "运动记录"
@@ -330,7 +342,7 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
     if (domain == "money") json.optJSONArray("related_records")?.objects()?.forEach {
         link(it.getString("title"), DayRecordTarget(it.getString("domain"), it.getString("kind"), it.getString("id"), null))
     }
-    return DayRecordDetail(title, fields, links = links, refundable = refundable, timeZone = timeZone)
+    return DayRecordDetail(title, fields, links = links, refundable = refundable, timeZone = timeZone, goods = goods, observations = observations)
 }
 
 

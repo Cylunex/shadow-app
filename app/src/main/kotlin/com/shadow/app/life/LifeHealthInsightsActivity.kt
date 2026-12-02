@@ -91,8 +91,8 @@ class LifeHealthInsightsActivity:ComponentActivity() {
                             })
                         }
                         "activity","sleep"->InsightDaily(store,day,tab=="sleep",record,training={
-                            open(LifeTrainingActivity.intent(this@LifeHealthInsightsActivity,s,date=day))
-                        },recovery={open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Recovery,date=day))})
+                            open(LifeTrainingActivity.intent(this@LifeHealthInsightsActivity,s,date=it))
+                        },recovery={open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Recovery,date=it))})
                         "diet"->if(meal!=null)Column(Modifier.padding(horizontal = 20.dp)) { InsightRead(meal,{store.meal(meal)}){MealNutritionRead(it)} }
                             else DietPeriodRead(store,day,ZoneId.systemDefault(),{base,refresh->DietDiaryActions(app,s,base,refresh)}){id->
                                 open(intent(this@LifeHealthInsightsActivity,s,"diet",day,id))
@@ -119,9 +119,12 @@ class LifeHealthInsightsActivity:ComponentActivity() {
 }
 @Composable internal fun InsightChoices(labels: Map<String, String>, selected: String,
     inset: androidx.compose.ui.unit.Dp = 20.dp, pick: (String) -> Unit) {
-    LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = inset),
+    val keys = labels.keys.toList()
+    val selectedIndex = keys.indexOf(selected)
+    val state = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = if (selectedIndex <= 1) 0 else selectedIndex)
+    LazyRow(Modifier.fillMaxWidth(), state = state, contentPadding = PaddingValues(horizontal = inset),
         horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        items(labels.keys.toList(), key = { it }) { id ->
+        items(keys, key = { it }) { id ->
             ShadowFilterChip(selected == id, { pick(id) }, label = { Text(labels.getValue(id)) })
         }
     }
@@ -131,13 +134,14 @@ class LifeHealthInsightsActivity:ComponentActivity() {
 }
 internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value).trimEnd('0').trimEnd('.')
 @Composable internal fun InsightChart(values: List<Pair<LocalDate, Double>>, daily: Boolean = false,
-    ink: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary) {
+    ink: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary, selected: LocalDate? = null) {
     if (values.isEmpty()) return
     val first = values.minOf { it.first }
     val last = values.maxOf { it.first }
     val low = values.minOf { it.second }
     val high = values.maxOf { it.second }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val surface = MaterialTheme.colorScheme.surface
     val rule = MaterialTheme.colorScheme.outlineVariant
     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         Column(Modifier.height(96.dp), verticalArrangement = if (low == high) Arrangement.Center else Arrangement.SpaceBetween) {
@@ -161,7 +165,11 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
                 pts.zipWithNext().forEachIndexed { index, (a,b) ->
                     if (!daily || values[index].first.plusDays(1)==values[index+1].first) drawLine(ink,a,b,2.dp.toPx())
                 }
-                pts.forEach { drawCircle(ink,2.5.dp.toPx(),it) }
+                pts.forEachIndexed { i, point ->
+                    val active = values[i].first == selected
+                    drawCircle(ink,if (active) 4.5.dp.toPx() else 2.5.dp.toPx(),point)
+                    if (active) drawCircle(surface,2.dp.toPx(),point)
+                }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = if (first == last) Arrangement.Center else Arrangement.SpaceBetween) {
                 Text(first.toString(), style = MaterialTheme.typography.labelSmall, color = muted)

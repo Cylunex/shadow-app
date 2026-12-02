@@ -18,6 +18,7 @@ import com.shadow.bot.ProjectDirectory
     var revision by remember(directory, project) { mutableIntStateOf(0) }
     val result = readDomainData(directory, project, revision, readable && directory.projectActivity, read)
     val activity = result.value
+    var selectedPartner by remember(directory, project) { mutableStateOf<String?>(null) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -34,9 +35,20 @@ import com.shadow.bot.ProjectDirectory
             activity == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             activity.messages.isEmpty() && activity.works.isEmpty() -> item { Text("这个项目还没有对话或事项。") }
             else -> {
-                item { Text("最近对话 · ${activity.messages.size}", style = MaterialTheme.typography.titleMedium) }
-                if (activity.messages.isEmpty()) item { Text("暂无此项目的对话。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                items(activity.messages) { message ->
+                val partners = (activity.messages.map { it.entryId to it.entryName } + activity.works.map { it.entryId to it.entryName }).toMap()
+                val partner = selectedPartner?.takeIf { it in partners }
+                val messages = activity.messages.filter { partner == null || it.entryId == partner }
+                val works = activity.works.filter { partner == null || it.entryId == partner }
+                if (partners.size > 1) item {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ShadowFilterChip(partner == null, { selectedPartner = null }, label = { Text("全部伙伴") })
+                        for ((id, name) in partners) ShadowFilterChip(partner == id, { selectedPartner = id },
+                            label = { Text(name.ifBlank { "伙伴" }) })
+                    }
+                }
+                item { Text("最近对话 · ${messages.size}", style = MaterialTheme.typography.titleMedium) }
+                if (messages.isEmpty()) item { Text("当前范围暂无对话。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                items(messages) { message ->
                     val author = if (message.role == "user") "我" else message.entryName
                     val meta = listOf("与${message.entryName}的对话", contactTime(message.at).takeIf { message.at > 0 })
                         .filterNotNull().joinToString(" · ")
@@ -45,11 +57,11 @@ import com.shadow.bot.ProjectDirectory
                             modifier = Modifier.fillMaxWidth(.9f), fromUser = message.role == "user")
                     }
                 }
-                item { Text("最近事项 · ${activity.works.size}", style = MaterialTheme.typography.titleMedium) }
-                if (activity.works.isEmpty()) item { Text("暂无此项目的事项。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                items(activity.works) { work ->
+                item { Text("最近事项 · ${works.size}", style = MaterialTheme.typography.titleMedium) }
+                if (works.isEmpty()) item { Text("当前范围暂无事项。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                items(works) { work ->
                     val state = work.state.takeIf(String::isNotBlank)?.let(::workState) ?: "暂无状态"
-                    ActivityEntry(title = work.goal.ifBlank { "事项 ${work.id}" }, meta = "${work.entryName} · $state", preview = "",
+                    ActivityEntry(title = work.goal.ifBlank { "事项 ${work.id}" }, meta = work.entryName, preview = "", status = state,
                         detailLabel = "事项结果", detail = work.result.ifBlank { "尚无结果。" }, modifier = Modifier.fillMaxWidth())
                 }
             }
@@ -58,12 +70,15 @@ import com.shadow.bot.ProjectDirectory
 }
 
 @Composable private fun ActivityEntry(title: String, meta: String, preview: String, detailLabel: String, detail: String,
-    modifier: Modifier = Modifier, fromUser: Boolean = false) {
+    modifier: Modifier = Modifier, fromUser: Boolean = false, status: String? = null) {
     var expanded by remember(title, meta, preview, detail) { mutableStateOf(false) }
     ShadowCard(modifier = modifier, onClick = { expanded = !expanded }, padding = 16.dp,
         color = if (fromUser) Mark.Assistant.wash else MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                if (status != null) WorkStatusPill(status)
+                Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
             if (expanded) {
                 Text(detailLabel, style = MaterialTheme.typography.labelMedium)

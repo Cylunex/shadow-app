@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowCard
 import com.shadow.app.Mark
 import com.shadow.app.ShadowTextField
@@ -264,9 +265,28 @@ class LifeInboxActivity : ComponentActivity() {
     onRefresh: () -> Unit, onLogin: () -> Unit, onTarget: (NoticeDestination, ProductSession) -> Unit,
     onPermission: () -> Unit = {}, deviceEnabled: Boolean = false) {
     val state = inbox.state
-    Scaffold(topBar = { TopAppBar(title = { Text("提醒收件箱") }, navigationIcon = {
-        IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
+    val account = state.session
+    var lastAccountId by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastSubjectId by rememberSaveable { mutableStateOf<String?>(null) }
+    val accountId = account?.accountId ?: lastAccountId
+    val subjectId = account?.subjectId ?: lastSubjectId
+    var showSettings by rememberSaveable(accountId, subjectId) { mutableStateOf(false) }
+    var unreadOnly by rememberSaveable(accountId, subjectId) { mutableStateOf(false) }
+    if (account != null) {
+        SideEffect { lastAccountId = account.accountId; lastSubjectId = account.subjectId }
+        state.preferencePending?.takeIf { it.receipt == ReadReceipt.Waiting }?.let { pending ->
+            LaunchedEffect(account, pending.id) { inbox.observePreferences(account, pending) }
+        }
+        for (notice in state.items) if (notice.receipt == ReadReceipt.Waiting && notice.commandId != null) key(notice.id) {
+            LaunchedEffect(account, notice.commandId) { inbox.observeUpdate(account, notice.id, notice.commandId) }
+        }
+    }
+    val settingsVisible = showSettings && account != null
+    androidx.activity.compose.BackHandler(settingsVisible) { showSettings = false }
+    Scaffold(topBar = { TopAppBar(title = { Text(if (settingsVisible) "提醒设置" else "提醒收件箱") }, navigationIcon = {
+        IconButton(onClick = { if (settingsVisible) showSettings = false else onExit() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
     }, actions = {
+        if (!showSettings && state.preferences != null) TextButton(onClick = { showSettings = true }) { Text("设置") }
         if (state.session != null) TextButton(onClick = onRefresh, enabled = !state.busy) { Text("刷新") }
     }) }) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(20.dp),
@@ -281,55 +301,60 @@ class LifeInboxActivity : ComponentActivity() {
                 else JournalError(message, inbox::retry)
             } }
             val preferences = state.preferences
-            if (preferences != null && state.session != null) item(key = "preferences") {
-                val pending = state.preferencePending
-                if (pending != null && pending.receipt == ReadReceipt.Waiting)
-                    LaunchedEffect(state.session, pending.id) { inbox.observePreferences(state.session, pending) }
-                InboxSettings(preferences, pending, state.busy, deviceEnabled, onPermission, inbox::savePreferences)
-            }
-            if (state.session != null && !state.busy && state.error == null && state.items.isEmpty()) item { Text("还没有生活提醒。") }
-            for ((day, notices) in state.items.groupBy { it.day }) {
-                if (day != null) item(key = "day-$day") { Text(day.toString(), style = MaterialTheme.typography.titleMedium) }
-                items(notices, key = { it.id }) { item ->
-                val owner = state.session
-                if (owner != null && item.commandId != null && item.receipt == ReadReceipt.Waiting) {
-                    LaunchedEffect(owner.accountId, owner.generation, item.commandId) { inbox.observeUpdate(owner, item.id, item.commandId) }
+            if (showSettings && preferences != null) {
+                item { InboxSettings(preferences, state.preferencePending, state.busy, deviceEnabled, onPermission, inbox::savePreferences) }
+            } else {
+                if (state.items.isNotEmpty()) item {
+                    val unread = state.items.count { !it.isRead }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ShadowFilterChip(!unreadOnly, { unreadOnly = false }, { Text("全部提醒") })
+                        ShadowFilterChip(unreadOnly, { unreadOnly = true }, { Text("未读 · $unread") })
+                    }
                 }
-                ShadowCard(padding = 0.dp) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val readStatus = when {
-                            item.receipt == ReadReceipt.Waiting -> "已保存在本机，等待同步"
-                            item.receipt == ReadReceipt.Failed -> "同步失败 · ${item.action.label}"
-                            item.snoozed -> "已推迟"
-                            item.isRead -> "已读"
-                            else -> "未读"
-                        }
-                        Text("${if (item.day == null) item.scheduled else item.scheduled.substringAfterLast(' ')} · $readStatus", style = MaterialTheme.typography.labelMedium,
-                            color = when {
-                                item.receipt == ReadReceipt.Failed -> MaterialTheme.colorScheme.error
-                                !item.isRead -> Mark.Money.ink
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            })
-                        Text(item.title, style = MaterialTheme.typography.titleMedium)
-                        if (item.body.isNotBlank()) Text(item.body)
-                        item.target?.let { target ->
-                            TextButton(onClick = { inbox.openTarget(item, onTarget) }) { Text(target.label) }
-                        }
-                        if (item.receipt == ReadReceipt.Failed) {
-                            TextButton(onClick = { inbox.update(item.id, item.action) }, enabled = !state.busy) { Text("重新同步") }
-                        } else if (item.receipt == null) {
-                            val readAction = if (item.isRead) NoticeAction.Unread else NoticeAction.Read
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { inbox.update(item.id, readAction) }, enabled = !state.busy) { Text(readAction.label) }
-                                var menu by rememberSaveable(item.id) { mutableStateOf(false) }
-                                Box {
-                                    TextButton(onClick = { menu = true }, enabled = !state.busy) { Text("更多操作") }
-                                    DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                                        for (action in listOf(NoticeAction.Snooze, NoticeAction.Dismiss)) {
-                                            DropdownMenuItem(text = { Text(action.label) }, onClick = {
-                                                menu = false
-                                                inbox.update(item.id, action)
-                                            })
+                val noticesToShow = if (unreadOnly) state.items.filterNot { it.isRead } else state.items
+                if (state.session != null && !state.busy && state.error == null && noticesToShow.isEmpty()) item {
+                    Text(if (unreadOnly) "已载入的提醒都已读。" else "还没有生活提醒。")
+                }
+                for ((day, notices) in noticesToShow.groupBy { it.day }) {
+                    if (day != null) item(key = "day-$day") { Text(day.toString(), style = MaterialTheme.typography.titleMedium) }
+                    items(notices, key = { it.id }) { item ->
+                        ShadowCard(padding = 0.dp) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val readStatus = when {
+                                    item.receipt == ReadReceipt.Waiting -> "已保存在本机，等待同步"
+                                    item.receipt == ReadReceipt.Failed -> "同步失败 · ${item.action.label}"
+                                    item.snoozed -> "已推迟"
+                                    item.isRead -> "已读"
+                                    else -> "未读"
+                                }
+                                Text("${if (item.day == null) item.scheduled else item.scheduled.substringAfterLast(' ')} · $readStatus", style = MaterialTheme.typography.labelMedium,
+                                    color = when {
+                                        item.receipt == ReadReceipt.Failed -> MaterialTheme.colorScheme.error
+                                        !item.isRead -> Mark.Money.ink
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    })
+                                Text(item.title, style = MaterialTheme.typography.titleMedium)
+                                if (item.body.isNotBlank()) Text(item.body)
+                                item.target?.let { target ->
+                                    TextButton(onClick = { inbox.openTarget(item, onTarget) }) { Text(target.label) }
+                                }
+                                if (item.receipt == ReadReceipt.Failed) {
+                                    TextButton(onClick = { inbox.update(item.id, item.action) }, enabled = !state.busy) { Text("重新同步") }
+                                } else if (item.receipt == null) {
+                                    val readAction = if (item.isRead) NoticeAction.Unread else NoticeAction.Read
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        TextButton(onClick = { inbox.update(item.id, readAction) }, enabled = !state.busy) { Text(readAction.label) }
+                                        var menu by rememberSaveable(item.id) { mutableStateOf(false) }
+                                        Box {
+                                            TextButton(onClick = { menu = true }, enabled = !state.busy) { Text("更多操作") }
+                                            DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                                                for (action in listOf(NoticeAction.Snooze, NoticeAction.Dismiss)) {
+                                                    DropdownMenuItem(text = { Text(action.label) }, onClick = {
+                                                        menu = false
+                                                        inbox.update(item.id, action)
+                                                    })
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -337,10 +362,9 @@ class LifeInboxActivity : ComponentActivity() {
                         }
                     }
                 }
-            }
-            }
-            if (state.next != null && state.error == null) item {
-                OutlinedButton(onClick = inbox::more, enabled = !state.busy) { Text("更多提醒") }
+                if (state.next != null && state.error == null) item {
+                    OutlinedButton(onClick = inbox::more, enabled = !state.busy) { Text("更多提醒") }
+                }
             }
         }
     }
@@ -348,37 +372,34 @@ class LifeInboxActivity : ComponentActivity() {
 
 @Composable private fun InboxSettings(value: InboxPreferences, pending: InboxPending?, busy: Boolean,
     deviceEnabled: Boolean, onPermission: () -> Unit, save: (InboxPreferences) -> Unit) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
     val shown = pending?.input?.let(InboxPreferences::parse) ?: value
     ShadowCard(padding = 0.dp) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起提醒设置" else "提醒设置") }
-            if (expanded) {
-                var enabled by rememberSaveable(shown.enabled) { mutableStateOf(shown.enabled) }
-                var start by rememberSaveable(shown.start) { mutableStateOf(shown.start.orEmpty()) }
-                var end by rememberSaveable(shown.end) { mutableStateOf(shown.end.orEmpty()) }
-                val editable = pending == null && !busy
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("生活提醒", Modifier.weight(1f))
-                    Switch(enabled, onCheckedChange = { enabled = it }, enabled = editable)
-                }
-                Text("静默时段 · ${shown.zone}", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ShadowTextField(start, { start = it }, Modifier.weight(1f), enabled = editable,
-                        singleLine = true, label = { Text("开始") }, placeholder = { Text("22:30") })
-                    ShadowTextField(end, { end = it }, Modifier.weight(1f), enabled = editable,
-                        singleLine = true, label = { Text("结束") }, placeholder = { Text("07:00") })
-                }
-                val next = shown.copy(enabled = enabled, start = start.trim().ifEmpty { null }, end = end.trim().ifEmpty { null })
-                val valid = runCatching { next.input() }.isSuccess
-                if (!valid) Text("请填写两个 HH:mm 时间，或同时留空。", color = MaterialTheme.colorScheme.error)
-                when (pending?.receipt) {
-                    null -> Button(onClick = { save(next) }, enabled = editable && valid && next != value) { Text("保存设置") }
-                    ReadReceipt.Waiting -> Text("提醒设置已保存在本机，等待同步")
-                    ReadReceipt.Failed -> TextButton(onClick = { save(shown) }, enabled = !busy) { Text("重新同步提醒设置") }
-                }
-                TextButton(onClick = onPermission) { Text(if (deviceEnabled) "系统通知设置" else "开启本机系统通知") }
+
+            var enabled by rememberSaveable(shown.enabled) { mutableStateOf(shown.enabled) }
+            var start by rememberSaveable(shown.start) { mutableStateOf(shown.start.orEmpty()) }
+            var end by rememberSaveable(shown.end) { mutableStateOf(shown.end.orEmpty()) }
+            val editable = pending == null && !busy
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("生活提醒", Modifier.weight(1f))
+                Switch(enabled, onCheckedChange = { enabled = it }, enabled = editable)
             }
+            Text("静默时段 · ${shown.zone}", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ShadowTextField(start, { start = it }, Modifier.weight(1f), enabled = editable,
+                    singleLine = true, label = { Text("开始") }, placeholder = { Text("22:30") })
+                ShadowTextField(end, { end = it }, Modifier.weight(1f), enabled = editable,
+                    singleLine = true, label = { Text("结束") }, placeholder = { Text("07:00") })
+            }
+            val next = shown.copy(enabled = enabled, start = start.trim().ifEmpty { null }, end = end.trim().ifEmpty { null })
+            val valid = runCatching { next.input() }.isSuccess
+            if (!valid) Text("请填写两个 HH:mm 时间，或同时留空。", color = MaterialTheme.colorScheme.error)
+            when (pending?.receipt) {
+                null -> Button(onClick = { save(next) }, enabled = editable && valid && next != value) { Text("保存设置") }
+                ReadReceipt.Waiting -> Text("提醒设置已保存在本机，等待同步")
+                ReadReceipt.Failed -> TextButton(onClick = { save(shown) }, enabled = !busy) { Text("重新同步提醒设置") }
+            }
+            TextButton(onClick = onPermission) { Text(if (deviceEnabled) "系统通知设置" else "开启本机系统通知") }
         }
     }
 }

@@ -16,9 +16,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -201,7 +203,25 @@ class InvestmentCaptureActivity : ComponentActivity() {
                         val status = state
                         val showDraftActions = submissionId == null && (status == null || draftVersion != null)
                         val evidence = capture.evidence
-                        Text("${evidence.date} · ${capture.screens.size} 屏 · ${evidence.rows.size} 行", style = MaterialTheme.typography.bodyMedium)
+                        var screen by rememberSaveable(key) { mutableIntStateOf(-1) }
+                        val slice = capture.screens.getOrNull(screen)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("${evidence.date} · ${capture.screens.size} 屏 · ${evidence.rows.size} 行",
+                                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.align(Alignment.CenterVertically))
+                            if (capture.screens.size > 1) {
+                                var selecting by remember { mutableStateOf(false) }
+                                Box {
+                                    TextButton(onClick = { selecting = true }) { Text(if (slice == null) "按采集屏查看" else "第 ${screen + 1} 屏") }
+                                    DropdownMenu(selecting, { selecting = false }) {
+                                        DropdownMenuItem(text = { Text("全部 ${evidence.rows.size} 行") }, onClick = { screen = -1; selecting = false })
+                                        capture.screens.forEachIndexed { i, page ->
+                                            DropdownMenuItem(text = { Text("第 ${i + 1} 屏 · 第 ${page.start + 1}–${page.endExclusive} 行") },
+                                                onClick = { screen = i; selecting = false })
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         warning?.let { Text("本屏未合并。$it", color = MaterialTheme.colorScheme.error) }
                         when {
                             status?.status == JournalStatus.COMMITTED -> TextButton(onClick = { openOriginal(active, key) }) { Text("查看已收存的原资料") }
@@ -211,9 +231,11 @@ class InvestmentCaptureActivity : ComponentActivity() {
                             }
                             status != null || submissionId != null -> Text("已保存到本机，等待同步到生活资料。")
                         }
-                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            itemsIndexed(evidence.rows) { index, row ->
-                                InvestmentEvidenceRow(evidence.scene, evidence.columns.zip(row), index)
+                        val visible = if (slice == null) evidence.rows else evidence.rows.subList(slice.start, slice.endExclusive)
+                        val visibleList = androidx.compose.runtime.key(screen) { rememberLazyListState() }
+                        LazyColumn(Modifier.weight(1f), state = visibleList, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            itemsIndexed(visible) { index, row ->
+                                InvestmentEvidenceRow(evidence.scene, evidence.columns.zip(row), (slice?.start ?: 0) + index)
                             }
                         }
                         if (submissionId == null) {

@@ -35,6 +35,16 @@ internal sealed interface CollectionPreview {
     data class Event(val domain: String) : CollectionPreview
 }
 
+internal fun lifeDomainMark(domain: String) = when (domain) {
+    "money", "finance", "imports" -> Mark.Money
+    "health", "reviews" -> Mark.Health
+    "travel" -> Mark.Travel
+    "meals", "kitchen", "dining" -> Mark.Meal
+    "library", "captures" -> Mark.Library
+    "assistant" -> Mark.Assistant
+    else -> Mark.Life
+}
+
 internal fun recordKindTitle(kind: String) = when (kind) {
     "project" -> "项目"; "action_completion" -> "行动"; "owned_item" -> "物品"; "owned_item_event" -> "物品经历"
     "meal" -> "餐食"; "purchase" -> "购买"; "money_entry" -> "收支"; "return_case" -> "售后"
@@ -111,13 +121,7 @@ internal fun recordKindTitle(kind: String) = when (kind) {
                     }
                 }
                 is CollectionPreview.Event -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val mark = when (data.domain) {
-                        "travel" -> Mark.Travel
-                        "health" -> Mark.Health
-                        "meals" -> Mark.Meal
-                        "plans" -> Mark.Life
-                        else -> Mark.Overview
-                    }
+                    val mark = lifeDomainMark(data.domain)
                     com.shadow.app.MarkTile(mark, 36.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         DataCaption(listOfNotNull(row.kindLabel, row.date, row.state).joinToString(" · "))

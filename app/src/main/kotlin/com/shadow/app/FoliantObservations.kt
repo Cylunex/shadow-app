@@ -4,6 +4,7 @@ import com.shadow.app.life.DataCaption
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -55,7 +56,7 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
                 item { Text("待确认期次", style = MaterialTheme.typography.titleLarge) }
                 val rows = due.filter { it.folioText("plan_id") == id }
                 if (rows.isEmpty()) item { Text("暂无待确认期次。") }
-                items(rows) { row -> InstallmentRow(row) }
+                installmentAgenda(rows)
             }
             else -> {
                 item {
@@ -70,9 +71,10 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
                 }
                 if (filter == "待确认") {
                     if (due.isEmpty()) item { Text("暂无待确认期次。") }
-                    items(due) { row ->
-                        val parent = plans.find { it.folioText("id") == row.folioText("plan_id") }
-                        InstallmentRow(row, if (parent == null) null else ({ open("plan/" + parent.getLong("id")) }))
+                    installmentAgenda(due) { row ->
+                        plans.find { it.folioText("id") == row.folioText("plan_id") }?.let { plan ->
+                            { open("plan/" + plan.getLong("id")) }
+                        }
                     }
                 } else {
                     val rows = if (filter == "全部") plans else plans.filter { it.planEnabled() }
@@ -96,13 +98,26 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
     }
 }
 
-@Composable private fun InstallmentRow(row: JSONObject, open: (() -> Unit)? = null) {
+private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, openPlan: (JSONObject) -> (() -> Unit)? = { null }) {
+    val days = rows.groupBy { it.folioText("execution_date") }.entries.sortedBy { it.key ?: "\uffff" }
+    for ((day, scheduled) in days) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FolioBadge(day?.let { "执行日 $it" } ?: "执行日待定", accent = true)
+                Text("${scheduled.size} 期", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        items(scheduled) { row -> InstallmentRow(row, openPlan(row)) }
+    }
+}
+
+@Composable private fun InstallmentRow(row: JSONObject, open: (() -> Unit)?) {
     val scheduled = row.folioText("scheduled_date")
     val execution = row.folioText("execution_date")
     val status = if (row.folioText("status") == "partial") "部分确认" else "待确认"
     ShadowCard(onClick = open, padding = 16.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            execution?.let { FolioBadge("执行日 $it", accent = true) }
             if (scheduled != null && scheduled != execution) Text("原计划 $scheduled", style = MaterialTheme.typography.bodySmall)
             Text(row.folioText("name") ?: row.folioText("code").orEmpty(), style = MaterialTheme.typography.titleMedium)
             Text(row.folioValue("amount", " 元") + " · " + status, style = MaterialTheme.typography.bodyLarge)
@@ -114,6 +129,9 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
     val groups = linkedMapOf("holdings" to "持仓", "formal_top5" to "正式候选", "formal_top15_watch" to "观察名单")
     var group by rememberSaveable { mutableStateOf("holdings") }
     val rows = remember(data, group) { data.folioRows(group) }
+    var unpricedOnly by rememberSaveable(group) { mutableStateOf(false) }
+    val unpriced = remember(rows) { rows.filter { it.opt("price_actionable") == false } }
+    val visible = if (unpricedOnly && unpriced.isNotEmpty()) unpriced else rows
     LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item { FolioHeading("盘中观察", refresh) }
         item {
@@ -127,10 +145,12 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 groups.forEach { (key, label) -> ShadowFilterChip(group == key, { group = key }, label = { Text(label) }) }
+                if (unpriced.isNotEmpty()) ShadowFilterChip(unpricedOnly, { unpricedOnly = !unpricedOnly },
+                    label = { Text("报价条件未满足 · ${unpriced.size}") })
             }
         }
         if (rows.isEmpty()) item { Text("这份快照没有${groups[group]}记录。") }
-        val observations = rows.groupBy { it.folioText("action_cn") ?: "状态未提供" }
+        val observations = visible.groupBy { it.folioText("action_cn") ?: "状态未提供" }
         for ((action, section) in observations) {
             item {
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,

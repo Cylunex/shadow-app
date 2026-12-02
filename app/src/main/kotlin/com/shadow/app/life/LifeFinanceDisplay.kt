@@ -1,5 +1,15 @@
 package com.shadow.app.life
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import java.time.LocalDate
+import java.time.YearMonth
+
 import com.shadow.app.Mark
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowFilterChip
@@ -87,6 +97,7 @@ internal fun ledgerAmount(raw: String, code: String, symbol: Boolean = true): St
     return (if (negative) "−" else "") + prefix + text
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun LedgerOverview(body: JSONObject, navigation: @Composable () -> Unit) {
     val totals = body.reviewRows("totals")
     if (totals.isEmpty()) Text("本月没有已确认的收支。")
@@ -101,7 +112,7 @@ internal fun ledgerAmount(raw: String, code: String, symbol: Boolean = true): St
     val days = body.reviewRows("days")
     val categories = body.reviewRows("categories")
     var daily by rememberSaveable { mutableStateOf(false) }
-    if (categories.isNotEmpty() && days.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (categories.isNotEmpty() && days.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ShadowFilterChip(!daily,{ daily = false },label = { Text("分类支出") })
         ShadowFilterChip(daily,{ daily = true },label = { Text("逐日净支出") })
     }
@@ -110,18 +121,83 @@ internal fun ledgerAmount(raw: String, code: String, symbol: Boolean = true): St
         if (days.isNotEmpty() && (daily || categories.isEmpty())) {
             val matched = days.filter { it.reviewText("currency") == currency }.sortedBy { it.getString("on") }
             if (matched.isNotEmpty()) Text("逐日净支出 · $currency", style = MaterialTheme.typography.titleMedium)
-            val maximum = matched.mapNotNull { it.decimal("net_spending") }.maxOrNull()
-            for (row in matched) {
-                val amount = row.getString("net_spending")
-                ValueEntry(row.getString("on"), ledgerAmount(amount, currency), listOfNotNull(row.reviewText("entries")?.let { "$it 笔记录" },
-                    "退款超过支出".takeIf { amount.toBigDecimal().signum() < 0 }).joinToString(" · "), valueFraction(amount.toBigDecimal(), maximum))
-            }
+            if (matched.isNotEmpty()) LedgerDayBreakdown(matched, currency)
         } else {
             val matched = categories.filter { it.reviewText("currency") == currency }.sortedByDescending { it.decimal("gross_expense") }
             if (matched.isNotEmpty()) Text("分类支出 · $currency", style = MaterialTheme.typography.titleMedium)
             for (row in matched) ValueEntry(row.reviewText("category") ?: "未分类", ledgerAmount(row.getString("gross_expense"), currency),
                 fraction = valueFraction(row.decimal("gross_expense"), total.decimal("gross_expense")))
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun LedgerDayBreakdown(days: List<JSONObject>, currency: String) {
+    val byDate = days.associateBy { LocalDate.parse(it.getString("on")) }
+    val latest = byDate.keys.max()
+    var selected by rememberSaveable(currency, latest.toString()) { mutableStateOf(latest.toString()) }
+    val date = LocalDate.parse(selected).takeIf { it in byDate } ?: latest
+    val row = byDate.getValue(date)
+    val peak = days.maxOf { it.getString("net_spending").toBigDecimal().abs() }
+    ShadowCard(padding = 14.dp) {
+        val month = YearMonth.from(date)
+        Text("${month.year} 年 ${month.monthValue} 月", style = MaterialTheme.typography.titleMedium)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+            if (maxWidth / 7 < (21f * scale + 7f).dp) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((day, entry) in byDate) ShadowFilterChip(day == date, { selected = day.toString() },
+                        label = { Text("${day.monthValue}/${day.dayOfMonth}") }, modifier = Modifier.semantics {
+                            contentDescription = "$day · 净支出 ${entry.getString("net_spending")} $currency"
+                        })
+                }
+            } else Column {
+                Row(Modifier.fillMaxWidth()) {
+                    for (weekday in listOf("一","二","三","四","五","六","日")) Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Text(weekday, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                val start = month.atDay(1).dayOfWeek.value - 1
+                val weeks = (start + month.lengthOfMonth() + 6) / 7
+                for (week in 0 until weeks) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    repeat(7) { weekday ->
+                        val number = week * 7 + weekday - start + 1
+                        if (number !in 1..month.lengthOfMonth()) Spacer(Modifier.weight(1f))
+                        else {
+                            val day = month.atDay(number)
+                            val entry = byDate[day]
+                            val amount = entry?.getString("net_spending")?.toBigDecimal()
+                            val isSelected = day == date
+                            val mark = if (amount != null && amount.signum() < 0) Mark.Health else Mark.Money
+                            val ink = mark.ink
+                            val shape = MaterialTheme.shapes.small
+                            val modifier = if (entry == null) Modifier else Modifier.selectable(isSelected, role = Role.Button) { selected = day.toString() }
+                                .semantics { contentDescription = "$day · 净支出 ${entry.getString("net_spending")} $currency" }
+                            Column(Modifier.weight(1f).clip(shape).then(when {
+                                isSelected -> Modifier.background(ink)
+                                entry != null -> Modifier.background(mark.wash)
+                                else -> Modifier
+                            }).then(modifier).heightIn(min = 44.dp).padding(3.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                Text(number.toString(), style = MaterialTheme.typography.titleSmall, color = when {
+                                    isSelected -> mark.wash
+                                    entry != null -> MaterialTheme.colorScheme.onSurface
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                })
+                                val fraction = valueFraction(amount?.abs(), peak)
+                                if (fraction != null && fraction > 0f) Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
+                                    Box(Modifier.fillMaxWidth(fraction).height(3.dp).clip(shape).background(if (isSelected) MaterialTheme.colorScheme.surface else ink))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalDivider()
+        val net = row.getString("net_spending")
+        DataCaption(listOfNotNull(date.toString(), row.reviewText("entries")?.let { "$it 笔" }).joinToString(" · "))
+        Text(ledgerAmount(net,currency), style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"))
+        if (net.toBigDecimal().signum() < 0) Text("退款超过支出", color = Mark.Health.ink)
     }
 }
 
@@ -151,12 +227,36 @@ internal fun ledgerAmount(raw: String, code: String, symbol: Boolean = true): St
         LifeFinanceSection.Prices -> ValueEntry(title, row.reviewText("unit_price")?.let {
             "$it ${row.getString("currency")}/${row.getString("base_unit")}"
         } ?: "尚不可比", listOfNotNull(row.reviewText("merchant"),row.getString("occurred_on")).joinToString(" · "), open = open)
+        LifeFinanceSection.Recurring -> ValueEntry(title, row.reviewText("amount")?.let {
+            val code = row.reviewText("currency")
+            listOfNotNull(ledgerAmount(it, code.orEmpty(), symbol = false), code).joinToString(" ")
+        } ?: "金额未记录", listOfNotNull(financeLabel(row.reviewText("cadence")),
+            row.reviewText("interval_days")?.let { "每 $it 天" }, row.reviewText("next_due_on")?.let { "下次 $it" }, financeLabel(row.reviewText("state")))
+            .filter(String::isNotBlank).joinToString(" · "), open = open)
+        LifeFinanceSection.Wishes -> ValueEntry(title, row.reviewText("expected_amount")?.let {
+            val code = row.reviewText("currency")
+            "预计 " + listOfNotNull(ledgerAmount(it, code.orEmpty(), symbol = false), code).joinToString(" ")
+        } ?: "预计金额未记录", listOfNotNull(financeLabel(row.reviewText("state")),
+            row.reviewText("intended_on")?.let { "计划 $it" }).filter(String::isNotBlank).joinToString(" · "), open = open)
         else -> ReviewRow(title, caption, open)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun FinanceRecordList(section: LifeFinanceSection, page: FinancePage, open: (String) -> Unit) {
-    val grouped = page.rows.groupBy { row -> when (section) {
+    var overOnly by rememberSaveable(section, page.period?.toString()) { mutableStateOf(false) }
+    val budgetsOver = if (section == LifeFinanceSection.Budgets) page.rows.filter {
+        it.getString("spent").toBigDecimal() > it.getString("amount").toBigDecimal()
+    } else emptyList()
+    if (section == LifeFinanceSection.Budgets && page.rows.isNotEmpty()) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ShadowFilterChip(!overOnly, { overOnly = false }, { Text("全部 ${page.rows.size}") })
+            ShadowFilterChip(overOnly, { overOnly = true }, { Text("超预算 ${budgetsOver.size}") })
+        }
+        if (overOnly && budgetsOver.isEmpty()) Text("本月没有超预算的分类。")
+    }
+    val rowsToShow = if (section == LifeFinanceSection.Budgets && overOnly) budgetsOver else page.rows
+    val grouped = rowsToShow.groupBy { row -> when (section) {
         LifeFinanceSection.Recurring -> financeLabel(row.reviewText("cadence"))
         LifeFinanceSection.Occurrences -> row.getString("effective_due_on")
         LifeFinanceSection.Wishes -> financeLabel(row.reviewText("state"))

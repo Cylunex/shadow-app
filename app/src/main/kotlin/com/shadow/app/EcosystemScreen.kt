@@ -226,7 +226,8 @@ internal class ProjectBrowseMemory {
                 TextButton(onClick = { if (readable) memory.refresh() else onRefreshConnection() },
                     enabled = !readable || project.preview == null || !pages.loading) { Text("重新读取") }
             }
-            Text(project.name, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (project.name != project.title && project.title.isNotBlank()) Text(project.name,
+                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(project.title.ifBlank { project.name }, style = MaterialTheme.typography.headlineSmall)
         }
         if (readable && native && project.weightTrend) item {
@@ -288,9 +289,23 @@ internal data class ProjectPages(
 }
 
 @Composable internal fun NativeRecordRow(ref: ResourceRef, record: ProjectRecord, open: () -> Unit) {
-    ShadowCard(onClick = open) {
-        val mark = when (ref.projectId) { "life" -> Mark.Life; "foliant" -> Mark.Investment; else -> Mark.Library }
-        ShadowRow(mark, record.title, listOf(ref.label, record.detail).filter(String::isNotBlank).joinToString(" · "))
+    val mark = when (ref.kind) {
+        "life.meal" -> Mark.Meal
+        "life.weightTrend" -> Mark.Health
+        "life.money_entry", "life.purchase" -> Mark.Money
+        "foliant.trade" -> Mark.Investment
+        else -> if (ref.projectId == "life") Mark.Life else Mark.Library
+    }
+    ShadowCard(onClick = open, padding = 14.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MarkTile(mark, 40.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(ref.label, style = MaterialTheme.typography.labelSmall, color = mark.ink)
+                Text(record.title, style = MaterialTheme.typography.titleMedium)
+                if (record.detail.isNotBlank() && record.detail != record.title) Text(record.detail,
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }
 

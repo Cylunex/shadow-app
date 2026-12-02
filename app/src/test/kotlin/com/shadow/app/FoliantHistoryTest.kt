@@ -98,6 +98,7 @@ class FoliantHistoryTest {
         } }
         ui.onNodeWithText("买入 1 笔 · 1,200 元").assertIsDisplayed()
         ui.onNodeWithText("卖出 1 笔 · 金额未完整").assertIsDisplayed()
+        ui.onNodeWithText("净买入成交额", substring = true).assertDoesNotExist()
         ui.onNodeWithText("示例股票 33").assertDoesNotExist()
         capture("按日成交汇总")
         ui.onNodeWithText("查看逐笔明细").performClick()
@@ -149,6 +150,12 @@ class FoliantHistoryTest {
             .single { it.label == "上一个数据点" }
         ui.runOnIdle { assertTrue(previous.action()) }
         ui.onNodeWithText("2026-11-15 · 市值 1,290 元").assertExists()
+        list.performScrollToNode(hasContentDescription("选择趋势指标"))
+        ui.onNodeWithContentDescription("选择趋势指标").performClick()
+        ui.onNodeWithText("持仓成本").performClick()
+        ui.onNode(hasContentDescription("持仓成本趋势", substring = true)).performScrollTo().performTouchInput { click(centerRight) }
+        ui.onNodeWithText("2026-12-01 · 持仓成本 1,180 元").assertExists()
+        capture("估值成本趋势")
         list.performScrollToNode(hasText("全部"))
         ui.onNodeWithText("全部").performClick()
         list.performScrollToNode(hasText("2026-12-01"))

@@ -30,6 +30,7 @@ import com.shadow.bot.BotState
     val browsing = "workBrowse" in bot.capabilities
     var query by remember(browser.query) { mutableStateOf(browser.query) }
     val keyboard = LocalSoftwareKeyboardController.current
+    var collapsed by remember(bot.selected, browser.query, browser.status, filter) { mutableStateOf(emptySet<String>()) }
     val ongoing = bot.works.count { it.isOngoing() }
     val works = if (browsing) browser.items else bot.works.filter { when (filter) { 1 -> it.isOngoing(); 2 -> !it.isOngoing(); else -> true } }
     Column(Modifier.fillMaxSize()) {
@@ -55,14 +56,24 @@ import com.shadow.bot.BotState
                     Modifier.padding(vertical = 32.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             val board = if (browser.query.isNotBlank()) mapOf(null to works) else works.groupBy {
-                if (it.paused) "已暂停" else workState(it.state)
-            }
+                if (it.paused) "paused" else it.state
+            }.toSortedMap(compareBy<String> { when (it) {
+                "waiting", "paused", "interrupted", "failed" -> 0
+                "running", "queued" -> 1
+                else -> 2
+            } }.thenBy { it })
             for ((boardState, group) in board) {
-                if (boardState != null) item {
-                    Text("$boardState · 已载入 ${group.size} 项", style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface)
+                if (boardState != null) {
+                    val openGroup = boardState !in collapsed
+                    item(key = "group:$boardState") {
+                        val label = if (boardState == "paused") "已暂停" else workState(boardState)
+                        AssistantGroupHeading("$label · 已载入 ${group.size} 项", workStatusColors(label).first, openGroup) {
+                            collapsed = if (openGroup) collapsed + boardState else collapsed - boardState
+                        }
+                    }
+                    if (!openGroup) continue
                 }
-                items(group, key = { it.id }) { work ->
+                items(group, key = { "work:${it.id}" }) { work ->
                     val open = if ("workDetails" in bot.capabilities) ({ vm.openWork(work.id) }) else null
                     ShadowCard(onClick = open) {
                         if (boardState == null) WorkStatusPill(if (work.paused) "已暂停" else workState(work.state))
@@ -71,9 +82,12 @@ import com.shadow.bot.BotState
                                 maxLines = 3, overflow = TextOverflow.Ellipsis)
                             if ("workDetails" in bot.capabilities) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "查看事项", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        val summary = if (work.isOngoing()) work.nextStep.ifBlank { work.result } else work.result.ifBlank { work.nextStep }
-                        if (summary.isNotBlank() && (!browsing || browser.query.isEmpty())) Text(summary, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val next = work.nextStep.isNotBlank() && (work.isOngoing() || work.result.isBlank())
+                        val summary = if (next) work.nextStep else work.result
+                        if (summary.isNotBlank() && work.goal != summary && (!browsing || browser.query.isEmpty())) {
+                            Text(if (next) "下一步" else "工作结果", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                            Text(summary, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        }
                         if (browsing && work.match.isNotBlank()) SearchMessageText(work.match, browser.query)
                     }
                 }
@@ -90,15 +104,19 @@ import com.shadow.bot.BotState
     }
 }
 
-@Composable internal fun WorkStatusPill(label: String) {
+@Composable private fun workStatusColors(label: String): Pair<androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.Color> {
     val colors = MaterialTheme.colorScheme
-    val (foreground, background) = when (label) {
+    return when (label) {
         "已完成", "已核对" -> Mark.Health.ink to Mark.Health.wash
         "等待处理", "等待继续", "等待条件", "已暂停", "待补充" -> Mark.Money.ink to Mark.Money.wash
         "暂未完成", "执行中断" -> colors.onErrorContainer to colors.errorContainer
         "正在处理", "跟进中" -> Mark.Assistant.ink to Mark.Assistant.wash
         else -> colors.onSurfaceVariant to colors.surfaceContainerLow
     }
+}
+
+@Composable internal fun WorkStatusPill(label: String) {
+    val (foreground, background) = workStatusColors(label)
     Surface(color = background, contentColor = foreground, shape = RoundedCornerShape(50)) {
         Text(label, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
     }

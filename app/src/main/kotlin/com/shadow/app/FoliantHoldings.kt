@@ -1,9 +1,13 @@
 package com.shadow.app
 
 import android.net.Uri
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -85,47 +89,40 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { FolioHeading("账本概览", refresh) }
         item { InvestmentValuation(data) }
-        if (total != null) item {
-            val leaders = holdings.take(3).map { (it.folioText("name") ?: it.getString("code")) to requireNotNull(it.costAmount()) }
-            val remainder = total - leaders.sumOf { it.second }
-            val slices = if (remainder.signum() > 0) leaders + ("其他" to remainder) else leaders
-            val sliceColors = listOf(Mark.Investment.ink, Mark.Assistant.ink, Mark.Health.ink, Mark.Money.ink)
+        item {
             ShadowCard(padding = 16.dp) {
-                Text("持仓成本分布", style = MaterialTheme.typography.titleMedium)
-                Row(Modifier.fillMaxWidth().height(9.dp).clip(CircleShape), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                    slices.forEachIndexed { index, (_, cost) ->
-                        val weight = cost.divide(total, java.math.MathContext.DECIMAL64).toFloat()
-                        if (weight > 0) Spacer(Modifier.weight(weight).fillMaxHeight().background(sliceColors[index]))
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (total == null) "股票持仓" else "成本构成", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = { go("stocks") }) { Text("全部持仓") }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    slices.forEachIndexed { index, (name, cost) ->
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Spacer(Modifier.size(8.dp).background(sliceColors[index], CircleShape))
-                            val share = cost.movePointRight(2).divide(total, 1, RoundingMode.HALF_UP)
-                            Text("$name ${share.investmentText()}%", style = MaterialTheme.typography.labelMedium)
+                if (holdings.isEmpty()) {
+                    Text("暂无股票持仓。", style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    val leaders = holdings.take(3)
+                    val remainder = total?.minus(leaders.sumOf { requireNotNull(it.costAmount()) })
+                    val colors = listOf(Mark.Investment.ink, Mark.Assistant.ink, Mark.Health.ink, Mark.Money.ink)
+                    if (total != null) {
+                        val costs = leaders.map { requireNotNull(it.costAmount()) } + listOfNotNull(remainder?.takeIf { it.signum() > 0 })
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Canvas(Modifier.size(102.dp).padding(7.dp)) {
+                                var start = -90f
+                                for ((index, cost) in costs.withIndex()) {
+                                    val sweep = cost.divide(total, java.math.MathContext.DECIMAL64).toFloat() * 360f
+                                    if (sweep > 0) drawArc(colors[index], start, sweep, false, style = Stroke(width = 10.dp.toPx()))
+                                    start += sweep
+                                }
+                            }
+                            Text("${holdings.size} 只", style = MaterialTheme.typography.titleMedium)
                         }
                     }
-                }
-            }
-        }
-        item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("股票持仓 · ${holdings.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = { go("stocks") }) { Text("全部持仓") }
-            }
-        }
-        if (holdings.isEmpty()) item { Text("暂无股票持仓。", style = MaterialTheme.typography.bodyMedium) }
-        items(holdings.take(3), key = { it.getString("code") }) { row ->
-            val cost = row.costAmount()
-            val weight = if (total != null && cost != null) cost.divide(total, 6, RoundingMode.HALF_UP) else null
-            ShadowCard(onClick = { openStock(row.getString("code")) }, padding = 16.dp) {
-                Text(row.folioText("name") ?: row.getString("code"), style = MaterialTheme.typography.titleMedium)
-                Text(row.getString("code") + " · 成本 " + (cost?.display(2)?.plus(" 元") ?: "暂无"),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (weight != null) {
-                    Text("成本占比 ${weight.movePointRight(2).display(1)}%", style = MaterialTheme.typography.labelMedium)
-                    CostShareBar(weight)
+                    for ((index, row) in leaders.withIndex()) {
+                        val cost = row.costAmount()
+                        val name = row.folioText("name") ?: row.getString("code")
+                        AllocationRow(name, cost, total, colors[index]) { openStock(row.getString("code")) }
+                    }
+                    if (remainder != null && remainder.signum() > 0) {
+                        AllocationRow("其他 ${holdings.size - leaders.size} 只", remainder, total, colors.last()) { go("stocks") }
+                    }
                 }
             }
         }
@@ -146,6 +143,23 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
             }
         }
         item { TextButton(onClick = disconnect) { Text("断开投资授权") } }
+    }
+}
+
+@Composable private fun AllocationRow(name: String, cost: BigDecimal?, total: BigDecimal?, color: androidx.compose.ui.graphics.Color, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Spacer(Modifier.size(8.dp).background(color, CircleShape))
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.titleSmall)
+            Text(cost?.moneyText()?.plus(" 元") ?: "成本待补", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (cost != null && total != null) {
+            val share = cost.movePointRight(2).divide(total, 1, RoundingMode.HALF_UP)
+            Text("${share.investmentText()}%", style = MaterialTheme.typography.labelLarge, color = color)
+        }
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline)
     }
 }
 
@@ -174,12 +188,17 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
     }
     var query by rememberSaveable { mutableStateOf("") }
     var byCode by rememberSaveable { mutableStateOf(false) }
+    var pendingOnly by rememberSaveable { mutableStateOf(false) }
+    val pending = remember(holdings, funds) {
+        if (funds) holdings.filter { it.folioText("state") in setOf("pending_disclosure", "partial", "stale", "error") } else emptyList()
+    }
     val denominator = remember(data, funds) { if (funds) data.folioNumber("total_mv") else stockCostTotal(holdings) }
     val comparable = remember(holdings, funds, denominator) {
         denominator != null && denominator.signum() > 0 && (!funds || holdings.all { (it.folioNumber("mv")?.signum() ?: 0) >= 0 })
     }
-    val visible = remember(holdings, query, byCode) {
-        val filtered = holdings.filter { listOfNotNull(it.folioText("code"), it.folioText("name")).any { v -> v.contains(query.trim(), ignoreCase = true) } }
+    val visible = remember(holdings, query, byCode, pending, pendingOnly) {
+        val source = if (pendingOnly && pending.isNotEmpty()) pending else holdings
+        val filtered = source.filter { listOfNotNull(it.folioText("code"), it.folioText("name")).any { v -> v.contains(query.trim(), ignoreCase = true) } }
         if (byCode) filtered.sortedBy { it.folioText("code") } else filtered.sortedWith(compareByDescending<JSONObject> {
             if (funds) it.folioNumber("mv") else it.costAmount()
         }.thenBy { it.folioText("code") })
@@ -200,6 +219,8 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ShadowFilterChip(!byCode, { byCode = false }, label = { Text(if (funds) "按市值" else "按成本金额") })
                 ShadowFilterChip(byCode, { byCode = true }, label = { Text("按代码") })
+                if (pending.isNotEmpty()) ShadowFilterChip(pendingOnly, { pendingOnly = !pendingOnly },
+                    label = { Text("披露待核对 · ${pending.size}") })
             }
         }
         if (visible.isEmpty()) item { Text(if (query.isBlank()) "暂无持仓。" else "没有匹配的持仓。", Modifier.padding(vertical = 14.dp)) }

@@ -12,6 +12,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class InvestmentSlice(val start: Int, val size: Int) {
+    val endExclusive get() = start + size
     fun json() = JSONObject().put("first_row", start + 1).put("row_count", size)
 }
 

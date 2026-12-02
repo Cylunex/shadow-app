@@ -63,6 +63,12 @@ class LifeLibraryEditTest {
         val text = "中".repeat(899) + "😀\n" + "尾".repeat(1200)
         val chunks = libraryParts(text)
         assertEquals(text,chunks.joinToString("") { it.text })
+        val reading = "第一段。\r\n\r\n第二段😀。"
+        val paragraphs = libraryParts(reading)
+        assertEquals(listOf("第一段。\r\n\r\n", "第二段😀。"), paragraphs.map { it.text })
+        val anchored = LibraryNote("note_next", "从这里继续", 2, paragraphs.last().offset, reading.length)
+        assertEquals(1, anchored.textPart(article.copy(text = reading), paragraphs))
+        assertEquals("第二段😀。", reading.substring(requireNotNull(anchored.textRange(article.copy(text = reading)))))
         assertTrue(chunks.all { !Character.isLowSurrogate(it.text.first()) && !Character.isHighSurrogate(it.text.last()) &&
             text.substring(it.offset,it.offset + it.text.length) == it.text })
     }
@@ -161,6 +167,7 @@ class LifeLibraryEditTest {
                 waitText("重新读取资料")
                 compose.onNodeWithText("重新读取资料").performClick()
                 waitText("旅行路线")
+                compose.onNodeWithText("阅读笔记 1").performClick()
                 compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("带地图"))
                 compose.onNodeWithText("带地图").assertIsDisplayed()
                 testLifeSession(app,"other_reader")

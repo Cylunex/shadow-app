@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCard
+import com.shadow.app.Mark
+
 import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowSearchBar
 
@@ -119,6 +122,7 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
     val tab = model.tab.takeIf { it in tabs } ?: tabs.keys.firstOrNull()
     val kind = when (tab) { "recipes" -> KitchenKind.Recipe; "lots" -> KitchenKind.Lot; "lists" -> KitchenKind.List; else -> KitchenKind.Plan }
     val records = model.rows[kind].orEmpty()
+    var urgentLots by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable(model.search) { mutableStateOf(model.search) }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) { for ((name,label) in tabs)
@@ -163,26 +167,65 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
         } else if (tab != null) {
             if (records.isEmpty()) item { Text(if (tab == "recipes" && model.search.isNotBlank()) "没有匹配的食谱。" else "暂无${kind.label}。") }
             val groups = records.groupBy { row -> when (kind) {
-                KitchenKind.Lot -> row.kText("expires_on")?.let { LocalDate.parse(it) }?.let {
+                KitchenKind.Lot -> if (row.getString("quantity").toBigDecimal().signum() == 0) "已用完" else row.kText("expires_on")?.let { LocalDate.parse(it) }?.let {
                     when { it < model.day -> "已到期"; it <= model.day.plusDays(7) -> "七天内到期"; else -> "较晚到期" }
                 } ?: "到期日未记录"
                 KitchenKind.Recipe -> if (row.kText("state") == "archived") "已归档" else "可用食谱"
                 else -> ""
             } }
-            val order = if (kind == KitchenKind.Lot) listOf("已到期","七天内到期","较晚到期","到期日未记录") else listOf("可用食谱","已归档","")
-            if (kind == KitchenKind.Lot && records.isNotEmpty()) item { Text("库存有效期 · 按 ${model.day} 查看", style = MaterialTheme.typography.titleMedium) }
+            val order = if (kind == KitchenKind.Lot) listOf("已到期","七天内到期","较晚到期","到期日未记录","已用完") else listOf("可用食谱","已归档","")
+            if (kind == KitchenKind.Lot && records.isNotEmpty()) item {
+                Text("有效期 · ${model.day}", style = MaterialTheme.typography.titleMedium)
+                val urgent = groups["已到期"].orEmpty().size + groups["七天内到期"].orEmpty().size
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ShadowFilterChip(!urgentLots, { urgentLots = false }, { Text("全部批次") })
+                    ShadowFilterChip(urgentLots, { urgentLots = true }, { Text("已到期和临期 · $urgent") })
+                }
+                if (urgentLots && urgent == 0) Text("当前批次中没有已到期或七天内到期的食材。")
+            }
             for (group in order) {
+              if (kind == KitchenKind.Lot && urgentLots && group !in setOf("已到期","七天内到期")) continue
               val matches = groups[group] ?: continue
               if (group.isNotEmpty()) item { Text("$group · ${matches.size} 项",style = MaterialTheme.typography.labelLarge) }
-              items(matches,key = { it.getString("id") }) { row ->
-                val detail = when (kind) {
-                    KitchenKind.Plan -> "${row.getString("starts_on")} 至 ${row.getString("ends_on")} · ${row.kRows("entries").size} 餐"
-                    KitchenKind.List -> "${row.kRows("items").count { it.getString("state") == "needed" }} 项待买"
-                    KitchenKind.Lot -> listOfNotNull(row.qty(),row.kText("expires_on")?.let { "$it 到期" }).joinToString(" · ")
-                    KitchenKind.Recipe -> listOfNotNull(row.getString("servings").kitchenQuantity() + " 份",if (row.kText("state") == "archived") "已归档" else null).joinToString(" · ")
+              val ordered = if (kind == KitchenKind.Lot) matches.sortedBy { it.kText("expires_on") } else matches
+              items(ordered,key = { it.getString("id") }) { row ->
+                val inspect = { open(row.kTarget(kind)) }
+                when (kind) {
+                    KitchenKind.List -> ShoppingProgress(row, inspect)
+                    KitchenKind.Plan -> {
+                        val entries = row.kRows("entries")
+                        ShadowCard(onClick = inspect, padding = 14.dp) {
+                            DataCaption("${row.getString("starts_on")} 至 ${row.getString("ends_on")}")
+                            Text(row.getString("title"), style = MaterialTheme.typography.titleLarge)
+                            Text("${entries.size} 餐", style = MaterialTheme.typography.titleSmall, color = Mark.Meal.ink)
+                            for (entry in entries.sortedBy { it.kText("plan_date") }.take(3)) {
+                                val meal = entry.kText("meal_type")?.let { mealLabels[it] }
+                                Text(listOfNotNull(meal, entry.kText("title")).joinToString(" · "))
+                            }
+                        }
+                    }
+                    KitchenKind.Lot -> {
+                        val expiry = row.kText("expires_on")?.let(LocalDate::parse)
+                        val days = expiry?.toEpochDay()?.minus(model.day.toEpochDay())
+                        val whenDue = when {
+                            group == "已用完" -> null
+                            days == null -> "到期日未记录"
+                            days < 0 -> "已过期 ${-days} 天"
+                            days == 0L -> "今天到期"
+                            days <= 7 -> "$days 天后到期"
+                            else -> null
+                        }
+                        ValueEntry(row.getString("name"), row.qty(), listOfNotNull(whenDue, expiry?.let { "$it 到期" }).joinToString(" · "),
+                            warning = group != "已用完" && days != null && days < 0, open = inspect)
+                    }
+                    KitchenKind.Recipe -> {
+                        val ingredients = row.optJSONArray("items")?.mealRows()
+                        val names = ingredients.orEmpty().mapNotNull { ingredient -> ingredient.kText("name")
+                            ?: ingredient.optJSONObject("snapshot")?.kText("name") }
+                        val summary = listOfNotNull(ingredients?.let { "${it.size} 项食材" }, names.take(4).joinToString("、").ifBlank { null }).joinToString(" · ")
+                        ValueEntry(row.getString("title"), "${row.getString("servings").kitchenQuantity()} 份", summary, mark = Mark.Meal, open = inspect)
+                    }
                 }
-                if (kind == KitchenKind.List) ShoppingProgress(row) { open(row.kTarget(kind)) }
-                else KitchenRecordButton(row.getString(if (kind == KitchenKind.Lot) "name" else "title"),detail) { open(row.kTarget(kind)) }
               }
             }
         }

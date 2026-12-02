@@ -1,8 +1,10 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowFilterChip
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -24,24 +26,34 @@ internal fun outcome(value:String?)=when(value) { "completed"->"已完成"; "not
 @Composable internal fun ReviewFacts(row:JSONObject) {
     val metrics=row.getJSONObject("metrics")
     val coverage=row.getJSONObject("coverage")
-    for ((domain,title) in reviewDomains) {
-        val fact=metrics.optJSONObject(domain) ?: continue
-        Text(title,style=MaterialTheme.typography.titleMedium)
-        val c=coverage.optJSONObject(domain)
-        if (c!=null) {
-            Text("覆盖 ${c.getInt("days_recorded")} / ${c.getInt("period_days")} 天 · ${c.getInt("records")} 条")
-            if (c.getInt("period_days") > 0) LinearProgressIndicator(progress = { (c.getInt("days_recorded").toFloat() / c.getInt("period_days")).coerceIn(0f,1f) },
-                modifier = Modifier.fillMaxWidth())
+    val available = reviewDomains.filterKeys { metrics.has(it) || coverage.has(it) }
+    var selected by rememberSaveable(row.optString("id")) { mutableStateOf(available.keys.firstOrNull()) }
+    val domain = selected?.takeIf { it in available } ?: available.keys.firstOrNull()
+    if (domain != null) {
+        Text("各领域记录覆盖", style = MaterialTheme.typography.titleMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((key, title) in available) {
+                val covered = coverage.optJSONObject(key)
+                val label = covered?.let { "$title ${it.getInt("days_recorded")}/${it.getInt("period_days")} 天" } ?: title
+                ShadowFilterChip(domain == key, { selected = key }, { Text(label) })
+            }
         }
-        when(domain) {
+        val fact = metrics.optJSONObject(domain)
+        val c=coverage.optJSONObject(domain)
+        c?.reviewText("records")?.let { Text("本期记录 $it 条") }
+        if (fact != null) when(domain) {
             "money" -> for (totals in fact.reviewRows("totals")) {
                 val currency=totals.getString("currency")
                 LifeMetricGrid(totals.readings(Triple("gross_expense","支出",currency),Triple("refund","退款",currency),Triple("income","收入",currency)))
             }
             "health" -> LifeMetricGrid(fact.readings(Triple("measurements","测量","次"),Triple("workouts","训练","次")))
-            "meals" -> Text("共 ${fact.optInt("records")} 餐")
-            "items" -> Text("闲置持有物品 ${fact.optInt("idle_owned")} 件")
-            "library" -> Text("收录 ${fact.optInt("captured")} 项 · 阅读活动 ${fact.optInt("reading_activity")} 次")
+            "meals" -> fact.reviewText("records")?.let { Text("共 $it 餐") }
+            "items" -> fact.reviewText("idle_owned")?.let { Text("闲置持有物品 $it 件") }
+            "library" -> {
+                val detail = listOfNotNull(fact.reviewText("captured")?.let { "收录 $it 项" },
+                    fact.reviewText("reading_activity")?.let { "阅读活动 $it 次" })
+                if (detail.isNotEmpty()) Text(detail.joinToString(" · "))
+            }
         }
     }
     limitations(row).forEach { Text(it,style=MaterialTheme.typography.bodySmall) }
@@ -63,8 +75,21 @@ internal fun wellnessReadings(period: JSONObject): Map<String, String> = buildMa
     val right = wellnessReadings(previous)
     Text("本期 ${current.getString("from")} 至 ${current.getString("to")}", style = MaterialTheme.typography.titleSmall)
     Text("前一期 ${previous.getString("from")} 至 ${previous.getString("to")}", style = MaterialTheme.typography.bodyMedium)
-    for (name in left.keys + right.keys) {
-        Text(name, style = MaterialTheme.typography.titleMedium)
+    val groups = listOf("饮食", "体重", "睡眠", "训练")
+    var selected by rememberSaveable { mutableStateOf(groups.first()) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (group in groups) ShadowFilterChip(selected == group, { selected = group }, { Text(group) })
+    }
+    val names = (left.keys + right.keys).filter {
+        when (selected) {
+            "体重" -> it == "平均体重"
+            "睡眠" -> it == "日均睡眠"
+            "训练" -> it == "训练"
+            else -> it == "餐食" || it.endsWith("日均")
+        }
+    }
+    for (name in names) {
+        if (name != selected) Text(name, style = MaterialTheme.typography.titleMedium)
         LifeMetricGrid(listOf("本期" to (left[name] ?: "未记录"), "前一期" to (right[name] ?: "未记录")))
     }
 }
@@ -122,7 +147,15 @@ internal fun agendaProject(row:JSONObject):DayRecordTarget? {
     val current=dates.firstOrNull{it.getString("date")==picked} ?: dates.last()
     val date=LocalDate.parse(current.getString("date"))
     Text("按日核对",style=MaterialTheme.typography.titleMedium)
-    InsightChoices(labels,date.toString(), inset = 0.dp){picked=it}
+    val weeks = labels.entries.sortedBy { it.key }.chunked(7)
+    val week = weeks.indexOfFirst { group -> group.any { it.key == date.toString() } }.coerceAtLeast(0)
+    if (weeks.size > 1) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(enabled = week > 0, onClick = { picked = weeks[week - 1].last().key }) { Text("前 7 天") }
+            TextButton(enabled = week < weeks.lastIndex, onClick = { picked = weeks[week + 1].first().key }) { Text("后 7 天") }
+        }
+    }
+    InsightChoices(weeks[week].associate { it.key to it.value },date.toString(), inset = 0.dp){picked=it}
     val energy=current.getJSONObject("nutrients").getJSONObject("energy_kcal")
     ReviewRow("$date · ${current.getInt("meals")} 餐",nutrientSummary("energy_kcal",energy)){meals(date)}
     current.optJSONObject("weight")?.let{w->ReviewRow("当天体重 ${w.getString("value")} ${w.getString("unit")}","查看原测量"){

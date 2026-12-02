@@ -21,7 +21,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
     (0 until arr.length()).joinToString("、"){i-> val k=arr.getString(i);dietGroups[k] ?: k }
 }.orEmpty()
 
-@Composable internal fun InsightDaily(store:LifeInsightStore,day:LocalDate,sleep:Boolean,record:(String,String)->Unit,training:()->Unit,recovery:()->Unit){
+@Composable internal fun InsightDaily(store:LifeInsightStore,day:LocalDate,sleep:Boolean,record:(String,String)->Unit,training:(LocalDate)->Unit,recovery:(LocalDate)->Unit){
     var selected by rememberSaveable(day) { mutableStateOf(day.toString()) }
     var metric by rememberSaveable{mutableStateOf("steps")}
     var days by rememberSaveable{mutableIntStateOf(30)}
@@ -50,7 +50,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
                     metric == "active_minutes" -> Mark.Scale.ink
                     else -> Mark.Health.ink
                 }
-                InsightChart(points, daily = true, ink = ink)
+                InsightChart(points, daily = true, ink = ink, selected = LocalDate.parse(selected))
             }
             LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 items(week.asReversed(), key = { it.date.toString() }) { date ->
@@ -92,6 +92,15 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
                         if (summary.isEmpty()) Text("没有活动汇总") else LifeMetricGrid(summary)
                         activity?.optJSONObject("steps_reconciliation")?.reviewText("selected_origin")?.let{Text("步数来源 $it")}
                         activity?.reviewText("calories_source")?.let{Text("能量来源 "+mapOf("device_summary" to "设备汇总","workout_sum" to "训练合计","equal" to "设备与训练合计一致").getOrDefault(it,it))}
+                        data?.optJSONObject("sleep")?.let { main ->
+                            val duration = asleepMinutes(main)?.let { "入睡时长" to "$it 分钟" }
+                                ?: main.reviewText("total_minutes")?.let { "记录时段" to "$it 分钟" }
+                            InsightFactCard("主睡眠", "按醒来日", listOfNotNull(duration)) { record("sleep_session", main.getString("id")) }
+                        }
+                        for (measure in data?.reviewRows("facts").orEmpty().filter { it.reviewText("key") == "weight" }) {
+                            val reading = listOfNotNull(measure.reviewText("value"), measure.reviewText("unit")).joinToString(" ")
+                            InsightFactCard("体重", "", listOf("读数" to reading)) { record(measure.getString("kind"), measure.getString("id")) }
+                        }
                         for (workout in data?.reviewRows("workouts").orEmpty()) {
                             InsightFactCard(trainingType(workout.getString("session_type")), "",
                                 workout.readings(Triple("duration_minutes","用时","分钟"), Triple("distance_km","距离","km"),
@@ -104,7 +113,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
             }
         }}
         item {
-            TextButton(modifier = Modifier.padding(start = 12.dp), onClick = if (sleep) recovery else training) {
+            TextButton(modifier = Modifier.padding(start = 12.dp), onClick = { (if (sleep) recovery else training)(LocalDate.parse(selected)) }) {
                 Text(if (sleep) "晨起恢复记录" else "训练计划与组次")
             }
         }
@@ -122,25 +131,31 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
 }
 
 @Composable internal fun MealNutritionRead(meal:JSONObject){
-    LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(bottom=18.dp)){
+    val foods = meal.reviewRows("items")
+    LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=12.dp)){
         item{
             Text("${meal.getString("date")} · ${mealLabels[meal.getString("type")] ?: "餐食"}",style=MaterialTheme.typography.titleLarge)
             Text("餐食第 ${meal.getInt("revision")} 版 · 实吃 ${meal.getInt("consumed_items")} 项")
             meal.reviewText("known_staple_grams")?.let{Text("已知主食 $it g · ${meal.getInt("staples_with_grams")}/${meal.getInt("staples")} 项有份量")}
         }
-        items(meal.reviewRows("totals")){r->NutrientReading(r.getString("nutrient"),r)}
-        items(meal.reviewRows("items")){r->
-            HorizontalDivider()
+        val totals = meal.reviewRows("totals")
+        if (totals.isNotEmpty()) item { ShadowCard(padding = 14.dp) {
+            Text("全餐营养", style = MaterialTheme.typography.titleMedium)
+            for (r in totals) NutrientReading(r.getString("nutrient"),r)
+        } }
+        if (foods.isNotEmpty()) item { Text("各项食物 · ${foods.size}", style = MaterialTheme.typography.titleMedium) }
+        items(foods){r-> ShadowCard(padding = 14.dp) {
             Text(r.getString("name"),style=MaterialTheme.typography.titleMedium)
             val portion=listOfNotNull(r.reviewText("quantity")?.let{"$it ${r.reviewText("unit").orEmpty()}"},r.reviewText("grams")?.let{"$it g"},
                 r.reviewText("consumed_fraction")?.toDoubleOrNull()?.let{"吃了 ${insightNumber(it*100)}%"},r.labels("groups").ifBlank{null},
                 if(r.getBoolean("staple"))"主食" else null)
             if(portion.isNotEmpty())Text(portion.joinToString(" · "))
-            Text(listOfNotNull(if(r.getBoolean("estimated"))"含估算" else null,r.reviewText("weight_basis")?.let{if(it=="measured_net")"净重实称" else "由付款折算"},
-                r.reviewText("basis"),r.reviewText("merchant"),r.reviewText("stall")).joinToString(" · "))
+            val evidence = listOfNotNull(if(r.getBoolean("estimated"))"含估算" else null,r.reviewText("weight_basis")?.let{if(it=="measured_net")"净重实称" else "由付款折算"},
+                r.reviewText("basis"),r.reviewText("merchant"),r.reviewText("stall")).joinToString(" · ")
+            if (evidence.isNotBlank()) DataCaption(evidence)
             val data=r.getJSONObject("nutrients")
             LifeMetricGrid(dietNutrients.mapNotNull { (k, info) -> data.reviewText(k)?.let { info.first to "$it ${info.second}" } })
-        }
+        } }
     }
 }
 @Composable internal fun DietPeriodRead(store:LifeInsightStore,day:LocalDate,zone:ZoneId,diary:@Composable (DietDiaryBase,()->Unit)->Unit,meal:(String)->Unit){

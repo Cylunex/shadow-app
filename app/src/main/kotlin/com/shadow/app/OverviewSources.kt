@@ -185,18 +185,11 @@ private data class OverviewRow(
     }
 }
 
-@Composable internal fun AssistantOverview(query: String, vm: BotViewModel, roles: List<String>, state: ScreenState, compact: Boolean = false) {
-    SourceRows(query, vm.overviewSessionKey to roles, "助手", if (query.isEmpty()) "暂无助手事项" else "没有找到相关事项", refresh = !compact, render = { row: OverviewRow ->
-        if (compact) AssistantActivityRow(row.title, row.subtitle, row.fields.firstOrNull()?.second.orEmpty(), row.open)
-        else OverviewReading(row)
-    }) {
-        val works = vm.overviewWorks(query)
-        val featured = works.firstOrNull { it.state == "waiting" } ?: works.firstOrNull { it.result.isNotBlank() } ?: works.firstOrNull()
-        val shown = if (compact) listOfNotNull(featured) else works
-        shown.map { work ->
+@Composable internal fun AssistantOverview(query: String, vm: BotViewModel, roles: List<String>, state: ScreenState) {
+    SourceRows(query, vm.overviewSessionKey to roles, "助手", if (query.isEmpty()) "暂无助手事项" else "没有找到相关事项", render = { row: OverviewRow -> OverviewReading(row) }) {
+        vm.overviewWorks(query).map { work ->
             val partner = state.bot.roles.firstOrNull { it.id == work.entryId }?.name.orEmpty()
-            val caption = if (compact) listOf(partner, work.result.ifBlank { work.nextStep }).filter(String::isNotBlank).joinToString(" · ") else partner
-            OverviewRow(work.goal, caption,
+            OverviewRow(work.goal, partner,
                 listOf("进展" to if (work.paused) "已暂停" else workState(work.state))) { vm.openOverviewWork(work) }
         }
     }

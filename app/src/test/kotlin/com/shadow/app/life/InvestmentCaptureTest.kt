@@ -22,6 +22,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[34],application=ShadowApp::class,qualifiers="w320dp-h680dp-mdpi",instrumentedPackages=["androidx.security.crypto","com.shadow.life"],
@@ -80,7 +81,7 @@ class InvestmentCaptureTest {
         }
     }
 
-    @Test fun twoShakesCanContinueAnEncryptedDraftAndSaveOneReceiptWithBothIdenticalFills() {
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun twoShakesCanContinueAnEncryptedDraftAndSaveOneReceiptWithBothIdenticalFills() {
         RuntimeEnvironment.setFontScale(1.6f)
         val app = RuntimeEnvironment.getApplication() as ShadowApp
         val owner = testLifeSession(app, "shake-multi")
@@ -109,6 +110,20 @@ class InvestmentCaptureTest {
         ActivityScenario.launch<InvestmentCaptureActivity>(intent("000002","000002","000003","000004")).use { preview ->
             await("收存这 5 行")
             compose.onNodeWithText("2026-11-23 · 2 屏 · 5 行").assertExists()
+            compose.onNodeWithText("按采集屏查看").performClick()
+            compose.onNodeWithText("第 2 屏 · 第 2–5 行").performClick()
+            compose.onNodeWithText("第 2 行").assertIsDisplayed()
+            compose.onNodeWithText("第 1 行").assertDoesNotExist()
+            System.getProperty("botScreenshots")?.let { dir ->
+                preview.onActivity { activity ->
+                    val view = activity.window.decorView
+                    val image = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+                    view.draw(android.graphics.Canvas(image))
+                    val folder = java.io.File(dir).apply { mkdirs() }
+                    java.io.File(folder, "投资采集第二屏.png").outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                    image.recycle()
+                }
+            }
             preview.recreate()
             await("收存这 5 行")
             compose.onNodeWithText("收存这 5 行").assertIsDisplayed().performClick()

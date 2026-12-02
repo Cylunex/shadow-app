@@ -33,9 +33,20 @@ import org.json.JSONObject
         if(page.rows.isEmpty())Text("没有匹配的外币流水。")
         for ((currency, rows) in page.rows.groupBy { it.getString("currency") }) {
             Text("$currency · ${rows.size} 笔", style = MaterialTheme.typography.titleMedium)
-            for (r in rows) ValueEntry(r.reviewText("counterparty") ?: "原币流水",
-                lifeMoneyText(r.getString("amount"),currency,r.getInt("source_scale")),
-                listOfNotNull(r.getString("occurred_on"),r.reviewText("entry_type")?.let(::lifeRecordLabel)).joinToString(" · ")) { open(r.getString("id")) }
+            for (r in rows) {
+                val bank = r.optJSONObject("settlement")
+                val status = when {
+                    bank != null -> "已结算"
+                    currency != "CNY" && r.has("settlement") -> "待结算"
+                    else -> null
+                }
+                val split = r.reviewRows("allocations")
+                val facts = listOfNotNull(bank?.let { "实际结算" to "${it.getString("amount")} ${it.getString("currency")}" },
+                    split.takeIf { it.isNotEmpty() }?.let { "待结清份额" to "${it.count { part -> part.getString("state") == "unsettled" }}/${it.size}" })
+                ValueEntry(r.reviewText("counterparty") ?: "原币流水", lifeMoneyText(r.getString("amount"),currency,r.getInt("source_scale")),
+                    listOfNotNull(r.getString("occurred_on"),r.reviewText("entry_type")?.let(::lifeRecordLabel),status).joinToString(" · "),
+                    measurements = facts) { open(r.getString("id")) }
+            }
         }
         if(page.truncated)Text("当前显示最近 100 笔。")
         return

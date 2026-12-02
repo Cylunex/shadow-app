@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCard
+import com.shadow.app.Mark
+
 import com.shadow.app.ShadowTextField
 
 import android.content.Context
@@ -65,14 +68,26 @@ class LifeReservationActivity : ComponentActivity() {
                         val row = current.row
                         if ((model.draft == null || model.verified) && row != null) {
                             item {
-                                Text(row.getString("title"),style = MaterialTheme.typography.headlineSmall)
-                                Text(listOfNotNull(reservationKinds[row.mealText("reservation_type")],reservationStates[row.mealText("state")],
-                                    if (row.optString("visibility") == "private") "仅自己可见" else "同行可见").joinToString(" · "))
+                                ShadowCard(padding = 16.dp) {
+                                    Text(listOfNotNull(reservationKinds[row.mealText("reservation_type")], reservationStates[row.mealText("state")],
+                                        if (row.optString("visibility") == "private") "仅自己可见" else "同行可见").joinToString(" · "),
+                                        color = Mark.Travel.ink, style = MaterialTheme.typography.labelLarge)
+                                    Text(row.getString("title"), style = MaterialTheme.typography.headlineSmall)
+                                    val legs = listOfNotNull(row.mealText("origin")?.let { "出发地" to it },
+                                        row.mealText("destination")?.let { "目的地" to it })
+                                    if (legs.isNotEmpty()) LifeMetricGrid(legs)
+                                    val times = listOfNotNull(row.mealText("starts_at")?.let { "开始" to current.localStamp(it) },
+                                        row.mealText("ends_at")?.let { "结束" to current.localStamp(it) })
+                                    times.forEach { (label, value) -> Text("$label · $value", style = MaterialTheme.typography.bodyMedium) }
+                                    val ticket = reservationFields.filterKeys { it !in setOf("origin", "destination") }.mapNotNull { (key, label) ->
+                                        row.mealText(key)?.let { label to it }
+                                    }
+                                    if (ticket.isNotEmpty()) {
+                                        HorizontalDivider()
+                                        ValueFacts(ticket)
+                                    }
+                                }
                             }
-                            for ((key,label) in mapOf("starts_at" to "开始","ends_at" to "结束")) row.mealText(key)?.let {
-                                item { Text("$label · ${current.localStamp(it)}") }
-                            }
-                            for ((key,label) in reservationFields) row.mealText(key)?.let { item { Text("$label · $it") } }
                             row.mealText("fare_entry_id")?.let { fare -> item {
                                 OutlinedButton(onClick = { launchChild(LifeDayDetailActivity.intent(this@LifeReservationActivity,account,DayRecordTarget("money","money_entry",fare,null))) }) {
                                     Text("查看关联票价付款")

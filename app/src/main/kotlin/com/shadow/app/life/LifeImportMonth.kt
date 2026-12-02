@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.shadow.app.ShadowFilterChip
 import com.shadow.life.MoneyImportBatchSummary
 import com.shadow.life.MoneyImportMonthSummary
 import com.shadow.life.MoneyPendingPreview
@@ -47,6 +48,14 @@ internal fun importMonthSummary(body: JSONObject, month: YearMonth): MoneyImport
             TextButton(onClick = { period = month.plusMonths(1).toString() }) { Text("下月") }
         }
         InsightRead(owner to month, { load(owner, month) }) { data ->
+            var issue by rememberSaveable(month.toString()) { mutableStateOf("全部") }
+            val visible = data.pending.filter { row -> when (issue) {
+                "疑似重复" -> row.duplicate
+                "未分类" -> row.categoryMissing
+                "退款待关联" -> row.refund
+                "需补全" -> row.needsData
+                else -> true
+            } }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
                 item {
                     ValuePanel("本月核账","待核对 ${data.unconfirmed} 笔") {
@@ -55,8 +64,16 @@ internal fun importMonthSummary(body: JSONObject, month: YearMonth): MoneyImport
                     }
                 }
                 if (data.truncated) item { Text("本月明细较多，仅显示部分批次和候选。可从导入历史查看全部批次。") }
-                if (data.pending.isNotEmpty()) item { Text("待处理候选", style = MaterialTheme.typography.titleMedium) }
-                items(data.pending, key = { "candidate/" + it.id }) { row ->
+                if (data.pending.isNotEmpty()) item {
+                    Text("待处理候选", style = MaterialTheme.typography.titleMedium)
+                    val types = listOfNotNull("全部", "疑似重复".takeIf { data.duplicates > 0 }, "未分类".takeIf { data.uncategorized > 0 },
+                        "退款待关联".takeIf { data.refundsUnlinked > 0 }, "需补全".takeIf { data.pending.any { row -> row.needsData } })
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (type in types) ShadowFilterChip(type == issue, { issue = type }, { Text(type) })
+                    }
+                    if (visible.isEmpty()) Text("当前候选预览中没有这类记录。", style = MaterialTheme.typography.bodySmall)
+                }
+                items(visible, key = { "candidate/" + it.id }) { row ->
                     val issues = listOfNotNull("疑似重复".takeIf { row.duplicate }, "未分类".takeIf { row.categoryMissing },
                         "退款待关联".takeIf { row.refund }, "需补全".takeIf { row.needsData })
                     ReviewRow(listOf(row.counterparty, row.amount).filter(String::isNotBlank).joinToString(" · ").ifBlank { row.source },

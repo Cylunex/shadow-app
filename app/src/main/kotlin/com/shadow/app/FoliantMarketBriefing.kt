@@ -1,6 +1,10 @@
 package com.shadow.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -55,9 +59,9 @@ private fun JSONObject.quotePercent(): String {
                 item(key = "heading") { FolioHeading("市场晨报", refresh) }
                 if (stamp != null) {
                     item {
-                        ShadowCard(padding = 16.dp) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("保存时间 · 北京时间", color = Mark.Investment.ink, style = MaterialTheme.typography.labelLarge)
-                            Text(stamp, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
+                            Text(stamp, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
                         }
                     }
                     item {
@@ -70,13 +74,12 @@ private fun JSONObject.quotePercent(): String {
                     when (section) {
                         "指数" -> {
                             val rows = data.quoteRows("indices")
-                            val max = rows.mapNotNull { it.folioNumber("change_pct")?.abs() }.maxOrNull()
+                            if (rows.size > 1) item { IndexBreadth(rows) }
                             if (rows.isEmpty()) item { Text("这份晨报没有指数行情。") }
                             items(rows) { row ->
                                 QuoteCard(row.quoteLabel("name").orEmpty()) {
                                     Text(row.folioNumber("value").investmentText(), style = MaterialTheme.typography.headlineSmall)
                                     Text("涨跌幅 ${row.quotePercent()}", color = investmentChangeColor(row.folioNumber("change_pct")), style = MaterialTheme.typography.labelLarge)
-                                    PercentBar(row.folioNumber("change_pct"), max)
                                 }
                             }
                         }
@@ -109,6 +112,30 @@ private fun JSONObject.quotePercent(): String {
                         }
                     }
                 } else item { Text("暂时没有已保存的晨报。", style = MaterialTheme.typography.bodyLarge) }
+            }
+        }
+    }
+}
+
+@Composable private fun IndexBreadth(rows: List<JSONObject>) {
+    val counts = remember(rows) { rows.groupingBy { it.folioNumber("change_pct")?.signum() }.eachCount() }
+    val categories = listOf(1 to "上涨", 0 to "持平", -1 to "下跌", null to "未提供")
+    ShadowCard(padding = 14.dp) {
+        Text("已收录指数 · ${rows.size}", style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth().height(9.dp).clip(CircleShape), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+            for ((direction, _) in categories) {
+                val count = counts[direction] ?: continue
+                val color = investmentChangeColor(direction?.toBigDecimal())
+                Spacer(Modifier.weight(count.toFloat()).fillMaxHeight().background(color))
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            for ((direction, label) in categories) {
+                val count = counts[direction] ?: continue
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Spacer(Modifier.size(7.dp).background(investmentChangeColor(direction?.toBigDecimal()), CircleShape))
+                    Text("$label $count", style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
     }

@@ -8,22 +8,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
-import java.time.Duration
+import com.shadow.app.Mark
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-
-private val captureTime = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")
 
 @Composable internal fun CaptureIntervalCard(row: JSONObject, zone: ZoneId, type: String?, open: () -> Unit) {
     val start = Instant.parse(row.getString("started_at"))
     val end = Instant.parse(row.getString("ended_at"))
-    val seconds = Duration.between(start, end).seconds
     ShadowCard(onClick = open, padding = 0.dp) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            DataCaption(listOfNotNull(type, if (seconds >= 0) captureDuration(seconds) else null).joinToString(" · "))
+            if (type != null) DataCaption(type)
             Text(row.getString("title"), style = MaterialTheme.typography.titleMedium)
-            Text("${start.atZone(zone).format(captureTime)} — ${end.atZone(zone).format(captureTime)}", style = MaterialTheme.typography.bodySmall)
+            LifeTimeBand(start, end, zone, Mark.Library)
         }
     }
 }

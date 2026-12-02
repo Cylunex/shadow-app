@@ -113,6 +113,14 @@ class LifeHealthTravelDisplayTest {
             await(day.minusDays(1).format(displayDate))
             ui.onNodeWithContentDescription("后一天").performClick()
             await(day.format(displayDate))
+            await("6842 步")
+            val refreshed = ui.onNode(hasScrollToIndexAction() and hasScrollAction() and hasAnyDescendant(hasText("近七天 · 步数")))
+            refreshed.performScrollToNode(hasText("11/29"))
+            ui.onNodeWithText("11/29").performClick()
+            await("0 步")
+            refreshed.performScrollToNode(hasText("训练计划与组次"))
+            ui.onNodeWithText("训练计划与组次").performClick()
+            scenario.onActivity { assertEquals(day.minusDays(1).toString(), shadowOf(it).nextStartedActivity.getStringExtra("day")) }
         }
     }
 
@@ -159,7 +167,15 @@ class LifeHealthTravelDisplayTest {
                 shot(scenario,"life-trip-itinerary.png")
                 ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("日期未记录"))
                 ui.onNodeWithText("日期未记录").assertIsDisplayed()
-                ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("海岸列车"))
+                val itinerary = ui.onNode(hasScrollToIndexAction())
+                itinerary.performScrollToNode(hasText("未定日期"))
+                ui.onNodeWithText("未定日期").performClick()
+                itinerary.performScrollToNode(hasText("日期未记录"))
+                ui.onNodeWithText("海岸列车").assertDoesNotExist()
+                itinerary.performScrollToNode(hasText("11/30"))
+                ui.onNodeWithText("11/30").performClick()
+                itinerary.performScrollToNode(hasText("海岸列车"))
+                ui.onNodeWithText("日期未记录").assertDoesNotExist()
                 ui.onNodeWithText("海岸列车").performClick()
                 scenario.onActivity { assertEquals("reservation_fixture", shadowOf(it).nextStartedActivity.getStringExtra("id")) }
             }

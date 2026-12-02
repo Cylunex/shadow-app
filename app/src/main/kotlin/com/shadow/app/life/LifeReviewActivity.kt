@@ -135,7 +135,9 @@ class LifeReviewActivity : ComponentActivity() {
             OutlinedButton(onClick={model.begin(ReviewEdit.Review,it)}) { Text("用最新记录重算") }
         }
         LifeReviewSection.Wellness -> {
-            Row { for (n in listOf(7,30,90)) TextButton(enabled=n!=model.days,onClick={model.window(n)}) { Text("$n 天") } }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (n in listOf(7,30,90)) com.shadow.app.ShadowFilterChip(n == model.days, { if (n != model.days) model.window(n) }, { Text("$n 天") })
+            }
             WellnessComparison(page.info.getJSONObject("current"),page.info.getJSONObject("previous"))
             WellnessDayEvidence(page.info,model.date,meals,project)
             limitations(page.info).forEach { Text(it,style=MaterialTheme.typography.bodySmall) }

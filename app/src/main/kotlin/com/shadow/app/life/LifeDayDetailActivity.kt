@@ -177,19 +177,9 @@ class LifeDayDetailActivity : ComponentActivity() {
                             LifeOfflineLabel(cachedAt)
                             TextButton(onClick = { attempt++ }) { Text("重新联网读取") }
                         }
-                        val amount = record.fields.firstOrNull { (label, _) -> target.domain == "money" && label in setOf("金额", "实际支付", "总额") }
-                        item { com.shadow.app.ShadowCard {
-                            com.shadow.app.MarkTile(when (selectedTarget.domain) {
-                                "money", "finance" -> com.shadow.app.Mark.Money
-                                "meals" -> com.shadow.app.Mark.Meal
-                                "travel" -> com.shadow.app.Mark.Travel
-                                else -> com.shadow.app.Mark.Life
-                            })
-                            DataCaption("Life · " + (recordKindTitle(selectedTarget.kind) ?: "生活记录"))
-                            Text(record.title, style = MaterialTheme.typography.headlineMedium)
-                            amount?.let { (label, value) -> com.shadow.app.RecordAmount(label, value, com.shadow.app.Mark.Money) }
-                        } }
-                        dayDetailFacts(selectedTarget, if (amount == null) record else record.copy(fields = record.fields.filterNot { it === amount }))
+                        dayDetailFacts(selectedTarget, record) { related ->
+                            owner?.let { launchChild(intent(this@LifeDayDetailActivity, it, related)) }
+                        }
                         sleepFact?.let { fact -> item { LifeHealthSleepFacts(fact) } }
                         val session = owner
                         if (session != null && cachedAt == null) {

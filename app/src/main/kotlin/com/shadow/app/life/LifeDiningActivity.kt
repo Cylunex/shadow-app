@@ -57,8 +57,7 @@ class LifeDiningActivity : ComponentActivity() {
             var owner by remember { mutableStateOf<ProductSession?>(null) }
             var day by rememberSaveable { mutableStateOf(intent.getStringExtra("date") ?: LocalDate.now().toString()) }
             var merchant by rememberSaveable { mutableStateOf(intent.getStringExtra("merchant").orEmpty()) }
-            var query by rememberSaveable { mutableStateOf("") }
-            var applied by rememberSaveable { mutableStateOf(query) }
+            var applied by rememberSaveable { mutableStateOf("") }
             var refresh by rememberSaveable { mutableIntStateOf(0) }
             var data by remember { mutableStateOf<JSONObject?>(null) }
             var rows by remember { mutableStateOf(emptyList<JSONObject>()) }
@@ -115,22 +114,46 @@ class LifeDiningActivity : ComponentActivity() {
                     if (page in setOf("menu","stats","prefs")) {
                         if (page!="prefs") item { JournalDateSelector(date,{ day=it.toString() }) }
                         item {
-                            DiningBrowseForm(merchant,applied,showQuery=page!="prefs",enabled=!loading) { m,q -> merchant=m; query=q; applied=q; refresh++ }
+                            DiningBrowseForm(merchant,applied,showQuery=page!="prefs",enabled=!loading) { m,q -> merchant=m; applied=q; refresh++ }
                         }
                         if (page=="menu") item {
                             Row { TextButton(onClick={open("prefs")}) { Text("饮食偏好") }; TextButton(onClick={open("stats")}) { Text("菜品统计") } }
                             TextButton(onClick={open("edit",shop=body?.diningText("merchant").orEmpty().ifBlank { merchant })}) { Text("收录一道菜") }
                         }
                         if (page=="prefs") item { OutlinedButton(onClick={open("prefEdit")}) { Text("记一项偏好") } }
-                        body?.optJSONObject("directory")?.let { directory ->
-                            directory.diningRows("merchants").forEach { shop -> item {
-                                TextButton(onClick={merchant=shop.getString("name")},enabled=!loading) { Text(shop.getString("name")+" · "+shop.getInt("menu_items")+" 道菜") }
-                            } }
-                            directory.diningRows("takeout").forEach { order -> item {
-                                val key=order.opt("record_id") as? String
-                                Text(order.diningText("merchant")+" · "+order.diningText("date"))
-                                key?.let { TextButton(onClick={launch(LifeDayDetailActivity.intent(this@LifeDiningActivity,active,dayRecordForCard("purchase",it,null)))}) { Text("查看购买记录") } }
-                            } }
+                        if (page == "menu" && merchant.isNotBlank()) item {
+                            TextButton(onClick = { merchant = ""; applied = "" }) { Text("全部门店") }
+                        }
+                        val directory = body?.optJSONObject("directory")?.takeIf { page == "menu" && merchant.isBlank() && applied.isBlank() }
+                        val hasDirectory = directory != null && (listOf("merchants", "dishes", "takeout").any { directory.diningRows(it).isNotEmpty() } ||
+                            directory.diningText("default_merchant").isNotBlank())
+                        if (directory != null) {
+                            val shops = directory.diningRows("merchants").associateBy { it.getString("name") }
+                            val takeout = directory.diningRows("takeout")
+                            val regular = directory.diningText("default_merchant").ifBlank { null }
+                            val names = (shops.keys + listOfNotNull(regular) + takeout.map { it.getString("merchant") }).filter(String::isNotBlank).distinct()
+                            if (names.isNotEmpty()) item { Text("我的门店", style = MaterialTheme.typography.titleMedium) }
+                            items(names) { name ->
+                                val shop = shops[name]
+                                val caption = shop?.let { listOfNotNull("已收录 ${it.getInt("menu_items")} 道",
+                                    it.mealText("meals")?.let { count -> "实吃 $count 餐" }).joinToString(" · ") }
+                                    ?: if (name == regular) "常去食堂" else "来自外卖记录"
+                                ReviewRow(name, caption) { merchant = name; applied = "" }
+                            }
+                            val dishes = directory.diningRows("dishes")
+                            if (dishes.isNotEmpty()) item { Text("最近吃过的菜", style = MaterialTheme.typography.titleMedium) }
+                            items(dishes) { dish ->
+                                ReviewRow(dish.getString("name"), listOfNotNull(dish.mealText("merchant"), "吃过 ${dish.getInt("meals")} 餐").joinToString(" · ")) {
+                                    launch(LifeDayDetailActivity.intent(this@LifeDiningActivity,active,dayRecordForCard("meal",dish.getString("meal_id"),null)))
+                                }
+                            }
+                            if (takeout.isNotEmpty()) item { Text("外卖购买", style = MaterialTheme.typography.titleMedium) }
+                            items(takeout) { order ->
+                                val id = order.mealText("record_id")
+                                val foods = order.optJSONArray("items")?.let { names -> List(names.length(), names::getString).joinToString("、") }.orEmpty()
+                                ReviewRow(order.getString("merchant"), listOfNotNull(order.getString("date"), foods.ifBlank { null }).joinToString(" · "),
+                                    onClick = id?.let { { launch(LifeDayDetailActivity.intent(this@LifeDiningActivity,active,dayRecordForCard("purchase",it,null))) } })
+                            }
                         }
                         body?.diningRows("stall_prices")?.forEach { price -> item {
                             val terms=price.getJSONObject("terms")
@@ -148,7 +171,8 @@ class LifeDiningActivity : ComponentActivity() {
                         for ((preference, group) in groups) {
                          if (preference.isNotEmpty()) item { Text(diningPreferences[preference] ?: preference, style = MaterialTheme.typography.titleMedium) }
                          items(group) { record ->
-                            OutlinedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
+                            if (page == "menu") DiningMenuDish(record) { open("dish",food=record.getString("id")) }
+                            else OutlinedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
                                 when(page){
                                     "prefs" -> TextButton(onClick={open("pref",pref=record.getString("id"))}) { Text(record.getString("shop_name")+" · "+record.getString("dish_name")+" · "+diningPreferences[record.getString("preference")]) }
                                     "stats" -> {
@@ -159,12 +183,14 @@ class LifeDiningActivity : ComponentActivity() {
                                         TextButton(onClick={launch(LifeDayDetailActivity.intent(this@LifeDiningActivity,active,dayRecordForCard("meal",meal,null)))}) { Text("最近一次 · "+record.getString("last_eaten_on")) }
                                         (record.opt("food_id") as? String)?.let { TextButton(onClick={open("dish",food=it)}) { Text("菜品档案") } }
                                     }
-                                    else -> TextButton(onClick={open("dish",food=record.getString("id"))}) { Text(record.getString("dish")) }
+
                                 }
                             } }
                         }
                         }
-                        if(body!=null && rows.isEmpty()) item { Text("当前条件下没有记录。") }
+                        if (body != null && rows.isEmpty() && !hasDirectory) item {
+                            Text("当前条件下没有记录。")
+                        }
                         if(next.isNotEmpty()) item { OutlinedButton(onClick={scope.launch { read(active,true) }},enabled=!loading) { Text("下一页") } }
                     } else if(body!=null) when(page) {
                         "edit","prefEdit" -> item {
@@ -192,5 +218,28 @@ class LifeDiningActivity : ComponentActivity() {
                 }
             }
         } }
+    }
+}
+
+@Composable private fun DiningMenuDish(record: JSONObject, open: () -> Unit) {
+    val profile = record.optJSONObject("profile")
+    val portion = profile?.optJSONObject("portion")
+    val groups = profile?.optJSONArray("groups")?.let { list ->
+        (0 until list.length()).mapNotNull { diningGroups[list.getString(it)] }
+    }.orEmpty()
+    com.shadow.app.ShadowCard(onClick = open, padding = 14.dp) {
+        Text(record.getString("dish"), style = MaterialTheme.typography.titleLarge)
+        val caption = listOfNotNull(profile?.diningText("cooking")?.ifBlank { null }, groups.joinToString("、").ifBlank { null }).joinToString(" · ")
+        if (caption.isNotBlank()) DataCaption(caption)
+        if (portion != null) {
+            val facts = listOfNotNull(
+                portion.diningText("grams").takeIf(String::isNotBlank)?.let { "每份净重" to "$it 克" },
+                portion.optJSONObject("nutrients")?.diningText("energy_kcal")?.takeIf(String::isNotBlank)?.let { "每份能量" to "$it 千卡" },
+            )
+            if (facts.isNotEmpty()) {
+                ValueFacts(facts)
+                if (portion.optBoolean("estimated")) DataCaption("份量与营养含估算")
+            }
+        }
     }
 }

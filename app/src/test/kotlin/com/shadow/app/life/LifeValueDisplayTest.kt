@@ -78,6 +78,33 @@ class LifeValueDisplayTest {
         }
     }
 
+    @Test fun railTicketChoosesBothSourcesInPlaceAndQueriesTheirActualIds() {
+        val groups = app.assets.open("life-personal-records.json").bufferedReader().use { personalGroups(it.readText()) }
+        val entry = lifeFeatures(groups).single { it.title == "从铁路确认单填预订" }
+        val fields = groups.flatMap { it.actions }.single { it.rows == "ticket" }.fields
+        withLife({ uri -> when (uri.path) {
+            "/api/library" -> JSONObject("""{"items":[{"id":"library_rail","title":"铁路电子确认单"}]}""")
+            "/api/travel" -> JSONObject("""{"items":[{"id":"trip_coast","title":"海岸周末"}]}""")
+            "/api/travel/rail-ticket" -> if (uri.getQueryParameter("trip_id") == "trip_coast" &&
+                uri.getQueryParameter("library_item_id") == "library_rail") JSONObject("""{"service_number":"G806","origin":"海湾站","destination":"山海站","printed_fare":"65.00","matched":[]}""") else null
+            else -> null
+        } }) { owner ->
+            ActivityScenario.launch<LifePersonalActivity>(entry.route(app, owner, day)).use { scenario ->
+                for ((key, name) in listOf("library_item_id" to "铁路电子确认单", "trip_id" to "海岸周末")) {
+                    val button = "从记录中选择" + fields.single { it.key == key }.title
+                    waitForText(button)
+                    ui.onNodeWithText(button).performClick()
+                    waitForText(name)
+                    ui.onNodeWithText(name).performClick()
+                }
+                ui.onNodeWithText("查询").performClick()
+                waitForText("海湾站")
+                ui.onNodeWithText("山海站").assertIsDisplayed()
+                screenshot(scenario, "铁路确认单.png")
+            }
+        }
+    }
+
     @Test fun summaryUsesCurrencyMinorUnitsAndMealClockUsesTheOffsetAtTheTimeOfTheMeal() {
         assertEquals("¥0.00", ledgerAmount("-0.001", "CNY"))
         assertEquals("$105.13", ledgerAmount("105.125", "USD"))
@@ -91,11 +118,12 @@ class LifeValueDisplayTest {
         assertEquals("12:10 UTC-04:00", east.recordedTime(java.time.ZoneOffset.ofHours(-5)))
     }
 
+    @Config(qualifiers = "w320dp-h720dp-mdpi")
     @Test fun separateCurrenciesShowExactOverBudgetAndOpenTheOriginalBudget() {
         RuntimeEnvironment.setFontScale(1.3f)
         val budget = JSONObject("""{"id":"budget_books","revision":2,"category":"阅读","currency":"USD","amount":"100.00","spent":"105.123456"}""")
         withLife({ uri -> when (uri.path) {
-            "/api/money/summary" -> JSONObject("""{"totals":[{"currency":"CNY","gross_expense":"135.00","refund":"5.00","net_spending":"130.00","income":"300","net_cashflow":"170"},{"currency":"USD","gross_expense":"105.123456","refund":"0","net_spending":"105.123456","income":"0"}],"categories":[{"currency":"CNY","category":"餐饮","gross_expense":"120.00"},{"currency":"USD","category":"阅读","gross_expense":"105.123456"}]}""")
+            "/api/money/summary" -> JSONObject("""{"totals":[{"currency":"CNY","gross_expense":"135.00","refund":"5.00","net_spending":"130.00","income":"300","net_cashflow":"170"},{"currency":"USD","gross_expense":"105.123456","refund":"0","net_spending":"105.123456","income":"0"}],"categories":[{"currency":"CNY","category":"餐饮","gross_expense":"120.00"},{"currency":"USD","category":"阅读","gross_expense":"105.123456"}],"days":[{"currency":"CNY","on":"2026-11-09","net_spending":"-5.00","entries":1},{"currency":"CNY","on":"2026-11-16","net_spending":"135.00","entries":2}]}""")
             "/api/money/planning" -> JSONObject().put("budgets", JSONArray().put(budget))
             else -> null
         } }) { owner ->
@@ -105,6 +133,11 @@ class LifeValueDisplayTest {
                 screenshot(scenario,"life-ledger-currencies.png")
                 ui.onNodeWithText("本月净支出 · USD").performScrollTo().assertIsDisplayed()
                 ui.onNode(hasText("$105.12") and hasAnySibling(hasText("本月净支出 · USD"))).performScrollTo().assertIsDisplayed()
+                ui.onNodeWithText("逐日净支出").performScrollTo().performClick()
+                ui.onNodeWithContentDescription("2026-11-09 · 净支出 -5.00 CNY").performScrollTo().performClick()
+                ui.onNodeWithText("退款超过支出").performScrollTo().assertIsDisplayed()
+                ui.onNodeWithText("2026-11-09 · 1 笔").assertExists()
+                screenshot(scenario,"life-ledger-calendar.png")
                 ui.onNodeWithText("预算").performScrollTo().performClick()
                 scenario.onActivity {
                     val intent = shadowOf(it).nextStartedActivity
@@ -115,9 +148,73 @@ class LifeValueDisplayTest {
             ActivityScenario.launch<LifeFinanceActivity>(LifeFinanceActivity.intent(app,owner,LifeFinanceSection.Budgets,date=day)).use { scenario ->
                 waitForText("超出预算 $5.12")
                 ui.onNodeWithText("已用 105.123456 / 100.00 USD").assertIsDisplayed()
+                ui.onNodeWithText("超预算 1").performScrollTo().performClick()
+                ui.onNodeWithText("已用 105.123456 / 100.00 USD").performScrollTo().assertIsDisplayed()
                 screenshot(scenario,"life-budget-limit.png")
                 ui.onNodeWithText("超出预算 $5.12").performClick()
                 scenario.onActivity { assertEquals("budget_books",shadowOf(it).nextStartedActivity.getStringExtra("id")) }
+            }
+        }
+    }
+
+    @Config(qualifiers = "w320dp-h720dp-mdpi")
+    @Test fun inventoryFiltersByExpiryWithoutHidingUndatedBatchesFromAll() {
+        RuntimeEnvironment.setFontScale(1.5f)
+        val lots = JSONArray()
+        for ((id, name, expiry) in listOf(Triple("lot_fresh", "鲜牛奶", day.plusDays(7)), Triple("lot_dried", "小米", null))) {
+            lots.put(JSONObject().put("id",id).put("name",name).put("quantity","1.50").put("unit","升")
+                .put("revision",1).put("expires_on",expiry?.toString()))
+        }
+        lots.put(JSONObject().put("id","lot_empty").put("name","已喝完的牛奶").put("quantity","0.000").put("unit","升")
+            .put("revision",1).put("expires_on",day.minusDays(1).toString()))
+        withLife({ uri -> when (uri.path) {
+            "/api/capabilities" -> JSONObject().put("subject_id","value-fixture").put("capabilities",
+                JSONArray().put(JSONObject().put("name",KitchenKind.Plan.readCapability)))
+            "/api/life/meal-planning" -> JSONObject().put("meal_plans",JSONArray()).put("shopping_lists",JSONArray())
+                .put("stock_lots",lots).put("stock_truncated",false)
+            else -> null
+        } }) { owner ->
+            ActivityScenario.launch<LifeKitchenActivity>(LifeKitchenActivity.intent(app,owner,day=day).putExtra("tab","lots")).use { scene ->
+                waitForText("已到期和临期 · 1")
+                val list = ui.onNode(hasScrollToIndexAction())
+                list.performScrollToNode(hasText("小米"))
+                list.performScrollToNode(hasText("已到期和临期 · 1"))
+                ui.onNodeWithText("已到期和临期 · 1").performClick()
+                list.performScrollToNode(hasText("鲜牛奶"))
+                ui.onNodeWithText("小米").assertDoesNotExist()
+                ui.onNodeWithText("已喝完的牛奶").assertDoesNotExist()
+                screenshot(scene,"life-kitchen-stock-320.png")
+                ui.onNodeWithText("鲜牛奶").performClick()
+                scene.onActivity { assertEquals("lot_fresh", shadowOf(it).nextStartedActivity.getStringExtra("id")) }
+            }
+        }
+    }
+
+    @Config(qualifiers = "w320dp-h720dp-mdpi")
+    @Test fun diningDirectoryCanOpenATakeoutOnlyMerchantAndReturnToAllStores() {
+        RuntimeEnvironment.setFontScale(1.4f)
+        val directory = JSONObject("""{"merchants":[],"dishes":[],"takeout":[{"id":"takeout_fixture","record_id":"purchase_fixture","merchant":"山野面馆","date":"2026-11-16","items":["番茄面"],"linked_meal":false}]}""")
+        val dish = JSONObject("""{"id":"food_handmade","dish":"手工面","profile":{"cooking":"水煮","groups":["grains"],"portion":{"grams":"160"}}}""")
+        withLife({ uri -> if (uri.path != "/api/life/merchant-menu") null else if (uri.getQueryParameter("merchant") == "山野面馆")
+            JSONObject().put("merchant","山野面馆").put("items",JSONArray().put(dish)).put("directory",directory)
+            else JSONObject().put("merchant","").put("items",JSONArray()).put("directory",directory)
+        }) { owner ->
+            ActivityScenario.launch<LifeDiningActivity>(LifeDiningActivity.intent(app,owner,date=day)).use { scene ->
+                waitForText("我的门店")
+                val list = ui.onNode(hasScrollToIndexAction())
+                list.performScrollToNode(hasText("来自外卖记录"))
+                ui.onNodeWithText("来自外卖记录").performClick()
+                waitForText("全部门店")
+                list.performScrollToNode(hasText("手工面"))
+                ui.onNodeWithText("我的门店").assertDoesNotExist()
+                screenshot(scene,"life-dining-menu-320.png")
+                list.performScrollToNode(hasText("全部门店"))
+                ui.onNodeWithText("全部门店").performClick()
+                waitForText("我的门店")
+                list.performScrollToNode(hasText("外卖购买"))
+                list.performScrollToNode(hasText("2026-11-16 · 番茄面"))
+                ui.onNodeWithText("2026-11-16 · 番茄面").performClick()
+                scene.onActivity { assertEquals("purchase_fixture", shadowOf(it).nextStartedActivity.getStringExtra("id")) }
             }
         }
     }
@@ -170,6 +267,7 @@ class LifeValueDisplayTest {
         }
     }
 
+    @Config(qualifiers = "w320dp-h720dp-mdpi")
     @Test fun mealShowsOnlyKnownEnergyAfterFractionAndTheOriginalForeignPaymentPrecision() {
         RuntimeEnvironment.setFontScale(1.4f)
         val detail = JSONObject("""
@@ -188,6 +286,13 @@ class LifeValueDisplayTest {
                 screenshot(scene,"life-meal-consumed.png")
                 val list = ui.onNode(hasScrollToIndexAction())
                 list.performScrollToNode(hasText("食用 50%"))
+                list.performScrollToNode(hasText("实际食用"))
+                ui.onNodeWithText("实际食用").performClick()
+                list.performScrollToNode(hasText("61.725 千卡"))
+                ui.onNodeWithText("61.725 千卡").assertExists()
+                list.performScrollToNode(hasText("原份量"))
+                ui.onNodeWithText("原份量").performClick()
+                list.performScrollToNode(hasText("123.45 千卡"))
                 list.performScrollToNode(hasText("依据 · 按标准份估算"))
                 list.performScrollToNode(hasText("12.300000 USD"))
                 ui.onNodeWithText("12.300000 USD").performClick()

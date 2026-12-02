@@ -113,6 +113,7 @@ class LifeReferenceActivity : ComponentActivity() {
                 val original = article?.takeIf { it.revision == originalRevision }?.originals?.find { it.id == openOriginal }
                 val owner = session
                 if (original != null && owner != null) {
+                    androidx.activity.compose.BackHandler { openOriginal = null }
                     Column(Modifier.fillMaxSize()) {
                         exportMessage?.let { Text(it, Modifier.safeDrawingPadding().padding(horizontal = 16.dp)) }
                         LifeOriginalReader(app, owner, original, originals, onExport = {

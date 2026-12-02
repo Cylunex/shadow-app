@@ -162,20 +162,6 @@ internal enum class Mark(private val lightInk: Long, private val lightWash: Long
     }
 }
 
-@Composable internal fun AssistantActivityRow(title: String, subtitle: String, status: String = "", open: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
-        .background(MaterialTheme.colorScheme.surfaceContainerLow).clickable(onClick = open)
-        .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Column {
-            Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val detail = listOf(status, subtitle).filter(String::isNotBlank).joinToString(" · ")
-            if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
 internal fun recordAmountText(value: String, currency: String?): String {
     val raw = value.trim()
     val suffix = raw.substringAfterLast(' ', "")

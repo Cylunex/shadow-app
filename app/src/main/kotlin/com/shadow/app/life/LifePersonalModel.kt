@@ -25,7 +25,7 @@ internal class LifePersonalModel(application: Application, private val saved: Sa
         private set
     var viewingSource by mutableStateOf(saved.get<Boolean>("viewingSource") ?: (source != null))
         private set
-    private val date = saved.get<String>("day")?.let(LocalDate::parse) ?: LocalDate.now()
+    val date = saved.get<String>("day")?.let(LocalDate::parse) ?: LocalDate.now()
     private val zone = ZoneId.systemDefault()
     var owner by mutableStateOf<ProductSession?>(null)
         private set
@@ -34,10 +34,13 @@ internal class LifePersonalModel(application: Application, private val saved: Sa
     val group get() = groups.getOrNull(groupIndex)
     val action get() = group?.actions?.getOrNull(actionIndex)
     val values = mutableStateMapOf<String,String>()
+    val referenceNames = mutableStateMapOf<String,String>().apply { putAll(restoredFields("referenceNames")) }
     private val picked = restoredFields("picked").toMutableMap()
     var pickedTitle by mutableStateOf(saved.get<String>("pickedTitle").orEmpty())
         private set
     var rows by mutableStateOf(emptyList<JSONObject>())
+    var summary by mutableStateOf(emptyList<Pair<String,String>>())
+        private set
     var next by mutableStateOf(emptyMap<String,String>())
     var busy by mutableStateOf(false)
     var queried by mutableStateOf(false)
@@ -82,6 +85,7 @@ internal class LifePersonalModel(application: Application, private val saved: Sa
         if (active == null || active.accountId != saved.get<String>("owner") || active.subjectId != saved.get<String>("subject") ||
             active.generation != saved.get<Long>("generation")) {
             stop(); sourceRecord = null; owner = null; values.clear(); picked.clear(); pickedTitle = ""
+            referenceNames.clear(); saved.remove<String>("referenceNames")
             rememberSelection(); saved.remove<String>("values"); error = "生活账号已切换，请返回重新打开。"; return
         }
         owner = active
@@ -109,7 +113,7 @@ internal class LifePersonalModel(application: Application, private val saved: Sa
         pick(row)
     }
     private fun stop() {
-        request?.cancel(); watch?.cancel(); busy = false; queried = false; rows = emptyList(); next = emptyMap()
+        request?.cancel(); watch?.cancel(); busy = false; queried = false; rows = emptyList(); summary = emptyList(); next = emptyMap()
         error = null; receipt = null
     }
 
@@ -118,14 +122,21 @@ internal class LifePersonalModel(application: Application, private val saved: Sa
     }
     fun openAction(index: Int) {
         stop(); actionIndex = index; saved["action"] = index; receiptId = null; saved.remove<String>("receipt")
-        draft = freshId(); saved.remove<String>("values"); fill()
+        draft = freshId(); saved.remove<String>("values"); referenceNames.clear(); saved.remove<String>("referenceNames"); fill()
     }
     private fun fill() {
         values.clear()
         for (field in action?.fields.orEmpty()) values[field.key] = picked[field.key] ?: field.default(date,zone)
     }
     fun edit(key:String, value:String) {
-        values[key] = value; saved["values"] = JSONObject(values.toMap()).toString(); rows = emptyList(); next = emptyMap(); queried = false; error = null
+        if (key in referenceNames) { referenceNames.remove(key); saved["referenceNames"] = JSONObject(referenceNames.toMap()).toString() }
+        values[key] = value; saved["values"] = JSONObject(values.toMap()).toString(); rows = emptyList(); summary = emptyList(); next = emptyMap(); queried = false; error = null
+    }
+    fun selectReference(key: String, fields: Map<String,String>, title: String) {
+        if (key == "workout_id" && values[key] != fields[key] && "expected_revision" in values) edit("expected_revision", "")
+        fields.filterKeys { it in values }.forEach { (name, value) -> edit(name, value) }
+        referenceNames[key] = title
+        saved["referenceNames"] = JSONObject(referenceNames.toMap()).toString()
     }
     fun pick(row: JSONObject) {
         val step = action ?: return
@@ -138,6 +149,12 @@ internal class LifePersonalModel(application: Application, private val saved: Sa
         rememberSelection()
         val target = step.edit?.let { edit -> group?.actions?.indexOfFirst { it.capability == edit && it.path == null } } ?: -1
         openAction(target)
+    }
+    fun browseSavedFilter(row: JSONObject) {
+        val list = group?.actions?.indexOfFirst { it.capability == "library.records" } ?: -1
+        if (list < 0) return
+        pick(row)
+        openAction(list)
     }
     fun choose(key:String, value:String) { picked[key] = value; pickedTitle = "已选择对照指标"; rememberSelection(); openAction(-1) }
 
@@ -171,6 +188,7 @@ internal class LifePersonalModel(application: Application, private val saved: Sa
                     }
                     require(continuation.isEmpty() || loaded.next != continuation) { "服务返回了重复的分页位置。" }
                     rows = if (more) rows+loaded.rows else loaded.rows
+                    summary = loaded.summary
                     next = loaded.next; queried = true
                 }
             } catch (cancel: CancellationException) { throw cancel }
@@ -180,7 +198,8 @@ internal class LifePersonalModel(application: Application, private val saved: Sa
     }
 }
 
-internal fun personalRowTitle(row: JSONObject): String = listOf("title","name","label","raw_name","dish","place_name","product","merchant",
-    "report_title","service_number","route","occurred_on","local_day","date","kind","id").firstNotNullOfOrNull {
-        (row.opt(it) as? String)?.takeIf(String::isNotBlank)
-    } ?: "记录"
+private val personalTitles = listOf("title", "name", "label", "raw_name", "dish", "place_name", "product", "merchant",
+    "report_title", "service_number", "route", "source_name", "counterparty", "occurred_on", "local_day", "date", "kind", "id")
+
+internal fun personalTitleField(row: JSONObject): String? = personalTitles.firstOrNull { !row.reviewText(it).isNullOrBlank() }
+internal fun personalRowTitle(row: JSONObject): String = personalTitleField(row)?.let(row::getString) ?: "记录"

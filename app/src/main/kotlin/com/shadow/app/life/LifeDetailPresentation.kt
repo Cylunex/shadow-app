@@ -1,6 +1,7 @@
 package com.shadow.app.life
 
 import com.shadow.app.ShadowCard
+import com.shadow.app.Mark
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
@@ -27,27 +28,92 @@ import com.shadow.life.InvestmentScene
 private val healthValues = setOf("测量值", "步数", "总时长（分钟）", "活动分钟数", "运动时长（分钟）", "距离（公里）",
     "活动热量（千卡）", "运动热量（千卡）", "情绪评分", "精力评分", "睡眠质量", "完成次数")
 
-internal fun LazyListScope.dayDetailFacts(target: DayRecordTarget, detail: DayRecordDetail) {
+internal fun LazyListScope.dayDetailFacts(target: DayRecordTarget, detail: DayRecordDetail, open: (DayRecordTarget) -> Unit) {
+    val fields = detail.fields.toMutableList()
+    val mark = lifeDomainMark(target.domain)
+    fun take(label: String) = fields.firstOrNull { it.first == label }?.also(fields::remove)?.second
+    val money = if (target.kind == "purchase") take("总额")?.let { "购买总额" to it } else take("金额")?.let { "金额" to it }
+    val lead = when (target.kind) {
+        "observation", "measurement" -> take("测量值")
+        "daily_activity" -> take("步数")?.let { "$it 步" }
+        "sleep_session" -> take("总时长（分钟）")?.let { "记录时段 $it 分钟" }
+        "habit_log" -> take("完成次数")?.let { "$it 次" }
+        "service_card_use" -> take("使用量")
+        else -> null
+    }
+    val stamp = listOfNotNull(take("类型"), take("交易时间") ?: take("交易日期"),
+        take("购买时间") ?: take("购买日期"), take("记录时间") ?: take("记录日期"), take("起床日期")?.let { "起床日 $it" })
+    item {
+        ShadowCard {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                com.shadow.app.MarkTile(mark, 40.dp)
+                Column(Modifier.weight(1f)) {
+                    DataCaption(recordKindTitle(target.kind) ?: "生活记录")
+                    Text(detail.title, style = MaterialTheme.typography.headlineSmall)
+                }
+            }
+            if (money != null) com.shadow.app.RecordAmount(money.first, money.second, mark)
+            if (lead != null) Text(lead, style = MaterialTheme.typography.headlineLarge, color = mark.ink)
+            if (stamp.isNotEmpty()) DataCaption(stamp.joinToString(" · "))
+        }
+    }
+    if (detail.goods.isNotEmpty()) {
+        item { Text("商品明细 · ${detail.goods.size} 项", style = MaterialTheme.typography.titleMedium) }
+        items(detail.goods) { line ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f)) {
+                    SelectionContainer { Text(line.name, style = MaterialTheme.typography.titleSmall) }
+                    line.quantity?.let { DataCaption(it) }
+                }
+                line.amount?.let { Box(Modifier.widthIn(max = 138.dp)) { SelectionContainer { Text(it, style = MaterialTheme.typography.titleSmall) } } }
+            }
+            HorizontalDivider(Modifier.padding(top = 8.dp))
+        }
+    }
+    if (detail.observations.isNotEmpty()) {
+        item { Text("同次测量 · 其他 ${detail.observations.size} 项指标", style = MaterialTheme.typography.titleMedium) }
+        items(detail.observations.chunked(2)) { band ->
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val tiles: @Composable (RelatedReading, Modifier) -> Unit = { reading, modifier ->
+                    val targetReading = reading.id?.let { DayRecordTarget("health", "observation", it, null) }?.takeIf { it.path != null }
+                    ShadowCard(modifier, padding = 12.dp, onClick = targetReading?.let { { open(it) } }) {
+                        DataCaption(reading.label)
+                        SelectionContainer { Text(reading.value, style = MaterialTheme.typography.titleLarge) }
+                        if (reading.automatic) DataCaption("自动填入")
+                    }
+                }
+                if (maxWidth < 285.dp || LocalDensity.current.fontScale > 1.35f) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { band.forEach { tiles(it, Modifier.fillMaxWidth()) } }
+                } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    band.forEach { tiles(it, Modifier.weight(1f)) }
+                    if (band.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+    if (target.domain == "travel") {
+        val stations = listOfNotNull(take("出发地")?.let { "出发" to it }, take("目的地")?.let { "到达" to it })
+        if (stations.isNotEmpty()) item { ShadowCard {
+            stations.forEach { (direction, place) -> DataCaption(direction); Text(place, style = MaterialTheme.typography.titleLarge) }
+        } }
+    }
     val primary = when (target.domain) {
-        "money" -> setOf("金额", "实际支付", "总额")
+        "money" -> setOf("实际支付")
         "health" -> healthValues
         "items" -> setOf("持有状态", "位置", "费用")
         "plans" -> setOf("状态", "截止日期")
-        "travel" -> setOf("出发地", "目的地", "开始日期", "结束日期")
-        "parts" -> setOf("使用量", "距前次（天）", "原件页码")
+        "travel" -> setOf("开始日期", "结束日期")
+        "parts" -> setOf("距前次（天）", "原件页码")
         else -> emptySet()
     }
-    val (metrics, other) = detail.fields.partition { it.first in primary }
+    val (metrics, other) = fields.partition { it.first in primary }
     if (metrics.isNotEmpty()) item { LifeMetricGrid(metrics) }
-    val (lines, fields) = other.partition { target.kind == "purchase" && it.first == "商品" || target.kind == "project" && it.first == "里程碑" }
-    if (lines.isNotEmpty()) {
-        item { Text(lines.first().first, style = MaterialTheme.typography.titleMedium) }
-        items(lines) { (_, value) ->
-            SelectionContainer { Text(value, Modifier.fillMaxWidth().padding(vertical = 3.dp)) }
-            HorizontalDivider()
-        }
+    val (milestones, remaining) = other.partition { target.kind == "project" && it.first == "里程碑" }
+    if (milestones.isNotEmpty()) {
+        item { Text("里程碑", style = MaterialTheme.typography.titleMedium) }
+        items(milestones) { (_, value) -> SelectionContainer { Text(value) }; HorizontalDivider(Modifier.padding(top = 6.dp)) }
     }
-    items(fields) { (label, value) ->
+    items(remaining) { (label, value) ->
         if (label in setOf("备注", "内容", "批注", "说明", "目标", "计划目标")) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { DataCaption(label); SelectionContainer { Text(value) } }
         } else LabelValue(label, value)
@@ -59,17 +125,34 @@ private fun String.evidenceHeading() = trim().substringBefore('（').substringBe
 @Composable internal fun InvestmentEvidenceRow(scene: InvestmentScene, fields: List<Pair<String,String>>, index: Int) {
     val names = setOf("基金名称", "基金", "基金简称", "证券名称", "股票名称", "名称")
     val identity = fields.firstOrNull { it.first.evidenceHeading() in names }
+    val code = fields.firstOrNull { it.first.evidenceHeading() in setOf("基金代码", "证券代码", "股票代码", "代码") }
+    val side = if (scene == InvestmentScene.Trades) fields.firstOrNull {
+        it.first.evidenceHeading() in setOf("买卖方向", "方向", "操作")
+    } else null
     val featured = when (scene) {
         InvestmentScene.Funds -> setOf("持有金额", "持仓金额", "持有收益", "持仓收益", "持有收益率", "昨日收益")
         InvestmentScene.Positions -> setOf("市值", "参考市值", "持仓数量", "股票余额", "盈亏", "浮动盈亏")
         InvestmentScene.Watchlist -> setOf("单位净值", "最新净值", "净值", "日涨幅", "日涨跌幅", "涨跌幅")
         InvestmentScene.Trades -> setOf("买卖方向", "方向", "操作", "成交价", "成交价格", "成交数量", "成交股数", "成交金额")
     }
-    val (main, details) = fields.filter { it !== identity }.partition { it.first.evidenceHeading() in featured }
+    val (main, details) = fields.filter { it !== identity && it !== code && it !== side }.partition { it.first.evidenceHeading() in featured }
     ShadowCard(padding = 0.dp) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            DataCaption("第 ${index + 1} 行")
-            identity?.let { (label, name) -> DataCaption(label); Text(name, style = MaterialTheme.typography.titleLarge) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { DataCaption("第 ${index + 1} 行") }
+                side?.let { (label, value) ->
+                    DataCaption(label)
+                    val mark = when (value) { "买入" -> Mark.Investment; "卖出" -> Mark.Assistant; else -> Mark.Overview }
+                    Surface(color = mark.wash, contentColor = mark.ink, shape = MaterialTheme.shapes.small) {
+                        Text(value, Modifier.padding(horizontal = 9.dp, vertical = 3.dp), style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                identity?.let { (label, value) -> Column { DataCaption(label); Text(value, style = MaterialTheme.typography.titleLarge) } }
+                code?.let { (label, value) -> Column { DataCaption(label); Text(value, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum")) } }
+            }
             LifeMetricGrid(main)
             details.forEach { (label,value) -> LabelValue(label,value) }
         }
