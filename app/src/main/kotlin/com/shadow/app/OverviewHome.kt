@@ -50,6 +50,9 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 private data class Shortcut(val title: String, val mark: Mark, val open: () -> Unit)
 
@@ -132,6 +135,10 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
             }
         }
         item(key = "lead") { IndicatorCard(hero, readings[hero], true, { retry++ }) { openCard(hero) } }
+        item(key = "scale") {
+            OverviewScaleCard(app, ownerResult, retry = { retry++ }, connect = { workspace(LifeWorkspacePage.Today) },
+                measure = { current -> context.startActivity(DeviceSettingsActivity.measurementIntent(context, current)) })
+        }
         item(key = "services") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("常用", style = MaterialTheme.typography.titleLarge)
@@ -186,7 +193,6 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
             if (sheet == "services") {
                 Text("全部入口", style = MaterialTheme.typography.headlineMedium)
                 ShortcutGrid(all.map { entry -> entry.copy(open = { sheet = null; entry.open() }) })
-                if (owner != null) ScaleMeasurementShortcut { sheet = null; context.startActivity(DeviceSettingsActivity.measurementIntent(context, owner)) }
                 if (life != null) ShadowRow(Mark.Life, "项目记录与对话", "Life", open = { sheet = null; vm.navigate(Destination.Project(life.id)) })
                 if (!FoliantClient.configured && foliant == null) DataCaption(if (directory == null) unavailable else "当前连接未开放投资记录。")
             } else {
@@ -209,6 +215,37 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                 }
             }
         }
+    }
+}
+
+@Composable private fun OverviewScaleCard(
+    app: ShadowApp?, account: Result<ProductSession?>?, retry: () -> Unit, connect: () -> Unit, measure: (ProductSession) -> Unit,
+) {
+    val owner = account?.getOrNull()
+    val weight = key(owner) {
+        if (app == null || owner == null) null else {
+            val readings = remember(app, owner) {
+                app.deviceSync.observe(owner.accountId).map { homeScaleCard(it, owner.subjectId).metrics.firstOrNull()?.second }
+                    .catch { emit(null) }
+            }
+            readings.collectAsStateWithLifecycle(initialValue = null).value
+        }
+    }
+    val action = when {
+        account == null -> null
+        account.isFailure -> retry
+        owner == null -> connect
+        else -> ({ measure(owner) })
+    }
+    val caption = when {
+        account == null -> "正在读取生活账号…"
+        account.isFailure -> "生活账号暂时无法读取，点按重试"
+        owner == null -> "连接生活账号后称重"
+        weight != null -> "上次称重 · $weight"
+        else -> "蓝牙称重"
+    }
+    ShadowCard(padding = 14.dp) {
+        ShadowRow(Mark.Scale, "小米体脂秤", caption, value = if (owner != null) "直接称重" else "", open = action)
     }
 }
 

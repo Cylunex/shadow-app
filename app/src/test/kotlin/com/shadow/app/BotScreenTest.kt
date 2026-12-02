@@ -75,11 +75,23 @@ class BotScreenTest {
             val owner = com.shadow.app.life.testLifeSession(app, "overview")
             val session = owner.copy(apiBase = "http://127.0.0.1:${server.localPort}")
             app.sessions.save(session)
+            app.deviceSync.recordScale(session.accountId, "91.1", "XMTZC05HM", 1000, subjectId = "previous-subject")
             val health = com.shadow.app.life.HomeHealthPreferences(app, session)
             health.update("steps", health.read(), true, com.shadow.app.life.HomeHealthRange(8000.0, null, "步", "自定目标"))
             val vm = model()
             compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value.copy(bot = bot), vm) } }
             compose.waitUntil(10_000) { compose.onAllNodesWithText("5,214 步").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("小米体脂秤").assertIsDisplayed()
+            compose.onNodeWithText("上次称重 · 91.1 kg").assertDoesNotExist()
+            app.deviceSync.recordScale(session.accountId, "63.2", "XMTZC05HM", 2000, subjectId = session.subjectId)
+            compose.waitUntil(5000) { compose.onAllNodesWithText("上次称重 · 63.2 kg").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("直接称重").performClick()
+            val launched = org.robolectric.Shadows.shadowOf(compose.activity).nextStartedActivity
+            val expected = com.shadow.app.life.DeviceSettingsActivity.measurementIntent(compose.activity, session)
+            assertEquals(expected.component, launched.component)
+            assertEquals(expected.action, launched.action)
+            assertEquals(session.subjectId, launched.getStringExtra("account_subject"))
+            assertEquals(session.accountId, launched.getStringExtra("account_id"))
             for ((label, name) in listOf("浅色" to "light", "深色" to "dark")) {
                 compose.onNodeWithText("我的").performClick()
                 compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
@@ -127,6 +139,10 @@ class BotScreenTest {
         val vm = model()
         compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
         compose.onNodeWithText("今日概览").assertIsDisplayed()
+        compose.onNodeWithText("小米体脂秤").assertIsDisplayed()
+        compose.onNodeWithText("连接生活账号后称重").performClick()
+        val life = org.robolectric.Shadows.shadowOf(compose.activity).nextStartedActivity
+        assertEquals(com.shadow.app.life.LifeWorkspaceActivity::class.java.name, life.component?.className)
         screenshot("ecosystem-offline-320")
         compose.onNodeWithText("我的").performClick()
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("资料库"))
