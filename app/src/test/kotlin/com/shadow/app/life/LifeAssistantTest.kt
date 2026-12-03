@@ -11,6 +11,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketException
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
@@ -66,6 +67,62 @@ class LifeAssistantTest {
         val until=System.nanoTime()+12_000_000_000L
         do{shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16));if(compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty())return;Thread.sleep(10)}while(System.nanoTime()<until)
         fail("缺少 $label "+compose.onRoot().printToString())
+    }
+    @Test fun taskFilterTogglesTerminalRecordsAndPreservesTheCurrentAndNextSteps() {
+        val app = RuntimeEnvironment.getApplication() as ShadowApp
+        val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val requestedFilters = CopyOnWriteArrayList<Boolean>()
+        val active = JSONObject("""{"id":"task_shopping","scope":"daily","title":"周末采购","state":"open","revision":1,"current_step":"整理购物清单","next_step":"查看冰箱库存"}""")
+        val completed = JSONObject("""{"id":"task_filing","scope":"daily","title":"整理确认单","state":"completed","revision":1}""")
+        val worker = thread(isDaemon = true) {
+            try {
+                while (!server.isClosed) server.accept().use { socket ->
+                    val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+                    val validPath = reader.readLine().startsWith("POST /api/agent/foundation/tasks ")
+                    val headers = generateSequence(reader::readLine).takeWhile(String::isNotEmpty).toList()
+                    val size = headers.single { it.startsWith("Content-Length:", ignoreCase = true) }.substringAfter(':').trim().toInt()
+                    val body = CharArray(size) { reader.read().toChar() }
+                    val rows = JSONArray().put(active)
+                    val includeTerminal = JSONObject(String(body)).getBoolean("include_terminal")
+                    requestedFilters += includeTerminal
+                    if (includeTerminal) rows.put(completed)
+                    val response = JSONObject().put("items", rows).toString().toByteArray()
+                    socket.getOutputStream().apply {
+                        val status = if (validPath) "200 OK" else "404 Not Found"
+                        write("HTTP/1.1 $status\r\nContent-Length: ${response.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                        write(response)
+                        flush()
+                    }
+                }
+            } catch (e: SocketException) { if (!server.isClosed) throw e }
+        }
+        try {
+            val owner = testLifeSession(app, "task-filter").copy(apiBase = "http://127.0.0.1:${server.localPort}")
+            app.sessions.save(owner)
+            ActivityScenario.launch<LifeAssistantActivity>(LifeAssistantActivity.intent(app, owner, "tasks")).use {
+                val filter = compose.onNodeWithText("包括已完成和已取消任务")
+                val list = compose.onNode(hasScrollToIndexAction())
+                fun waitForLoaded(vararg states: Boolean) = compose.waitUntil(10_000) {
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+                    requestedFilters == states.toList() && isEnabled().matches(filter.fetchSemanticsNode())
+                }
+                awaitText("整理购物清单")
+                waitForLoaded(false)
+                compose.onNodeWithText("查看冰箱库存").assertIsDisplayed()
+                compose.onNodeWithText("整理确认单").assertDoesNotExist()
+                filter.assertIsNotSelected().performClick()
+                waitForLoaded(false, true)
+                list.performScrollToNode(hasText("整理确认单"))
+                compose.onNodeWithText("整理确认单").assertIsDisplayed()
+                list.performScrollToIndex(0)
+                filter.assertIsSelected().performClick()
+                waitForLoaded(false, true, false)
+                filter.assertIsNotSelected()
+                list.performTouchInput { swipeUp() }
+                compose.onNodeWithText("整理确认单").assertDoesNotExist()
+                compose.onNodeWithText("整理购物清单").assertIsDisplayed()
+            }
+        } finally { server.close(); worker.join(2000) }
     }
     @Test fun reopenedConversationReadsItsOriginalRunAndDropsItsHistoryOnIdentitySwitch(){
         val app=RuntimeEnvironment.getApplication() as ShadowApp

@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+import com.shadow.app.Mark
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -79,7 +82,7 @@ internal fun importMonthSummary(body: JSONObject, month: YearMonth): MoneyImport
                     ReviewRow(listOf(row.counterparty, row.amount).filter(String::isNotBlank).joinToString(" · ").ifBlank { row.source },
                         (listOf(row.on, row.source) + issues).filter(String::isNotBlank).joinToString(" · ")) { open(row.batchId, row.id) }
                 }
-                if (data.batches.isEmpty()) item { Text("本月没有导入批次。") }
+                if (data.batches.isEmpty()) item { ShadowEmptyState(Mark.Money, "本月没有导入批次。") }
                 else item { Text("本月批次", style = MaterialTheme.typography.titleMedium) }
                 items(data.batches, key = { "batch/" + it.id }) { batch ->
                     ValueEntry(batch.name, "待核对 ${batch.unconfirmed} 笔", "共 ${batch.total} 笔",

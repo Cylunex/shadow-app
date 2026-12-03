@@ -63,6 +63,52 @@ class LifeFeatureDirectoryTest {
         assertEquals(selectedDay.toString(), weight.getStringExtra(LifeWorkspaceActivity.DATE))
     }
 
+    @Test fun emptySearchCombinesBothGroupsOnlyAfterACompleteRead() {
+        val services = lifeFeatures(emptyList())
+        val session = owner("features_empty")
+        var failFirstRead = true
+        val finishRead = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val empty = CollectionPage(emptyList(), null, false)
+        ui.setContent { MaterialTheme {
+            FeatureSearch(services, session, {}, load = { query, _ ->
+                when (query) {
+                    "全无匹配" -> {
+                        finishRead.await()
+                        if (failFirstRead) {
+                            failFirstRead = false
+                            error("读取失败")
+                        }
+                        empty
+                    }
+                    "仅在记录" -> CollectionPage(listOf(CollectionRow("record_fixture", "仅在记录中的条目", "", null, false)), null, false)
+                    else -> empty
+                }
+            }, open = {})
+        } }
+        val input = ui.onNodeWithContentDescription("搜索功能或记录")
+        fun awaitText(value: String) = ui.waitUntil(6_000) { ui.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty() }
+        input.performTextInput("全无匹配")
+        awaitText("没有匹配的功能。")
+        ui.onNodeWithText("没有匹配的功能或记录。").assertDoesNotExist()
+        finishRead.complete(Unit)
+        awaitText("读取失败")
+        ui.onNodeWithText("没有匹配的功能或记录。").assertDoesNotExist()
+        ui.onNodeWithText("重新读取").performClick()
+        awaitText("没有匹配的功能或记录。")
+        ui.onAllNodesWithText("没有匹配的功能或记录。").assertCountEquals(1)
+        ui.onNodeWithText("没有匹配的记录。").assertDoesNotExist()
+        ui.onNodeWithText("没有匹配的功能。").assertDoesNotExist()
+
+        input.performTextReplacement("体检")
+        awaitText("没有匹配的记录。")
+        ui.onNodeWithText("体检指标").assertExists()
+        ui.onNodeWithText("没有匹配的功能或记录。").assertDoesNotExist()
+        input.performTextReplacement("仅在记录")
+        awaitText("仅在记录中的条目")
+        ui.onNodeWithText("没有匹配的功能。").assertExists()
+        ui.onNodeWithText("没有匹配的功能或记录。").assertDoesNotExist()
+    }
+
     @Test fun restoringASecondPageRereadsRecordsForTheActiveAccount() {
         val session = owner("features_paging")
         val restoration = StateRestorationTester(ui)

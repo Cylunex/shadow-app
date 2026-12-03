@@ -75,7 +75,10 @@ import androidx.compose.ui.unit.dp
                 }
             }
         } else {
-            if (browser.loaded && browser.items.isEmpty()) item { Text(if (browser.query.isNotEmpty() || browser.kind.isNotEmpty()) "没有找到相关记忆，试试其他关键词或类型。" else "暂时没有可显示的记忆。") }
+            if (browser.loaded && !browser.loading && browser.error == null && browser.items.isEmpty()) item {
+                ShadowEmptyState(Mark.Assistant, if (browser.query.isNotEmpty() || browser.kind.isNotEmpty())
+                    "没有找到相关记忆，试试其他关键词或类型。" else "暂时没有可显示的记忆。")
+            }
             val sections = if (browser.query.isNotBlank()) mapOf(null to browser.items) else browser.items.groupBy {
                 kinds[it.kind] ?: "记忆"
             }

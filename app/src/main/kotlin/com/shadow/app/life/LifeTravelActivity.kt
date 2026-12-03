@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+import com.shadow.app.Mark
+
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 
@@ -170,7 +173,7 @@ class LifeTravelActivity:ComponentActivity(){
                         }
                     }
                 }
-                if(data.rows("trips").isEmpty())item{Text("暂无可见旅程。")}
+                if(data.rows("trips").isEmpty())item{ShadowEmptyState(Mark.Travel, "暂无可见旅程。")}
                 if(data.rows("trips").size==50)item{Text("当前展示最近的 50 趟旅程，较早旅程可从行程记录或已有卡片打开。")}
             }
             "places"->{
@@ -189,7 +192,7 @@ class LifeTravelActivity:ComponentActivity(){
                         ItineraryLine(null, if(kind=="place" && r.optBoolean("favorite")) "喜欢的地点" else travelKindLabels.getValue(kind),
                             travelTitle(kind,r),detail) { child(kind,r) }
                     }
-                    if(kind=="place"&&visible.isEmpty())item{Text("没有符合条件的收藏地点。")}
+                    if(kind=="place"&&visible.isEmpty())item{ShadowEmptyState(Mark.Travel, "没有符合条件的收藏地点。")}
                 }
             }
             "map"->{
@@ -238,7 +241,7 @@ class LifeTravelActivity:ComponentActivity(){
                         }
                     }
                 }
-                if (events.isEmpty()) item { Text("尚未安排行程或记录到访。") }
+                if (events.isEmpty()) item { ShadowEmptyState(Mark.Travel, "尚未安排行程或记录到访。") }
                 for ((date, entries) in byDay) {
                     if (selectedDay != null && (date?.toString() ?: "undated") != selectedDay) continue
                     item { TravelHeading(date?.toString() ?: "日期未记录") }
@@ -267,7 +270,7 @@ class LifeTravelActivity:ComponentActivity(){
                     }){state->
                         form(TravelEdit.Check,travelForm(data,TravelEdit.Check).put("item",r.getString("id")).put("state",state));model.submit()
                     }}
-                }else item{Text("暂无行李清单。")}
+                }else item{ShadowEmptyState(Mark.Travel, "暂无行李清单。")}
             }
             "diary"->{
                 if(TravelEdit.Diary.cap in caps)item{TravelButton("写旅记"){form(TravelEdit.Diary)}}

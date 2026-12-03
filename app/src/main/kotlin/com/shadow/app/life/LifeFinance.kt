@@ -26,6 +26,9 @@ internal enum class FinanceEdit(val title:String,val capability:String,val secti
     Use("记录实际消耗","money.record_consumable_use",LifeFinanceSection.Consumables,"use_cycle_id"),
     Spec("填写比价规格","life.set_price_spec",LifeFinanceSection.Prices,"purchase_item_id")
 }
+internal fun writableBudget(record: JSONObject): Boolean =
+    record.reviewText("currency")?.let { it == "CNY" } ?: !record.has("id")
+
 internal fun financeDraft(mode:FinanceEdit,period:YearMonth,date:LocalDate,zone:ZoneId,record:JSONObject?,use:JSONObject?=null):JSONObject {
     val d=JSONObject().put("time_zone",zone.id).put("period",period.toString())
     fun take(row:JSONObject?,vararg keys:String) { if(row!=null) for(k in keys) if(!row.isNull(k)) d.put(k,row.get(k)) }
@@ -35,7 +38,9 @@ internal fun financeDraft(mode:FinanceEdit,period:YearMonth,date:LocalDate,zone:
             d.put("settled_on",date.toString());take(record,"occurred_on","currency")
             if(use!=null)d.put("allocation_id",use.getString("id")).put("allocation_revision",use.getInt("revision")).put("state","settled")
         }
-        FinanceEdit.Budget -> take(record,"category","amount")
+        FinanceEdit.Budget -> {
+            if (record == null) d.put("currency", "CNY") else take(record, "category", "amount", "currency")
+        }
         FinanceEdit.Recurring -> {
             d.put("cadence","monthly").put("state","active").put("next_due_on",date.toString())
             take(record,"title","category","amount","cadence","time_zone","next_due_on","anchor_on","local_time","interval_days","missing_date_policy","recurrence_rule","state","ended_on")
@@ -107,6 +112,7 @@ internal fun financeCommand(mode:FinanceEdit,d:JSONObject):JournalCommand {
     when(mode){
         FinanceEdit.Foreign,FinanceEdit.Settlement,FinanceEdit.Allocation -> error("外币操作已单独处理。")
         FinanceEdit.Budget->{
+            require(writableBudget(d)) { "只能修改已确认以人民币计价的预算。" }
             val period=YearMonth.parse(d.getString("period"))
             input.put("period",period.toString()).put("currency","CNY")
             quantity("amount","预算金额",cny=true);text("category","分类",80,false)

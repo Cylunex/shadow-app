@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowFilterChip
 
@@ -225,7 +227,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
     InsightRead(report to offset,{store.labs(report,offset)}){raw->
         val rows=raw.reviewRows("items")
         LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(bottom=18.dp)){
-            if(rows.isEmpty())item{Text("暂无结构化检验结果。")}
+            if(rows.isEmpty())item{ShadowEmptyState(Mark.Health, "暂无结构化检验结果。")}
             if(report==null)items(rows.groupBy{it.getString("report_id")}.toList()){(id,tests)->
                 val first=tests.first()
                 ReviewRow(first.getString("report_title"),"${first.getString("tested_on")} · 本页 ${tests.size} 项"){report=id}

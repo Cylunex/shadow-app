@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+import com.shadow.app.Mark
+
 import com.shadow.app.ShadowCard
 
 import android.content.Context
@@ -120,9 +123,22 @@ class LifeReviewActivity : ComponentActivity() {
     val row=page.rows.firstOrNull()
     if (!detail && section in listOf(LifeReviewSection.Weekly,LifeReviewSection.Recovery,LifeReviewSection.Wellness,LifeReviewSection.Evening) || section==LifeReviewSection.Intervals)
         JournalDateSelector(model.date,model::selectDay,step=section==LifeReviewSection.Recovery)
+    val create = when (section) {
+        LifeReviewSection.Reviews -> ReviewEdit.Review to "生成一份复盘"
+        LifeReviewSection.Intervals -> ReviewEdit.Event to "新增间隔事项"
+        LifeReviewSection.Labs -> ReviewEdit.Lab to "从报告填写指标"
+        LifeReviewSection.Episodes -> ReviewEdit.Episode to "记录一次不适"
+        else -> null
+    }
+    val addAction: (@Composable () -> Unit)? = create?.let { (edit, label) -> {
+        Button(onClick = { model.begin(edit) }) { Text(label) }
+    } }
+    if (!detail) {
+        if (section == LifeReviewSection.Labs) model.metric?.let { SectionHeading("同项历次结果 · $it") }
+        if (page.rows.isNotEmpty()) addAction?.invoke()
+    }
     when (section) {
         LifeReviewSection.Reviews -> if (!detail) {
-            Button(onClick={model.begin(ReviewEdit.Review)}){Text("生成一份复盘")}
             OutlinedButton(onClick={open(LifeReviewSection.Wellness,null,model.date)}) { Text("比较饮食、睡眠与训练") }
             OutlinedButton(onClick={open(LifeReviewSection.Weekly,null,model.date)}) { Text("查看每周行动") }
             for (r in page.rows) ReviewRow("${r.getString("from_on")} 至 ${r.getString("to_on")}",domainLabels(r)) {open(section,r.getString("id"),null)}
@@ -152,7 +168,6 @@ class LifeReviewActivity : ComponentActivity() {
             WeekAgenda(store,model.date,model.zone,project,occurrence)
         }
         LifeReviewSection.Intervals -> if (!detail) {
-            Button(onClick={model.begin(ReviewEdit.Event)}) { Text("新增间隔事项") }
             for (r in page.rows) {
                 val last=r.reviewRows("history").firstOrNull()
                 Surface(onClick = { open(section, r.getString("id"), model.date) }, modifier = Modifier.fillMaxWidth(),
@@ -192,8 +207,6 @@ class LifeReviewActivity : ComponentActivity() {
             if (event.reviewRows("history").isEmpty()) Text("截至所选日，还没有发生记录。")
         }
         LifeReviewSection.Labs -> if (!detail) {
-            model.metric?.let { SectionHeading("同项历次结果 · $it") }
-            Button(onClick={model.begin(ReviewEdit.Lab)}) { Text("从报告填写指标") }
             for (r in page.rows) LabReading(r,"${r.getString("tested_on")} · ${r.getString("report_title")}") { open(section,r.getString("id"),null) }
         } else row?.let {
             SectionHeading(it.getString("raw_name")); Text(labValue(it),style=MaterialTheme.typography.headlineMedium)
@@ -203,7 +216,6 @@ class LifeReviewActivity : ComponentActivity() {
             OutlinedButton(onClick={model.begin(ReviewEdit.Lab,it)}){Text("更正这项指标")}
         }
         LifeReviewSection.Episodes -> if (!detail) {
-            Button(onClick={model.begin(ReviewEdit.Episode)}) { Text("记录一次不适") }
             for (r in page.rows) ReviewRow(r.getString("title"),"${r.getString("started_on")} 至 ${r.reviewText("ended_on") ?: "尚未结束"}") {open(section,r.getString("id"),null)}
         } else row?.let {
             SectionHeading(it.getString("title"))
@@ -232,8 +244,16 @@ class LifeReviewActivity : ComponentActivity() {
         }
         LifeReviewSection.Private -> PrivateHistoryCalendar(page,model.date,LocalDate.now(model.zone),model::selectDay,project)
     }
-    if (!detail && page.rows.isEmpty() && section !in listOf(LifeReviewSection.Wellness,LifeReviewSection.Weekly,LifeReviewSection.Private))
-        Text("还没有记录。")
+    if (!detail && page.rows.isEmpty() && section !in listOf(LifeReviewSection.Wellness,LifeReviewSection.Weekly,LifeReviewSection.Private)) {
+        val emptyTitle = when (section) {
+            LifeReviewSection.Reviews -> "还没有生活复盘。"
+            LifeReviewSection.Intervals -> "还没有间隔事项。"
+            LifeReviewSection.Labs -> "没有符合条件的体检指标。"
+            LifeReviewSection.Episodes -> "还没有不适记录。"
+            else -> "还没有记录。"
+        }
+        ShadowEmptyState(if (section == LifeReviewSection.Reviews) Mark.Life else Mark.Health, emptyTitle, addAction)
+    }
     if (model.paginated) TextButton(onClick={model.paginate(null)}) { Text("回到第一页") }
     page.next?.let { next -> OutlinedButton(onClick={model.paginate(next)}) { Text("查看下一页") } }
 }

@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+import com.shadow.app.Mark
+
 import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -198,7 +201,7 @@ internal fun deviceSources(data: JSONObject, zone: ZoneId = ZoneId.systemDefault
             when {
                 sourceError != null -> JournalError(sourceError.orEmpty()) { revision++ }
                 sources == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                sources!!.isEmpty() -> Text("尚无已登记的健康来源。")
+                sources!!.isEmpty() -> ShadowEmptyState(Mark.Health, "尚无已登记的健康来源。")
             }
         }
         items(sources.orEmpty(), key = { it.id }) { source ->

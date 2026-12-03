@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.recordAmountText
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.CancellationException
@@ -12,6 +13,28 @@ import java.time.ZoneId
 private val travelIdPattern = Regex("[a-z][a-z0-9_]{7,127}")
 internal fun travelId(value: String) = value.also { require(travelIdPattern.matches(it)) { "旅行记录编号无效。" } }
 internal fun JSONObject.travelText(key: String) = if (isNull(key)) null else getString(key).takeIf(String::isNotBlank)
+private val domesticHighSpeedService = Regex("""[GDC]\d{1,5}""", RegexOption.IGNORE_CASE)
+private const val railFareUnit = """(?:人民[币幣]|港[元圆圓币幣]|美元|[欧歐]元|英[镑鎊]|日[元圆圓]|[韩韓]元|澳[门門][元币幣]|新?[台臺][币幣]|[A-Z]{2}\p{Sc}|[A-Z]{3}(?![A-Za-z])|\p{Sc}|元)"""
+private const val railFareSuffix = """(?:（[ \t]*$railFareUnit[ \t]*）|\([ \t]*$railFareUnit[ \t]*\)|$railFareUnit)"""
+private val quotedRailFare = Regex("""(?:票[价價]|票面金[额額])[：:\s]*($railFareUnit)?[ \t]*(\d+(?:\.\d+)?)[ \t]*($railFareSuffix)?""")
+
+internal fun railTicketFareText(row: JSONObject): String? {
+    val raw = row.travelText("printed_fare") ?: return null
+    val amount = raw.toBigDecimalOrNull() ?: return raw
+    val evidence = quotedRailFare.findAll(row.travelText("quote").orEmpty()).firstOrNull {
+        it.groupValues[2].toBigDecimalOrNull()?.compareTo(amount) == 0
+    }
+    val prefix = evidence?.groups?.get(1)?.value
+    val suffix = evidence?.groups?.get(3)?.value?.trim(' ', '\t', '(', ')', '（', '）')
+    val unit = suffix ?: prefix
+    if (unit != null) {
+        if (unit in setOf("¥", "￥", "元", "人民币", "人民幣", "CNY", "RMB")) return recordAmountText(raw, "CNY")
+        val value = recordAmountText(raw, null)
+        return if (suffix != null) "$value $suffix" else "$prefix$value"
+    }
+    val service = row.travelText("service_number").orEmpty()
+    return if (domesticHighSpeedService.matches(service)) recordAmountText(raw, "CNY") else raw
+}
 internal fun JSONObject.travelRows(key: String) = getJSONArray(key).let { list -> List(list.length(),list::getJSONObject) }
 
 internal data class TravelTarget(val tripId: String?, val kind: String? = null, val id: String? = null) {

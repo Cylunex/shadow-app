@@ -29,8 +29,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -359,10 +362,7 @@ import kotlinx.coroutines.launch
                 Spacer(Modifier.height(6.dp))
             }
             if (text.isNotBlank()) {
-                if (own) Surface(shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp), color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
-                    SelectionContainer { Text(text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp)) }
-                } else SelectionContainer {
+                if (own) OutgoingMessageText(text) else SelectionContainer {
                     Text(text, Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 27.sp))
                 }
@@ -387,6 +387,25 @@ import kotlinx.coroutines.launch
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable private fun OutgoingMessageText(text: String) {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.surface.luminance() < .4f
+    val edge = if (dark) BorderStroke(.7.dp, Brush.verticalGradient(listOf(
+        colors.tertiary.copy(alpha = .32f), colors.tertiary.copy(alpha = .06f)
+    ))) else null
+    Surface(
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp),
+        color = if (dark) Color(0xFF262038) else Color(0xFF181B22),
+        contentColor = if (dark) colors.onSurface else Color.White,
+        border = edge,
+    ) {
+        SelectionContainer {
+            Text(text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp))
         }
     }
 }

@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+import com.shadow.app.Mark
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -85,7 +88,7 @@ import java.time.temporal.ChronoUnit
         if(selected != null) TextButton(onClick = { selected = null }) { Text("查看整月") }
     }
     val rows = selected?.let { byDay[it].orEmpty() } ?: page.rows
-    if (rows.isEmpty()) Text("所选范围没有记录。")
+    if (rows.isEmpty()) ShadowEmptyState(Mark.Health, "所选范围没有记录。")
     rows.take(visible).forEach { row ->
         val details = listOfNotNull(if (row.getBoolean("explicit_denial")) "明确记录无" else "${row.getInt("done_count")} 次",
             row.reviewText("duration_minutes")?.let { "$it 分钟" },row.reviewText("note"))

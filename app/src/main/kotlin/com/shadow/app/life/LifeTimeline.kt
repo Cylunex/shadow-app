@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+import com.shadow.app.Mark
+
 import com.shadow.app.ShadowFilterChip
 
 import android.net.Uri
@@ -249,7 +252,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                 val labels = page.domains.map { domainNames[it] ?: it }.joinToString("、")
                 Text(if (labels.isEmpty()) "当前账号没有已授权的领域。" else "可查看 $labels", style = MaterialTheme.typography.bodySmall)
             }
-            if (page.items.isEmpty() && page.domains.isNotEmpty()) item { Text("这一天没有记录。") }
+            if (page.items.isEmpty() && page.domains.isNotEmpty()) item { ShadowEmptyState(Mark.Life, "这一天没有记录。") }
             val groups = page.items.groupBy { it.domain }
             if (groups.size > 1) item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

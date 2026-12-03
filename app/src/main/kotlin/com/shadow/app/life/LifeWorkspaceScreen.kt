@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+import com.shadow.app.Mark
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
@@ -307,7 +310,7 @@ internal fun LifeWorkspaceContent(
                         if (cachedAt != null) item { LifeOfflineLabel(cachedAt) }
                         if (showQueue) {
                             state.formError?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
-                            if (state.submissions.isEmpty()) item { Text("还没有从这里提交的记录。") }
+                            if (state.submissions.isEmpty()) item { ShadowEmptyState(Mark.Life, "还没有从这里提交的记录。") }
                             state.submissions.forEach { submission ->
                                 item(key = submission.commandId) { SubmissionRow(submission, onRetry, onOpenSubmission) }
                             }

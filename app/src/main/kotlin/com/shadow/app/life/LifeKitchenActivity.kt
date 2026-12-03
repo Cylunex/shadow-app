@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+
 import com.shadow.app.ShadowCard
 import com.shadow.app.Mark
 
@@ -151,7 +153,7 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
             item { JournalDateSelector(model.day,model::selectDay) }
             val entries = records.flatMap { plan -> plan.kRows("entries").filter { it.getString("plan_date") == model.day.toString() }
                 .map { plan to it } }.sortedBy { (_,entry) -> mealLabels.keys.indexOf(entry.getString("meal_type")) }
-            if (entries.isEmpty()) item { Text("当前餐单中，这天没有安排餐次。") }
+            if (entries.isEmpty()) item { ShadowEmptyState(Mark.Meal, "当前餐单中，这天没有安排餐次。") }
             for ((meal, dishes) in entries.groupBy { it.second.getString("meal_type") }) {
                 item { Text(mealLabels[meal] ?: meal, style = MaterialTheme.typography.titleMedium) }
                 items(dishes, key = { it.second.getString("id") }) { (plan,entry) ->
@@ -165,7 +167,7 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                 TextButton(onClick = { model.dayPage(true) },enabled = model.nextDayCursor != null) { Text("下一页") }
             } }
         } else if (tab != null) {
-            if (records.isEmpty()) item { Text(if (tab == "recipes" && model.search.isNotBlank()) "没有匹配的食谱。" else "暂无${kind.label}。") }
+            if (records.isEmpty()) item { ShadowEmptyState(Mark.Meal, if (tab == "recipes" && model.search.isNotBlank()) "没有匹配的食谱。" else "暂无${kind.label}。") }
             val groups = records.groupBy { row -> when (kind) {
                 KitchenKind.Lot -> if (row.getString("quantity").toBigDecimal().signum() == 0) "已用完" else row.kText("expires_on")?.let { LocalDate.parse(it) }?.let {
                     when { it < model.day -> "已到期"; it <= model.day.plusDays(7) -> "七天内到期"; else -> "较晚到期" }

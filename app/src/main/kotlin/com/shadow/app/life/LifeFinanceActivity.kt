@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+import com.shadow.app.Mark
+
 import com.shadow.app.ShadowSearchBar
 
 import android.content.Context
@@ -98,7 +101,9 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
         LifeFinanceSection.Prices->r.getString("product");else->r.getString("title")
     }
     val sub=when(s){
-        LifeFinanceSection.Budgets->"已用 ${r.getString("spent")} / ${moneyLine(r,"amount")}"
+        LifeFinanceSection.Budgets -> r.getString("currency").let { code ->
+            "已用 ${ledgerAmount(r.getString("spent"),code)} / ${ledgerAmount(r.getString("amount"),code)}"
+        }
         LifeFinanceSection.Recurring->listOfNotNull(financeLabel(r.reviewText("cadence")),"下次 ${r.getString("next_due_on")}",moneyLine(r,"amount"),financeLabel(r.reviewText("state"))).joinToString(" · ")
         LifeFinanceSection.Occurrences->"${financeLabel(r.reviewText("state"))} · 原定 ${r.getString("original_due_on")}"
         LifeFinanceSection.Wishes->listOfNotNull(financeLabel(r.reviewText("state")),moneyLine(r,"expected_amount"),r.reviewText("intended_on")).joinToString(" · ")
@@ -154,17 +159,25 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
     if(s==LifeFinanceSection.Stats){
         FinanceStats(model,p,source){name->open(LifeFinanceSection.Prices,null,name)}
     }else if(id==null){
-        if(mode!=null && mode !in listOf(FinanceEdit.Occurrence,FinanceEdit.Spec))Button(onClick={model.start(mode)}){Text("新增${when(mode){FinanceEdit.Budget->"预算";FinanceEdit.Recurring->"周期计划";FinanceEdit.Wish->"心愿";FinanceEdit.Card->"次卡";else->"耗材"}}")}
+        val create = mode?.takeIf { it !in listOf(FinanceEdit.Occurrence, FinanceEdit.Spec) }
+        val add: (@Composable () -> Unit)? = create?.let { edit -> {
+            val label = when (edit) {
+                FinanceEdit.Budget -> "新增预算"; FinanceEdit.Recurring -> "新增周期计划"
+                FinanceEdit.Wish -> "新增心愿"; FinanceEdit.Card -> "新增次卡"; else -> "新增耗材"
+            }
+            Button(onClick = { model.start(edit) }) { Text(label) }
+        } }
+        if (p.rows.isNotEmpty()) add?.invoke()
         if(s==LifeFinanceSection.Recurring)OutlinedButton(onClick={open(LifeFinanceSection.Occurrences,null,null)}){Text("查看本月期次")}
         if(s==LifeFinanceSection.Prices)p.body.optJSONObject("coverage")?.let{Text("可比 ${it.getInt("comparable")} / ${it.getInt("total")} 行，仅比较同币种、同基准单位的单价。")}
         FinanceRecordList(s,p) { open(s,it,null) }
-        if(p.rows.isEmpty())Text("没有匹配的记录。")
+        if(p.rows.isEmpty()) ShadowEmptyState(Mark.Money, "没有匹配的记录。", add)
         if(p.truncated)Text("本月列表达到服务数量上限。")
     }else{
         val row=p.rows.single()
         FinanceRecordValue(s,row)
         FinanceDetail(model,row,open,source)
-        if(mode!=null)OutlinedButton(onClick={model.start(mode,row)}){Text(if(mode==FinanceEdit.Occurrence)"更新期次状态" else if(mode==FinanceEdit.Spec)"填写包装与计价规格" else "编辑资料")}
+        if(mode!=null && (mode != FinanceEdit.Budget || writableBudget(row))) OutlinedButton(onClick={model.start(mode,row)}){Text(if(mode==FinanceEdit.Occurrence)"更新期次状态" else if(mode==FinanceEdit.Spec)"填写包装与计价规格" else "编辑资料")}
     }
     p.next?.let{OutlinedButton(onClick={model.more(it,p.nextDay)}){Text("下一页")}}
     if(model.previous)TextButton(onClick={model.more(null)}){Text("回到第一页")}

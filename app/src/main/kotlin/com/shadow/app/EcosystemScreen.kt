@@ -112,7 +112,7 @@ internal class ProjectBrowseMemory {
             }
             when {
                 directory == null -> item { Text(unavailable) }
-                !native || projects.isEmpty() -> item { Text("服务尚未提供可分享的项目记录。") }
+                !native || projects.isEmpty() -> item { ShadowEmptyState(Mark.Library, "服务尚未提供可分享的项目记录。") }
                 else -> items(projects, key = { it.id }) { entry ->
                     ShadowCard(padding = 14.dp) {
                         val mark = when (entry.id) {
@@ -247,7 +247,13 @@ internal class ProjectBrowseMemory {
         } }
         if (!readable) item { Text("连接恢复后会重新读取项目记录。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         val rows = pages.items
-        if (pages.loaded && rows.isEmpty() && pages.nextCursor == null) item { Text("项目中暂时没有可显示的记录。") }
+        if (readable && pages.loaded && pages.error == null && rows.isEmpty() && pages.nextCursor == null) item {
+            ShadowEmptyState(when (project.id) {
+                "life" -> Mark.Life
+                "foliant" -> Mark.Investment
+                else -> Mark.Library
+            }, "项目中暂时没有可显示的记录。")
+        }
         items(rows) { row ->
             val ref = row.ref?.takeIf { native }
             if (ref != null) {

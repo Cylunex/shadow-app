@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+import com.shadow.app.Mark
+
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -86,7 +89,7 @@ class LifeAmountEvidenceActivity : ComponentActivity() {
                 LazyColumn(Modifier.padding(pad),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                     failure?.let{item{JournalError(it){revision++}}}
                     if(rows==null && failure==null)item{LinearProgressIndicator(Modifier.fillMaxWidth())}
-                    if(rows?.isEmpty()==true)item{Text("这笔消费没有可核对的金额依据。")}
+                    if(rows?.isEmpty()==true)item{ShadowEmptyState(Mark.Money, "这笔消费没有可核对的金额依据。")}
                     val active=owner ?: return@LazyColumn
                     items(rows.orEmpty()){row->
                         OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){

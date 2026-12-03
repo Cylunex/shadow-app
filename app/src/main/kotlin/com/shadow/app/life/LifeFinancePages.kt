@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+import com.shadow.app.Mark
+
 import com.shadow.app.ShadowFilterChip
 
 import androidx.compose.foundation.layout.*
@@ -107,7 +110,7 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
     if (ordering != null || scope.isNotEmpty()) Text((scope + listOfNotNull(ordering?.let { "按${it}排序" })).joinToString(" · "),
         style = MaterialTheme.typography.labelLarge)
     val rows = body.reviewRows(report)
-    if (rows.isEmpty()) Text("当前条件下暂无统计。")
+    if (rows.isEmpty()) ShadowEmptyState(Mark.Money, "当前条件下暂无统计。")
     val counts = when (report) {
         "merchants" -> if (settings.merchants == "orders") "orders" else null
         "items" -> settings.items.takeIf { it == "purchased_orders" || it == "confirmed_consumptions" }

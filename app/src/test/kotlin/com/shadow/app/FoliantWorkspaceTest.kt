@@ -115,8 +115,8 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("2026-11-18").assertIsDisplayed()
         scroll("查看历史披露与流水")
         ui.onNodeWithText("查看历史披露与流水").performClick()
-        scroll("区间最低 1.312")
-        ui.onNodeWithText("未记录的日期留白。").performScrollTo().assertIsDisplayed()
+        scroll("低 1.312")
+        ui.onNodeWithText("仅有离散记录").performScrollTo().assertIsDisplayed()
         capture("基金历史净值")
         scroll("单位净值 1.3456")
         scroll("基金流水")
@@ -127,12 +127,24 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("定投").assertIsDisplayed().performClick()
         ui.onNodeWithText("待确认").performClick()
         scroll("100 元 · 部分确认")
+        ui.onNodeWithText("基金乙").assertIsDisplayed()
+        ui.onNodeWithText("000002").assertIsDisplayed()
         capture("待确认定投日程")
         ui.onNodeWithText("100 元 · 部分确认").performClick()
         scroll("每周五")
         ui.onNodeWithText("每周五").assertIsDisplayed()
         capture("定投周期")
     }
+    @Test fun pendingInstallmentWithNoMatchingPlanRetainsItsOwnCode() {
+        val data = JSONObject("""{"plans":[{"id":2,"code":"000002","name":"另一只基金","enabled":1}],
+            "pending":[{"plan_id":2,"code":"000009","execution_date":"2026-11-23","amount":35}]}""")
+        ui.setContent { BotTheme { FundPlanPages("", data, {}, { fail(it) }, {}) } }
+        ui.onNodeWithText("待确认").performClick()
+        ui.onNodeWithText("000009").assertIsDisplayed()
+        ui.onNodeWithText("另一只基金").assertDoesNotExist()
+        ui.onNodeWithText("35 元 · 待确认").assertIsDisplayed()
+    }
+
     @Test fun moneyFundChartsReportedRatesAndPreservesUntypedOlderDisclosures() {
         val history = JSONObject("""{"code":"000003","navs":[
             {"nav_date":"2026-11-22","unit_nav":1,"unit_nav_kind":"accounting_reference","reported_unit_nav":"1.0000","income_per_10000":"-0.000012345678901234","yield_7d":"1.234567890123450"},
@@ -167,7 +179,7 @@ class FoliantWorkspaceTest {
         scroll("历史披露")
         ui.onAllNodesWithText("七日年化收益率")[0].performClick()
         scroll("七日年化收益率走势")
-        scroll("区间最低 0%")
+        scroll("低 0%")
     }
 
     @Test fun missingUnitCostShowsOnlyTheKnownPortionAndSuppressesWeights() {

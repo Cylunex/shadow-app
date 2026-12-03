@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+
 import com.shadow.app.Mark
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowFilterChip
@@ -26,6 +28,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
@@ -86,7 +93,7 @@ class LifeAssistantActivity:ComponentActivity() {
                                 }
                                 m.section!="threads" -> {
                                     item{AssistantFilters(m)}
-                                    if(m.items.isEmpty() && m.error==null && !m.busy)item{Text("当前条件下没有记录。")}
+                                    if(m.items.isEmpty() && m.error==null && !m.busy)item{ShadowEmptyState(Mark.Assistant, "当前条件下没有记录。")}
                                     val groupKey = if (m.section == "tasks") "state" else "kind"
                                     for ((group, rows) in m.items.groupBy { it.optString(groupKey) }) {
                                         val label = assistantLabels[group] ?: group
@@ -110,7 +117,7 @@ class LifeAssistantActivity:ComponentActivity() {
                                         Button(enabled=!m.busy && !m.uncertain,onClick={m.create(title){id->title="";go("threads",id)}}){Text("创建会话")}}
                                     if(m.uncertain)item{AssistantUnknown(m,true)}
                                     item{Text("历史会话",style=MaterialTheme.typography.titleLarge)}
-                                    if(m.threads.isEmpty() && !m.busy && m.error==null)item{Text("当前账号还没有可读取的会话。")}
+                                    if(m.threads.isEmpty() && !m.busy && m.error==null)item{ShadowEmptyState(Mark.Assistant, "当前账号还没有可读取的会话。")}
                                     items(m.threads,key={it.getString("id")}){t->
                                         ShadowCard(onClick = { go("threads", t.getString("id")) }, padding = 14.dp) {
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -187,8 +194,8 @@ private fun assistantResourceName(k:String)=mapOf("meal" to "餐食","purchase" 
             ShadowTextField(day,{day=it},Modifier.fillMaxWidth(),label={Text("查看日期")},singleLine=true)
             TextButton(onClick={m.filter(day,m.all)},enabled=!m.busy){Text("按日期查看")}
         }
-        Row {Checkbox(checked=m.all,enabled=!m.busy,onCheckedChange={m.filter(day,it)})
-            Text(if(m.section=="tasks")"包括已完成和已取消任务" else "包括归档或已失效记录",Modifier.padding(top=12.dp))}
+        ShadowFilterChip(selected = m.all, enabled = !m.busy, onClick = { m.filter(day, !m.all) },
+            label = { Text(if (m.section == "tasks") "包括已完成和已取消任务" else "包括归档或已失效记录") })
         Button(enabled=!m.busy,onClick={m.edit(null)}){Text("新建${assistantSections[m.section]}")}
     }
 }
@@ -204,8 +211,7 @@ private fun assistantResourceName(k:String)=mapOf("meal" to "餐食","purchase" 
         Text(row.importText("statement") ?: row.getString("title"), style = MaterialTheme.typography.titleMedium)
         when (section) {
             "tasks" -> {
-                row.importText("current_step")?.let { ItineraryLine(null, "当前", it, null) }
-                row.importText("next_step")?.let { ItineraryLine(null, "下一步", it, null) }
+                AssistantTaskSteps(row.importText("current_step"), row.importText("next_step"))
                 val missing = row.optJSONArray("missing")?.let { values -> (0 until values.length()).map(values::getString) }.orEmpty()
                 if (missing.isNotEmpty()) Text("待补材料 · " + missing.joinToString("、"), color = Mark.Money.ink)
                 if (row.optJSONObject("lease")?.optBoolean("active") == true) Text("助手正在处理这项任务。")
@@ -228,6 +234,30 @@ private fun assistantResourceName(k:String)=mapOf("meal" to "餐食","purchase" 
             }
         }
         if (!row.optBoolean("evidence_current", true)) Text("来源已经变化，请重新核对。", color = MaterialTheme.colorScheme.error)
+    }
+}
+
+@Composable private fun AssistantTaskSteps(current: String?, next: String?) {
+    val steps = listOfNotNull(current?.let { "当前" to it }, next?.let { "下一步" to it })
+    if (steps.isEmpty()) return
+    val ink = Mark.Health.ink
+    val divider = MaterialTheme.colorScheme.outlineVariant
+    Column {
+        steps.forEachIndexed { index, (label, detail) ->
+            Row(Modifier.fillMaxWidth().drawBehind {
+                val inset = 4.dp.toPx()
+                val x = if (layoutDirection == LayoutDirection.Rtl) size.width - inset else inset
+                val center = Offset(x, size.height / 2)
+                val radius = 3.dp.toPx()
+                if (index > 0) drawLine(divider, Offset(x, 0f), Offset(x, center.y - radius), strokeWidth = 1.dp.toPx())
+                if (index < steps.lastIndex) drawLine(divider, Offset(x, center.y + radius), Offset(x, size.height), strokeWidth = 1.dp.toPx())
+                drawCircle(ink, radius, center, style = if (label == "当前") Fill else Stroke(1.5.dp.toPx()))
+            }.padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(label, color = ink, style = MaterialTheme.typography.labelMedium)
+                Text(detail, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
     }
 }
 

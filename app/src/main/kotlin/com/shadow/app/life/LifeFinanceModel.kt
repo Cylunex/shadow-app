@@ -62,6 +62,7 @@ internal class FinanceModel(application:Application,private val saved:SavedState
     fun more(cursor:String?,day:String?=null){saved["cursor"]=cursor;saved["before"]=day;reload()}
     fun start(mode:FinanceEdit,record:JSONObject?=null,use:JSONObject?=null){
         if(busy||edit!=null||owner==null)return
+        if (mode == FinanceEdit.Budget && record != null && !writableBudget(record)) return
         val today=LocalDate.now(zone)
         val date=if(YearMonth.from(today)==period)today else period.atDay(1)
         val data=financeDraft(mode,period,date,zone,record,use)
@@ -71,17 +72,40 @@ internal class FinanceModel(application:Application,private val saved:SavedState
     }
     fun change(key:String,value:Any?){
         if(busy||locked||receipt!=null)return
+        if (edit == FinanceEdit.Budget && key == "currency") return
         draft=JSONObject(requireNotNull(draft).toString()).apply{if(value==null)remove(key) else put(key,value)}
         saved["draft"]=draft.toString();error=null
     }
     private fun observe(session:ProductSession){
         observation?.cancel();busy=true
         observation=viewModelScope.launch{queue.submission(session,command).catch{fail(IllegalStateException("暂时无法读取本机回执。"))}
-            .collect{receipt=it;busy=false}}
+            .collect { status ->
+                receipt = status
+                val data = draft
+                if (status == null && edit == FinanceEdit.Budget && data != null && data.has("id") && data.isNull("currency")) {
+                    // A pre-upgrade draft stored the amount and revision, but not the original currency.
+                    try {
+                        val record = FinanceStore(app, session).read(LifeFinanceSection.Budgets, period, zone, data.getString("id")).rows.single()
+                        val restored = JSONObject(data.toString()).put("currency", record.getString("currency"))
+                        draft = restored
+                        saved["draft"] = restored.toString()
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (e: Exception) {
+                        fail(e)
+                        return@collect
+                    }
+                }
+                busy = false
+            }}
     }
     fun save(){
         val current=owner?:return;val mode=edit?:return
         if(busy||receipt!=null)return
+        if (mode == FinanceEdit.Budget && !writableBudget(requireNotNull(draft))) {
+            error = "只能修改已确认以人民币计价的预算。"
+            return
+        }
         val payload=try{saved.get<String>("envelope")?.let{JournalCommand(mode.capability,JSONObject(it).getJSONObject("input"))}
             ?:financeCommand(mode,requireNotNull(draft)).also{saved["envelope"]=it.envelope(command).toString()}}
             catch(e:Exception){fail(e);return}

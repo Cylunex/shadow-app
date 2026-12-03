@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+import com.shadow.app.Mark
+
 import com.shadow.app.ShadowSearchBar
 
 import android.app.Activity
@@ -29,6 +32,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.lifecycleScope
 import com.shadow.app.BotTheme
 import com.shadow.bot.GardenArticle
 import com.shadow.bot.GardenPost
@@ -38,6 +43,7 @@ import com.shadow.life.ShadowApp
 import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -85,15 +91,19 @@ internal fun gardenParagraphs(article:GardenArticle):List<GardenParagraph> {
     }
 }
 
+private data class LifeDirectoryPage(
+    val owner: ProductSession? = null,
+    val entries: List<LifeDirectoryEntry>? = null,
+    val posts: List<GardenPost>? = null,
+    val article: GardenArticle? = null,
+    val error: String? = null,
+)
+
 class LifeProjectDirectoryActivity:ComponentActivity() {
     companion object {
         internal fun intent(c:Context,owner:ProductSession)=Intent(c,LifeProjectDirectoryActivity::class.java)
             .putExtra("owner",owner.accountId).putExtra("subject",owner.subjectId).putExtra("generation",owner.generation)
     }
-    private var visible by mutableIntStateOf(0)
-    override fun onResume(){ super.onResume(); visible=kotlin.math.abs(visible)+1 }
-    override fun onPause(){ visible=-kotlin.math.abs(visible);super.onPause() }
-
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState);enableEdgeToEdge();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val app=application as ShadowApp
@@ -105,55 +115,69 @@ class LifeProjectDirectoryActivity:ComponentActivity() {
             var postId by rememberSaveable { mutableLongStateOf(-1) }
             var origin by rememberSaveable { mutableStateOf<String?>(null) }
             var reload by remember { mutableIntStateOf(0) }
-            var error by remember(visible,reload,garden,postSlug){mutableStateOf<String?>(null)}
-            var owner by remember(visible,reload,garden,postSlug){mutableStateOf<ProductSession?>(null)}
-            var directory by remember(visible,reload,garden,postSlug){mutableStateOf<List<LifeDirectoryEntry>?>(null)}
-            var posts by remember(visible,reload,garden,postSlug){mutableStateOf<List<GardenPost>?>(null)}
-            var article by remember(visible,reload,garden,postSlug){mutableStateOf<GardenArticle?>(null)}
+            val gardenId = garden
+            val slug = postSlug
+            val articleId = postId
+            val site = origin
+            var page by remember(reload, gardenId, slug, articleId, site) { mutableStateOf<LifeDirectoryPage?>(null) }
             val scope=rememberCoroutineScope()
             fun back(){ when { postSlug!=null->{postSlug=null;postId=-1};garden!=null->{garden=null;origin=null};else->finish() } }
+            fun showError(message: String) { page = (page ?: LifeDirectoryPage()).copy(error = message) }
             BackHandler { back() }
-            LaunchedEffect(visible,reload,garden,postSlug) {
-                if(visible<=0)return@LaunchedEffect
-                try{
-                    val session=withContext(Dispatchers.IO){app.sessions.active()}
-                    check(session!=null && session.accountId==intent.getStringExtra("owner") && session.subjectId==intent.getStringExtra("subject") &&
-                        session.generation==intent.getLongExtra("generation",-1)){"当前生活账号已切换，请从生活目录重新打开。"}
-                    val catalog=readLifeApi(app,session,"/api/project-links"){lifeDirectory(it.readLifeJson())}
-                    if(garden!=null) {
-                        val target=catalog.singleOrNull{it.id=="shadow-garden" && it.id==garden && it.state=="configured"}?.url
-                        val service=GardenPublic.fromDirectory(requireNotNull(target){"这个 Garden 站点已停用。"})
-                        check(service.origin==origin){"Garden 站点已变更，请从项目目录重新打开。"}
-                        val items=withContext(Dispatchers.IO){service.list()}
-                        if(postSlug!=null){
-                            val row=items.singleOrNull{it.slug==postSlug && it.id==postId} ?: error("文章已撤回或编号变更。")
-                            val result=withContext(Dispatchers.IO){service.read(row)}
-                            withContext(Dispatchers.IO){app.checkLifeAccount(session)}
-                            article=result
-                        } else {
-                            withContext(Dispatchers.IO){app.checkLifeAccount(session)}
-                            posts=items
+            LifecycleResumeEffect(reload, gardenId, slug, articleId, site) {
+                val load = lifecycleScope.launch {
+                    try {
+                        page = withContext(Dispatchers.IO) {
+                            val session = app.sessions.active()
+                            check(session != null && session.accountId == intent.getStringExtra("owner") &&
+                                session.subjectId == intent.getStringExtra("subject") && session.generation == intent.getLongExtra("generation", -1)) {
+                                "当前生活账号已切换，请从生活目录重新打开。"
+                            }
+                            val catalog = readLifeApi(app, session, "/api/project-links") { lifeDirectory(it.readLifeJson()) }
+                            if (gardenId == null) return@withContext LifeDirectoryPage(session, catalog)
+                            val target = catalog.singleOrNull { it.id == "shadow-garden" && it.id == gardenId && it.state == "configured" }?.url
+                            val service = GardenPublic.fromDirectory(requireNotNull(target) { "这个 Garden 站点已停用。" })
+                            check(service.origin == site) { "Garden 站点已变更，请从项目目录重新打开。" }
+                            val posts = service.list()
+                            val result = if (slug == null) LifeDirectoryPage(session, catalog, posts = posts) else {
+                                val row = posts.singleOrNull { it.slug == slug && it.id == articleId } ?: error("文章已撤回或编号变更。")
+                                LifeDirectoryPage(session, catalog, article = service.read(row))
+                            }
+                            app.checkLifeAccount(session)
+                            result
                         }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (failure: Exception) {
+                        ensureActive()
+                        showError(failure.message ?: "暂时无法读取项目内容。")
                     }
-                    directory=catalog;owner=session
-                }catch(c:CancellationException){throw c}catch(e:Exception){error=e.message?:"暂时无法读取项目内容。"}
+                }
+                onPauseOrDispose {
+                    load.cancel()
+                    page = null
+                }
             }
+            val currentPage = page
+            val directory = currentPage?.entries
+            val posts = currentPage?.posts
+            val article = currentPage?.article
             Surface(Modifier.fillMaxSize()){
                 var query by rememberSaveable(garden){mutableStateOf("")}
                 val retained=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                 val paragraphs=remember(article){article?.let(::gardenParagraphs).orEmpty()}
                 fun openLink(url:String){
-                    try{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}catch(_:android.content.ActivityNotFoundException){error="当前设备没有可打开链接的应用。"}
+                    try{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}catch(_:android.content.ActivityNotFoundException){showError("当前设备没有可打开链接的应用。")}
                 }
                 retained.SaveableStateProvider(garden.orEmpty()+"/"+postId) { LazyColumn(Modifier.fillMaxSize().safeDrawingPadding(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                     item { TextButton(onClick={back()}){Text(if(postSlug!=null)"返回文章列表" else if(garden!=null)"返回项目目录" else "返回生活")}
                         Text(if(garden==null)"关联项目" else article?.header?.title ?: "Garden 公开文章",style=MaterialTheme.typography.headlineMedium) }
-                    error?.let{item{JournalError(it){reload++}}}
-                    if(error==null && directory==null)item{ LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    currentPage?.error?.let{item{JournalError(it){reload++}}}
+                    if(currentPage==null)item{ LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     if(garden==null) {
-                        if(directory?.isEmpty()==true)item{Text("生活服务尚未配置关联项目。")}
+                        if(directory?.isEmpty()==true)item{ShadowEmptyState(Mark.Life, "生活服务尚未配置关联项目。")}
                         items(directory.orEmpty(),key={it.id}){ row->
-                            val current=owner
+                            val current=currentPage?.owner
                             Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
                                 Text(row.title,style=MaterialTheme.typography.titleMedium);Text(row.subtitle)
                                 Text(when(row.state){"disabled"->"已停用";"not_configured"->"未配置";else->"已配置"},style=MaterialTheme.typography.labelMedium)
@@ -168,15 +192,15 @@ class LifeProjectDirectoryActivity:ComponentActivity() {
                                         val verified=requireNotNull(verifiedLifeCardScope(this@LifeProjectDirectoryActivity,current,gateway)){"当前助手连接与生活账号不一致。"}
                                         setResult(Activity.RESULT_OK,Intent().putExtra(LIFE_HOST_PROJECT,project).putExtra(LifeWorkspaceActivity.GATEWAY_SESSION,gateway)
                                             .putExtra(LifeWorkspaceActivity.CARD_SCOPE,verified));finish()
-                                    } catch(c:CancellationException){throw c}catch(e:Exception){error=e.message?:"无法打开此项目。"} }
+                                    } catch(c:CancellationException){throw c}catch(e:Exception){showError(e.message?:"无法打开此项目。")} }
                                 }){Text("打开宿主中的项目")}
                                 else if(row.id in lifeHostProjectIds && row.state=="configured")Text("连接提供该项目的助手后，可打开原生记录。",style=MaterialTheme.typography.bodySmall)
                             }
                         }
                     } else if(postSlug==null && posts!=null){
                         item{ShadowSearchBar(query, { query = it }, "搜索标题或标签")}
-                        val filtered=posts.orEmpty().filter{query.isBlank()||it.title.contains(query,true)||it.tags.any{tag->tag.contains(query,true)}}
-                        if(filtered.isEmpty())item{Text(if(query.isBlank())"还没有公开文章。" else "没有匹配的公开文章。")}
+                        val filtered=posts.filter{query.isBlank()||it.title.contains(query,true)||it.tags.any{tag->tag.contains(query,true)}}
+                        if(filtered.isEmpty())item{ShadowEmptyState(Mark.Library, if(query.isBlank())"还没有公开文章。" else "没有匹配的公开文章。")}
                         items(filtered,key={it.id}){ post->OutlinedCard(onClick={postId=post.id;postSlug=post.slug},modifier=Modifier.fillMaxWidth()){
                             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                                 Text(post.title,style=MaterialTheme.typography.titleMedium);Text((listOf(post.date.take(10))+post.tags).joinToString(" · "),style=MaterialTheme.typography.labelSmall)

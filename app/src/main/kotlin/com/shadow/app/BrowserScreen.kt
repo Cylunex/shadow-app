@@ -33,7 +33,9 @@ import com.shadow.bot.*
             if (view == null) data.followupWorkId?.let { id -> item { TextButton(onClick = { vm.openWork(id) }, enabled = enabled) { Text("打开原事项") } } }
             data.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
             item { TextButton(onClick = vm::reloadBrowser, enabled = enabled) { Text("重新读取接手列表") } }
-            if (data.loaded && data.sessions.isEmpty()) item { Text("当前伙伴没有等待接手的页面。") }
+            if (view == null && data.loaded && data.error == null && data.sessions.isEmpty()) item {
+                ShadowEmptyState(Mark.Assistant, "当前伙伴没有等待接手的页面。")
+            }
             if (view == null) items(data.sessions, key = { it.id }) { session ->
                 ShadowCard(padding = 16.dp) {
                     Text(session.goal.ifBlank { "等待你接手的网页" }, style = MaterialTheme.typography.titleMedium)

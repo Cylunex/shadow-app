@@ -17,6 +17,11 @@ import org.json.JSONObject
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun FinanceEditor(m:FinanceModel,store:FinanceStore){
     val d=m.draft?:return;val mode=m.edit?:return;val can=!m.locked&&!m.busy
+    if (mode == FinanceEdit.Budget && !writableBudget(d)) {
+        d.reviewText("currency")?.let { Text("原预算以 $it 计价，仅供查看。") }
+        OutlinedButton(onClick = m::discard) { Text("返回预算明细") }
+        return
+    }
     @Composable fun field(key:String,label:String,max:Int=200,active:Boolean=can){
         ShadowTextField(if(d.isNull(key))"" else d.optString(key),{m.change(key,it.take(max))},Modifier.fillMaxWidth(),
             label={Text(label)},singleLine=key!="note",enabled=active)

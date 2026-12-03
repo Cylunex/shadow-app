@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.Alignment
@@ -79,10 +81,13 @@ internal fun valueFraction(value: BigDecimal?, total: BigDecimal?): Float? {
 private fun JSONObject.decimal(key: String) = reviewText(key)?.toBigDecimalOrNull()
 private fun BigDecimal.shortValue() = stripTrailingZeros().toPlainString()
 
+private fun ledgerCurrency(code: String): Currency? =
+    runCatching { Currency.getInstance(code) }.getOrNull()?.takeIf { it.defaultFractionDigits >= 0 }
+
 internal fun ledgerAmount(raw: String, code: String, symbol: Boolean = true): String {
     val amount = raw.toBigDecimalOrNull() ?: return raw
-    val currency = runCatching { Currency.getInstance(code) }.getOrNull()
-    val places = currency?.defaultFractionDigits?.takeIf { it >= 0 } ?: return raw
+    val currency = ledgerCurrency(code) ?: return if (symbol && code.isNotBlank()) "$raw $code" else raw
+    val places = currency.defaultFractionDigits
     val text = NumberFormat.getNumberInstance(Locale.CHINA).apply {
         minimumFractionDigits = places
         maximumFractionDigits = places
@@ -94,13 +99,25 @@ internal fun ledgerAmount(raw: String, code: String, symbol: Boolean = true): St
         else -> currency.getSymbol(Locale.CHINA).takeUnless { it == code }.orEmpty()
     }
     val negative = amount.setScale(places, RoundingMode.HALF_UP).signum() < 0
-    return (if (negative) "−" else "") + prefix + text
+    val suffix = if (symbol && prefix.isEmpty()) " $code" else ""
+    return (if (negative) "−" else "") + prefix + text + suffix
+}
+
+internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): String {
+    if (remaining.signum() >= 0) return "可用 ${ledgerAmount(remaining.toPlainString(), currency)}"
+    val overage = remaining.abs()
+    val places = ledgerCurrency(currency)?.defaultFractionDigits
+    if (places != null && overage.setScale(places, RoundingMode.HALF_UP).signum() == 0) {
+        val unit = BigDecimal.ONE.movePointLeft(places)
+        return "超出预算不足 ${ledgerAmount(unit.toPlainString(), currency)}"
+    }
+    return "超出预算 ${ledgerAmount(overage.toPlainString(), currency)}"
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun LedgerOverview(body: JSONObject, navigation: @Composable () -> Unit) {
     val totals = body.reviewRows("totals")
-    if (totals.isEmpty()) Text("本月没有已确认的收支。")
+    if (totals.isEmpty()) ShadowEmptyState(Mark.Money, "本月没有已确认的收支。")
     for (total in totals) {
         val currency = total.getString("currency")
         ValuePanel("本月净支出 · $currency", ledgerAmount(total.getString("net_spending"), currency)) {
@@ -209,9 +226,8 @@ internal fun ledgerAmount(raw: String, code: String, symbol: Boolean = true): St
             val amount = row.getString("amount")
             val currency = row.getString("currency")
             val remaining = amount.toBigDecimal() - spent.toBigDecimal()
-            val label = if (remaining.signum() >= 0) "可用" else "超出预算"
             val fraction = valueFraction(spent.toBigDecimal(), amount.toBigDecimal())
-            ValueEntry(title, "$label ${ledgerAmount(remaining.abs().toPlainString(), currency)}", "已用 $spent / $amount $currency",
+            ValueEntry(title, budgetRemainingLabel(remaining, currency), caption,
                 fraction, warning = remaining.signum() < 0, mark = if (fraction != null && fraction >= .8f) Mark.Money else Mark.Health,
                 open = open)
         }
@@ -253,7 +269,7 @@ internal fun ledgerAmount(raw: String, code: String, symbol: Boolean = true): St
             ShadowFilterChip(!overOnly, { overOnly = false }, { Text("全部 ${page.rows.size}") })
             ShadowFilterChip(overOnly, { overOnly = true }, { Text("超预算 ${budgetsOver.size}") })
         }
-        if (overOnly && budgetsOver.isEmpty()) Text("本月没有超预算的分类。")
+        if (overOnly && budgetsOver.isEmpty()) ShadowEmptyState(Mark.Money, "本月没有超预算的分类。")
     }
     val rowsToShow = if (section == LifeFinanceSection.Budgets && overOnly) budgetsOver else page.rows
     val grouped = rowsToShow.groupBy { row -> when (section) {

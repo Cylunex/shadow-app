@@ -18,6 +18,7 @@ import java.net.ServerSocket
 import java.net.SocketException
 import java.time.Duration
 import java.time.LocalDate
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
@@ -78,6 +79,46 @@ class LifeValueDisplayTest {
         }
     }
 
+    @Test fun linkedProjectDirectoryShowsTheResponseAndReloadsWhenResumed() {
+        val title = AtomicReference("投资组合")
+        withLife({ uri ->
+            if (uri.path != "/api/project-links") null else JSONObject("""{"schema_version":1,"catalog_revision":"sample",
+                "items":[{"id":"shadow-foliant","order":1,"title":"${title.get()}","subtitle":"查看组合、持仓和成交记录",
+                "state":"configured","target":{"kind":"web_url","url":"https://example.org/portfolio"},"auth_hint":"independent"}]}""")
+        }) { session ->
+            ActivityScenario.launch<LifeProjectDirectoryActivity>(LifeProjectDirectoryActivity.intent(app, session)).use { scene ->
+                waitForText("投资组合")
+                ui.onNodeWithText("查看组合、持仓和成交记录").assertIsDisplayed()
+                ui.onAllNodes(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo,
+                    androidx.compose.ui.semantics.ProgressBarRangeInfo.Indeterminate), useUnmergedTree = true).assertCountEquals(0)
+                screenshot(scene, "life-project-directory.png")
+                scene.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                title.set("家庭投资组合")
+                scene.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                waitForText("家庭投资组合")
+                ui.onNodeWithText("投资组合").assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test fun ticketFaresHonorPrintedCurrencyAndOnlyDefaultDomesticHighSpeedServices() {
+        val ticket = JSONObject().put("service_number", "G806").put("printed_fare", "65.00")
+        assertEquals("¥65.00", railTicketFareText(ticket))
+        assertEquals("65.00 HKD", railTicketFareText(ticket.put("quote", "票价：65.00 HKD，订单手续费 20 元")))
+        assertEquals("€65.00", railTicketFareText(ticket.put("quote", "手续费 3 元 · 票面金额：€65.00")))
+        assertEquals("65.00 港币", railTicketFareText(ticket.put("quote", "票价 65.00（港币）")))
+        assertEquals("65.00 港幣", railTicketFareText(ticket.put("quote", "票价65.00港幣")))
+        assertEquals("65.00 HKD", railTicketFareText(ticket.put("quote", "票价：￥65.00 ( HKD )")))
+        assertEquals("65.00 新臺幣", railTicketFareText(ticket.put("quote", "票面金額 65.00（ 新臺幣 ）")))
+        assertEquals("65.00 歐元", railTicketFareText(ticket.put("quote", "票價65.00(歐元)")))
+        assertEquals("¥65.00", railTicketFareText(ticket.put("quote", "票价65.00（手续费另收 5 港幣）")))
+        assertEquals("¥65.00", railTicketFareText(ticket.put("service_number", "TEST").put("quote", "票價65.00（人民幣）")))
+        ticket.put("service_number", "TEST").put("quote", "票价：￥65.00")
+        assertEquals("¥65.00", railTicketFareText(ticket))
+        assertEquals("65.00", railTicketFareText(ticket.put("quote", "票价 65.00")))
+        assertNull(railTicketFareText(JSONObject()))
+    }
+
     @Test fun railTicketChoosesBothSourcesInPlaceAndQueriesTheirActualIds() {
         val groups = app.assets.open("life-personal-records.json").bufferedReader().use { personalGroups(it.readText()) }
         val entry = lifeFeatures(groups).single { it.title == "从铁路确认单填预订" }
@@ -100,7 +141,97 @@ class LifeValueDisplayTest {
                 ui.onNodeWithText("查询").performClick()
                 waitForText("海湾站")
                 ui.onNodeWithText("山海站").assertIsDisplayed()
+                ui.onNodeWithContentDescription("前往").assertIsDisplayed()
+                ui.onNodeWithText("¥65.00").assertIsDisplayed()
+                ui.onNodeWithText("调整查询条件").assertIsNotSelected()
                 screenshot(scenario, "铁路确认单.png")
+                ui.onNodeWithText("调整查询条件").performClick()
+                ui.onNodeWithText("收起查询条件").assertIsSelected().performClick()
+                ui.onNodeWithText("G806").assertIsDisplayed()
+            }
+        }
+    }
+
+    @Config(qualifiers = "w320dp-h720dp-mdpi")
+    @Test fun emptyAfterSaleOffersTheOriginalProductPicker() {
+        RuntimeEnvironment.setFontScale(1.5f)
+        withLife({ uri -> if (uri.path == "/api/money/return-cases") JSONObject().put("items", JSONArray()) else null }) { owner ->
+            ActivityScenario.launch<LifeAfterSaleActivity>(LifeAfterSaleActivity.intent(app, owner)).use { scene ->
+                waitForText("暂无售后单。")
+                ui.onAllNodesWithText("选择商品办理售后").assertCountEquals(1)
+                screenshot(scene, "life-after-sale-empty-320.png")
+                ui.onNodeWithText("选择商品办理售后").performClick()
+                scene.onActivity {
+                    val target = shadowOf(it).nextStartedActivity
+                    assertEquals(LifeAfterSaleActivity::class.java.name, target.component?.className)
+                    assertTrue(target.getBooleanExtra("picker", false))
+                    assertEquals(owner.subjectId, target.getStringExtra("subject"))
+                }
+            }
+        }
+    }
+
+    @Test fun emptyBudgetKeepsOneStateAndOpensTheBudgetEditor() {
+        withLife({ uri -> if (uri.path == "/api/money/planning") JSONObject().put("budgets", JSONArray()) else null }) { owner ->
+            ActivityScenario.launch<LifeFinanceActivity>(LifeFinanceActivity.intent(app, owner, LifeFinanceSection.Budgets, date = day)).use { scene ->
+                waitForText("没有匹配的记录。")
+                ui.onAllNodesWithText("没有匹配的记录。").assertCountEquals(1)
+                ui.onNodeWithText("本月没有超预算的分类。").assertDoesNotExist()
+                ui.onAllNodesWithText("新增预算").assertCountEquals(1)
+                screenshot(scene, "life-budget-empty.png")
+                ui.onNodeWithText("新增预算").performClick()
+                waitForText("预算金额（CNY）")
+            }
+        }
+    }
+
+    @Test fun restoredBudgetsRecoverTheOriginalCurrencyBeforeSubmittingAnOldDraft() {
+        val currencies = mapOf("budget_foreign" to "USD", "budget_domestic" to "CNY")
+        withLife({ uri ->
+            val id = uri.lastPathSegment
+            currencies[id]?.let { code ->
+                val row = JSONObject().put("id", id).put("revision", 2).put("category", "餐食")
+                    .put("currency", code).put("amount", "60.00").put("spent", "60.001")
+                JSONObject().put("kind", "budget").put("id", id).put("period", "2026-11").put("record", row)
+            }
+        }) { owner ->
+            for ((id, code) in currencies) {
+                val draft = JSONObject().put("id", id).put("period", "2026-11").put("category", "餐食")
+                    .put("expected_revision", 2).put("amount", "65.80")
+                val command = journalCommandId(java.util.UUID.randomUUID().toString())
+                val intent = LifeFinanceActivity.intent(app, owner, LifeFinanceSection.Budgets, id, day)
+                    .putExtra("edit", FinanceEdit.Budget.name).putExtra("draft", draft.toString()).putExtra("command", command)
+                if (code == "USD") intent.putExtra("envelope", JSONObject().put("input",
+                    JSONObject().put("currency", "CNY").put("amount", "65.80")).toString())
+                ActivityScenario.launch<LifeFinanceActivity>(intent).use { scene ->
+                    if (code == "CNY") {
+                        waitForText("预算金额（CNY）")
+                        ui.onNodeWithText("65.80").assertExists()
+                        ui.onNodeWithText("保存").assertExists()
+                    } else {
+                        waitForText("原预算以 USD 计价，仅供查看。")
+                        ui.onNodeWithText("继续提交").assertDoesNotExist()
+                        scene.onActivity { androidx.lifecycle.ViewModelProvider(it)[FinanceModel::class.java].save() }
+                        waitForText("只能修改已确认以人民币计价的预算。")
+                        assertNull(kotlinx.coroutines.runBlocking { app.database.commands().command(command) })
+                        ui.onNodeWithText("返回预算明细").performClick()
+                        waitForText("超出预算不足 $0.01")
+                        ui.onNodeWithText("编辑资料").assertDoesNotExist()
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun emptyIntervalsKeepsTheDateAndOpensTheEventEditor() {
+        withLife({ uri -> if (uri.path == "/api/life/interval-events") JSONObject().put("events", JSONArray()) else null }) { owner ->
+            ActivityScenario.launch<LifeReviewActivity>(LifeReviewActivity.intent(app, owner, LifeReviewSection.Intervals, date = day)).use { scene ->
+                waitForText("还没有间隔事项。")
+                ui.onNodeWithText("2026年11月16日", substring = true).assertIsDisplayed()
+                ui.onAllNodesWithText("新增间隔事项").assertCountEquals(1)
+                screenshot(scene, "life-intervals-empty.png")
+                ui.onNodeWithText("新增间隔事项").performClick()
+                waitForText("事项名称")
             }
         }
     }
@@ -110,6 +241,16 @@ class LifeValueDisplayTest {
         assertEquals("$105.13", ledgerAmount("105.125", "USD"))
         assertEquals("106", ledgerAmount("105.50", "JPY", symbol = false))
         assertEquals("1.235", ledgerAmount("1.2345", "KWD", symbol = false))
+        assertEquals("已用 1.235 KWD / 2.000 KWD", financeCaption(LifeFinanceSection.Budgets,
+            JSONObject("""{"amount":"2","spent":"1.2345","currency":"KWD"}""")).second)
+        assertEquals("1.123456 ABC", ledgerAmount("1.123456", "ABC"))
+        val remaining = "60.00".toBigDecimal() - "60.001".toBigDecimal()
+        assertEquals("超出预算不足 $0.01", budgetRemainingLabel(remaining, "USD"))
+        assertEquals("超出预算 $0.01", budgetRemainingLabel("-0.005".toBigDecimal(), "USD"))
+        assertEquals("超出预算不足 ${ledgerAmount("1", "JPY")}", budgetRemainingLabel("-0.4".toBigDecimal(), "JPY"))
+        assertEquals("超出预算不足 0.001 KWD", budgetRemainingLabel("-0.0001".toBigDecimal(), "KWD"))
+        assertEquals("超出预算 0.001 ABC", budgetRemainingLabel(remaining, "ABC"))
+        assertEquals("可用 $0.00", budgetRemainingLabel("0.00".toBigDecimal(), "USD"))
         val meal = MealSnapshot("meal", 1, day, "2026-11-16T04:10:00Z", "Asia/Shanghai", "lunch", null)
         assertEquals("12:10", meal.recordedTime(java.time.ZoneId.of("Asia/Shanghai")))
         assertEquals("12:10 UTC+08:00", meal.recordedTime(java.time.ZoneId.of("America/New_York")))
@@ -147,9 +288,9 @@ class LifeValueDisplayTest {
             }
             ActivityScenario.launch<LifeFinanceActivity>(LifeFinanceActivity.intent(app,owner,LifeFinanceSection.Budgets,date=day)).use { scenario ->
                 waitForText("超出预算 $5.12")
-                ui.onNodeWithText("已用 105.123456 / 100.00 USD").assertIsDisplayed()
+                ui.onNodeWithText("已用 $105.12 / $100.00").assertIsDisplayed()
                 ui.onNodeWithText("超预算 1").performScrollTo().performClick()
-                ui.onNodeWithText("已用 105.123456 / 100.00 USD").performScrollTo().assertIsDisplayed()
+                ui.onNodeWithText("已用 $105.12 / $100.00").performScrollTo().assertIsDisplayed()
                 screenshot(scenario,"life-budget-limit.png")
                 ui.onNodeWithText("超出预算 $5.12").performClick()
                 scenario.onActivity { assertEquals("budget_books",shadowOf(it).nextStartedActivity.getStringExtra("id")) }

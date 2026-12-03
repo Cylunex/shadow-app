@@ -75,7 +75,7 @@ private fun JSONObject.quotePercent(): String {
                         "指数" -> {
                             val rows = data.quoteRows("indices")
                             if (rows.size > 1) item { IndexBreadth(rows) }
-                            if (rows.isEmpty()) item { Text("这份晨报没有指数行情。") }
+                            if (rows.isEmpty()) item { ShadowEmptyState(Mark.Investment, "这份晨报没有指数行情。") }
                             items(rows) { row ->
                                 QuoteCard(row.quoteLabel("name").orEmpty()) {
                                     Text(row.folioNumber("value").investmentText(), style = MaterialTheme.typography.headlineSmall)
@@ -92,7 +92,7 @@ private fun JSONObject.quotePercent(): String {
                         }
                         "候选股" -> {
                             val rows = data.quoteRows("candidates")
-                            if (rows.isEmpty()) item { Text("这份晨报没有多因子候选股。") }
+                            if (rows.isEmpty()) item { ShadowEmptyState(Mark.Investment, "这份晨报没有多因子候选股。") }
                             items(rows) { row ->
                                 val code = row.quoteLabel("code").orEmpty()
                                 val name = row.quoteLabel("name")
@@ -111,7 +111,7 @@ private fun JSONObject.quotePercent(): String {
                             }
                         }
                     }
-                } else item { Text("暂时没有已保存的晨报。", style = MaterialTheme.typography.bodyLarge) }
+                } else item { ShadowEmptyState(Mark.Investment, "暂时没有已保存的晨报。") }
             }
         }
     }

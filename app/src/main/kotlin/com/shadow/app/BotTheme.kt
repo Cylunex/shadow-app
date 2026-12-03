@@ -168,7 +168,14 @@ private val avatarMarks = listOf(Mark.Health, Mark.Meal, Mark.Assistant, Mark.In
 
 @Composable internal fun BotAvatar(name: String, id: String, size: Dp = 48.dp) {
     val hash = id.hashCode()
-    val mark = avatarMarks[Math.floorMod(hash xor (hash ushr 16), avatarMarks.size)]
+    InitialAvatar(name, avatarMarks[Math.floorMod(hash xor (hash ushr 16), avatarMarks.size)], size)
+}
+
+@Composable internal fun ProfileAvatar(name: String?, size: Dp) {
+    InitialAvatar(name.orEmpty().ifBlank { "我" }, Mark.Profile, size)
+}
+
+@Composable private fun InitialAvatar(name: String, mark: Mark, size: Dp) {
     val initial = remember(name) {
         val text = name.trim()
         if (text.isEmpty()) "" else {

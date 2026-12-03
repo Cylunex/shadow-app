@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+
 import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowCard
 import com.shadow.app.Mark
@@ -313,7 +315,7 @@ class LifeInboxActivity : ComponentActivity() {
                 }
                 val noticesToShow = if (unreadOnly) state.items.filterNot { it.isRead } else state.items
                 if (state.session != null && !state.busy && state.error == null && noticesToShow.isEmpty()) item {
-                    Text(if (unreadOnly) "已载入的提醒都已读。" else "还没有生活提醒。")
+                    ShadowEmptyState(Mark.Life, if (unreadOnly) "已载入的提醒都已读。" else "还没有生活提醒。")
                 }
                 for ((day, notices) in noticesToShow.groupBy { it.day }) {
                     if (day != null) item(key = "day-$day") { Text(day.toString(), style = MaterialTheme.typography.titleMedium) }

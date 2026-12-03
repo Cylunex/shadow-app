@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.dp
                     }
                 }
                 if (!reading) {
-                    if (page.habits.isEmpty()) item { Text("暂时没有可沿用的相处习惯，不代表没有共同记忆。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (page.habits.isEmpty()) item { ShadowEmptyState(Mark.Assistant, "暂时没有可沿用的相处习惯，不代表没有共同记忆。") }
                     val habits = page.habits.withIndex().groupBy { it.value.scope }.entries.sortedBy {
                         when (it.key) { "day" -> 0; "persistent" -> 2; else -> 1 }
                     }
@@ -56,7 +56,7 @@ import androidx.compose.ui.unit.dp
                         }
                     }
                 } else {
-                    if (page.views.isEmpty()) item { Text("暂时没有可回查材料的阅读看法。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (page.views.isEmpty()) item { ShadowEmptyState(Mark.Library, "暂时没有可回查材料的阅读看法。") }
                     itemsIndexed(page.views, key = { index, _ -> "view:$index" }) { index, view ->
                         ShadowCard(padding = 16.dp) {
                             Text(if (view.maturity == "established") "有多份材料支持" else "初步看法",

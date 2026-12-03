@@ -360,7 +360,7 @@ class MainActivity : ComponentActivity() {
 @Composable private fun ProfileScreen(state: ScreenState, vm: BotViewModel) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            BotAvatar(state.loginName ?: "我", state.loginName.orEmpty(), 56.dp)
+            ProfileAvatar(state.loginName, 56.dp)
             Column {
                 Text(state.loginName ?: "我的", style = MaterialTheme.typography.headlineMedium)
                 com.shadow.app.life.DataCaption(if (state.loginName == null) "本机个人空间" else "统一账号")

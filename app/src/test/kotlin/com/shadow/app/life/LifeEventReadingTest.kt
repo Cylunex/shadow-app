@@ -35,6 +35,10 @@ class LifeEventReadingTest {
         } } } }
         ui.onNodeWithText("68.40 kg").assertIsDisplayed()
         ui.onNodeWithText("自动填入").assertIsDisplayed()
+        val first = ui.onNode(hasClickAction() and hasText("肌肉率")).getUnclippedBoundsInRoot()
+        val second = ui.onNode(hasClickAction() and hasText("心率")).getUnclippedBoundsInRoot()
+        assertEquals(first.top, second.top)
+        assertEquals(first.bottom, second.bottom)
         ui.captureUiPage("同次身体测量")
         ui.onNodeWithText("肌肉率").performClick()
         assertEquals(DayRecordTarget("health", "observation", "obs_muscle", null), open)
@@ -50,6 +54,9 @@ class LifeEventReadingTest {
         ui.onNodeWithText("商品明细 · 2 项").assertIsDisplayed()
         ui.onNodeWithText("酸奶 · 原味").assertIsDisplayed()
         ui.onNodeWithText("1 袋").assertIsDisplayed()
+        ui.onNodeWithText("¥26.30").assertIsDisplayed()
+        ui.onNodeWithText("¥16.30").assertIsDisplayed()
+        ui.onNodeWithText("16.30 CNY").assertDoesNotExist()
         ui.captureUiPage("购买小票明细")
     }
 

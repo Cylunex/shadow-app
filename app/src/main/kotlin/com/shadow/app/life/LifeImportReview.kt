@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+import com.shadow.app.Mark
+
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowSearchBar
 
@@ -53,7 +56,7 @@ internal fun ImportBatchPage(m: LifeImportModel,b: ImportBatch,open: (String)->U
                     if(decision=="confirm") "在 Shadow 核对选中账目并确认入账" else "在 Shadow 核对后忽略选中账目")
             }) { Text(if(decision=="confirm") "确认将选中 ${selected.length()} 笔记入账本" else "确认忽略选中 ${selected.length()} 笔") }
         }
-        if(rows.isEmpty()) Text("此筛选下没有候选账目。")
+        if(rows.isEmpty()) ShadowEmptyState(Mark.Money, "此筛选下没有候选账目。")
         rows.drop(index*20).take(20).forEach { r -> key(r.id) {
             OutlinedCard(modifier=Modifier.fillMaxWidth(),onClick={ open(r.id) }) {
                 Row(Modifier.padding(12.dp)) {

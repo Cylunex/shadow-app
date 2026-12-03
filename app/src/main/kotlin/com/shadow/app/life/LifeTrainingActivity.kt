@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+import com.shadow.app.Mark
+
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowFilterChip
 
@@ -160,7 +163,7 @@ class LifeTrainingActivity : ComponentActivity() {
                         loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
                         failure != null -> JournalError(requireNotNull(failure)) { attempt++ }
                         next != null -> TextButton(onClick = { cursor = next }) { Text("更多记录") }
-                        rows.isEmpty() -> Text(if (history) "还没有训练记录。" else "还没有训练计划。")
+                        rows.isEmpty() -> ShadowEmptyState(Mark.Health, if (history) "还没有训练记录。" else "还没有训练计划。")
                     }
                 }
             }

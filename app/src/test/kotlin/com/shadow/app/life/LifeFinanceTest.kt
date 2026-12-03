@@ -37,9 +37,15 @@ class LifeFinanceTest{
     @Test fun budgetCreatesCannotOverwriteAndForeignWishesKeepTheOriginalCurrencyAndPayment(){
         val fresh=financeCommand(FinanceEdit.Budget,draft(FinanceEdit.Budget).put("amount","29.90"))
         assertTrue(fresh.input.getBoolean("if_absent"))
-        val budget=JSONObject().put("id","budget_existing").put("revision",3).put("amount","35").put("category","午餐")
+        val budget=JSONObject().put("id","budget_existing").put("revision",3).put("amount","35").put("category","午餐").put("currency","CNY")
         val update=financeCommand(FinanceEdit.Budget,draft(FinanceEdit.Budget,budget))
         assertEquals(3,update.input.getInt("expected_revision"));assertFalse(update.input.has("if_absent"))
+        assertEquals("CNY", update.input.getString("currency"))
+        val foreign = draft(FinanceEdit.Budget, JSONObject(budget.toString()).put("currency", "USD"))
+        assertEquals("USD", foreign.getString("currency"))
+        assertThrows(IllegalArgumentException::class.java) { financeCommand(FinanceEdit.Budget, foreign) }
+        foreign.remove("currency")
+        assertThrows(IllegalArgumentException::class.java) { financeCommand(FinanceEdit.Budget, foreign) }
         val wish=JSONObject().put("id","plan_existing").put("revision",2).put("title","读本").put("expected_amount","8.7").put("currency","EUR")
             .put("state","purchased").put("linked_record_id","record_original")
         val changed=financeCommand(FinanceEdit.Wish,draft(FinanceEdit.Wish,wish).put("title","读本第二卷"))

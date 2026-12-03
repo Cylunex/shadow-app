@@ -35,7 +35,7 @@ import java.time.LocalDate
             page.next?.let{TravelButton("更多资料"){model.searchTickets(activeQuery,it)}}}
         model.ticket?.let{r->
             Text(r.getString("quote"));Text(listOfNotNull(r.travelText("date"),r.travelText("service_number"),r.travelText("origin"),r.travelText("destination"),
-                r.travelText("printed_fare")?.let{"票面 $it"}).joinToString(" · "))
+                railTicketFareText(r)?.let{"票面 $it"}).joinToString(" · "))
             TravelButton("查看原件资料"){library(r.getString("library_item_id"))}
             val matches=r.travelRows("matched")
             for(b in matches)TravelButton("查看已关联预订 · "+b.getString("title")){book(b.getString("id"))}

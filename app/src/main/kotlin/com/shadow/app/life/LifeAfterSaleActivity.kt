@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+
 import com.shadow.app.ShadowFilterChip
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.shadow.app.Mark
@@ -126,7 +128,7 @@ class LifeAfterSaleActivity : ComponentActivity() {
                             }
                             if (detail.before != null) item { OutlinedButton(onClick = model::more, enabled = !model.busy) { Text("更早的修订") } }
                         } else if (model.picker || model.recordId != null && model.itemId == null) {
-                            if (model.products.isEmpty()) item { Text("暂无可选择的购买商品。") }
+                            if (model.products.isEmpty()) item { ShadowEmptyState(Mark.Money, "暂无可选择的购买商品。") }
                             items(model.products,key = { it.id }) { product ->
                                 OutlinedCard(onClick = { launch(intent(this@LifeAfterSaleActivity,owner,product.record,product.id)) }, modifier = Modifier.fillMaxWidth()) {
                                     Column(Modifier.padding(16.dp)) { Text(product.name,style = MaterialTheme.typography.titleMedium)
@@ -135,19 +137,27 @@ class LifeAfterSaleActivity : ComponentActivity() {
                             }
                             if (model.nextProducts != null) item { OutlinedButton(onClick = model::more, enabled = !model.busy) { Text("更多商品") } }
                         } else {
-                            val item = model.product
-                            if (item == null) item { Button(onClick = { launch(intent(this@LifeAfterSaleActivity,owner).putExtra("picker",true)) }) { Text("选择商品办理售后") } }
-                            else item { Text(item.name,style = MaterialTheme.typography.headlineSmall)
-                                item.lineAmount?.let { Text("商品金额  ${lifeMoneyText(it,item.currency)}") }
-                                Button(onClick = model::edit,enabled = !model.busy) { Text("新建售后") } }
-                            if (model.cases.isEmpty()) item { Text("暂无售后单。") }
+                            val product = model.product
+                            if (product != null) item {
+                                Text(product.name,style = MaterialTheme.typography.headlineSmall)
+                                product.lineAmount?.let { Text("商品金额  ${lifeMoneyText(it,product.currency)}") }
+                            }
+                            val startCase: @Composable () -> Unit = {
+                                if (product == null) Button(onClick = { launch(intent(this@LifeAfterSaleActivity,owner).putExtra("picker",true)) }) {
+                                    Text("选择商品办理售后")
+                                } else Button(onClick = model::edit,enabled = !model.busy) { Text("新建售后") }
+                            }
+                            item {
+                                if (model.cases.isEmpty()) ShadowEmptyState(Mark.Money, "暂无售后单。", startCase)
+                                else startCase()
+                            }
                             val pending = model.cases.filter { it.progress != "已足额到账" }
                             if (model.cases.isNotEmpty()) item {
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     ShadowFilterChip(!pendingOnly, { pendingOnly = false }, { Text("全部售后") })
                                     ShadowFilterChip(pendingOnly, { pendingOnly = true }, { Text("待跟进 · ${pending.size}") })
                                 }
-                                if (pendingOnly && pending.isEmpty()) Text("当前已加载的售后均已足额到账。")
+                                if (pendingOnly && pending.isEmpty()) ShadowEmptyState(Mark.Money, "当前已加载的售后均已足额到账。")
                             }
                             items(if (pendingOnly) pending else model.cases,key = { it.id }) { c ->
                                 val currency = c.product.currency

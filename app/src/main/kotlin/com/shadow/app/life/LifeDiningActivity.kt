@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+
 import com.shadow.app.Mark
 
 import android.content.Context
@@ -189,7 +191,7 @@ class LifeDiningActivity : ComponentActivity() {
                         }
                         }
                         if (body != null && rows.isEmpty() && !hasDirectory) item {
-                            Text("当前条件下没有记录。")
+                            ShadowEmptyState(Mark.Meal, "当前条件下没有记录。")
                         }
                         if(next.isNotEmpty()) item { OutlinedButton(onClick={scope.launch { read(active,true) }},enabled=!loading) { Text("下一页") } }
                     } else if(body!=null) when(page) {

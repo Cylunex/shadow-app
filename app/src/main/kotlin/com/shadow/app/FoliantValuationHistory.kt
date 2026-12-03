@@ -2,6 +2,7 @@ package com.shadow.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -17,7 +18,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -69,7 +75,8 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
         if (history == null || history.isEmpty()) {
             Column(Modifier.padding(16.dp)) {
                 FolioHeading("估值走势", refresh)
-                Text(if (history == null) "暂时无法解析这份估值记录。" else "还没有股票组合估值记录。")
+                if (history == null) Text("暂时无法解析这份估值记录。")
+                else ShadowEmptyState(Mark.Investment, "还没有股票组合估值记录。")
             }
         } else if (selected != null) {
             val index = history.indexOfFirst { it.day.toString() == selected }
@@ -148,76 +155,131 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
 }
 
 @Composable internal fun DatedInvestmentChart(points: List<Pair<LocalDate, BigDecimal?>>, label: String, unit: String) {
-    val values = points.mapNotNull { it.second }
-    if (values.isEmpty()) { Text("所选区间没有可绘制的${label}。"); return }
-    val low = values.minOrNull()!!
-    val high = values.maxOrNull()!!
+    val samples = remember(points) { points.mapNotNull { (day, value) -> value?.let { day to it } } }
+    if (samples.isEmpty()) {
+        ShadowEmptyState(Mark.Investment, "所选区间没有可绘制的${label}。")
+        return
+    }
+    val low = samples.minOf { it.second }
+    val high = samples.maxOf { it.second }
     val span = high - low
-    val first = points.first().first.toEpochDay()
-    val last = points.last().first.toEpochDay()
+    val first = points.first().first
+    val last = points.last().first
+    val days = last.toEpochDay() - first.toEpochDay()
+    val segments = remember(points) {
+        (1 until points.size).filter { index ->
+            val (day, value) = points[index]
+            val (previousDay, previousValue) = points[index - 1]
+            value != null && previousValue != null && day == previousDay.plusDays(1)
+        }
+    }
+    val hasGaps = samples.size != points.size || segments.size < samples.lastIndex
     val color = Mark.Investment.ink
     val grid = MaterialTheme.colorScheme.outlineVariant
     val surface = MaterialTheme.colorScheme.surface
-    val samples = remember(points) { points.mapNotNull { (day, value) -> value?.let { day to it } } }
-    var selected by remember(samples, label) { mutableIntStateOf(-1) }
-    val reading = samples.getOrNull(selected)?.let { (day, value) -> "$day · $label ${value.investmentText()}$unit" }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val axisText = MaterialTheme.typography.labelSmall
+    val axisHeight = with(LocalDensity.current) { axisText.lineHeight.toDp() }
+    var selected by remember(samples, label) { mutableIntStateOf(samples.lastIndex) }
+    val (day, value) = samples[selected]
+    val reading = "$day · $label ${value.investmentText()}$unit"
     fun step(direction: Int): Boolean {
-        val next = if (selected < 0 && direction < 0) samples.lastIndex else selected + direction
+        val next = selected + direction
         if (next !in samples.indices) return false
         selected = next
         return true
     }
-    val hasGaps = points.any { it.second == null } || points.zipWithNext().any { (a, b) -> b.first.toEpochDay() - a.first.toEpochDay() > 1 }
-    val gapNote = if (hasGaps) "未记录的日期留白。" else ""
-    val description = "${label}趋势，${points.first().first} 至 ${points.last().first}，最低 ${low.investmentText()}${unit}，最高 ${high.investmentText()}${unit}。$gapNote"
-    Text("区间最高 ${high.investmentText()}${unit}", style = MaterialTheme.typography.labelSmall)
-    Canvas(Modifier.fillMaxWidth().height(120.dp).padding(4.dp).pointerInput(samples, first, last) {
-        detectTapGestures { position ->
-            val dayAtTap = first + (last - first) * (position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f).toDouble()
-            selected = samples.indices.minBy { abs(samples[it].first.toEpochDay() - dayAtTap) }
-        }
-    }.onKeyEvent { event ->
-        event.type == KeyEventType.KeyDown && when (event.key) {
-            Key.DirectionLeft -> step(-1)
-            Key.DirectionRight -> step(1)
-            else -> false
-        }
-    }.focusable().semantics {
-        contentDescription = description
-        if (reading != null) stateDescription = reading
-        customActions = buildList {
-            if (selected != 0) add(CustomAccessibilityAction("上一个数据点") { step(-1) })
-            if (selected < samples.lastIndex) add(CustomAccessibilityAction("下一个数据点") { step(1) })
-        }
-    }) {
-        for (y in listOf(0f, size.height / 2, size.height))
-            drawLine(grid, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
-        var previous: Offset? = null
-        var previousDay: Long? = null
-        for (sample in points) {
-            val day = sample.first.toEpochDay()
-            val value = sample.second
-            if (value == null) {
-                previous = null
-                continue
+    val description = "${label}趋势，$first 至 $last，最低 ${low.investmentText()}$unit，最高 ${high.investmentText()}$unit。" +
+        if (hasGaps) "未记录的日期留白。" else ""
+    ShadowCard(padding = 14.dp) {
+        FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column {
+                Text("${day.year} 年", style = axisText, color = muted)
+                Text("${day.monthValue}月${day.dayOfMonth}日", style = MaterialTheme.typography.titleMedium)
             }
-            val x = if (first == last) .5f else (sample.first.toEpochDay() - first).toFloat() / (last - first)
-            val y = if (span.signum() == 0) .5f else (high - value).divide(span, MathContext.DECIMAL64).toFloat()
-            val pos = Offset(x * size.width, y * size.height)
-            if (previousDay == day - 1) previous?.let { drawLine(color, it, pos, 2.dp.toPx(), StrokeCap.Round) }
-            drawCircle(color, if (points.size <= 30) 2.7.dp.toPx() else 1.2.dp.toPx(), pos)
-            if (samples.getOrNull(selected)?.first == sample.first) {
-                drawLine(color.copy(alpha = .48f), Offset(pos.x, 0f), Offset(pos.x, size.height), 1.dp.toPx())
-                drawCircle(color, 4.dp.toPx(), pos)
-                drawCircle(surface, 2.dp.toPx(), pos)
+            Column(horizontalAlignment = Alignment.End) {
+                Text(label, style = axisText, color = muted)
+                Text(value.investmentText() + unit, style = MaterialTheme.typography.titleLarge)
             }
-            previous = pos
-            previousDay = day
+        }
+        Box(Modifier.fillMaxWidth()) {
+            Canvas(Modifier.fillMaxWidth().height(110.dp + axisHeight * 2).pointerInput(samples, label, first, days) {
+                detectTapGestures { position ->
+                    val inset = 6.dp.toPx()
+                    val portion = ((position.x - inset) / (size.width - 2 * inset).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    val dateAtTap = first.toEpochDay() + days * portion.toDouble()
+                    selected = samples.indices.minBy { abs(samples[it].first.toEpochDay() - dateAtTap) }
+                }
+            }.onKeyEvent { event ->
+                event.type == KeyEventType.KeyDown && when (event.key) {
+                    Key.DirectionLeft -> step(-1)
+                    Key.DirectionRight -> step(1)
+                    else -> false
+                }
+            }.focusable().semantics {
+                contentDescription = description
+                stateDescription = reading
+                customActions = buildList {
+                    if (selected > 0) add(CustomAccessibilityAction("上一个数据点") { step(-1) })
+                    if (selected < samples.lastIndex) add(CustomAccessibilityAction("下一个数据点") { step(1) })
+                }
+            }) {
+                val inset = 6.dp.toPx()
+                val top = axisHeight.toPx()
+                val bottom = size.height - top
+                val plotHeight = bottom - top
+                val positions = points.map { (date, amount) -> amount?.let {
+                    val fraction = if (span.signum() == 0) .5f else (high - it).divide(span, MathContext.DECIMAL64).toFloat()
+                    val x = if (days == 0L) .5f else (date.toEpochDay() - first.toEpochDay()).toFloat() / days
+                    Offset(inset + x * (size.width - 2 * inset), top + (.12f + .76f * fraction) * plotHeight)
+                } }
+                for (fraction in listOf(.12f, .5f, .88f)) {
+                    val y = top + plotHeight * fraction
+                    drawLine(grid.copy(alpha = .65f), Offset(inset, y), Offset(size.width - inset, y), .65.dp.toPx())
+                }
+                val area = Path()
+                val line = Path()
+                for (index in segments) {
+                    val left = requireNotNull(positions[index - 1])
+                    val right = requireNotNull(positions[index])
+                    area.moveTo(left.x, bottom)
+                    area.lineTo(left.x, left.y)
+                    area.lineTo(right.x, right.y)
+                    area.lineTo(right.x, bottom)
+                    area.close()
+                    line.moveTo(left.x, left.y)
+                    line.lineTo(right.x, right.y)
+                }
+                drawPath(area, Brush.verticalGradient(listOf(color.copy(alpha = .20f), color.copy(alpha = .018f)), top, bottom))
+                drawPath(line, color, style = Stroke(width = 2.25.dp.toPx(), cap = StrokeCap.Round))
+                positions.forEachIndexed { index, position ->
+                    if (position != null) {
+                        drawCircle(color, if (points.size <= 30) 2.8.dp.toPx() else 1.3.dp.toPx(), position)
+                        if (points[index].first == day) {
+                            drawLine(color.copy(alpha = .38f), position, Offset(position.x, bottom), 1.dp.toPx(),
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())))
+                            drawCircle(color, 4.8.dp.toPx(), position)
+                            drawCircle(surface, 2.4.dp.toPx(), position)
+                        }
+                    }
+                }
+            }
+            if (span.signum() != 0) {
+                Text("高 ${high.investmentText()}$unit", Modifier.align(Alignment.TopStart), style = axisText, color = muted)
+                Text("低 ${low.investmentText()}$unit", Modifier.align(Alignment.BottomStart), style = axisText, color = muted)
+            }
+            if (samples.size > 1 && segments.isEmpty()) {
+                Text(if (samples.size == 2) "期间无记录" else "仅有离散记录", Modifier.align(Alignment.Center).background(surface).padding(horizontal = 7.dp),
+                    color = muted, style = axisText)
+            }
+        }
+        if (first != last) {
+            val sameYear = first.year == last.year
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(if (sameYear) "${first.monthValue}/${first.dayOfMonth}" else first.toString(), color = muted, style = axisText)
+                Text(if (sameYear) "${last.monthValue}/${last.dayOfMonth}" else last.toString(), color = muted, style = axisText)
+            }
         }
     }
-    Text("区间最低 ${low.investmentText()}${unit}", style = MaterialTheme.typography.labelSmall)
-    Text(reading ?: "点选图表查看当日数值", style = MaterialTheme.typography.labelMedium,
-        color = if (reading == null) MaterialTheme.colorScheme.onSurfaceVariant else color)
-    Text("${points.first().first} 至 ${points.last().first}", style = MaterialTheme.typography.bodySmall)
-    if (hasGaps) Text(gapNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

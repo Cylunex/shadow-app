@@ -45,7 +45,7 @@ internal fun highlightedMessage(text: String, query: String, style: SpanStyle): 
         if (state.bot.searchDone && state.bot.searchResults.isNotEmpty()) Text("已找到 ${state.bot.searchResults.size} 条${if (state.bot.searchCursor != null) "，可继续加载" else ""}",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 12.dp))
         LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (state.bot.searchDone && state.bot.searchResults.isEmpty()) item { Text("没有找到相关消息，试试其他关键词。") }
+            if (state.bot.searchDone && state.bot.searchResults.isEmpty()) item { ShadowEmptyState(Mark.Assistant, "没有找到相关消息，试试其他关键词。") }
             items(state.bot.searchResults, key = { "${it.role}:${it.id}" }) { message ->
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("${if (message.role == "user") "你" else message.personaName.ifBlank { "伙伴" }} · ${time(message.at)}",

@@ -2,9 +2,17 @@ package com.shadow.app.life
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.shadow.app.Mark
 import com.shadow.app.RecordAmount
@@ -76,10 +84,10 @@ internal fun PersonalAction.canOpenWithResults(values: Map<String, String>): Boo
             val from = row.reviewText("origin") ?: row.reviewText("station_from")
             val to = row.reviewText("destination") ?: row.reviewText("station_to")
             if (from != null || to != null) {
-                HorizontalDivider(color = Mark.Travel.ink)
-                LifeMetricGrid(listOfNotNull(from?.let { "出发站" to it }, to?.let { "到达站" to it }))
+                HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                RailTicketRoute(from, to)
             }
-            row.reviewText("printed_fare")?.let { RecordAmount("票面价格", it, Mark.Travel) }
+            railTicketFareText(row)?.let { RecordAmount("票面价格", it, Mark.Travel) }
             setOf("origin", "destination", "station_from", "station_to", "printed_fare")
         }
         "travel.diary" -> {
@@ -175,6 +183,55 @@ private val recordLabels = mapOf(
     "minutes_per_km" to "配速（分钟/公里）","heart_rate_avg" to "平均心率（次/分）","rpe" to "主观运动强度",
     "source_name" to "来源","external_id" to "外部编号","revision" to "修订","note" to "备注"
 )
+@Composable private fun RailTicketRoute(from: String?, to: String?) {
+    if (from == null || to == null) {
+        from?.let { RailTicketStation("出发站", it) }
+        to?.let { RailTicketStation("到达站", it) }
+        return
+    }
+    val measurer = rememberTextMeasurer()
+    val stationStyle = MaterialTheme.typography.titleMedium
+    val labelStyle = MaterialTheme.typography.labelMedium
+    val arrowSize = 20.dp
+    val gap = 12.dp
+    val routeOverhead = with(LocalDensity.current) { arrowSize.roundToPx() + 2 * gap.roundToPx() }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stationWidth = (constraints.maxWidth - routeOverhead) / 2
+        val horizontal = listOf("出发站" to labelStyle, "到达站" to labelStyle, from to stationStyle, to to stationStyle).all { (text, style) ->
+            measurer.measure(text, style, softWrap = false, maxLines = 1).size.width <= stationWidth
+        }
+        val arrow: @Composable () -> Unit = {
+            val rotation = when {
+                horizontal -> 0f
+                LocalLayoutDirection.current == LayoutDirection.Rtl -> -90f
+                else -> 90f
+            }
+            Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = "前往",
+                modifier = Modifier.size(arrowSize).rotate(rotation), tint = Mark.Travel.ink)
+        }
+        if (horizontal) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+                RailTicketStation("出发站", from, Modifier.weight(1f))
+                arrow()
+                RailTicketStation("到达站", to, Modifier.weight(1f))
+            }
+        } else {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                RailTicketStation("出发站", from)
+                arrow()
+                RailTicketStation("到达站", to)
+            }
+        }
+    }
+}
+
+@Composable private fun RailTicketStation(label: String, station: String, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        DataCaption(label)
+        Text(station, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
 @Composable private fun PersonalRecordFacts(row: JSONObject, shown: Set<String>) {
     val metrics = mutableListOf<Pair<String,String>>()
     val details = mutableListOf<Pair<String,String>>()

@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+import com.shadow.app.Mark
+
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowSearchBar
 
@@ -172,7 +175,7 @@ internal data class CaptureSearch(val from:LocalDate,val until:LocalDate,val zon
                 busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 error != null -> JournalError(error.orEmpty()) { request++ }
                 next != null -> TravelButton("更多搜索结果") { depth = loadedDepth + 1; request++ }
-                submitted.isNotEmpty() && rows.isEmpty() -> Text("这个范围内没有匹配的来源。")
+                submitted.isNotEmpty() && rows.isEmpty() -> ShadowEmptyState(Mark.Library, "这个范围内没有匹配的来源。")
             }
         }
     }

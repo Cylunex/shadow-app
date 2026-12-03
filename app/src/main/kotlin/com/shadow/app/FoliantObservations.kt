@@ -31,6 +31,7 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
 
 @Composable internal fun FundPlanPages(id: String, data: JSONObject, refresh: () -> Unit, open: (String) -> Unit, back: () -> Unit) {
     val plans = remember(data) { data.folioRows("plans") }
+    val plansById = remember(plans) { plans.associateBy { it.getString("id") } }
     val due = remember(data) { data.folioRows("pending") }
     var filter by rememberSaveable { mutableStateOf("全部") }
     val selected = if (id.isBlank()) null else plans.find { it.folioText("id") == id }
@@ -55,8 +56,8 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
                 }
                 item { Text("待确认期次", style = MaterialTheme.typography.titleLarge) }
                 val rows = due.filter { it.folioText("plan_id") == id }
-                if (rows.isEmpty()) item { Text("暂无待确认期次。") }
-                installmentAgenda(rows)
+                if (rows.isEmpty()) item { ShadowEmptyState(Mark.Investment, "暂无待确认期次。") }
+                installmentAgenda(rows, plansById)
             }
             else -> {
                 item {
@@ -67,18 +68,17 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
                     }
                 }
                 item {
-                    FolioMetrics("执行中计划" to "${plans.count { it.planEnabled() }} 项", "待确认期次" to "${due.size} 期")
+                    ShadowCard(padding = 4.dp) {
+                        FolioMetrics("执行中计划" to "${plans.count { it.planEnabled() }} 项", "待确认期次" to "${due.size} 期")
+                    }
                 }
                 if (filter == "待确认") {
-                    if (due.isEmpty()) item { Text("暂无待确认期次。") }
-                    installmentAgenda(due) { row ->
-                        plans.find { it.folioText("id") == row.folioText("plan_id") }?.let { plan ->
-                            { open("plan/" + plan.getLong("id")) }
-                        }
-                    }
+                    if (due.isEmpty()) item { ShadowEmptyState(Mark.Investment, "暂无待确认期次。") }
+                    installmentAgenda(due, plansById) { plan -> open("plan/" + plan.getLong("id")) }
                 } else {
                     val rows = if (filter == "全部") plans else plans.filter { it.planEnabled() }
-                    if (rows.isEmpty()) item { Text(if (filter == "全部") "暂无定投计划。" else "暂无执行中的计划。") }
+                    if (rows.isEmpty()) item { ShadowEmptyState(Mark.Investment,
+                        if (filter == "全部") "暂无定投计划。" else "暂无执行中的计划。") }
                     items(rows, key = { it.getLong("id") }) { row ->
                         ShadowCard(onClick = { open("plan/" + row.getLong("id")) }, padding = 16.dp) {
                             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -86,8 +86,7 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
                                     FolioBadge(row.scheduleLabel(), row.planEnabled())
                                     Text(if (row.planEnabled()) "执行中" else "已停用", style = MaterialTheme.typography.labelLarge)
                                 }
-                                Text(row.folioText("name") ?: row.getString("code"), style = MaterialTheme.typography.titleMedium)
-                                Text(row.getString("code"), style = MaterialTheme.typography.bodySmall)
+                                FundPlanIdentity(row.folioText("name"), row.folioText("code"))
                                 Text("每期 " + row.folioValue("amount", " 元"), style = MaterialTheme.typography.titleLarge)
                             }
                         }
@@ -98,7 +97,8 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
     }
 }
 
-private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, openPlan: (JSONObject) -> (() -> Unit)? = { null }) {
+private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<String, JSONObject>,
+    openPlan: ((JSONObject) -> Unit)? = null) {
     val days = rows.groupBy { it.folioText("execution_date") }.entries.sortedBy { it.key ?: "\uffff" }
     for ((day, scheduled) in days) {
         item {
@@ -108,19 +108,31 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, openPlan: (J
                 Text("${scheduled.size} 期", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        items(scheduled) { row -> InstallmentRow(row, openPlan(row)) }
+        items(scheduled) { row ->
+            val code = row.folioText("code")
+            val plan = plans[row.folioText("plan_id")]?.takeIf { code == null || code == it.folioText("code") }
+            InstallmentRow(row, plan, if (plan != null && openPlan != null) ({ openPlan(plan) }) else null)
+        }
     }
 }
 
-@Composable private fun InstallmentRow(row: JSONObject, open: (() -> Unit)?) {
+@Composable private fun FundPlanIdentity(name: String?, code: String?) {
+    Text(name ?: code ?: "基金未注明", style = MaterialTheme.typography.titleMedium)
+    if (code != null && name != null && code != name) {
+        Text(code, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable private fun InstallmentRow(row: JSONObject, plan: JSONObject?, open: (() -> Unit)?) {
     val scheduled = row.folioText("scheduled_date")
     val execution = row.folioText("execution_date")
     val status = if (row.folioText("status") == "partial") "部分确认" else "待确认"
     ShadowCard(onClick = open, padding = 16.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            if (scheduled != null && scheduled != execution) Text("原计划 $scheduled", style = MaterialTheme.typography.bodySmall)
-            Text(row.folioText("name") ?: row.folioText("code").orEmpty(), style = MaterialTheme.typography.titleMedium)
+            FundPlanIdentity(row.folioText("name") ?: plan?.folioText("name"), row.folioText("code") ?: plan?.folioText("code"))
             Text(row.folioValue("amount", " 元") + " · " + status, style = MaterialTheme.typography.bodyLarge)
+            if (scheduled != null && scheduled != execution) Text("原计划 $scheduled", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -149,7 +161,7 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, openPlan: (J
                     label = { Text("报价条件未满足 · ${unpriced.size}") })
             }
         }
-        if (rows.isEmpty()) item { Text("这份快照没有${groups[group]}记录。") }
+        if (rows.isEmpty()) item { ShadowEmptyState(Mark.Investment, "这份快照没有${groups[group]}记录。") }
         val observations = visible.groupBy { it.folioText("action_cn") ?: "状态未提供" }
         for ((action, section) in observations) {
             item {
@@ -256,7 +268,7 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
         item { Text(if (values) "最近 ${rows.size} 次已存披露" else
             "最近 ${rows.size} 笔 · 共 ${result.folioValue("transaction_count")} 笔", style = MaterialTheme.typography.labelLarge) }
         if (values && rows.isNotEmpty()) item { Column { FundChart(rows) } }
-        if (rows.isEmpty()) item { Text(if (values) "尚无已保存的披露。" else "这只基金暂无流水。") }
+        if (rows.isEmpty()) item { ShadowEmptyState(Mark.Investment, if (values) "尚无已保存的披露。" else "这只基金暂无流水。") }
         items(rows) { row ->
             if (values) {
                 FundDisclosureRow(row)

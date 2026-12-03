@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+
 import com.shadow.app.Mark
 import com.shadow.app.MarkTile
 import com.shadow.app.ShadowSearchBar
@@ -151,7 +153,8 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
         key(query) {
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (query.isNotEmpty()) {
-                    item { Text("业务记录", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium) }
+                    val noResults = !busy && error == null && next == null && rows.isEmpty() && matching.isEmpty()
+                    if (!noResults) item { Text("业务记录", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium) }
                     if (cachedAt != null) item {
                         LifeOfflineLabel(cachedAt)
                         TextButton(onClick = { after = null; retry++ }) { Text("重新联网读取") }
@@ -168,11 +171,14 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
                             error != null -> JournalError(error.orEmpty()) { if (rows.isEmpty()) after = null; retry++ }
                             busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
                             next != null -> TextButton(onClick = { after = next }) { Text("更多业务记录") }
-                            rows.isEmpty() -> Text("没有匹配的记录。", color = colors.onSurfaceVariant)
+                            noResults -> ShadowEmptyState(Mark.Life, "没有匹配的功能或记录。")
+                            rows.isEmpty() -> ShadowEmptyState(Mark.Life, "没有匹配的记录。")
                         }
                     }
-                    item { Text("功能入口", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium) }
-                    if (matching.isEmpty()) item { Text("没有匹配的功能。", color = colors.onSurfaceVariant) }
+                    if (!noResults) {
+                        item { Text("功能入口", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium) }
+                        if (matching.isEmpty()) item { ShadowEmptyState(Mark.Life, "没有匹配的功能。") }
+                    }
                 }
                 for ((group, entries) in groups) {
                     item(key = "group/$group") {

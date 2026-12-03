@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+import com.shadow.app.Mark
+
 import com.shadow.app.ShadowFilterChip
 
 import android.content.Context
@@ -190,7 +193,7 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
     InsightRead(Triple(metric,day,days),{store.trend(metric,day,days)}){trend->
         val strips=trend.series.filter{it.key !in prefs.hidden}
         LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(start=20.dp, end=20.dp, bottom=18.dp)){
-            if(strips.isEmpty())item{Text("本期没有可显示的${visible[metric]}记录。")}
+            if(strips.isEmpty())item{ShadowEmptyState(Mark.Health, "本期没有可显示的${visible[metric]}记录。")}
             if(trend.truncated)item{Text("本期记录超过 1000 次，仅显示最近 1000 次。")}
             for(series in strips){
                 val p=series.points

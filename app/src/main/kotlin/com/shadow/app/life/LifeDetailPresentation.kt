@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.recordAmountText
+
 import com.shadow.app.ShadowCard
 import com.shadow.app.Mark
 
@@ -53,21 +55,20 @@ internal fun LazyListScope.dayDetailFacts(target: DayRecordTarget, detail: DayRe
                 }
             }
             if (money != null) com.shadow.app.RecordAmount(money.first, money.second, mark)
-            if (lead != null) Text(lead, style = MaterialTheme.typography.headlineLarge, color = mark.ink)
+            if (lead != null) Text(lead, style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurface)
             if (stamp.isNotEmpty()) DataCaption(stamp.joinToString(" · "))
         }
     }
     if (detail.goods.isNotEmpty()) {
-        item { Text("商品明细 · ${detail.goods.size} 项", style = MaterialTheme.typography.titleMedium) }
-        items(detail.goods) { line ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    SelectionContainer { Text(line.name, style = MaterialTheme.typography.titleSmall) }
-                    line.quantity?.let { DataCaption(it) }
+        item {
+            ShadowCard(padding = 16.dp) {
+                Text("商品明细 · ${detail.goods.size} 项", style = MaterialTheme.typography.titleMedium)
+                detail.goods.forEachIndexed { index, line ->
+                    if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    ReceiptLine(line)
                 }
-                line.amount?.let { Box(Modifier.widthIn(max = 138.dp)) { SelectionContainer { Text(it, style = MaterialTheme.typography.titleSmall) } } }
             }
-            HorizontalDivider(Modifier.padding(top = 8.dp))
         }
     }
     if (detail.observations.isNotEmpty()) {
@@ -84,8 +85,8 @@ internal fun LazyListScope.dayDetailFacts(target: DayRecordTarget, detail: DayRe
                 }
                 if (maxWidth < 285.dp || LocalDensity.current.fontScale > 1.35f) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { band.forEach { tiles(it, Modifier.fillMaxWidth()) } }
-                } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    band.forEach { tiles(it, Modifier.weight(1f)) }
+                } else Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    band.forEach { tiles(it, Modifier.weight(1f).fillMaxHeight()) }
                     if (band.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
@@ -117,6 +118,31 @@ internal fun LazyListScope.dayDetailFacts(target: DayRecordTarget, detail: DayRe
         if (label in setOf("备注", "内容", "批注", "说明", "目标", "计划目标")) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { DataCaption(label); SelectionContainer { Text(value) } }
         } else LabelValue(label, value)
+    }
+}
+
+@Composable private fun ReceiptLine(line: PurchasedLine) {
+    val amount = line.amount?.let { recordAmountText(it, null) }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val amountWidth = maxWidth * .55f
+        val amountStyle = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum")
+        val name: @Composable () -> Unit = {
+            SelectionContainer { Text(line.name, style = MaterialTheme.typography.titleSmall) }
+            line.quantity?.let { DataCaption(it) }
+        }
+        if (maxWidth < 250.dp || LocalDensity.current.fontScale > 1.35f) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                name()
+                amount?.let { SelectionContainer { Text(it, style = amountStyle) } }
+            }
+        } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) { name() }
+            amount?.let {
+                Box(Modifier.widthIn(max = amountWidth)) {
+                    SelectionContainer { Text(it, style = amountStyle) }
+                }
+            }
+        }
     }
 }
 

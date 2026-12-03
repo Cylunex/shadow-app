@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowFilterChip
 
@@ -133,9 +135,8 @@ class LifePersonalActivity : ComponentActivity() {
                                         Column(Modifier.weight(1f)) {
                                             val sources = step.fields.mapNotNull { model.referenceNames[it.key] }
                                             if (!filtersOpen && sources.isNotEmpty()) DataCaption(sources.joinToString(" · "))
-                                            TextButton(onClick = { filtersOpen = !filtersOpen }) {
-                                                Text(if (filtersOpen) "收起查询条件" else "调整查询条件")
-                                            }
+                                            ShadowFilterChip(selected = filtersOpen, onClick = { filtersOpen = !filtersOpen },
+                                                label = { Text(if (filtersOpen) "收起查询条件" else "调整查询条件") })
                                         }
                                         if (!filtersOpen && model.queried) IconButton(enabled = !model.busy, onClick = { model.run() }) {
                                             Icon(Icons.Outlined.Refresh, "刷新记录")
@@ -199,7 +200,7 @@ class LifePersonalActivity : ComponentActivity() {
                                     LifeMetricGrid(model.summary)
                                     if (step.capability == "money.reconcile_expenses") DataCaption("已确认支出包含下方同额记录。")
                                 } }
-                                if (model.queried && model.rows.isEmpty()) item { Text(if (step.capability == "money.reconcile_expenses") "当前期间没有同额候选。" else "当前条件下没有记录。") }
+                                if (model.queried && !model.busy && model.error == null && model.rows.isEmpty()) item { ShadowEmptyState(lifeDomainMark(step.capability.substringBefore('.')), if (step.capability == "money.reconcile_expenses") "当前期间没有同额候选。" else "当前条件下没有记录。") }
                                 items(model.rows) { row ->
                                     ShadowCard { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         val zone = model.values["time_zone"]?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneId.systemDefault()

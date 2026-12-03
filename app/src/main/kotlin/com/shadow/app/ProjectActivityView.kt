@@ -33,7 +33,7 @@ import com.shadow.bot.ProjectDirectory
             !readable -> item { Text("连接恢复后会重新读取项目活动。") }
             result.error != null -> item { Text(result.error, color = MaterialTheme.colorScheme.error) }
             activity == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            activity.messages.isEmpty() && activity.works.isEmpty() -> item { Text("这个项目还没有对话或事项。") }
+            activity.messages.isEmpty() && activity.works.isEmpty() -> item { ShadowEmptyState(Mark.Assistant, "这个项目还没有对话或事项。") }
             else -> {
                 val partners = (activity.messages.map { it.entryId to it.entryName } + activity.works.map { it.entryId to it.entryName }).toMap()
                 val partner = selectedPartner?.takeIf { it in partners }

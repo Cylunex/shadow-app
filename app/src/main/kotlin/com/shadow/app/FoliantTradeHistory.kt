@@ -188,7 +188,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                 error != null -> Column { Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = { retry++ }) { Text("重试") } }
                 next != null -> OutlinedButton(onClick = { depth = loaded + 1 }) { Text("更多成交") }
-                rows.isEmpty() -> Text(if (query.isBlank()) "暂无成交记录" else "没有匹配的成交记录")
+                rows.isEmpty() -> ShadowEmptyState(Mark.Investment, if (query.isBlank()) "暂无成交记录" else "没有匹配的成交记录")
             }
         }
 

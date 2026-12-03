@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowRow
 import com.shadow.app.ShadowRowDivider
@@ -121,7 +123,7 @@ internal fun LazyListScope.mealList(state: LifeJournalState, onRefresh: () -> Un
     when {
         state.mealError != null -> item { JournalError(state.mealError, onRefresh) }
         state.loading && state.meals.isEmpty() -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        state.meals.isEmpty() -> item { Text("这一天还没有餐食记录。") }
+        state.meals.isEmpty() -> item { ShadowEmptyState(Mark.Meal, "这一天还没有餐食记录。") }
         else -> {
             val grouped = state.meals.groupBy { it.mealType }
             for (type in mealLabels.keys + grouped.keys) {
@@ -196,7 +198,7 @@ internal fun LazyListScope.weightHistory(
         state.weightError != null -> item { JournalError(state.weightError, onRefresh) }
         state.loading && state.weights.isEmpty() -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         else -> {
-            if (state.weights.isEmpty()) item { Text("这 30 天内暂无可显示的体重测量。") }
+            if (state.weights.isEmpty()) item { ShadowEmptyState(Mark.Scale, "这 30 天内暂无可显示的体重测量。") }
             else {
                 item {
                     val last = state.weights.last()

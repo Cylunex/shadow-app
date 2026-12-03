@@ -223,7 +223,7 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
                     label = { Text("披露待核对 · ${pending.size}") })
             }
         }
-        if (visible.isEmpty()) item { Text(if (query.isBlank()) "暂无持仓。" else "没有匹配的持仓。", Modifier.padding(vertical = 14.dp)) }
+        if (visible.isEmpty()) item { ShadowEmptyState(Mark.Investment, if (query.isBlank()) "暂无持仓。" else "没有匹配的持仓。") }
         items(visible, key = { it.getString("code") }) { row ->
             val symbol = row.getString("code")
             val amount = if (funds) row.folioNumber("mv") else row.costAmount()

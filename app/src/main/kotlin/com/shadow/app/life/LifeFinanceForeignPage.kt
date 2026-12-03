@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+import com.shadow.app.Mark
+
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowFilterChip
 
@@ -26,11 +29,14 @@ import org.json.JSONObject
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun ForeignRecords(model:FinanceModel,page:FinancePage,open:(String)->Unit,source:(DayRecordTarget)->Unit){
     if(model.id==null){
-        Button(onClick={model.start(FinanceEdit.Foreign)}){Text("记外币款项")}
+        val addEntry: @Composable () -> Unit = {
+            Button(onClick = { model.start(FinanceEdit.Foreign) }) { Text("记外币款项") }
+        }
+        if (page.rows.isNotEmpty()) addEntry()
         FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){
             for((key,label) in mapOf("" to "全部","pending" to "待结算","settled" to "已结算"))ShadowFilterChip(model.query==key,{model.search(key)},label={Text(label)})
         }
-        if(page.rows.isEmpty())Text("没有匹配的外币流水。")
+        if(page.rows.isEmpty()) ShadowEmptyState(Mark.Money, "没有匹配的外币流水。", addEntry)
         for ((currency, rows) in page.rows.groupBy { it.getString("currency") }) {
             Text("$currency · ${rows.size} 笔", style = MaterialTheme.typography.titleMedium)
             for (r in rows) {

@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+import com.shadow.app.Mark
+
 import com.shadow.app.ShadowTextField
 
 import android.content.Context
@@ -128,7 +131,7 @@ class LifeImportActivity : ComponentActivity() {
                                 item { Button(onClick={ creating=true },enabled=!m.busy) { Text("选择账单并导入") } }
                                 item { OutlinedButton(onClick = { monthly = true }) { Text("按月核对账单") } }
                                 item { Text("导入历史",style=MaterialTheme.typography.titleLarge) }
-                                if (!m.busy && m.error==null && m.history.isEmpty()) item { Text("当前生活账号还没有导入批次。") }
+                                if (!m.busy && m.error==null && m.history.isEmpty()) item { ShadowEmptyState(Mark.Money, "当前生活账号还没有导入批次。") }
                                 items(m.history,key={ it.getString("id") }) { h ->
                                     OutlinedCard(onClick={ target(batch=h.getString("id")) },modifier=Modifier.fillMaxWidth()) {
                                         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {

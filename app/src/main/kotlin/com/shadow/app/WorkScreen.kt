@@ -51,9 +51,9 @@ import com.shadow.bot.BotState
             if (browsing && browser.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             if (browsing) browser.error?.let { error -> item { Text(error, color = MaterialTheme.colorScheme.error); TextButton(onClick = vm::reloadWorks, enabled = !browser.loading) { Text("重新读取") } } }
             if (works.isEmpty() && (!browsing || browser.loaded) && browser.error == null) item {
-                Text(if (browsing && (browser.query.isNotEmpty() || browser.status.isNotEmpty())) "没有找到相关事项，试试其他关键词或状态。"
-                    else if (bot.works.isEmpty()) "还没有事项，在聊天里交代就好。" else "这里暂时没有事项。",
-                    Modifier.padding(vertical = 32.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ShadowEmptyState(Mark.Assistant, if (browsing && (browser.query.isNotEmpty() || browser.status.isNotEmpty()))
+                    "没有找到相关事项，试试其他关键词或状态。"
+                else if (bot.works.isEmpty()) "还没有事项，在聊天里交代就好。" else "这里暂时没有事项。")
             }
             val board = if (browser.query.isNotBlank()) mapOf(null to works) else works.groupBy {
                 if (it.paused) "paused" else it.state

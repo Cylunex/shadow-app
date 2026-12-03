@@ -124,8 +124,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
                     if (vm.notes.isNotEmpty()) ShadowSearchBar(query, { query = it }, "搜索标题或正文")
                 }
                 if (results.isEmpty()) item {
-                    Text(if (vm.notes.isEmpty()) "在这里记下想法、收藏片段，或导入已有笔记。资料会加密保存在本机。"
-                        else "没有找到匹配的笔记。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    ShadowEmptyState(Mark.Library, if (vm.notes.isEmpty())
+                        "在这里记下想法、收藏片段，或导入已有笔记。资料会加密保存在本机。" else "没有找到匹配的笔记。")
                 }
                 items(results, key = { it.id }) { note ->
                     PersonalNoteCard(note, vm.busy, onRead = { readingId = note.id }, onEdit = { vm.edit(LibraryEditor(note, note)) }, onDiscuss = { discuss(note) }, onRemove = { remove = note }, onNotice = vm::showNotice)

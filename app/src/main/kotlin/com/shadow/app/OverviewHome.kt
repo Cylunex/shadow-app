@@ -106,7 +106,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
     val largeType = LocalDensity.current.fontScale > 1.3f
     val secondary = order.filterNot { it == hero }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item(key = "header") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -116,7 +116,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                 IconButton(onClick = { vm.navigate(Destination.OverviewSearch) }) { Icon(Icons.Outlined.Search, "搜索记录或事项") }
                 IconButton(onClick = { vm.navigate(Destination.Profile) }, modifier = Modifier.semantics { contentDescription = "打开我的" }) {
                     Box {
-                        BotAvatar(state.loginName ?: "我", state.loginName.orEmpty(), 36.dp)
+                        ProfileAvatar(state.loginName, 36.dp)
                         if (state.bot.needsLogin || state.bot.offline || state.bot.syncIssue != null)
                             Spacer(Modifier.align(Alignment.BottomEnd).size(11.dp).background(Mark.Quick.ink, CircleShape)
                                 .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)

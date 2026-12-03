@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+
 import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowSearchBar
 
@@ -291,7 +293,7 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
                     error != null -> JournalError(requireNotNull(error)) { retry++ }
                     next != null -> TextButton(onClick = { requestedDepth = loadedDepth + 1 }) { Text("更多记录") }
                     limited -> Text(if (section == LifeCollection.Plans) "服务仅提供最近 50 个项目。" else "仅显示本次查询的前 100 项，可缩小搜索范围。")
-                    rows.isEmpty() -> Text(if (query.isBlank()) "还没有${section.title}记录。" else "没有找到符合条件的记录。", Modifier.padding(12.dp))
+                    rows.isEmpty() -> ShadowEmptyState(lifeDomainMark(section.domain), if (query.isBlank()) "还没有${section.title}记录。" else "没有找到符合条件的记录。")
                 }
             }
         }

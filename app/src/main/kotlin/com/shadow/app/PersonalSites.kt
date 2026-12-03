@@ -53,14 +53,17 @@ internal fun openPersonalSite(context: Context, address: URI, onError: (String) 
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("我的站点", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                Button(onClick = { editing = true }, enabled = notes != null) { Text("添加站点") }
+                if (sites.isNotEmpty()) Button(onClick = { editing = true }) { Text("添加站点") }
             }
         }
         when {
             failed -> item { TextButton(onClick = { revision++ }) { Text("重新读取我的站点") } }
             notes == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            sites.isEmpty() -> item { Text("收藏常用的个人网站和自建服务。", style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            sites.isEmpty() -> item {
+                ShadowEmptyState(Mark.Library, "收藏常用的个人网站和自建服务。") {
+                    Button(onClick = { editing = true }) { Text("添加站点") }
+                }
+            }
             else -> for ((host, bookmarks) in sites.groupBy { it.second.rawAuthority.lowercase(java.util.Locale.ROOT) }) {
                 item(key = "host:$host") {
                     Text(host, style = MaterialTheme.typography.titleMedium, color = Mark.Library.ink)

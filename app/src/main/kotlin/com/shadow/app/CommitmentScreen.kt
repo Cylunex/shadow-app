@@ -49,7 +49,7 @@ import java.time.ZoneId
             if (page != null) {
                 val rows = if (browse) page.items else page.items.filter { filter == "all" || (it.state in setOf("completed", "cancelled")) == (filter == "ended") }
                 if (browse) item { Text("共 ${page.total} 项，已加载 ${page.items.size} 项", style = MaterialTheme.typography.bodySmall) }
-                if (rows.isEmpty()) item { Text("当前范围没有持续事项。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (rows.isEmpty()) item { ShadowEmptyState(Mark.Assistant, "当前范围没有持续事项。") }
                 val zone = ZoneId.systemDefault()
                 val schedule = if (data.query.isNotBlank()) mapOf(null to rows) else rows.groupBy { order ->
                     val next = order.nextCheckAt

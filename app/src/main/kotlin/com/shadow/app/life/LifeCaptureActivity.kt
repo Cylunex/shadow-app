@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowEmptyState
+
 import com.shadow.app.ShadowCard
 import com.shadow.app.Mark
 import com.shadow.app.ShadowRow
@@ -200,7 +202,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             "search"->item{Text("当前服务未提供来源搜索。")}
             "recordings"->{
                 item { OutlinedButton(onClick = devices) { Text("录音与设备") } }
-                if(w.travelRows("recordings").isEmpty())item{Text("当天没有录音片段。")}
+                if(w.travelRows("recordings").isEmpty())item{ShadowEmptyState(Mark.Library, "当天没有录音片段。")}
                 items(w.travelRows("recordings"), key = { "recording/" + it.getString("id") }) { r ->
                     CaptureIntervalCard(r, model.zone, captureState[r.getString("state")]) { open("recording",r.getString("id")) }
                 }
@@ -225,7 +227,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                 model.partial["activities"]?.let{item{JournalError(it,model::resume)}}
                 model.activity?.let{a->
                     item{Text("应用使用 ${a.getLong("usage_seconds")/60} 分钟 · 共 ${a.getInt("total")} 条已采集活动")}
-                    if (a.travelRows("items").isEmpty()) item { Text("当天没有已采集的活动。") }
+                    if (a.travelRows("items").isEmpty()) item { ShadowEmptyState(Mark.Library, "当天没有已采集的活动。") }
                     items(a.travelRows("items"), key = { "activity/" + it.getString("id") }) { r ->
                         CaptureIntervalCard(r, model.zone, activityKinds[r.getString("kind")]) { open("activity_capture",r.getString("id")) }
                     }
@@ -242,7 +244,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                 } }
                 item { TravelTabs(listOf("全部订单","待核对","已关联账目").associateWith { it }, orderFilter) { orderFilter = it } }
                 if (shown.isEmpty()) item {
-                    Text(if (orders.isEmpty()) "当天没有订单材料。" else "当天没有符合筛选条件的订单。")
+                    ShadowEmptyState(Mark.Money, if (orders.isEmpty()) "当天没有订单材料。" else "当天没有符合筛选条件的订单。")
                 }
                 items(shown, key = { "order/" + it.getString("id") }) { r ->
                     CaptureOrderCard(r) { open("capture_order", r.getString("id")) }
@@ -258,7 +260,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             "originals"->{
                 val originals=w.travelRows("image_materials");val meals=w.optJSONArray("recorded_meals")?.mealRows().orEmpty()
                 if (originals.isEmpty() && meals.isEmpty()) item {
-                    Text(if (w.has("recorded_meals")) "当天没有可见的截图资料或餐食。" else "当天没有可见的截图资料。")
+                    ShadowEmptyState(Mark.Library, if (w.has("recorded_meals")) "当天没有可见的截图资料或餐食。" else "当天没有可见的截图资料。")
                 }
                 if (originals.isNotEmpty()) item { TravelHeading("截图原件") }
                 items(originals, key = { "library/" + it.getString("item_id") }) { r ->
@@ -271,7 +273,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                 }
             }
             "reviews"->{
-                if (w.travelRows("reviews").isEmpty()) item { Text("当天还没有采集回顾。") }
+                if (w.travelRows("reviews").isEmpty()) item { ShadowEmptyState(Mark.Library, "当天还没有采集回顾。") }
                 if(CaptureEdit.Review.cap in caps)item{TravelButton("生成回顾"){model.begin(CaptureEdit.Review,JSONObject().put("period","day"))}}
                 items(w.travelRows("reviews")){r->TravelHeading(periods[r.getString("period")].orEmpty()+" · "+r.getString("from_on"))
                     Text(if(r.getBoolean("stale"))"来源已变化，可重新生成。" else r.getString("body"))
