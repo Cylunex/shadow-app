@@ -33,10 +33,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
-import java.math.BigDecimal
-import java.math.RoundingMode
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
@@ -53,12 +49,11 @@ data class ScaleScanProgress internal constructor(
 )
 
 class ScaleScanService:Service(){
-  private data class Measurement(val key:String,val address:String,val frame:XiaomiScaleFrame,val broadcastIds:Set<String>,val instant:Instant,val zone:ZoneId)
   private val handler=Handler(Looper.getMainLooper());private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
   private val bodyUuid=ParcelUuid.fromString("0000181b-0000-1000-8000-00805f9b34fb");private val miBeaconUuid=ParcelUuid.fromString("0000fe95-0000-1000-8000-00805f9b34fb")
   private var scanner:BluetoothLeScanner?=null;private var callback:ScanCallback?=null;private var accountId:String?=null;private var sawAdvertisement=false
   private val pending=ScaleReadingWindow(handler,SETTLE_MS,::enqueue)
-  private val s400=ScaleReadingWindow(handler,SETTLE_MS,::enqueue)
+  private val s400=S400ReadingWindow(handler,SETTLE_MS,::measurement,::enqueue,::showWeight)
   private val scalePreferences by lazy { ScalePreferences(this) }
   private data class Owner(val id:String,val subject:String,val generation:Long,val api:String)
   private fun ProductSession.scaleOwner()=Owner(accountId,subjectId,generation,apiBase)
@@ -212,34 +207,22 @@ class ScaleScanService:Service(){
     ContextCompat.checkSelfPermission(this,Manifest.permission.BLUETOOTH_SCAN)==PackageManager.PERMISSION_GRANTED&&ContextCompat.checkSelfPermission(this,Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED
   }else ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
 
-  private fun acceptS400(address:String,data:ByteArray){val key=runCatching{scalePreferences.s400Bindkey()}.getOrNull();val frame=when(val parsed=XiaomiScaleParser.inspectS400(data,address,key)){
-    is S400ParseResult.Measurement->parsed.frame
-    S400ParseResult.NotMeasurement,S400ParseResult.InvalidFrame->return
-    S400ParseResult.MissingBindkey->{warnBindkey("needs_config","检测到 S400；需要配置这台秤的 32 位 BLE bindkey");return}
-    S400ParseResult.BindkeyMismatch->{warnBindkey("key_mismatch","S400 bindkey 已保存，但与当前体脂秤不匹配");return}
-  }
-    val device=address.uppercase(Locale.US)
-    val broadcast=broadcastId(device,data)
-    if(!frame.reset && frame.weightKg!=null && alreadySaved(broadcast))return
-    if(frame.reset)clearSavedBroadcast(device,frame.profileId)
-    val previous=s400[device]
-    when {
-      frame.reset -> s400.finish(device,"scale_reset")
-      frame.weightKg!=null -> {
-        // S400 supplies no timestamp. A repeated frame retains its first receive time across minute boundaries.
-        if(previous!=null&&(previous.frame.weightKg!=frame.weightKg||previous.frame.profileId!=frame.profileId)){
-          s400.finish(device,"next_reading")
-          if(!accepting)return
-        }
-        val buffered=s400[device]
-        val next=buffered?.copy(broadcastIds=(buffered.broadcastIds+broadcast).takeLastBroadcasts(),frame=buffered.frame.copy(
-          impedanceLow=frame.impedanceLow?:buffered.frame.impedanceLow,
-          heartRate=frame.heartRate?:buffered.frame.heartRate
-        ))?:measurement(device,frame,broadcast)
-        if(s400.collect(device,next))showWeight(next)
-      }
-      frame.impedanceHigh!=null && previous?.frame?.profileId==frame.profileId ->
-        s400.finish(device,"impedance"){it.copy(frame=it.frame.copy(impedanceHigh=frame.impedanceHigh))}
+  private fun acceptS400(address: String, data: ByteArray) {
+    val key = runCatching { scalePreferences.s400Bindkey() }.getOrNull()
+    val parsed = when (val result = XiaomiScaleParser.inspectS400(data, address, key)) {
+      is S400ParseResult.Measurement -> result
+      S400ParseResult.NotMeasurement, S400ParseResult.InvalidFrame -> return
+      S400ParseResult.MissingBindkey -> { warnBindkey("needs_config", "检测到 S400；需要配置这台秤的 32 位 BLE bindkey"); return }
+      S400ParseResult.BindkeyMismatch -> { warnBindkey("key_mismatch", "S400 bindkey 已保存，但与当前体脂秤不匹配"); return }
+    }
+    val device = address.uppercase(Locale.US)
+    val broadcast = broadcastId(device, data)
+    val sequence = data[4].toInt() and 0xff
+    val receivedAt = SystemClock.elapsedRealtime()
+    for (frame in listOf(parsed.frame) + parsed.additionalFrames) {
+      if (!accepting) return
+      if (frame.reset) clearSavedBroadcast(device, frame.profileId) else if (alreadySaved(broadcast)) continue
+      s400.accept(device, frame, broadcast, sequence, receivedAt)
     }
   }
   private fun warnBindkey(state:String,message:String){
@@ -255,36 +238,36 @@ class ScaleScanService:Service(){
     val next=measurement(address,frame,broadcast)
     val windowKey=listOf(address,frame.model,frame.weightKg,frame.measuredAt).joinToString("|")
     val old=pending[windowKey]
-    val merged=old?.copy(broadcastIds=(old.broadcastIds+broadcast).takeLastBroadcasts(),frame=frame.copy(impedanceLow=frame.impedanceLow?:old.frame.impedanceLow))?:next
+    val merged=old?.copy(broadcastIds=old.broadcastIds.withBroadcast(broadcast),frame=frame.copy(impedanceLow=frame.impedanceLow?:old.frame.impedanceLow))?:next
     if(merged.frame.impedanceLow!=null){
       if(!pending.finish(windowKey,"impedance"){merged})enqueue(merged,"impedance")
     }else if(pending.collect(windowKey,merged))showWeight(merged)
   }
-  private fun showWeight(measurement:Measurement){
+  private fun showWeight(measurement:ScaleMeasurement){
     val weight=measurement.frame.weightKg?:return
     Log.i(TAG,"Weight received model=${measurement.frame.model} elapsed_ms=${SystemClock.elapsedRealtime()-scanStartedAt}")
-    val formatted=decimal(weight)
+    val formatted=scaleDecimal(weight)
     update("已收到 $formatted kg，等待体成分")
     updateStatus("collecting","等待体成分",formatted)
   }
   private fun broadcastId(address:String,data:ByteArray)=sha256(address.uppercase(Locale.US)+":"+data.joinToString(""){"%02x".format(it)})
-  private fun Set<String>.takeLastBroadcasts()=toList().takeLast(32).toSet()
   private val broadcasts by lazy { getSharedPreferences("scale-broadcasts",MODE_PRIVATE) }
+  private fun broadcastOwner(owner: Owner) = sha256(listOf(owner.id, owner.subject, owner.api.trimEnd('/')).joinToString("\u0000"))
   private fun alreadySaved(id:String):Boolean {
-    val account=accountId?:return false
+    val account=scanOwner?.let(::broadcastOwner)?:return false
     val key="saved:$account:$id"
     val at=broadcasts.getLong(key,-1)
     return at>=0 && SystemClock.elapsedRealtime()-at in 0..30_000
   }
   private fun clearSavedBroadcast(address:String,profile:Int?) {
-    val account=accountId?:return
+    val account=scanOwner?.let(::broadcastOwner)?:return
     val group="group:$account:${sha256(address)}:$profile"
     val ids=broadcasts.getStringSet(group,null).orEmpty()
     val edit=broadcasts.edit().remove(group)
     for(id in ids)edit.remove("saved:$account:$id")
     edit.apply()
   }
-  private fun rememberBroadcast(measurement:Measurement,account:String) {
+  private fun rememberBroadcast(measurement:ScaleMeasurement,account:String) {
     val group="group:$account:${sha256(measurement.address)}:${measurement.frame.profileId}"
     val edit=broadcasts.edit()
     val now=SystemClock.elapsedRealtime()
@@ -294,18 +277,18 @@ class ScaleScanService:Service(){
     edit.apply()
   }
 
-  private fun measurement(address:String,frame:XiaomiScaleFrame,broadcast:String):Measurement{
+  private fun measurement(address:String,frame:XiaomiScaleFrame,broadcast:String):ScaleMeasurement{
     val zone=ZoneId.systemDefault()
     val instant=normalize(frame.measuredAt,zone)
     // Use the scale's timestamp when it provides one. For radio-only frames
     // the first observed instant belongs to this scan, independent of rounding.
     val identity=frame.measuredAt?.let{"clock:$it"}?:"received:${instant.toEpochMilli()}"
     val key="scale-v2-"+sha256("$address|$identity|${frame.profileId}|${frame.weightKg}").take(40)
-    return Measurement(key,address,frame,setOf(broadcast),instant,zone)
+    return ScaleMeasurement(key,address,frame,setOf(broadcast),instant,zone)
   }
   private fun normalize(value:LocalDateTime?,zone:ZoneId):Instant{val now=Instant.now();if(value==null)return now;val candidate=runCatching{value.atZone(zone).toInstant()}.getOrElse{return now};val delta=Duration.between(candidate,now).toMillis();if(kotlin.math.abs(delta)<=10*60_000)return candidate;val quantum=15*60_000L;return candidate.plusMillis((delta.toDouble()/quantum).roundToLong()*quantum)}
 
-  private fun enqueue(measurement:Measurement,reason:String){
+  private fun enqueue(measurement:ScaleMeasurement,reason:String){
     val weight=measurement.frame.weightKg?:return
     if(!accepting)return
     val generation=scanGeneration
@@ -316,8 +299,8 @@ class ScaleScanService:Service(){
     pending.clear()
     s400.clear()
     Log.i(TAG,"Saving weight model=${measurement.frame.model} reason=$reason elapsed_ms=${SystemClock.elapsedRealtime()-scanStartedAt}")
-    update("正在保存 ${decimal(weight)} kg")
-    updateStatus("reading","正在安全保存体重",decimal(weight))
+    update("正在保存 ${scaleDecimal(weight)} kg")
+    updateStatus("reading","正在安全保存体重",scaleDecimal(weight))
     scope.launch {
       try {
         saveMeasurement(measurement,weight,receivingOwner,generation)
@@ -333,7 +316,7 @@ class ScaleScanService:Service(){
       }
     }
   }
-  private suspend fun saveMeasurement(measurement:Measurement,weight:Double,receivingOwner:Owner?,generation:Int){
+  private suspend fun saveMeasurement(measurement:ScaleMeasurement,weight:Double,receivingOwner:Owner?,generation:Int){
       val app=application as ShadowApp
       val session=app.activeCaptureSession()?.takeIf{it.scaleOwner()==receivingOwner}
       if(session==null){
@@ -344,31 +327,32 @@ class ScaleScanService:Service(){
         }
         return
       }
-      val settings=runCatching{scalePreferences.bodyProfile(session)}.getOrNull();val observations=JSONArray().put(observation("weight",decimal(weight),"kg","${measurement.frame.model}:weight"))
-      measurement.frame.impedanceLow?.let{observations.put(observation("impedance_low",decimal(it),"ohm","${measurement.frame.model}:impedance_low"))};measurement.frame.impedanceHigh?.let{observations.put(observation("impedance_high",decimal(it),"ohm","${measurement.frame.model}:impedance_high"))};measurement.frame.heartRate?.let{observations.put(observation("heart_rate",it.toString(),"bpm","${measurement.frame.model}:heart_rate"))}
-      val profile=settings?.profile();val impedance=measurement.frame.impedanceLow;val composition=if(profile!=null&&impedance!=null)xiaomiBodyComposition(weight,impedance,profile,measurement.instant.atZone(measurement.zone).toLocalDate()) else null
-      composition?.let{
-        observations.put(observation("bmi",decimal(it.bmi),"kg/m²","xiaomi-bia-v1",true));observations.put(observation("body_fat",decimal(it.bodyFatPct),"%","xiaomi-bia-v1",true));observations.put(observation("fat_mass",decimal(it.fatMassKg),"kg","xiaomi-bia-v1",true));observations.put(observation("lean_mass",decimal(it.leanMassKg),"kg","xiaomi-bia-v1",true));observations.put(observation("muscle_mass",decimal(it.muscleMassKg),"kg","xiaomi-bia-v1",true));observations.put(observation("muscle_rate",decimal(it.musclePct),"%","xiaomi-bia-v1",true));observations.put(observation("body_water",decimal(it.bodyWaterKg),"kg","xiaomi-bia-v1",true));observations.put(observation("body_water_rate",decimal(it.bodyWaterPct),"%","xiaomi-bia-v1",true));observations.put(observation("bone_mass",decimal(it.boneMassKg),"kg","xiaomi-bia-v1",true));observations.put(observation("bone_rate",decimal(it.bonePct),"%","xiaomi-bia-v1",true));observations.put(observation("visceral_fat",decimal(it.visceralFatLevel),"level","xiaomi-bia-v1",true));observations.put(observation("bmr",decimal(it.bmrKcal),"kcal/day","xiaomi-bia-v1",true))
-      }
-      val date=measurement.instant.atZone(measurement.zone).toLocalDate().toString();val payload=JSONObject().put("occurred_on",date).put("occurred_at",measurement.instant.toString()).put("time_zone",measurement.zone.id).put("group_kind","measurement").put("observations",observations)
+      val settings = runCatching { scalePreferences.bodyProfile(session) }
+      val payload = scaleMeasurementPayload(measurement.frame, settings.getOrNull()?.profile(), measurement.instant, measurement.zone)
       val instance="android-scale-${sha256(measurement.address).take(24)}";val fingerprint=sha256("${measurement.frame.model}|${measurement.address}")
       val command=healthDeviceRecordCommand(session.accountId,session.subjectId,"scale",instance,fingerprint,"body",measurement.key,measurement.instant.toEpochMilli(),payload,"xiaomi-ble-2")
       val inserted=app.queue.enqueueCommand(session,command.commandId,command.capability,command.body)>=0
-      rememberBroadcast(measurement,session.accountId)
+      rememberBroadcast(measurement,broadcastOwner(session.scaleOwner()))
       withContext(Dispatchers.Main.immediate){
         val current=generation==scanGeneration
-        app.deviceSync.recordScale(session.accountId,decimal(weight),measurement.frame.model,measurement.instant.toEpochMilli(),updateState=current,subjectId=session.subjectId)
-        SyncScheduler.schedule(this@ScaleScanService,session.accountId)
+        app.deviceSync.recordScale(session.accountId,scaleDecimal(weight),measurement.frame.model,measurement.instant.toEpochMilli(),updateState=current,subjectId=session.subjectId,commandId=command.commandId)
+        // The exact command is already durable. Startup recovery schedules it again when needed.
+        runCatching { SyncScheduler.schedule(this@ScaleScanService,session.accountId) }
+          .onFailure { Log.w(TAG, "Scale upload scheduling deferred", it) }
         Log.i(TAG,"Stable measurement queued model=${measurement.frame.model} inserted=$inserted")
         if(current){
           liveProgress.value = null
-          update("已保存 ${decimal(weight)} kg${if(composition!=null)"，含体成分" else if(impedance!=null)"，请补档案以计算体成分" else ""}")
+          val estimate = when {
+            payload.getJSONArray("observations").let { rows -> (0 until rows.length()).any { rows.getJSONObject(it).getBoolean("autofilled") } } -> "，含体成分"
+            settings.isFailure -> "，暂时无法读取体成分档案"
+            measurement.frame.impedanceLow != null && settings.getOrNull()?.profile() == null -> "，可补充本账号体成分档案"
+            else -> ""
+          }
+          update("已保存 ${scaleDecimal(weight)} kg$estimate")
           handler.postDelayed({if(generation==scanGeneration)stopAfterWrites(generation)},4_000)
         }
       }
   }
-  private fun observation(metric:String,value:String,unit:String,source:String,autofilled:Boolean=false)=JSONObject().put("metric_key",metric).put("value",value).put("unit",unit).put("original_field",source).put("autofilled",autofilled)
-  private fun decimal(value:Double)=BigDecimal.valueOf(value).setScale(6,RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
   private fun sha256(value:String)=MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString(""){"%02x".format(it)}
   private fun notification(text:String):Notification{val open=PendingIntent.getActivity(this,0,lifeWorkspaceIntent(this),PendingIntent.FLAG_IMMUTABLE);return NotificationCompat.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_life_mark).setContentTitle("Shadow Life 体脂秤").setContentText(text).setContentIntent(open).setOngoing(true).build()}
   private fun update(text:String){getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID,notification(text))}

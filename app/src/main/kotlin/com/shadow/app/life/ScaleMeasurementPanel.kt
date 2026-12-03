@@ -41,6 +41,10 @@ internal fun ScaleMeasurementPanel(
     starting: Boolean,
     notice: String?,
     back: () -> Unit,
+    reading: ScaleReadingDetails?,
+    profileConfigured: Boolean?,
+    openQueue: () -> Unit,
+    healthHistory: () -> Unit,
     start: () -> Unit,
     stop: () -> Unit,
     bluetoothSettings: () -> Unit,
@@ -65,6 +69,7 @@ internal fun ScaleMeasurementPanel(
         ) {
             val liveWeight = progress?.weight
             val weight = liveWeight ?: latest?.scaleLastWeight
+            val savedSync = scaleUploadLabel(reading?.queueState)?.takeIf { latest != null && status.scaleState in setOf("queued", "committed") }
             if (weight != null) ShadowCard {
                 Text(if (liveWeight != null) "本次测量" else "最近一次本机读数", style = MaterialTheme.typography.labelLarge)
                 Text(buildAnnotatedString {
@@ -99,6 +104,7 @@ internal fun ScaleMeasurementPanel(
                         "needs_config", "key_mismatch" -> "检查 S400 配对"
                         else -> when {
                             starting -> "正在启动测量"
+                            savedSync != null -> "本次称重结果"
                             status.scaleState == "committed" && latest?.scaleLastWeight != null -> "称重已同步"
                             status.scaleState == "queued" && latest?.scaleLastWeight != null -> "读数已保存"
                             else -> "称重"
@@ -109,6 +115,7 @@ internal fun ScaleMeasurementPanel(
                         starting && progress == null -> LinearProgressIndicator(Modifier.fillMaxWidth(), color = Mark.Scale.ink, trackColor = MaterialTheme.colorScheme.surface)
                         progress != null -> Text(progress.message)
                         notice != null -> Text(notice)
+                        savedSync != null -> DataCaption("本次读数 · $savedSync")
                         latest == null && status.scaleState in setOf("queued", "committed") -> Unit
                         status.scaleActive -> Text("上次测量已中断，可重新开始。")
                         else -> Text(status.scaleMessage)
@@ -119,13 +126,49 @@ internal fun ScaleMeasurementPanel(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) { Text("停止扫描") }
                         else Button(onClick = start) { Text("开始称重") }
                         if (needsBluetooth) TextButton(onClick = bluetoothSettings) { Text("打开蓝牙设置") }
+                        if (!active && reading?.queueState in setOf("failed", "blocked", "unknown")) {
+                            TextButton(onClick = openQueue) { Text("查看同步队列") }
+                        }
                     }
                 }
             }
             ShadowCard(padding = 12.dp) {
-                ShadowRow(Mark.Scale, if (showSetup) "收起秤设置" else "体脂秤与身体档案", titleMaxLines = 2, open = { showSetup = !showSetup })
+                ShadowRow(Mark.Scale, if (showSetup) "收起秤设置" else "体脂秤与身体档案",
+                    note = if (!showSetup && profileConfigured == false) "尚未设置本账号档案，补全后可按阻抗估算体成分。" else "",
+                    titleMaxLines = 2, open = { showSetup = !showSetup })
             }
             if (showSetup) scaleSetup()
+            if (liveWeight == null && latest?.scaleLastWeight != null) {
+                ShadowCard {
+                    Text("同次测量", style = MaterialTheme.typography.titleLarge)
+                    val metrics = reading?.metrics
+                    if (reading == null && latest.scaleLastCommandId != null) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    } else if (metrics == null) {
+                        DataCaption("本机没有保留这次测量的指标明细。")
+                    } else {
+                        val raw = metrics.filter { !it.estimated && it.key != "weight" }
+                        val estimated = metrics.filter { it.estimated }
+                        if (raw.isNotEmpty()) ScaleMetricGroup("秤上读数", raw)
+                        if (estimated.isNotEmpty()) ScaleMetricGroup("体成分估算", estimated)
+                        else DataCaption(if (raw.isEmpty()) "这次只记录了体重。" else "这次记录没有体成分估算。")
+                    }
+                    TextButton(onClick = healthHistory) { Text("查看健康指标历史") }
+                }
+            }
         }
     }
+}
+
+@Composable private fun ScaleMetricGroup(label: String, rows: List<ScaleMetric>) {
+    Text(label, style = MaterialTheme.typography.titleSmall, color = Mark.Scale.ink)
+    LifeMetricGrid(rows.map { item ->
+        val unit = when (item.unit) {
+            "ohm" -> "Ω"
+            "level" -> "级"
+            "kcal/day" -> "kcal/天"
+            else -> item.unit
+        }
+        (bodyMetrics[item.key] ?: item.key) to "${item.value} $unit"
+    })
 }

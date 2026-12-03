@@ -125,11 +125,19 @@ import kotlinx.coroutines.flow.catch
         }
     }
     val saved = status.scaleLastWeight?.takeIf { status.scaleMeasurementSubject == owner.subject }
-    val caption = live?.weight?.let { "本次读数 · $it kg" } ?: saved?.let { "上次称重 · $it kg" } ?: "蓝牙称重"
+    val commandId = status.scaleLastCommandId?.takeIf { saved != null }
+    val uploadState = if (commandId != null) key(owner, commandId) {
+        val state by remember { app.database.commands().observeCommandState(owner.id, owner.subject, commandId).catch { emit(null) } }
+            .collectAsStateWithLifecycle(initialValue = null)
+        scaleUploadLabel(state)
+    } else null
+    val caption = live?.weight?.let { "本次读数 · $it kg" }
+        ?: saved?.let { listOfNotNull("上次称重 · $it kg", uploadState).joinToString(" · ") } ?: "蓝牙称重"
     val message = when {
         live != null -> live.message
         starting -> "正在启动扫描…"
         notice != null -> notice
+        finished && status.scaleState == "queued" && uploadState != null -> null
         finished -> status.scaleMessage
         else -> null
     }
@@ -144,6 +152,9 @@ import kotlinx.coroutines.flow.catch
         live == null && !starting && !awaitingPermission -> ::start
         else -> null
     }, measuring = starting || live?.stage in setOf("scanning", "detected", "collecting", "reading")) {
+        TextButton(onClick = {
+            if (currentOwner()) context.startActivity(DeviceSettingsActivity.scaleDetailsIntent(context, owner))
+        }) { Text("读数与设置") }
         if (message != null) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.padding(bottom = 6.dp),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (live?.stage in setOf("needs_config", "key_mismatch")) TextButton(onClick = {

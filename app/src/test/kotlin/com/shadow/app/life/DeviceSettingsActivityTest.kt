@@ -12,6 +12,7 @@ import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
 import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.enqueueLifeCommand
+import org.json.JSONObject
 import com.shadow.life.LifeRecordingService
 import com.shadow.life.ProductSession
 import com.shadow.life.ScaleScanService
@@ -193,9 +194,20 @@ class DeviceSettingsActivityTest {
         ActivityScenario.launch(DeviceSettingsActivity::class.java).use {
             go("设置本账号档案").performClick()
             go("女").performClick()
-            go("出生日期").performTextInput("1993-07-05")
+            go("出生日期").performTextInput("19930229")
             go("身高（厘米）").performTextInput("165")
             go("保存档案").performClick()
+            go("请输入有效的出生日期。").assertIsDisplayed()
+            go("出生日期").performTextReplacement("99990705")
+            go("保存档案").performClick()
+            go("出生日期不能晚于今天。").assertIsDisplayed()
+            go("出生日期").performTextReplacement("１９９３－０７－０５")
+            go("保存档案").performClick()
+            assertEquals("1993-07-05", com.shadow.life.ScalePreferences(app).bodyProfile(owner).birthDate)
+            go("编辑本账号档案").performClick()
+            go("出生日期").performTextReplacement("19920229")
+            go("保存档案").performClick()
+            assertEquals("1992-02-29", com.shadow.life.ScalePreferences(app).bodyProfile(owner).birthDate)
             compose.onNodeWithText("已保存本账号的体成分档案。").assertIsDisplayed()
             assertEquals("165", com.shadow.life.ScalePreferences(app).bodyProfile(owner).heightCm)
             go("编辑本账号档案").performClick()
@@ -251,6 +263,43 @@ class DeviceSettingsActivityTest {
             scenario.recreate()
             compose.onNodeWithText("小米体脂秤").assertIsDisplayed()
             assertNull(appShadow.nextStartedService)
+        }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h760dp-mdpi", instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
+        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun readingDetailsOpenWithoutScanningAndFollowOnlyTheirOwnUpload() {
+        val session = testLifeSession(app, "scale_details")
+        val owner = DeviceOwner(session.accountId, session.generation, session.subjectId)
+        val time = java.time.Instant.parse("2026-12-02T02:30:00Z").toEpochMilli()
+        val payload = JSONObject("""{"observations":[{"metric_key":"weight","value":"65.20","unit":"kg"},{"metric_key":"impedance_low","value":"498","unit":"ohm"},{"metric_key":"body_fat","value":"22.10","unit":"%","autofilled":true}]}""")
+        val commandId = "cmd_scale_sample"
+        val input = JSONObject().put("source_type", "scale").put("record_type", "body").put("record_version", time).put("payload", payload)
+        val body = JSONObject().put("protocol", "shadow.command").put("capability", "health.ingest_raw")
+            .put("command_id", commandId).put("input", input).toString()
+        assertNull(scaleCommandMetrics(body, commandId, time + 1))
+        assertNull(scaleCommandMetrics(body, "other-command", time))
+        runBlocking {
+            app.queue.enqueueCommand(session, commandId, "health.ingest_raw", body)
+            app.deviceSync.recordScale(owner.id, "65.20", "XMTZC05HM", time, subjectId = owner.subject, commandId = commandId)
+            withTimeout(5000) { app.deviceSync.observe(owner.id).first { it.scaleLastCommandId == commandId } }
+        }
+        val groups = app.assets.open("life-personal-records.json").bufferedReader().use { personalGroups(it.readText()) }
+        val details = lifeFeatures(groups).single { it.title == "小米体脂秤测量详情" }
+        ActivityScenario.launch<DeviceSettingsActivity>(details.route(app, session, java.time.LocalDate.now())).use { screen ->
+            compose.waitUntil(10000) { compose.onAllNodesWithText("498 Ω").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("小米体脂秤 2").assertIsDisplayed()
+            compose.onNodeWithText("体成分估算").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("22.10 %").performScrollTo().assertIsDisplayed()
+            assertNull(shadowOf(app).nextStartedService)
+            scaleScreenshot(screen, "scale-body-composition")
+            runBlocking { app.database.commands().setCommandState(commandId, "committed") }
+            compose.waitUntil(5000) { compose.onAllNodesWithText("本次读数 · 已同步").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("本次读数 · 已同步").performScrollTo().assertIsDisplayed()
+            app.deviceSync.recordScale(owner.id, "60.0", "XMTZC05HM", time + 1, subjectId = owner.subject)
+            compose.waitUntil(5000) { compose.onAllNodesWithText("本机没有保留这次测量的指标明细。").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("22.10 %").assertDoesNotExist()
         }
     }
 

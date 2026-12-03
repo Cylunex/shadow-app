@@ -76,6 +76,8 @@ Shadow 0.25 的生活入口在「概览 → 进入生活」。账号直接登录
 
 交接页会列出可恢复的队列、原件与已保存的草稿。带业务编号的草稿续填前会重读原记录并核对修订。旧草稿缺少原交易编号时，需要在 Shadow 选定那笔支出后登记退款。只在旧应用内存里输入、尚未保存的文字无法跨包恢复。交接后的账号可继续设置首页卡片、健康参考范围和隐藏指标。
 
+使用小米 S400 时，导入配对密钥后，到首页「小米体脂秤 → 读数与设置 → 体脂秤与身体档案」核对当前账号的性别、生日和身高。三项齐全且本次收到有效低频阻抗时，Shadow 可随实测值一并上报 12 项体成分估算。称重后回到「读数与设置」，可查看本次收到的指标和上传回执。旧版称重的明细可从「查看健康指标历史」查询。
+
 独立 Life 使用 `com.shadow.life`，Shadow 使用 `com.shadow.app`。Android 按包隔离存储、系统授权、后台任务和系统入口。先用下表登记旧 App 的本机状态，保留旧安装直至目标数据回读和本机专属项交接完成。升级同包 Shadow 0.20 时继续沿用其账号与加密队列；体成分档案在新宿主按业务账号保存。此前整机共用的人体档案需要本人在设备页填写。未填写时仍保留实际体重和秤提供的原始读数。[原版 Manifest](https://github.com/Cylunex/shadow-life/blob/8cc7ea09af7919ef9c0a75d864c397ecd109b0c1/client/android/app/src/main/AndroidManifest.xml) · [登录与账号绑定](https://github.com/Cylunex/shadow-life/blob/8cc7ea09af7919ef9c0a75d864c397ecd109b0c1/client/android/app/src/main/java/com/shadow/life/OidcSessions.kt)
 
 | 状态 | 实际切换办法和检查项 |

@@ -27,7 +27,7 @@ internal fun lifeFeatures(groups:List<PersonalGroup>):List<LifeFeature> = buildL
     addPage("财务","购买售后","退换货 退款 退货 保价 售后单","after"){c,s,_->LifeAfterSaleActivity.intent(c,s)}
     addPage("旅行","旅行地图与行程","地点 交通 预订 行李 日程 旅记 GPX 住宿 机票 离线 地图","travel"){c,s,_->LifeTravelActivity.intent(c,s)}
     addPage("项目","关联项目","股票 Foliant 博客 Garden 生态 项目目录","directory"){c,s,_->LifeProjectDirectoryActivity.intent(c,s)}
-    addPage("设备","小米体脂秤测量详情","称重 测量 蓝牙 体重 体脂 S400 体脂秤 2","scale"){c,s,_->DeviceSettingsActivity.measurementIntent(c,s)}
+    addPage("设备","小米体脂秤测量详情","称重 测量 蓝牙 体重 体脂 S400 体脂秤 2","scale"){c,s,_->DeviceSettingsActivity.measurementIntent(c,s,startScan=false)}
     addPage("设备","设备与同步","体脂秤 健康连接 Health Connect 三星 权限 同步 重试","devices"){c,_,_->Intent(c,DeviceSettingsActivity::class.java)}
     addPage("通知","生活收件箱","提醒 未读 待办 推送","inbox"){c,s,_->Intent(c,LifeInboxActivity::class.java).putExtra(LifeInboxActivity.OWNER,s.accountId).putExtra("com.shadow.life.NOTIFICATION_SUBJECT",s.subjectId)}
     for (section in LifeReviewSection.entries) addPage("健康与复盘",section.title,when(section){

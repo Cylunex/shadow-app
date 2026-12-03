@@ -24,7 +24,7 @@ data class DeviceSyncStatus(
   val scaleState:String="idle",val scaleMessage:String="尚未开始称重",val scaleUpdatedAt:Long=0,
   val scaleLastWeight:String?=null,val scaleLastModel:String?=null,val scaleMeasuredAt:Long=0,
   val scalePendingWeight:String?=null,val samsungLastReadAt:Long=0,val samsungLastUploadedAt:Long=0,
-  val scaleMeasurementSubject:String?=null
+  val scaleMeasurementSubject:String?=null,val scaleLastCommandId:String?=null
 ){
   val samsungReading get()=samsungState in setOf("authorizing","syncing")
   val scaleActive get()=scaleState in setOf("starting","scanning","detected","collecting","reading","needs_config","key_mismatch")
@@ -53,6 +53,7 @@ class DeviceSyncStatusStore(context:Context){
       scaleUpdatedAt=values.getLong(key(accountId,"scale_updated_at"),0),
       scaleLastWeight=values.getString(key(accountId,"scale_weight"),null),
       scaleMeasurementSubject=values.getString(key(accountId,"scale_measurement_subject"),null),
+      scaleLastCommandId=values.getString(key(accountId,"scale_command_id"),null),
       scaleLastModel=values.getString(key(accountId,"scale_model"),null),
       scaleMeasuredAt=values.getLong(key(accountId,"scale_measured_at"),0),
       scalePendingWeight=values.getString(key(accountId,"scale_pending_weight"),null),
@@ -90,7 +91,7 @@ class DeviceSyncStatusStore(context:Context){
       putString(key(accountId,"scale_pending_weight"),pendingWeight)
     }
   }
-  fun recordScale(accountId:String,weight:String,model:String,measuredAt:Long,updateState:Boolean=true,subjectId:String?=null){
+  fun recordScale(accountId:String,weight:String,model:String,measuredAt:Long,updateState:Boolean=true,subjectId:String?=null,commandId:String?=null){
     writeStatus {
       if(updateState){
         putString(key(accountId,"scale_state"),"queued")
@@ -99,6 +100,7 @@ class DeviceSyncStatusStore(context:Context){
         remove(key(accountId,"scale_pending_weight"))
       }
       putString(key(accountId,"scale_measurement_subject"),subjectId)
+      putString(key(accountId,"scale_command_id"),commandId)
       putString(key(accountId,"scale_weight"),weight)
       putString(key(accountId,"scale_model"),model)
       putLong(key(accountId,"scale_measured_at"),measuredAt)

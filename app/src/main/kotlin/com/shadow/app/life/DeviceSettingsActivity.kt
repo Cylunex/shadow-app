@@ -82,11 +82,15 @@ class DeviceSettingsActivity : ComponentActivity() {
     companion object {
         private const val MEASURE = "com.shadow.app.life.MEASURE_SCALE"
 
-        internal fun measurementIntent(context: Context, owner: ProductSession) =
+        internal fun measurementIntent(context: Context, owner: ProductSession, startScan: Boolean = true) =
+            scaleDetailsIntent(context, DeviceOwner(owner.accountId, owner.generation, owner.subjectId)).putExtra("start_scan", startScan)
+
+        internal fun scaleDetailsIntent(context: Context, owner: DeviceOwner) =
             Intent(context, DeviceSettingsActivity::class.java).setAction(MEASURE)
-                .putExtra("account_id", owner.accountId)
+                .putExtra("start_scan", false)
+                .putExtra("account_id", owner.id)
                 .putExtra("account_generation", owner.generation)
-                .putExtra("account_subject", owner.subjectId)
+                .putExtra("account_subject", owner.subject)
     }
 
     private val measuring get() = intent.action == MEASURE
@@ -126,7 +130,7 @@ class DeviceSettingsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        startOnResume = measuring && (savedInstanceState?.getBoolean("start-measure") ?: true)
+        startOnResume = measuring && (savedInstanceState?.getBoolean("start-measure") ?: intent.getBooleanExtra("start_scan", true))
         pendingOwner = savedInstanceState?.getString("permission-owner")?.let {
             val subject = savedInstanceState.getString("permission-subject")
             subject?.let { sub -> DeviceOwner(it, savedInstanceState.getLong("permission-generation"), sub) }
@@ -164,7 +168,7 @@ class DeviceSettingsActivity : ComponentActivity() {
                             it.accountId == current.id && it.subjectId == current.subject && it.generation == current.generation
                         }
                         if (measuring) {
-                            MeasurementContent(current, devices, progress)
+                            MeasurementContent(current, devices, progress, openQueue = { syncDetails = true })
                         } else {
                             val launch = rememberLifeChildLauncher(this@DeviceSettingsActivity)
                             DevicePanel(current, devices, progress, hasScaleKey, bodyProfile, notice, ::finish,
@@ -172,6 +176,7 @@ class DeviceSettingsActivity : ComponentActivity() {
                                     launch(LifeCaptureActivity.intent(this@DeviceSettingsActivity, session))
                                 }) },
                                 onSyncDetails = { syncDetails = true },
+                                onScaleDetails = { if (matches(current)) launch(scaleDetailsIntent(this@DeviceSettingsActivity, current)) },
                                 onRecordingPause = { paused ->
                                     if (matches(current)) runCatching { changeRecordingPause(this, current, paused) }
                                         .onFailure { notice = "录音状态已变化，请检查权限和当前录音。" }
@@ -200,7 +205,7 @@ class DeviceSettingsActivity : ComponentActivity() {
         }
     }
 
-    @Composable private fun MeasurementContent(current: DeviceOwner, devices: DeviceSyncStatus, progress: ScaleScanProgress?) {
+    @Composable private fun MeasurementContent(current: DeviceOwner, devices: DeviceSyncStatus, progress: ScaleScanProgress?, openQueue: () -> Unit) {
         LaunchedEffect(scaleRequest, progress, devices.scaleUpdatedAt) {
             val requested = scaleRequest
             if (requested != 0L) {
@@ -212,6 +217,12 @@ class DeviceSettingsActivity : ComponentActivity() {
             }
         }
         ScaleMeasurementPanel(current, devices, progress, scaleRequest > 0L, notice, ::finish,
+            reading = latestScaleReading(app, current, devices), profileConfigured = bodyProfile?.sex?.isNotBlank(),
+            openQueue = openQueue,
+            healthHistory = {
+                val session = app.sessions.active()
+                if (session != null && matches(current)) startActivity(LifeHealthInsightsActivity.intent(this, session))
+            },
             start = { start(DeviceCapture.Scale, current) },
             stop = { control(DeviceCapture.Scale, current, true) },
             bluetoothSettings = ::openBluetoothSettings,
@@ -401,7 +412,7 @@ class DeviceSettingsActivity : ComponentActivity() {
 
 @Composable private fun DevicePanel(
     owner: DeviceOwner, devices: DeviceSyncStatus, scale: ScaleScanProgress?, hasScaleKey: Boolean?, bodyProfile: ScaleProfileSettings?, notice: String?, onBack: () -> Unit,
-    onSyncDetails: () -> Unit, onRecordingPause: (Boolean) -> Unit,
+    onSyncDetails: () -> Unit, onScaleDetails: () -> Unit, onRecordingPause: (Boolean) -> Unit,
     onProfile: (ScaleProfileSettings) -> Boolean, recovering: Boolean, onRecover: (DeviceCapture) -> Unit,
     onControl: (DeviceCapture, Boolean) -> Unit, onKey: (String) -> Boolean, healthAvailable: Boolean, onHealth: () -> Unit,
     samsungAvailable: Boolean, onSamsung: (Boolean) -> Unit, captureSettings: @Composable () -> Unit,
@@ -423,6 +434,7 @@ class DeviceSettingsActivity : ComponentActivity() {
                     if (devices.scaleMeasurementSubject == owner.subject) devices.scaleLastWeight?.let { Text("上次读数  ${it} kg") }
                     if (scale != null) OutlinedButton(onClick = { onControl(DeviceCapture.Scale, true) }, enabled = scale.stage != "reading") { Text("停止扫描") }
                     else Button(onClick = { onControl(DeviceCapture.Scale, false) }) { Text("开始称重") }
+                    TextButton(onClick = onScaleDetails) { Text("查看测量详情") }
                     ScaleKeySettings(hasScaleKey, onKey)
                 }
             }
@@ -494,6 +506,15 @@ class DeviceSettingsActivity : ComponentActivity() {
     } else Text("暂时无法读取本机秤档案。")
 }
 
+private val birthdayDashes = Regex("[‐‑‒–—―−]")
+
+private fun scaleBirthdayIso(input: String): String {
+    val text = java.text.Normalizer.normalize(input, java.text.Normalizer.Form.NFKC).trim().replace(birthdayDashes, "-")
+    return if (text.length == 8 && text.all { it in '0'..'9' }) {
+        "${text.substring(0, 4)}-${text.substring(4, 6)}-${text.substring(6)}"
+    } else text
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun ScaleProfileEditor(profile: ScaleProfileSettings, onSave: (ScaleProfileSettings) -> Boolean) {
     var editing by remember { mutableStateOf(false) }
@@ -501,6 +522,7 @@ class DeviceSettingsActivity : ComponentActivity() {
     var birthday by remember(profile, editing) { mutableStateOf(profile.birthDate) }
     var height by remember(profile, editing) { mutableStateOf(profile.heightCm) }
     var confirmClear by remember(profile, editing) { mutableStateOf(false) }
+    var saveRejected by remember(profile, editing) { mutableStateOf(false) }
     val configured = profile.sex.isNotBlank()
     if (!editing) {
         Text(if (configured) "本账号已设置，可在秤返回阻抗时估算体成分。" else "未设置时仍可记录体重和秤返回的原始阻抗。")
@@ -511,14 +533,29 @@ class DeviceSettingsActivity : ComponentActivity() {
             ShadowFilterChip(selected = sex == "female", onClick = { sex = "female" }, label = { Text("女") })
             ShadowFilterChip(selected = sex == "male", onClick = { sex = "male" }, label = { Text("男") })
         }
-        ShadowTextField(birthday, { birthday = it.take(10) }, Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text("出生日期") }, placeholder = { Text("YYYY-MM-DD") })
+        val iso = scaleBirthdayIso(birthday)
+        val birthdayError = if (saveRejected) {
+            val parsed = runCatching { java.time.LocalDate.parse(iso) }.getOrNull()
+            when {
+                parsed == null -> "请输入有效的出生日期。"
+                parsed.isAfter(java.time.LocalDate.now()) -> "出生日期不能晚于今天。"
+                else -> null
+            }
+        } else null
+        ShadowTextField(birthday, { birthday = it }, Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text("出生日期") }, placeholder = { Text("19930705") },
+            supportingText = { Text(birthdayError ?: "可输入 8 位数字，如 19930705，或粘贴 1993-07-05。") },
+            isError = birthdayError != null,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                imeAction = androidx.compose.ui.text.input.ImeAction.Next))
+
         ShadowTextField(height, { height = it.take(8) }, Modifier.fillMaxWidth(), singleLine = true,
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
             label = { Text("身高（厘米）") })
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(enabled = sex.isNotBlank() && birthday.isNotBlank() && height.isNotBlank(), onClick = {
-                if (onSave(ScaleProfileSettings(sex, birthday.trim(), height.trim()))) editing = false
+                if (onSave(ScaleProfileSettings(sex, iso, height.trim()))) editing = false else saveRejected = true
             }) { Text("保存档案") }
             TextButton(onClick = { editing = false }) { Text("取消") }
         }

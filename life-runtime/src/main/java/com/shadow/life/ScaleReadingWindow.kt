@@ -2,7 +2,7 @@ package com.shadow.life
 
 import android.os.Handler
 
-/** Collects additional fields until the deadline set by the first weight frame. */
+/** Identical advertisements leave the deadline alone. Only a newly received field can extend it. */
 internal class ScaleReadingWindow<T>(
   private val handler: Handler,
   private val waitMs: Long,
@@ -14,9 +14,13 @@ internal class ScaleReadingWindow<T>(
 
   operator fun get(key: String): T? = pending[key]?.reading
 
-  fun collect(key: String, reading: T): Boolean {
+  fun collect(key: String, reading: T, gainedField: Boolean = false): Boolean {
     pending[key]?.let {
       it.reading = reading
+      if (gainedField) {
+        handler.removeCallbacks(it.deadline)
+        handler.postDelayed(it.deadline, waitMs)
+      }
       return false
     }
     val deadline = Runnable { finish(key, "settle_timeout") }

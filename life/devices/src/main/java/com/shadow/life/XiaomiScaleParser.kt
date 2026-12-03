@@ -16,11 +16,12 @@ data class XiaomiScaleFrame(
   val heartRate:Int?=null,
   val profileId:Int?=null,
   val measuredAt:LocalDateTime?=null,
-  val reset:Boolean=false
+  val reset:Boolean=false,
+  val deviceTimestampSeconds:Long?=null
 )
 
 sealed interface S400ParseResult {
-  data class Measurement(val frame:XiaomiScaleFrame):S400ParseResult
+  data class Measurement(val frame:XiaomiScaleFrame, val additionalFrames:List<XiaomiScaleFrame> = emptyList()):S400ParseResult
   data object NotMeasurement:S400ParseResult
   data object MissingBindkey:S400ParseResult
   data object BindkeyMismatch:S400ParseResult
@@ -70,22 +71,39 @@ object XiaomiScaleParser {
       val encrypted=concat(data.copyOfRange(offset,data.size-7),data.copyOfRange(data.size-4,data.size))
       decryptCcm(key,nonce,encrypted,byteArrayOf(0x11))?:return S400ParseResult.BindkeyMismatch
     }else data.copyOfRange(offset,data.size)
-    var index=0
-    while(index+3<=payload.size){
-      val type=le16(payload,index);val length=u8(payload[index+2]);val end=index+3+length
-      if(end>payload.size)return S400ParseResult.InvalidFrame
-      if(type==0x6E16&&length==9){
-        val p=index+3;val profile=u8(payload[p]);val packed=le32(payload,p+1)
-        val mass=(packed and 0x7FF).toInt();val heart=((packed ushr 11) and 0x7F).toInt();val impedance=packed ushr 18
-        if(mass==0&&heart==0&&impedance==0L)return S400ParseResult.Measurement(XiaomiScaleFrame("MJTZC01YM/S400",null,profileId=profile,reset=true))
-        val heartRate=(heart+50).takeIf{heart in 1..126};val z=(impedance/10.0).takeIf{impedance>0}
-        if(mass>0){val weight=mass/10.0;if(weight !in 10.0..300.0)return S400ParseResult.InvalidFrame;return S400ParseResult.Measurement(XiaomiScaleFrame("MJTZC01YM/S400",weight,impedanceLow=z,heartRate=heartRate,profileId=profile))}
-        if(heart==0&&z!=null)return S400ParseResult.Measurement(XiaomiScaleFrame("MJTZC01YM/S400",null,impedanceHigh=z,profileId=profile))
-        return S400ParseResult.NotMeasurement
+    val readings = mutableListOf<XiaomiScaleFrame>()
+    var index = 0
+    while (index < payload.size) {
+      if (index + 3 > payload.size) return S400ParseResult.InvalidFrame
+      val type = le16(payload, index)
+      val length = u8(payload[index + 2])
+      val end = index + 3 + length
+      if (end > payload.size) return S400ParseResult.InvalidFrame
+      if (type == 0x6E16 && length == 9) {
+        val profile = u8(payload[index + 3])
+        val packed = le32(payload, index + 4)
+        val mass = (packed and 0x7FF).toInt()
+        val heart = ((packed ushr 11) and 0x7F).toInt()
+        val impedance = packed ushr 18
+        val frame = when {
+          mass > 0 -> {
+            val weight = mass / 10.0
+            if (weight !in 10.0..300.0) return S400ParseResult.InvalidFrame
+            XiaomiScaleFrame("MJTZC01YM/S400", weight, impedanceLow = (impedance / 10.0).takeIf { impedance > 0 },
+              heartRate = (heart + 50).takeIf { heart in 1..126 }, profileId = profile)
+          }
+          heart == 0 && impedance > 0 -> XiaomiScaleFrame("MJTZC01YM/S400", null, impedanceHigh = impedance / 10.0, profileId = profile)
+          heart == 0 && impedance == 0L -> XiaomiScaleFrame("MJTZC01YM/S400", null, profileId = profile, reset = true)
+          else -> null
+        }
+        if (frame != null) {
+          val stamp = le32(payload, index + 8).takeIf { it != 0L && it != 0xffff_ffffL }
+          readings.add(frame.copy(deviceTimestampSeconds = stamp))
+        }
       }
-      index=end
+      index = end
     }
-    return S400ParseResult.NotMeasurement
+    return readings.firstOrNull()?.let { S400ParseResult.Measurement(it, readings.drop(1)) } ?: S400ParseResult.NotMeasurement
   }
 
   private fun decryptCcm(key:ByteArray,nonce:ByteArray,input:ByteArray,aad:ByteArray):ByteArray?=try{
