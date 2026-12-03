@@ -83,8 +83,8 @@ class LifeJournalTest {
         assertEquals(1, result.otherUnits)
         assertTrue(result.truncated)
         val late = JournalWeight("late", day, 70.0, "2026-11-21T20:30:00Z")
-        assertEquals("2026-11-21 · 本机时间 2026-11-22 04:30", late.timeLabel(zone))
-        assertEquals("2026-11-21 20:30", late.timeLabel(ZoneId.of("UTC")))
+        assertEquals("2026-11-21 · 本机时间 2026-11-22 04:30:00", late.timeLabel(zone))
+        assertEquals("2026-11-21 20:30:00", late.timeLabel(ZoneId.of("UTC")))
     }
 
     @Test fun moneyUsesTheOriginalCurrencySourceScaleAndOptionalDescriptions() {
@@ -102,8 +102,8 @@ class LifeJournalTest {
         assertEquals(4, foreign.input.getInt("source_scale"))
         assertFalse(foreign.input.has("conversion"))
         assertFalse(foreign.input.has("counterparty"))
-        assertEquals("12.3250 USD", lifeMoneyText("12.325000", "USD", 4))
-        assertEquals("8.50 CNY", lifeMoneyText("8.500000", "CNY"))
+        assertEquals("12.325 USD", lifeMoneyText("12.325000", "USD"))
+        assertEquals("8.5 CNY", lifeMoneyText("8.500000", "CNY"))
         assertEquals("500 JPY", lifeMoneyText("500.000000", "JPY"))
         for ((amount, currency) in listOf("0" to "JPY", "1.345" to "CNY", "1" to "XYZZ", "-3" to "EUR")) {
             assertThrows(IllegalArgumentException::class.java) { LifeMoneyInput(day, "expense", amount, currency).command(zone) }

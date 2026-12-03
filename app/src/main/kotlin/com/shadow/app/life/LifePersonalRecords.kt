@@ -122,7 +122,7 @@ internal fun PersonalAction.page(body: JSONObject, offset: Int): PersonalResults
     }
     val summary = when (capability) {
         "money.reconcile_expenses" -> listOfNotNull(
-            body.reviewText("gross_amount")?.let { "正式支出" to listOfNotNull(it, body.reviewText("currency")).joinToString(" ") },
+            body.reviewText("gross_amount")?.let { "正式支出" to listOfNotNull(it.decimalText(), body.reviewText("currency")).joinToString(" ") },
             body.reviewText("confirmed_expenses")?.let { "已确认" to "$it 笔" },
             body.reviewText("candidate_groups")?.let { "待核对同额记录" to "$it 组" })
         "health.evening_sleep" -> listOf("evening" to "晚间训练后", "rest" to "休息日后").mapNotNull { (key, label) ->

@@ -101,21 +101,73 @@ class LifeValueDisplayTest {
         }
     }
 
+    @Test fun filteredLedgerLoadsMoreWithinItsCategoryAndOpensTheOriginalEntry() {
+        val month = java.time.YearMonth.from(day)
+        withLife({ uri ->
+            if (uri.path != "/api/money" || uri.getQueryParameter("period") != month.toString() ||
+                uri.getQueryParameter("entry_type") != "expense" || uri.getQueryParameter("currency") != "KWD" ||
+                uri.getQueryParameter("category") != "票 & 茶") null
+            else {
+                val second = uri.getQueryParameter("cursor") == "next"
+                val id = if (second) "money_second" else "money_first"
+                val row = JSONObject().put("title", if (second) "第二笔" else "第一笔").put("kind", "money_entry")
+                    .put("id", id).put("amount", "0.001000").put("currency", "KWD").put("happened_on", day.toString())
+                JSONObject().put("items", JSONArray().put(row)).put("next_cursor", if (second) JSONObject.NULL else "next")
+            }
+        }) { owner ->
+            val filter = LedgerFilter(month, "KWD", category = "票 & 茶")
+            ActivityScenario.launch<LifeCollectionsActivity>(LifeCollectionsActivity.ledgerIntent(app, owner, filter)).use { scene ->
+                waitForText("第一笔")
+                ui.onNodeWithText("0.001 KWD").assertExists()
+                ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("更多记录"))
+                ui.onNodeWithText("更多记录").performClick()
+                waitForText("第二笔")
+                ui.onNodeWithText("第二笔").performClick()
+                scene.onActivity {
+                    val intent = shadowOf(it).nextStartedActivity
+                    assertEquals(LifeDayDetailActivity::class.java.name, intent.component?.className)
+                    assertEquals("money_second", intent.getStringExtra("id"))
+                }
+            }
+        }
+    }
+
+    @Test fun comparablePriceFilterFindsOlderRecordsAndKeepsTheUnfilteredListAvailable() {
+        withLife({ uri -> if (uri.path != "/api/life/purchase-prices") null else {
+            val older = uri.getQueryParameter("before_id") == "item_recent"
+            val row = JSONObject().put("id", if (older) "item_older" else "item_recent")
+                .put("product", if (older) "可计价的牛奶" else "无规格商品").put("occurred_on", day.toString())
+                .put("currency", "CNY").put("base_unit", if (older) "L" else JSONObject.NULL)
+                .put("unit_price", if (older) "8.500000" else JSONObject.NULL)
+            JSONObject().put("items", JSONArray().put(row)).put("coverage", JSONObject().put("comparable", 1).put("total", 2))
+                .put("next", if (older) JSONObject.NULL else JSONObject().put("before_id", "item_recent").put("before_on", day.toString()))
+        } }) { owner ->
+            ActivityScenario.launch<LifeFinanceActivity>(LifeFinanceActivity.intent(app,owner,LifeFinanceSection.Prices,date=day)).use {
+                waitForText("尚不可比")
+                ui.onNodeWithText("只看可比").performScrollTo().performClick()
+                waitForText("8.5 CNY/L")
+                ui.onNodeWithText("尚不可比").assertDoesNotExist()
+                ui.onNodeWithText("全部").performScrollTo().performClick()
+                waitForText("尚不可比")
+            }
+        }
+    }
+
     @Test fun ticketFaresHonorPrintedCurrencyAndOnlyDefaultDomesticHighSpeedServices() {
         val ticket = JSONObject().put("service_number", "G806").put("printed_fare", "65.00")
-        assertEquals("¥65.00", railTicketFareText(ticket))
-        assertEquals("65.00 HKD", railTicketFareText(ticket.put("quote", "票价：65.00 HKD，订单手续费 20 元")))
-        assertEquals("€65.00", railTicketFareText(ticket.put("quote", "手续费 3 元 · 票面金额：€65.00")))
-        assertEquals("65.00 港币", railTicketFareText(ticket.put("quote", "票价 65.00（港币）")))
-        assertEquals("65.00 港幣", railTicketFareText(ticket.put("quote", "票价65.00港幣")))
-        assertEquals("65.00 HKD", railTicketFareText(ticket.put("quote", "票价：￥65.00 ( HKD )")))
-        assertEquals("65.00 新臺幣", railTicketFareText(ticket.put("quote", "票面金額 65.00（ 新臺幣 ）")))
-        assertEquals("65.00 歐元", railTicketFareText(ticket.put("quote", "票價65.00(歐元)")))
-        assertEquals("¥65.00", railTicketFareText(ticket.put("quote", "票价65.00（手续费另收 5 港幣）")))
-        assertEquals("¥65.00", railTicketFareText(ticket.put("service_number", "TEST").put("quote", "票價65.00（人民幣）")))
+        assertEquals("¥65", railTicketFareText(ticket))
+        assertEquals("65 HKD", railTicketFareText(ticket.put("quote", "票价：65.00 HKD，订单手续费 20 元")))
+        assertEquals("€65", railTicketFareText(ticket.put("quote", "手续费 3 元 · 票面金额：€65.00")))
+        assertEquals("65 港币", railTicketFareText(ticket.put("quote", "票价 65.00（港币）")))
+        assertEquals("65 港幣", railTicketFareText(ticket.put("quote", "票价65.00港幣")))
+        assertEquals("65 HKD", railTicketFareText(ticket.put("quote", "票价：￥65.00 ( HKD )")))
+        assertEquals("65 新臺幣", railTicketFareText(ticket.put("quote", "票面金額 65.00（ 新臺幣 ）")))
+        assertEquals("65 歐元", railTicketFareText(ticket.put("quote", "票價65.00(歐元)")))
+        assertEquals("¥65", railTicketFareText(ticket.put("quote", "票价65.00（手续费另收 5 港幣）")))
+        assertEquals("¥65", railTicketFareText(ticket.put("service_number", "TEST").put("quote", "票價65.00（人民幣）")))
         ticket.put("service_number", "TEST").put("quote", "票价：￥65.00")
-        assertEquals("¥65.00", railTicketFareText(ticket))
-        assertEquals("65.00", railTicketFareText(ticket.put("quote", "票价 65.00")))
+        assertEquals("¥65", railTicketFareText(ticket))
+        assertEquals("65", railTicketFareText(ticket.put("quote", "票价 65.00")))
         assertNull(railTicketFareText(JSONObject()))
     }
 
@@ -142,7 +194,7 @@ class LifeValueDisplayTest {
                 waitForText("海湾站")
                 ui.onNodeWithText("山海站").assertIsDisplayed()
                 ui.onNodeWithContentDescription("前往").assertIsDisplayed()
-                ui.onNodeWithText("¥65.00").assertIsDisplayed()
+                ui.onNodeWithText("¥65").assertIsDisplayed()
                 ui.onNodeWithText("调整查询条件").assertIsNotSelected()
                 screenshot(scenario, "铁路确认单.png")
                 ui.onNodeWithText("调整查询条件").performClick()
@@ -237,11 +289,11 @@ class LifeValueDisplayTest {
     }
 
     @Test fun summaryUsesCurrencyMinorUnitsAndMealClockUsesTheOffsetAtTheTimeOfTheMeal() {
-        assertEquals("¥0.00", ledgerAmount("-0.001", "CNY"))
+        assertEquals("¥0", ledgerAmount("-0.001", "CNY"))
         assertEquals("$105.13", ledgerAmount("105.125", "USD"))
         assertEquals("106", ledgerAmount("105.50", "JPY", symbol = false))
         assertEquals("1.235", ledgerAmount("1.2345", "KWD", symbol = false))
-        assertEquals("已用 1.235 KWD / 2.000 KWD", financeCaption(LifeFinanceSection.Budgets,
+        assertEquals("已用 1.235 KWD / 2 KWD", financeCaption(LifeFinanceSection.Budgets,
             JSONObject("""{"amount":"2","spent":"1.2345","currency":"KWD"}""")).second)
         assertEquals("1.123456 ABC", ledgerAmount("1.123456", "ABC"))
         val remaining = "60.00".toBigDecimal() - "60.001".toBigDecimal()
@@ -250,7 +302,7 @@ class LifeValueDisplayTest {
         assertEquals("超出预算不足 ${ledgerAmount("1", "JPY")}", budgetRemainingLabel("-0.4".toBigDecimal(), "JPY"))
         assertEquals("超出预算不足 0.001 KWD", budgetRemainingLabel("-0.0001".toBigDecimal(), "KWD"))
         assertEquals("超出预算 0.001 ABC", budgetRemainingLabel(remaining, "ABC"))
-        assertEquals("可用 $0.00", budgetRemainingLabel("0.00".toBigDecimal(), "USD"))
+        assertEquals("可用 $0", budgetRemainingLabel("0.00".toBigDecimal(), "USD"))
         val meal = MealSnapshot("meal", 1, day, "2026-11-16T04:10:00Z", "Asia/Shanghai", "lunch", null)
         assertEquals("12:10", meal.recordedTime(java.time.ZoneId.of("Asia/Shanghai")))
         assertEquals("12:10 UTC+08:00", meal.recordedTime(java.time.ZoneId.of("America/New_York")))
@@ -270,14 +322,31 @@ class LifeValueDisplayTest {
         } }) { owner ->
             ActivityScenario.launch<LifeFinanceActivity>(LifeFinanceActivity.intent(app,owner,date=day)).use { scenario ->
                 waitForText("本月净支出 · CNY")
-                ui.onNodeWithText("¥130.00").assertIsDisplayed()
+                ui.onNodeWithText("¥130").assertIsDisplayed()
+                ui.onNodeWithText("餐饮").performScrollTo().performClick()
+                scenario.onActivity {
+                    val intent = shadowOf(it).nextStartedActivity
+                    assertEquals(LifeCollectionsActivity::class.java.name, intent.component?.className)
+                    assertEquals("餐饮", intent.getStringExtra("ledgerCategory"))
+                    assertEquals("CNY", intent.getStringExtra("ledgerCurrency"))
+                    assertEquals("2026-11", intent.getStringExtra("ledgerMonth"))
+                }
                 screenshot(scenario,"life-ledger-currencies.png")
                 ui.onNodeWithText("本月净支出 · USD").performScrollTo().assertIsDisplayed()
                 ui.onNode(hasText("$105.12") and hasAnySibling(hasText("本月净支出 · USD"))).performScrollTo().assertIsDisplayed()
                 ui.onNodeWithText("逐日净支出").performScrollTo().performClick()
-                ui.onNodeWithContentDescription("2026-11-09 · 净支出 -5.00 CNY").performScrollTo().performClick()
+                ui.onNodeWithContentDescription("2026-11-09 · 净支出 -5 CNY").performScrollTo().performClick()
                 ui.onNodeWithText("退款超过支出").performScrollTo().assertIsDisplayed()
                 ui.onNodeWithText("2026-11-09 · 1 笔").assertExists()
+                ui.onNodeWithText("查看当日收支明细").performScrollTo().performClick()
+                scenario.onActivity {
+                    val intent = shadowOf(it).nextStartedActivity
+                    assertEquals("2026-11-09", intent.getStringExtra("ledgerDay"))
+                    assertEquals("CNY", intent.getStringExtra("ledgerCurrency"))
+                }
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                waitForText("2026-11-09 · 1 笔")
                 screenshot(scenario,"life-ledger-calendar.png")
                 ui.onNodeWithText("预算").performScrollTo().performClick()
                 scenario.onActivity {
@@ -288,9 +357,9 @@ class LifeValueDisplayTest {
             }
             ActivityScenario.launch<LifeFinanceActivity>(LifeFinanceActivity.intent(app,owner,LifeFinanceSection.Budgets,date=day)).use { scenario ->
                 waitForText("超出预算 $5.12")
-                ui.onNodeWithText("已用 $105.12 / $100.00").assertIsDisplayed()
+                ui.onNodeWithText("已用 $105.12 / $100").assertIsDisplayed()
                 ui.onNodeWithText("超预算 1").performScrollTo().performClick()
-                ui.onNodeWithText("已用 $105.12 / $100.00").performScrollTo().assertIsDisplayed()
+                ui.onNodeWithText("已用 $105.12 / $100").performScrollTo().assertIsDisplayed()
                 screenshot(scenario,"life-budget-limit.png")
                 ui.onNodeWithText("超出预算 $5.12").performClick()
                 scenario.onActivity { assertEquals("budget_books",shadowOf(it).nextStartedActivity.getStringExtra("id")) }
@@ -398,6 +467,10 @@ class LifeValueDisplayTest {
                 ui.onNodeWithText("18.12 USD").performScrollTo().assertIsDisplayed()
                 ui.onNode(hasText("净支出") and hasText("18.12 USD")).assertExists()
                 ui.onNodeWithText("商品排行").performScrollTo().performClick()
+                ui.onNodeWithText("统计条件").performScrollTo().performClick()
+                ui.onNodeWithText("6 个月").performScrollTo().performClick()
+                waitForText("2026-06 至 2026-11 · 消费覆盖")
+                ui.onNodeWithText("收起统计条件").assertExists()
                 ui.onNodeWithText("米饭").performScrollTo().performClick()
                 scene.onActivity {
                     val intent = shadowOf(it).nextStartedActivity
@@ -435,8 +508,8 @@ class LifeValueDisplayTest {
                 ui.onNodeWithText("原份量").performClick()
                 list.performScrollToNode(hasText("123.45 千卡"))
                 list.performScrollToNode(hasText("依据 · 按标准份估算"))
-                list.performScrollToNode(hasText("12.300000 USD"))
-                ui.onNodeWithText("12.300000 USD").performClick()
+                list.performScrollToNode(hasText("12.3 USD"))
+                ui.onNodeWithText("12.3 USD").performClick()
                 scene.onActivity { assertEquals("record_payment", shadowOf(it).nextStartedActivity.getStringExtra("id")) }
             }
         }

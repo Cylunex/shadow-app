@@ -30,6 +30,8 @@ import com.shadow.bot.ResourceRef
 import com.shadow.bot.ResourceListPage
 import com.shadow.app.life.*
 import kotlinx.coroutines.CancellationException
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 
 internal val activeMobileProjects = setOf("life", "foliant", "losna")
@@ -133,34 +135,56 @@ internal class ProjectBrowseMemory {
     OverviewHome(state, vm, directory, life, foliant, unavailable)
 }
 
-@Composable internal fun RecentProjectRecord(directory: ProjectDirectory?, project: EcosystemProject?, vm: BotViewModel) {
-    if (directory == null || project?.preview == null) return
-    var attempt by remember(directory, project) { mutableIntStateOf(0) }
-    var record by remember(directory, project, attempt) { mutableStateOf<ProjectRecord?>(null) }
-    var status by remember(directory, project, attempt) { mutableStateOf("正在读取近期记录…") }
-    var failed by remember(directory, project, attempt) { mutableStateOf(false) }
-    LaunchedEffect(directory, project, attempt) {
-        try {
-            val rows = if (directory.resourceLists) vm.readResourceList(directory, project, null).items
-                else vm.readProjectPreview(directory, project).items
-            record = rows.firstOrNull()
-            status = if (record == null) "暂无近期记录" else ""
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (failure: Exception) {
-            status = domainReadError(failure)
-            failed = true
+internal class RecentReading<T> {
+    var value by mutableStateOf<T?>(null)
+        private set
+    var failure by mutableStateOf<Exception?>(null)
+        private set
+    private var loadedAt: Long? = null
+    private var job: kotlinx.coroutines.Job? = null
+
+    fun invalidate() { loadedAt = null }
+
+    fun load(scope: kotlinx.coroutines.CoroutineScope, read: suspend () -> T) {
+        if (job?.isActive == true || loadedAt?.let { android.os.SystemClock.elapsedRealtime() - it < 300_000 } == true) return
+        job = scope.launch {
+            failure = null
+            try {
+                value = read()
+                loadedAt = android.os.SystemClock.elapsedRealtime()
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (error: Exception) {
+                if (error is ApiFailure && error.status in setOf(401, 403)) value = null
+                failure = error
+            }
         }
     }
+}
+
+@Composable internal fun RecentProjectRecord(directory: ProjectDirectory?, project: EcosystemProject?, vm: BotViewModel, refresh: Int = 0) {
+    if (directory == null || project?.preview == null) return
+    val reading = vm.projectSummary(directory, project)
+    fun load() = reading.load(vm.viewModelScope) {
+        if (directory.resourceLists) vm.readResourceList(directory, project, null).items.take(1)
+        else vm.readProjectPreview(directory, project).items.take(1)
+    }
+    LaunchedEffect(reading, refresh) { load() }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        record?.let { row ->
+        reading.value?.firstOrNull()?.let { row ->
             val ref = row.ref?.takeIf { directory.nativeResources }
             if (ref != null) TextButton(onClick = { vm.openProjectResource(directory, ref) }) { Text(row.title) }
             else Text(row.title, style = MaterialTheme.typography.titleMedium)
             if (row.detail.isNotBlank()) Text(row.detail, style = MaterialTheme.typography.bodyMedium)
         }
-        if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
-        if (failed) TextButton(onClick = { attempt++ }) { Text("重试摘要") }
+        val failure = reading.failure
+        when {
+            failure != null -> {
+                Text(domainReadError(failure), style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { load() }) { Text("重试摘要") }
+            }
+            reading.value == null -> Text("正在读取近期记录…", style = MaterialTheme.typography.bodySmall)
+            reading.value?.isEmpty() == true -> Text("暂无近期记录", style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 

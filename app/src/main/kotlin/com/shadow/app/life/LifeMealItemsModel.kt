@@ -311,7 +311,7 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         val json = readLifeApi(life, account, "/api/life/records/$entryId?sections=money") { it.readLifeJson() }
         val entry = json.getJSONObject("money_entry")
         check(json.getString("state") == "confirmed" && entry.getString("id") == entryId && entry.getString("entry_type") == "expense")
-        val label = listOfNotNull(entry.mealText("occurred_on"), entry.mealText("counterparty"), lifeMoneyText(entry.getString("amount"), entry.getString("currency"), entry.getInt("source_scale"))).joinToString(" · ")
+        val label = listOfNotNull(entry.mealText("occurred_on"), entry.mealText("counterparty"), lifeMoneyText(entry.getString("amount"), entry.getString("currency"))).joinToString(" · ")
         persistDraft(JSONObject(draft.toString()).put("recordId", mealIdValue(json.getString("record_id"))).put("recordRevision", json.getInt("revision")).put("recordLabel", label))
     }
 

@@ -13,7 +13,10 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
 @Composable internal fun FinanceDetail(m:FinanceModel,r:JSONObject,open:(LifeFinanceSection,String?,String?)->Unit,source:(DayRecordTarget)->Unit){
-    @Composable fun line(label:String,key:String){r.reviewText(key)?.let{Text("$label $it")}}
+    @Composable fun line(label:String,key:String){r.reviewText(key)?.let {
+        val value = if (key in setOf("expected_amount","initial_quantity","consumed_quantity","estimated_remaining_quantity","expected_daily_usage","replenish_threshold","line_amount","pack_count","pack_size","discount")) it.decimalText() else it
+        Text("$label $value")
+    }}
     val s=m.section
     when(s){
         LifeFinanceSection.Budgets->{Text("预算月 ${m.period}");Text("已用额按同月同币种的支出原额计算。")}
@@ -53,7 +56,7 @@ import org.json.JSONObject
         for(u in r.reviewRows("uses")){
             if(card) TextButton(onClick={source(dayRecordForCard("service_card_use",u.getString("id"),r.getString("id")))}) { Text("打开这次使用记录") }
             val unit=if(card)r.getString("unit_label") else r.reviewText("quantity_label")?:r.reviewText("quantity_unit").orEmpty()
-            val info=listOfNotNull(u.reviewText(if(card)"units" else "quantity")?.let{"$it $unit"},u.reviewText("note"),
+            val info=listOfNotNull(u.reviewText(if(card)"units" else "quantity")?.let{"${it.decimalText()} $unit"},u.reviewText("note"),
                 if(u.reviewText("state")=="voided")"已撤销" else null).joinToString(" · ")
             ReviewRow(u.getString("occurred_on"),info,if(manual) ({m.start(mode,r,u)}) else null)
         }
@@ -128,7 +131,7 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
             "time_distribution" -> bucketNames[row.getString("bucket")] ?: row.getString("bucket")
             else -> row.getString("canonical_name")
         }
-        val value = if (counts == null) values[index]?.let { "$it CNY" } ?: "无 CNY 金额"
+        val value = if (counts == null) values[index]?.let { "${it.stripTrailingZeros().toPlainString()} CNY" } ?: "无 CNY 金额"
             else row.getString(counts) + if (counts == "confirmed_consumptions") " 次确认摄入" else " 笔订单"
         val measurements = buildList {
             if (report == "items") {

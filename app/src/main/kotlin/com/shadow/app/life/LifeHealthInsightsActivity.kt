@@ -206,8 +206,11 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
                     prefs.annotation(series.key,p.last().value,series.unit)?.let{Text("最近一次 $it")}
                     TextButton(onClick={configure(series.key,series.unit)}){Text("调整此项参考范围")}
                 }
+                val dailyCounts = p.groupingBy { it.day }.eachCount()
                 items(p.asReversed()){point->
-                    ReviewRow("${point.text} ${series.unit}","${point.day} · ${lifeRecordLabel(point.source) ?: point.source}"){record(point.id)}
+                    val caption = listOfNotNull(measurementTime(point.day, point.time, ZoneId.systemDefault()), lifeRecordLabel(point.source),
+                        "记录尾号 ${point.id.takeLast(8)}".takeIf { dailyCounts[point.day] != 1 }).joinToString(" · ")
+                    ReviewRow("${point.text} ${series.unit}", caption) { record(point.id) }
                     point.otherId?.let{id->TextButton(onClick={record(id)}){Text("查看另一项原测量")}}
                 }
             }

@@ -6,6 +6,23 @@ import org.json.JSONObject
 internal val libraryTypes = mapOf("image" to ("图片" to "image,photo,screenshot"),"document" to ("文件" to "document,file"),
     "link" to ("链接" to "link,web,url"),"note" to ("笔记" to "note"),"ticket" to ("票券" to "ticket,receipt"))
 
+internal data class LedgerFilter(val month: java.time.YearMonth, val currency: String? = null,
+    val category: String? = null, val day: java.time.LocalDate? = null) {
+    init {
+        require((category != null) != (day != null))
+        require(day == null || java.time.YearMonth.from(day) == month)
+    }
+    val title get() = listOfNotNull(day?.toString() ?: month.toString(),
+        category?.let { it.ifBlank { "未分类" } + "支出" } ?: "收支明细", currency).joinToString(" · ")
+
+    fun parameters() = buildString {
+        append("&period=").append(month)
+        currency?.let { append("&currency=").append(Uri.encode(it)) }
+        category?.let { append("&entry_type=expense&category=").append(Uri.encode(it)) }
+        day?.let { append("&on=").append(it) }
+    }
+}
+
 internal enum class LifeCollection(val title: String, val domain: String, val description: String) {
     Search("跨分类搜索", "search", "在餐食、账本、健康、行程和资料中查找"),
     Money("账本与购买", "money", "收支、退款与购买记录"),
@@ -15,8 +32,9 @@ internal enum class LifeCollection(val title: String, val domain: String, val de
     Items("我的物品", "items", "位置、保修与持有记录"),
     Plans("生活项目", "plans", "目标、里程碑与行动");
 
-    fun path(query: String, cursor: String?, expensesOnly: Boolean = false, libraryType: String? = null): String {
+    fun path(query: String, cursor: String?, expensesOnly: Boolean = false, libraryType: String? = null, ledger: LedgerFilter? = null): String {
         require(!expensesOnly || this == Money)
+        require(ledger == null || this == Money && !expensesOnly)
         require(libraryType == null || (this == Library && libraryType in libraryTypes))
         val base = when (this) {
             Search -> "/api/search?view=facts&limit=50"
@@ -24,7 +42,7 @@ internal enum class LifeCollection(val title: String, val domain: String, val de
             Plans -> "/api/life/projects?limit=50"
             else -> "/api/$domain?limit=50"
         }
-        return base + (if (expensesOnly) "&entry_type=expense" else "") + (if (query.isNotBlank() && this != Plans) "&q=${Uri.encode(query)}" else "") +
+        return base + ledger?.parameters().orEmpty() + (if (expensesOnly) "&entry_type=expense" else "") + (if (query.isNotBlank() && this != Plans) "&q=${Uri.encode(query)}" else "") +
             (libraryType?.let { "&item_types=" + Uri.encode(libraryTypes.getValue(it).second) }.orEmpty()) + (cursor?.let { "&cursor=${Uri.encode(it)}" } ?: "")
     }
 }
@@ -71,7 +89,7 @@ internal fun LifeCollection.page(data: JSONObject, query: String): CollectionPag
             else -> listOf(item.stringOrNull("happened_on"), item.stringOrNull("supporting"),
                 when (item.stringOrNull("entry_type")) { "expense" -> "支出"; "income" -> "收入"; "refund" -> "退款"; else -> null },
                 item.stringOrNull("amount")?.let { amount ->
-                    item.stringOrNull("currency")?.let { currency -> lifeMoneyText(amount, currency, item.optInt("source_scale", -1)) }
+                    item.stringOrNull("currency")?.let { currency -> lifeMoneyText(amount, currency) }
                 },
                 preview?.stringOrNull("source"),preview?.stringOrNull("excerpt"))
         }.filterNotNull().distinct().joinToString(" · ")
@@ -82,7 +100,7 @@ internal fun LifeCollection.page(data: JSONObject, query: String): CollectionPag
         val kindLabel = recordKindTitle(kind) ?: LifeCollection.entries.find { it.domain == sourceDomain }?.title
         val previewData = when {
             sourceDomain == "money" -> CollectionPreview.Money(
-                item.stringOrNull("currency")?.let { code -> item.stringOrNull("amount")?.let { lifeMoneyText(it, code, item.optInt("source_scale", -1)) } },
+                item.stringOrNull("currency")?.let { code -> item.stringOrNull("amount")?.let { lifeMoneyText(it, code) } },
                 lifeRecordLabel(item.stringOrNull("entry_type")))
             this == LifeCollection.Plans -> CollectionPreview.Project(item.stringOrNull("goal"), item.lifeProgress("actions"), item.lifeProgress("milestones"))
             this == LifeCollection.Items -> CollectionPreview.Item(item.optJSONArray("location_path")?.let { path ->

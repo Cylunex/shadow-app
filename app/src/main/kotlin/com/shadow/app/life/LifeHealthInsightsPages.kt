@@ -99,9 +99,10 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
                                 ?: main.reviewText("total_minutes")?.let { "记录时段" to "$it 分钟" }
                             InsightFactCard("主睡眠", "按醒来日", listOfNotNull(duration)) { record("sleep_session", main.getString("id")) }
                         }
-                        for (measure in data?.reviewRows("facts").orEmpty().filter { it.reviewText("key") == "weight" }) {
-                            val reading = listOfNotNull(measure.reviewText("value"), measure.reviewText("unit")).joinToString(" ")
-                            InsightFactCard("体重", "", listOf("读数" to reading)) { record(measure.getString("kind"), measure.getString("id")) }
+                        val weights = data?.reviewRows("facts").orEmpty().filter { it.reviewText("key") == "weight" }
+                        for (measure in weights) {
+                            val reading = listOfNotNull(measure.reviewText("value")?.decimalText(), measure.reviewText("unit")).joinToString(" ")
+                            InsightFactCard("体重", if (weights.size > 1) "记录尾号 ${measure.getString("id").takeLast(8)}" else "", listOf("读数" to reading)) { record(measure.getString("kind"), measure.getString("id")) }
                         }
                         for (workout in data?.reviewRows("workouts").orEmpty()) {
                             InsightFactCard(trainingType(workout.getString("session_type")), "",
@@ -138,7 +139,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
         item{
             Text("${meal.getString("date")} · ${mealLabels[meal.getString("type")] ?: "餐食"}",style=MaterialTheme.typography.titleLarge)
             Text("餐食第 ${meal.getInt("revision")} 版 · 实吃 ${meal.getInt("consumed_items")} 项")
-            meal.reviewText("known_staple_grams")?.let{Text("已知主食 $it g · ${meal.getInt("staples_with_grams")}/${meal.getInt("staples")} 项有份量")}
+            meal.reviewText("known_staple_grams")?.let{Text("已知主食 ${it.decimalText()} g · ${meal.getInt("staples_with_grams")}/${meal.getInt("staples")} 项有份量")}
         }
         val totals = meal.reviewRows("totals")
         if (totals.isNotEmpty()) item { ShadowCard(padding = 14.dp) {
@@ -148,7 +149,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
         if (foods.isNotEmpty()) item { Text("各项食物 · ${foods.size}", style = MaterialTheme.typography.titleMedium) }
         items(foods){r-> ShadowCard(padding = 14.dp) {
             Text(r.getString("name"),style=MaterialTheme.typography.titleMedium)
-            val portion=listOfNotNull(r.reviewText("quantity")?.let{"$it ${r.reviewText("unit").orEmpty()}"},r.reviewText("grams")?.let{"$it g"},
+            val portion=listOfNotNull(r.reviewText("quantity")?.let{"${it.decimalText()} ${r.reviewText("unit").orEmpty()}"},r.reviewText("grams")?.let{"${it.decimalText()} g"},
                 r.reviewText("consumed_fraction")?.toDoubleOrNull()?.let{"吃了 ${insightNumber(it*100)}%"},r.labels("groups").ifBlank{null},
                 if(r.getBoolean("staple"))"主食" else null)
             if(portion.isNotEmpty())Text(portion.joinToString(" · "))
@@ -156,7 +157,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
                 r.reviewText("basis"),r.reviewText("merchant"),r.reviewText("stall")).joinToString(" · ")
             if (evidence.isNotBlank()) DataCaption(evidence)
             val data=r.getJSONObject("nutrients")
-            LifeMetricGrid(dietNutrients.mapNotNull { (k, info) -> data.reviewText(k)?.let { info.first to "$it ${info.second}" } })
+            LifeMetricGrid(dietNutrients.mapNotNull { (k, info) -> data.reviewText(k)?.let { info.first to "${it.decimalText()} ${info.second}" } })
         } }
     }
 }
@@ -191,10 +192,10 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
             val targets = r.reviewRows("health_targets")
             if (targets.isNotEmpty()) item {
                 Text("参考目标", style = MaterialTheme.typography.titleMedium)
-                LifeMetricGrid(targets.map { it.getString("name") to "${it.getString("target_value")} ${it.getString("unit")}" })
+                LifeMetricGrid(targets.map { it.getString("name") to "${it.getString("target_value").decimalText()} ${it.getString("unit")}" })
             }
             val energy=r.getJSONObject("energy")
-            energy.reviewText("reliable_kcal")?.let{v->item{Text("可比较的摄入 $v kcal · "+mapOf("above" to "高于目标","below" to "低于目标","within" to "目标范围内").getOrDefault(energy.getString("status"),"暂无可比目标"))}}
+            energy.reviewText("reliable_kcal")?.let{v->item{Text("可比较的摄入 ${v.decimalText()} kcal · "+mapOf("above" to "高于目标","below" to "低于目标","within" to "目标范围内").getOrDefault(energy.getString("status"),"暂无可比目标"))}}
             r.optJSONObject("weight_followup")?.let{w->item{Text(w.getString("text"))}}
             if(weight!=null) {
                 for((key,title) in mapOf("morning" to "同秤晨重","evening" to "同秤晚重")){

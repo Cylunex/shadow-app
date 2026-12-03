@@ -55,13 +55,13 @@ internal fun homeTodayCards(data:JSONObject,day:LocalDate):Map<HomeSection,HomeC
             trip.readings(Triple("starts_on", "出发日期", ""), Triple("ends_on", "结束日期", "")))
     }
     val due = money?.getJSONArray("due_items")?.mealRows().orEmpty().map { bill ->
-        val amount = bill.mealText("amount")?.let { value -> bill.mealText("currency")?.let { "$value $it" } }
+        val amount = bill.mealText("amount")?.let { value -> bill.mealText("currency")?.let { lifeMoneyText(value, it) } }
         record(bill.getString("title"), "finance", "recurring_occurrence", bill.getString("id"),
             listOfNotNull("到期日" to bill.getString("due_on"), amount?.let { "应付金额" to it }))
     }
     val totals=money?.getJSONArray("totals")?.mealRows().orEmpty().map{r->
         val currency=r.getString("currency")
-        HomeLine("净支出 "+r.getString("net_spending")+" "+currency+" · 收入 "+r.getString("income")+" "+currency)
+        HomeLine("净支出 "+r.getString("net_spending").decimalText()+" "+currency+" · 收入 "+r.getString("income").decimalText()+" "+currency)
     }
     val nutrition=meals?.optJSONObject("nutrition")
     val lines=listOfNotNull(meals?.let{"饮食 "+it.getInt("count")+" 餐"},money?.let{"账本 "+it.getInt("entries")+" 笔"},health?.let{"健康 "+it.getInt("facts")+" 条"},travel?.let{"到访 "+it.getInt("visits")+" 次"},library?.let{"资料 "+it.getInt("captured")+" 项"})
@@ -70,7 +70,7 @@ internal fun homeTodayCards(data:JSONObject,day:LocalDate):Map<HomeSection,HomeC
         travel?.let { "到访" to "${it.getInt("visits")} 次" }, library?.let { "新增资料" to "${it.getInt("captured")} 项" })
     val balances = money?.getJSONArray("totals")?.mealRows().orEmpty().flatMap { row ->
         val currency = row.getString("currency")
-        listOf("净支出" to "${row.getString("net_spending")} $currency", "收入" to "${row.getString("income")} $currency")
+        listOf("净支出" to "${row.getString("net_spending").decimalText()} $currency", "收入" to "${row.getString("income").decimalText()} $currency")
     }
     return mapOf(
         HomeSection.Summary to HomeCard(lines.joinToString(" · ").ifBlank{"没有已授权的概览分类。"},trips,metrics=counts),
@@ -81,9 +81,9 @@ internal fun homeTodayCards(data:JSONObject,day:LocalDate):Map<HomeSection,HomeC
         HomeSection.TravelMap to (travel?.let{HomeCard("所选日有 "+it.getInt("visits")+" 次实际到访。",trips)} ?: denied),
         HomeSection.Library to (library?.let{HomeCard("当天新增 "+it.getInt("captured")+" 项资料。", metrics = listOf("当天新增" to "${it.getInt("captured")} 项"))} ?: denied),
         HomeSection.Meals to (meals?.let{
-            val known=nutrition?.let{n->listOfNotNull(n.mealText("energy_kcal")?.let{v->"有依据的能量 "+v+" kcal"},
+            val known=nutrition?.let{n->listOfNotNull(n.mealText("energy_kcal")?.let{v->"有依据的能量 "+v.decimalText()+" kcal"},
                 if(n.optInt("known_energy_items")<n.optInt("total_items"))"部分菜品缺少热量" else null).joinToString(" · ")}
-            val energy = nutrition?.mealText("energy_kcal")
+            val energy = nutrition?.mealText("energy_kcal")?.decimalText()
             val complete = nutrition?.let { n -> n.optInt("known_energy_items") == n.optInt("total_items") } == true
             HomeCard(listOfNotNull("当天 "+it.getInt("count")+" 餐",known?.takeIf(String::isNotBlank)).joinToString(" · "),
                 metrics = listOfNotNull("当天餐食" to "${it.getInt("count")} 餐",
@@ -99,13 +99,15 @@ internal fun homeHealthCards(data:JSONObject,day:LocalDate,settings:HomeHealthSe
     check(data.getString("occurred_on")==day.toString()){"服务返回的健康日期已变化。"}
     val r=data.getJSONObject("result")
     val facts=r.getJSONArray("facts").mealRows().filter{it.getString("key") !in settings.hidden}
+    val multipleWeights = facts.count { it.getString("key") == "weight" } > 1
     val lines = facts.map { fact ->
         val key = fact.getString("key")
-        val value = fact.getString("value")
+        val value = fact.getString("value").decimalText()
         val unit = fact.getString("unit")
         val label = bodyMetrics[key] ?: lifeRecordLabel(key).orEmpty()
         record(label, "health", fact.getString("kind"), fact.getString("id"),
-            listOf("实测读数" to "$value $unit"), settings.annotation(key, value.toDoubleOrNull(), unit))
+            listOf("实测读数" to "$value $unit"), listOfNotNull(settings.annotation(key, value.toDoubleOrNull(), unit),
+                "记录尾号 ${fact.getString("id").takeLast(8)}".takeIf { key == "weight" && multipleWeights }).joinToString(" · ").ifBlank { null })
     }
     val body = facts.zip(lines).filter { (fact, _) -> fact.getString("key") in bodyMetrics || fact.getString("key") == "body_fat_pct" }.map { it.second }
     val activity = r.optJSONObject("activity")
@@ -113,7 +115,7 @@ internal fun homeHealthCards(data:JSONObject,day:LocalDate,settings:HomeHealthSe
         Triple("steps", "步数", "步"), Triple("active_minutes", "活跃", "分钟"), Triple("calories_kcal", "活动消耗", "kcal"),
     ).mapNotNull { (field, label, unit) ->
         val metric = if (field == "calories_kcal") "active_calories" else field
-        val value = activity?.mealText(field)?.takeUnless { metric in settings.hidden || field in settings.hidden } ?: return@mapNotNull null
+        val value = activity?.mealText(field)?.decimalText()?.takeUnless { metric in settings.hidden || field in settings.hidden } ?: return@mapNotNull null
         val annotation = settings.annotation(metric, value.toDoubleOrNull(), unit)
         Triple(label, "$value $unit", annotation)
     }
@@ -254,7 +256,7 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
 }
 
 internal fun homeScaleCard(devices: com.shadow.life.DeviceSyncStatus, subject: String): HomeCard {
-    val weight = devices.scaleLastWeight?.takeIf { devices.scaleMeasurementSubject == subject }
+    val weight = devices.scaleLastWeight?.takeIf { devices.scaleMeasurementSubject == subject }?.decimalText()
     return if (weight == null) HomeCard("还没有此账号在本机接收的读数。")
     else HomeCard("本机最近一次读数 $weight kg", metrics = listOf("本机最近体重" to "$weight kg"))
 }

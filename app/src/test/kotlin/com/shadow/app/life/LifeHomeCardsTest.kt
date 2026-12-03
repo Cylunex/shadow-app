@@ -19,7 +19,7 @@ class LifeHomeCardsTest {
         val data=JSONObject("""{"date":"2026-11-30","domains":{"money":{"entries":2,"totals":[{"currency":"USD","net_spending":"1.36","income":"0"},{"currency":"CNY","net_spending":"11.50","income":"4"}],"due_items":[{"id":"occurrence_bill_1","due_on":"2026-11-29","title":"月费","amount":"6.00","currency":"CNY"}]},"travel":{"visits":0,"current_trips":[{"id":"trip_original","title":"出差","starts_on":"2026-11-28","ends_on":"2026-11-30"}]},"library":{"captured":0}}}""")
         val cards=homeTodayCards(data,date)
         assertTrue(cards.getValue(HomeSection.Money).summary.contains("1.36 USD"))
-        assertTrue(cards.getValue(HomeSection.Money).summary.contains("11.50 CNY"))
+        assertTrue(cards.getValue(HomeSection.Money).summary.contains("11.5 CNY"))
         assertEquals("/api/money/planning-records/recurring_occurrence/occurrence_bill_1",cards.getValue(HomeSection.Agenda).lines.single().target!!.path)
         assertEquals("trip_original",cards.getValue(HomeSection.Travel).lines.single().target!!.id)
         assertTrue(cards.getValue(HomeSection.Meals).summary.contains("未获"))

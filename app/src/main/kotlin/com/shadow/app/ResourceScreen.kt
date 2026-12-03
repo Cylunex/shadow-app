@@ -1,5 +1,7 @@
 package com.shadow.app
 
+import com.shadow.app.life.decimalText
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -159,6 +161,7 @@ internal fun ResourcePage.librarySummary(): String = buildList {
         "life" -> if (page.ref.kind == "life.money_entry" || page.ref.kind == "life.purchase") Mark.Money else if (page.ref.isWeightTrend) Mark.Health else Mark.Life
         else -> Mark.Library
     }
+    val tradeTime = page.fields.firstOrNull { page.ref.kind == "foliant.trade" && it.label == "成交时间" }
     val amount = page.fields.firstOrNull { it.label in setOf("成交金额", "金额", "实际支付", "总额") }
     Column(Modifier.fillMaxSize()) {
         ResourceHeader(page.ref.label, onBack) {
@@ -177,7 +180,7 @@ internal fun ResourcePage.librarySummary(): String = buildList {
                     Text("$project · ${page.ref.label}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 SelectionContainer { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
-                if (page.subtitle.isNotBlank()) Text(page.subtitle, style = MaterialTheme.typography.bodyMedium)
+                if (page.subtitle.isNotBlank() && page.subtitle != tradeTime?.value) Text(page.subtitle, style = MaterialTheme.typography.bodyMedium)
                 amount?.let {
                     val currency = page.fields.firstOrNull { field -> field.label == "币种" }?.value
                         ?: "CNY".takeIf { page.ref.kind == "foliant.trade" }
@@ -204,7 +207,14 @@ internal fun ResourcePage.librarySummary(): String = buildList {
                     items(fields) { EvidenceExcerpt(it.label, it.value) }
                 } else {
                     item { ShadowCard(padding = 8.dp) {
-                        MetricGrid(fields.map { it.label to it.value }, MaterialTheme.typography.bodyLarge)
+                        MetricGrid(fields.map { field ->
+                            if (field == tradeTime) {
+                                val stamp = TradeTime.parse(field.value)
+                                if (stamp.day != "日期未提供") "成交时间（北京时间）" to "${stamp.day} ${stamp.time}" else field.label to field.value
+                            } else if (page.ref.kind == "foliant.trade" && field.label in setOf("成交价格", "成交价", "成交数量", "数量", "佣金", "印花税", "手续费"))
+                                field.label to field.value.decimalText()
+                            else field.label to field.value
+                        }, MaterialTheme.typography.bodyLarge)
                     } }
                 }
             }

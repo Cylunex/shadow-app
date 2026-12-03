@@ -39,7 +39,7 @@ internal fun kitchenStockPage(json: JSONObject, lot: KitchenTarget, revision: In
         val short = row.getInt("short_count")
         val unknown = row.getInt("unknown_count")
         check(short >= 0 && unknown >= 0 && short + unknown == gaps.size)
-        KitchenStockMatch(row.kTarget(KitchenKind.Recipe),row.getString("title"),row.getString("servings").kitchenQuantity(),short,unknown,gaps)
+        KitchenStockMatch(row.kTarget(KitchenKind.Recipe),row.getString("title"),row.getString("servings").decimalText(),short,unknown,gaps)
     }
     check(matches.size <= kitchenStockPageSize && matches.distinctBy { it.recipe }.size == matches.size)
     val next = if (json.isNull("next_offset")) null else json.getInt("next_offset").also {

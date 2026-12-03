@@ -27,13 +27,16 @@ class LifeEventReadingTest {
 
     @Test fun relatedObservationOpensTheActualSourceAndKeepsItsRecordedUnit() {
         val origin = DayRecordTarget("health", "observation", "obs_weight", null)
-        val record = origin.readDetail(JSONObject("""{"kind":"observation","fact":{"id":"obs_weight","metric_key":"weight","value":"68.40","unit":"kg","occurred_on":"2026-11-23",
+        val record = origin.readDetail(JSONObject("""{"kind":"observation","raw":{"source_type":"scale"},"fact":{"id":"obs_weight","metric_key":"weight","value":"68.40","unit":"kg","occurred_on":"2026-11-23","occurred_at":"2026-11-23T01:06:34Z","time_zone":"Asia/Shanghai",
           "related_observations":[{"id":"obs_weight","metric_key":"weight","value":"68.40","unit":"kg"},{"id":"obs_muscle","metric_key":"muscle_rate","value":"42.60","unit":"%","autofilled":true},{"id":"obs_hrate","metric_key":"heart_rate","value":"65","unit":"bpm"}]}}"""))
+        assertTrue("数据来源" to "体脂秤" in record.fields)
+        assertTrue("记录时间" to "2026-11-23 09:06:34" in record.fields)
+        assertTrue("记录编号" to "obs_weight" in record.fields)
         var open: DayRecordTarget? = null
         ui.setContent { BotTheme { Surface { LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             dayDetailFacts(origin, record) { open = it }
         } } } }
-        ui.onNodeWithText("68.40 kg").assertIsDisplayed()
+        ui.onNodeWithText("68.4 kg").assertIsDisplayed()
         ui.onNodeWithText("自动填入").assertIsDisplayed()
         val first = ui.onNode(hasClickAction() and hasText("肌肉率")).getUnclippedBoundsInRoot()
         val second = ui.onNode(hasClickAction() and hasText("心率")).getUnclippedBoundsInRoot()
@@ -54,9 +57,9 @@ class LifeEventReadingTest {
         ui.onNodeWithText("商品明细 · 2 项").assertIsDisplayed()
         ui.onNodeWithText("酸奶 · 原味").assertIsDisplayed()
         ui.onNodeWithText("1 袋").assertIsDisplayed()
-        ui.onNodeWithText("¥26.30").assertIsDisplayed()
-        ui.onNodeWithText("¥16.30").assertIsDisplayed()
-        ui.onNodeWithText("16.30 CNY").assertDoesNotExist()
+        ui.onNodeWithText("¥26.3").assertIsDisplayed()
+        ui.onNodeWithText("¥16.3").assertIsDisplayed()
+        ui.onNodeWithText("16.3 CNY").assertDoesNotExist()
         ui.captureUiPage("购买小票明细")
     }
 
@@ -65,7 +68,7 @@ class LifeEventReadingTest {
         val action = groups.flatMap { it.actions }.single { it.capability == "money.reconcile_expenses" }
         val result = action.page(JSONObject("""{"items":[],"confirmed_expenses":3,"gross_amount":"100.123450","currency":"USD","candidate_groups":0}"""), 0)
         assertTrue(result.rows.isEmpty())
-        assertEquals(listOf("正式支出" to "100.123450 USD", "已确认" to "3 笔", "待核对同额记录" to "0 组"), result.summary)
+        assertEquals(listOf("正式支出" to "100.12345 USD", "已确认" to "3 笔", "待核对同额记录" to "0 组"), result.summary)
     }
 
     @Test fun formChoosersKeepParentsAndVersionsAndDoNotStartUnboundQueries() {

@@ -112,6 +112,23 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         return repo.novelText(directory, book, version, chapter, part, hash).also { check(repo === repository && !mutable.value.connecting) }
     }
 
+    private var recentDirectory: ProjectDirectory? = null
+    private val summaries = mutableMapOf<String, RecentReading<List<ProjectRecord>>>()
+    internal fun projectSummary(directory: ProjectDirectory, project: EcosystemProject): RecentReading<List<ProjectRecord>> {
+        if (recentDirectory != directory) { summaries.clear(); recentDirectory = directory }
+        return summaries.getOrPut(project.id) { RecentReading() }
+    }
+    private var directRevision: Long? = null
+    private var directTrades = RecentReading<List<OverviewRow>>()
+    internal fun directTradeSummary(revision: Long): RecentReading<List<OverviewRow>> {
+        if (directRevision != revision) { directTrades = RecentReading(); directRevision = revision }
+        return directTrades
+    }
+    internal fun invalidateRecentRecords() {
+        summaries.values.forEach { it.invalidate() }
+        directTrades.invalidate()
+    }
+
     internal suspend fun readProjectPreview(directory: ProjectDirectory, project: EcosystemProject): ProjectPreview {
         val repo = checkNotNull(repository) { "请先连接助手服务。" }
         return repo.readProjectPreview(directory, project).also {
@@ -385,6 +402,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         artifactExport?.cancel()
         uploads.values.forEach { it.cancel() }
         uploads.clear()
+        summaries.clear()
         repository = null
         attachedSession = null
         dictationEntry = null
@@ -425,6 +443,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         polling?.cancel(); collector?.cancel(); repository?.clearMemories(close = true); repository?.clearWorks(close = true)
         repository?.clearBrowser(close = true); repository?.clearCommitments(close = true)
         repository?.clearGrowth(close = true)
+        summaries.clear()
         val repo = BotRepository(api, store); repository = repo
         mutable.value = ScreenState(deviceManaged = session.device != null, baseUrl = session.baseUrl, loginName = session.oidc?.name,
             directGateway = session.gateway != null, destination = if (coldStart) Destination.Ecosystem else Destination.Conversations,
@@ -435,6 +454,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             attachmentDrafts = saved.attachmentDrafts.mapValues { (_, drafts) -> drafts.map { if (it.uploaded != null) it else it.copy(status = "failed", error = "连接已恢复，请重试上传。") } },
             attachmentPreview = null)
         collector = viewModelScope.launch { repo.state.collect { bot ->
+            if (bot.needsLogin || bot.projectDirectory != recentDirectory) summaries.clear()
             if (bot.needsLogin || spokenText != null && bot.messages.none { it.text == spokenText } || spokenMessage != null && bot.messages.none { it.id == spokenMessage && it.role == "assistant" }) stopSpeaking()
             val current = if (bot.needsLogin) mutable.value.copy(bot = bot, devices = emptyList(), persona = null, personaDraft = null)
                 else mutable.value.copy(bot = bot)

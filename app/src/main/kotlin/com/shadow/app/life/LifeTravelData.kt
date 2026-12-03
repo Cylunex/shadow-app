@@ -33,7 +33,7 @@ internal fun railTicketFareText(row: JSONObject): String? {
         return if (suffix != null) "$value $suffix" else "$prefix$value"
     }
     val service = row.travelText("service_number").orEmpty()
-    return if (domesticHighSpeedService.matches(service)) recordAmountText(raw, "CNY") else raw
+    return if (domesticHighSpeedService.matches(service)) recordAmountText(raw, "CNY") else raw.decimalText()
 }
 internal fun JSONObject.travelRows(key: String) = getJSONArray(key).let { list -> List(list.length(),list::getJSONObject) }
 

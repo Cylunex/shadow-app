@@ -17,10 +17,13 @@ class UiPresentationTest {
     }
     private val zone = ZoneId.of("Asia/Shanghai")
     @Test fun recordAmountsUseTheSourceCurrencyAndKeepItsPrecision() {
-        assertEquals("¥1,234.50", recordAmountText("1234.50", "CNY"))
+        assertEquals("¥1,234.5", recordAmountText("1234.50", "CNY"))
+        val reading = lifeReading(Indicator.Spending, com.shadow.app.life.HomeCard("", metrics = listOf("净支出" to "0.001000 KWD")))
+        assertEquals("0.001", reading.value)
+        assertEquals("KWD", reading.unit)
         assertEquals("¥0.0015", recordAmountText("0.0015 CNY", null))
-        assertEquals("52.30 USD", recordAmountText("52.30 USD", "CNY"))
-        assertEquals("52.30", recordAmountText("52.30", null))
+        assertEquals("52.3 USD", recordAmountText("52.30 USD", "CNY"))
+        assertEquals("52.3", recordAmountText("52.30", null))
         assertEquals("未提供", recordAmountText("未提供", "CNY"))
     }
 

@@ -37,7 +37,7 @@ internal data class MealDetails(val meal: MealSnapshot, val items: List<MealItem
             val payments = json.optJSONArray("payments")?.mealRows().orEmpty().map { p ->
                 val method = mealPaymentMethods[p.mealText("payment_method")]
                 val currency = p.getString("currency")
-                val amount = lifeMoneyText(p.getString("amount"),currency,p.optInt("source_scale",-1))
+                val amount = lifeMoneyText(p.getString("amount"),currency)
                 val date = p.mealText("occurred_on")
                 val note = p.mealText("note")
                 MealPayment(mealIdValue(p.getString("record_id")), amount, currency, listOfNotNull(date,method,note).joinToString(" · "))

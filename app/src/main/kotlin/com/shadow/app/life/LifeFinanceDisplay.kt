@@ -86,10 +86,10 @@ private fun ledgerCurrency(code: String): Currency? =
 
 internal fun ledgerAmount(raw: String, code: String, symbol: Boolean = true): String {
     val amount = raw.toBigDecimalOrNull() ?: return raw
-    val currency = ledgerCurrency(code) ?: return if (symbol && code.isNotBlank()) "$raw $code" else raw
+    val currency = ledgerCurrency(code) ?: return if (symbol && code.isNotBlank()) "${raw.decimalText()} $code" else raw.decimalText()
     val places = currency.defaultFractionDigits
     val text = NumberFormat.getNumberInstance(Locale.CHINA).apply {
-        minimumFractionDigits = places
+        minimumFractionDigits = 0
         maximumFractionDigits = places
         roundingMode = RoundingMode.HALF_UP
     }.format(amount.abs())
@@ -115,7 +115,7 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun LedgerOverview(body: JSONObject, navigation: @Composable () -> Unit) {
+@Composable internal fun LedgerOverview(body: JSONObject, openLedger: (String, String?, LocalDate?) -> Unit, navigation: @Composable () -> Unit) {
     val totals = body.reviewRows("totals")
     if (totals.isEmpty()) ShadowEmptyState(Mark.Money, "本月没有已确认的收支。")
     for (total in totals) {
@@ -138,21 +138,22 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
         if (days.isNotEmpty() && (daily || categories.isEmpty())) {
             val matched = days.filter { it.reviewText("currency") == currency }.sortedBy { it.getString("on") }
             if (matched.isNotEmpty()) Text("逐日净支出 · $currency", style = MaterialTheme.typography.titleMedium)
-            if (matched.isNotEmpty()) LedgerDayBreakdown(matched, currency)
+            if (matched.isNotEmpty()) LedgerDayBreakdown(matched, currency) { day -> openLedger(currency, null, day) }
         } else {
             val matched = categories.filter { it.reviewText("currency") == currency }.sortedByDescending { it.decimal("gross_expense") }
             if (matched.isNotEmpty()) Text("分类支出 · $currency", style = MaterialTheme.typography.titleMedium)
             for (row in matched) ValueEntry(row.reviewText("category") ?: "未分类", ledgerAmount(row.getString("gross_expense"), currency),
-                fraction = valueFraction(row.decimal("gross_expense"), total.decimal("gross_expense")))
+                fraction = valueFraction(row.decimal("gross_expense"), total.decimal("gross_expense")),
+                open = { openLedger(currency, row.reviewText("category").orEmpty(), null) })
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun LedgerDayBreakdown(days: List<JSONObject>, currency: String) {
+@Composable private fun LedgerDayBreakdown(days: List<JSONObject>, currency: String, open: (LocalDate) -> Unit) {
     val byDate = days.associateBy { LocalDate.parse(it.getString("on")) }
     val latest = byDate.keys.max()
-    var selected by rememberSaveable(currency, latest.toString()) { mutableStateOf(latest.toString()) }
+    var selected by rememberSaveable(currency, YearMonth.from(latest).toString()) { mutableStateOf(latest.toString()) }
     val date = LocalDate.parse(selected).takeIf { it in byDate } ?: latest
     val row = byDate.getValue(date)
     val peak = days.maxOf { it.getString("net_spending").toBigDecimal().abs() }
@@ -165,7 +166,7 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for ((day, entry) in byDate) ShadowFilterChip(day == date, { selected = day.toString() },
                         label = { Text("${day.monthValue}/${day.dayOfMonth}") }, modifier = Modifier.semantics {
-                            contentDescription = "$day · 净支出 ${entry.getString("net_spending")} $currency"
+                            contentDescription = "$day · 净支出 ${entry.getString("net_spending").decimalText()} $currency"
                         })
                 }
             } else Column {
@@ -189,7 +190,7 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
                             val ink = mark.ink
                             val shape = MaterialTheme.shapes.small
                             val modifier = if (entry == null) Modifier else Modifier.selectable(isSelected, role = Role.Button) { selected = day.toString() }
-                                .semantics { contentDescription = "$day · 净支出 ${entry.getString("net_spending")} $currency" }
+                                .semantics { contentDescription = "$day · 净支出 ${entry.getString("net_spending").decimalText()} $currency" }
                             Column(Modifier.weight(1f).clip(shape).then(when {
                                 isSelected -> Modifier.background(ink)
                                 entry != null -> Modifier.background(mark.wash)
@@ -214,6 +215,7 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
         val net = row.getString("net_spending")
         DataCaption(listOfNotNull(date.toString(), row.reviewText("entries")?.let { "$it 笔" }).joinToString(" · "))
         Text(ledgerAmount(net,currency), style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"))
+        TextButton(onClick = { open(date) }) { Text("查看当日收支明细") }
         if (net.toBigDecimal().signum() < 0) Text("退款超过支出", color = Mark.Health.ink)
     }
 }
@@ -236,12 +238,12 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
                 row.reviewText("expires_on")?.let { "$it 到期" }).filter(String::isNotBlank).joinToString(" · "),
             valueFraction(row.decimal("remaining_units"),row.decimal("total_units")), open = open)
         LifeFinanceSection.Consumables -> ValueEntry(title, row.reviewText("remaining_quantity")?.let {
-            "记录余量 $it " + (row.reviewText("quantity_label") ?: row.reviewText("quantity_unit").orEmpty())
+            "记录余量 ${it.decimalText()} " + (row.reviewText("quantity_label") ?: row.reviewText("quantity_unit").orEmpty())
         } ?: financeLabel(row.reviewText("balance_status")).ifBlank { "余量未记录" },
-            listOfNotNull(financeLabel(row.reviewText("balance_status")),row.reviewText("projected_depletion_on")?.let { "预计用尽 $it" })
+            listOfNotNull(row.reviewText("remaining_quantity")?.let { financeLabel(row.reviewText("balance_status")) },row.reviewText("projected_depletion_on")?.let { "预计用尽 $it" })
                 .filter(String::isNotBlank).joinToString(" · "), valueFraction(row.decimal("remaining_quantity"),row.decimal("initial_quantity")), open = open)
         LifeFinanceSection.Prices -> ValueEntry(title, row.reviewText("unit_price")?.let {
-            "$it ${row.getString("currency")}/${row.getString("base_unit")}"
+            "${it.decimalText()} ${row.getString("currency")}/${row.getString("base_unit")}"
         } ?: "尚不可比", listOfNotNull(row.reviewText("merchant"),row.getString("occurred_on")).joinToString(" · "), open = open)
         LifeFinanceSection.Recurring -> ValueEntry(title, row.reviewText("amount")?.let {
             val code = row.reviewText("currency")
@@ -280,7 +282,7 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
         else -> ""
     } }
     for ((group, rows) in grouped) {
-        if (group.isNotEmpty()) Text(group, style = MaterialTheme.typography.titleMedium)
+        if (group.isNotEmpty() && (section != LifeFinanceSection.Prices || rows.size > 1)) Text(group, style = MaterialTheme.typography.titleMedium)
         if (section == LifeFinanceSection.Prices) {
             val values = rows.mapNotNull { it.decimal("unit_price") }
             if (values.size > 1) Text("本页可比单价 ${values.min().shortValue()} – ${values.max().shortValue()} ${rows.first().getString("currency")}/${rows.first().getString("base_unit")}",

@@ -21,6 +21,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.shadow.app.life.*
@@ -28,54 +29,54 @@ import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import java.time.LocalDate
 import java.time.ZoneId
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private class OverviewAuthorization(val explanation: String) : Exception(explanation)
 
-private data class OverviewRow(
+internal data class OverviewRow(
     val title: String, val subtitle: String, val fields: List<Pair<String, String>> = emptyList(), val open: () -> Unit,
 )
 
 @Composable private fun <T> SourceRows(
     query: String, source: Any?, label: String, noResults: String,
+    retained: RecentReading<List<T>>? = null, scope: kotlinx.coroutines.CoroutineScope? = null,
     status: @Composable () -> Unit = {}, refresh: Boolean = true, inset: Boolean = false, render: @Composable (T) -> Unit, read: suspend () -> List<T>,
 ) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     if (!lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return
     var retry by remember { mutableIntStateOf(0) }
-    var result by remember(query, source, retry) { mutableStateOf<List<T>?>(null) }
-    var grantMessage by remember(query, source, retry) { mutableStateOf<String?>(null) }
-    var failed by remember(query, source, retry) { mutableStateOf(false) }
+    val current = retained ?: remember(query, source) { RecentReading<List<T>>() }
     LaunchedEffect(query, source, retry) {
-        try {
+        current.load(scope ?: this) {
             if (query.isNotEmpty()) delay(300)
-            result = read()
-        } catch (cancel: CancellationException) { throw cancel }
-        catch (error: OverviewAuthorization) { grantMessage = error.explanation }
-        catch (error: com.shadow.bot.ApiFailure) {
-            if (error.status in setOf(401, 403)) grantMessage = error.message else failed = true
+            read()
         }
-        catch (error: LifeHttpFailure) { if (error.status == 403) grantMessage = error.message else failed = true }
-        catch (_: Exception) { failed = true }
+    }
+    val result = current.value
+    val failure = current.failure
+    val grantMessage = when (failure) {
+        is OverviewAuthorization -> failure.explanation
+        is com.shadow.bot.ApiFailure -> failure.message.takeIf { failure.status in setOf(401, 403) }
+        is LifeHttpFailure -> failure.message.takeIf { failure.status == 403 }
+        else -> null
     }
     Column(Modifier.fillMaxWidth()) {
         if (result != null) status()
         when {
-            grantMessage != null -> Text(requireNotNull(grantMessage))
-            failed -> TextButton(onClick = { retry++ }) { Text("暂时无法读取，点击重试") }
+            grantMessage != null -> Text(grantMessage)
+            failure != null -> TextButton(onClick = { retry++ }) { Text("暂时无法读取，点击重试") }
             result == null -> ReadingSkeleton()
-            result!!.isEmpty() -> Text(noResults)
-            else -> result.orEmpty().forEachIndexed { index, row ->
+            result.isEmpty() -> Text(noResults)
+            else -> result.forEachIndexed { index, row ->
                 if (index > 0) {
                     if (inset) ShadowRowDivider() else HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
                 render(row)
             }
         }
-        if (refresh && result != null) IconButton(onClick = { retry++ }, modifier = Modifier.align(Alignment.End)) { Icon(Icons.Outlined.Refresh, "刷新${label}摘要") }
+        if (refresh && result != null) IconButton(onClick = { current.invalidate(); retry++ }, modifier = Modifier.align(Alignment.End)) { Icon(Icons.Outlined.Refresh, "刷新${label}摘要") }
     }
 }
 
@@ -148,7 +149,8 @@ private data class OverviewRow(
     val context = LocalContext.current
     val store = remember(context) { SecureStateStore(context) }
     val identityRevision by FoliantClient.identityChanges.collectAsState()
-    SourceRows(query, store to identityRevision, "投资", if (query.isEmpty()) "暂无成交记录" else "没有匹配的持仓或成交", refresh = refresh, inset = query.isEmpty(), render = { row: OverviewRow ->
+    SourceRows(query, store to identityRevision, "投资", if (query.isEmpty()) "暂无成交记录" else "没有匹配的持仓或成交", retained = if (query.isEmpty()) vm.directTradeSummary(identityRevision) else null,
+        scope = if (query.isEmpty()) vm.viewModelScope else null, refresh = refresh, inset = query.isEmpty(), render = { row: OverviewRow ->
         if (query.isEmpty()) ShadowRow(Mark.Investment, row.title, row.subtitle + " · " + row.fields.first().second,
             row.fields.last().second, open = row.open)
         else OverviewReading(row)

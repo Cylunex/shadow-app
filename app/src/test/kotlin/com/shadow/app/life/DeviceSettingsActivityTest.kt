@@ -252,7 +252,7 @@ class DeviceSettingsActivityTest {
             assertEquals(ScaleScanService::class.java.name, service?.component?.className)
             assertEquals(owner.subjectId, service?.getStringExtra("account_subject"))
             assertEquals(owner.generation, service?.getLongExtra("account_generation", -1))
-            compose.waitUntil(5_000) { compose.onAllNodesWithText("63.20 kg").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("63.2 kg").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("小米体脂秤").assertIsDisplayed()
             val localTime = java.time.Instant.ofEpochMilli(time).atZone(java.time.ZoneId.systemDefault())
                 .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
@@ -291,7 +291,7 @@ class DeviceSettingsActivityTest {
             compose.waitUntil(10000) { compose.onAllNodesWithText("498 Ω").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("小米体脂秤 2").assertIsDisplayed()
             compose.onNodeWithText("体成分估算").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("22.10 %").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("22.1 %").performScrollTo().assertIsDisplayed()
             assertNull(shadowOf(app).nextStartedService)
             scaleScreenshot(screen, "scale-body-composition")
             runBlocking { app.database.commands().setCommandState(commandId, "committed") }
@@ -299,7 +299,7 @@ class DeviceSettingsActivityTest {
             compose.onNodeWithText("本次读数 · 已同步").performScrollTo().assertIsDisplayed()
             app.deviceSync.recordScale(owner.id, "60.0", "XMTZC05HM", time + 1, subjectId = owner.subject)
             compose.waitUntil(5000) { compose.onAllNodesWithText("本机没有保留这次测量的指标明细。").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("22.10 %").assertDoesNotExist()
+            compose.onNodeWithText("22.1 %").assertDoesNotExist()
         }
     }
 

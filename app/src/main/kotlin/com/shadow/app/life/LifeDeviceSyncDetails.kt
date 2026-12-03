@@ -79,7 +79,7 @@ internal fun changeRecordingPause(context: Context, owner: DeviceOwner, pause: B
 internal data class DeviceCheckpoint(val type: String, val device: String, val state: String, val position: String, val epoch: Long, val updated: String)
 internal data class DeviceSource(val id: String, val title: String, val state: String, val checkpoints: List<DeviceCheckpoint>)
 
-private fun syncLabel(value: String) = when (value) {
+internal fun syncLabel(value: String) = when (value) {
     "health_connect" -> "Health Connect"; "samsung", "samsung_health" -> "Samsung Health"
     "scale", "xiaomi_scale" -> "体脂秤"; "money" -> "账本"; "capture" -> "采集"
     "attachment" -> "附件"; "record" -> "记录"; "granted" -> "已授权"; "denied" -> "未授权"

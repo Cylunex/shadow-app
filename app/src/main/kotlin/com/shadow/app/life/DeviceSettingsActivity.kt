@@ -217,7 +217,7 @@ class DeviceSettingsActivity : ComponentActivity() {
             }
         }
         ScaleMeasurementPanel(current, devices, progress, scaleRequest > 0L, notice, ::finish,
-            reading = latestScaleReading(app, current, devices), profileConfigured = bodyProfile?.sex?.isNotBlank(),
+            reading = latestScaleReading(app, current, devices), profileConfigured = bodyProfile?.hasBodyProfile,
             openQueue = openQueue,
             healthHistory = {
                 val session = app.sessions.active()
@@ -431,7 +431,7 @@ class DeviceSettingsActivity : ComponentActivity() {
             item {
                 DeviceSection("蓝牙体脂秤") {
                     Text(scale?.message ?: if (devices.scaleActive) "上次测量已中断，可重新开始。" else devices.scaleMessage)
-                    if (devices.scaleMeasurementSubject == owner.subject) devices.scaleLastWeight?.let { Text("上次读数  ${it} kg") }
+                    if (devices.scaleMeasurementSubject == owner.subject) devices.scaleLastWeight?.let { Text("上次读数  ${it.decimalText()} kg") }
                     if (scale != null) OutlinedButton(onClick = { onControl(DeviceCapture.Scale, true) }, enabled = scale.stage != "reading") { Text("停止扫描") }
                     else Button(onClick = { onControl(DeviceCapture.Scale, false) }) { Text("开始称重") }
                     TextButton(onClick = onScaleDetails) { Text("查看测量详情") }

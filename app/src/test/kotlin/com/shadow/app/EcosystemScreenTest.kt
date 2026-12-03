@@ -45,11 +45,11 @@ class EcosystemScreenTest {
         val value = mutableStateOf(org.json.JSONObject("""{"total_cost":80,"valuation":{"snap_date":"2026-11-20","total_mv":90}}"""))
         compose.setContent { BotTheme { InvestmentValuation(value.value) } }
         compose.onNodeWithText("估值截至 ${shortDay("2026-11-20")}").assertIsDisplayed()
-        compose.onNodeWithText("¥90.00").assertIsDisplayed()
+        compose.onNodeWithText("¥90").assertIsDisplayed()
         compose.runOnIdle { value.value = org.json.JSONObject("""{"total_cost":80,"valuation":null}""") }
         compose.onNodeWithText("暂无估值").assertIsDisplayed()
         compose.onNodeWithText("当前持仓成本 · 80 元").assertIsDisplayed()
-        compose.onNodeWithText("¥90.00").assertDoesNotExist()
+        compose.onNodeWithText("¥90").assertDoesNotExist()
     }
 
     @Test fun websiteAddedOnTheHomeScreenIsPortableAndOpensTheSavedPage() {
@@ -295,5 +295,70 @@ class EcosystemScreenTest {
         compose.onNodeWithText("重新读取").performClick()
         compose.onNodeWithText("这个项目还没有对话或事项。").assertIsDisplayed()
         compose.onNodeWithText("已核对原始材料").assertDoesNotExist()
+    }
+    @Test fun profileOpensTheAuthorizedInvestmentProjectWithItsOwnReturnRoute() {
+        val vm = BotViewModel(compose.activity.application)
+        val project = EcosystemProject("foliant", "Foliant", "投资", "", "投资", "近期成交")
+        val bot = BotState(connected = true, projectDirectory = ProjectDirectory("host", 0, listOf(project)))
+        compose.setContent { BotTheme { AccountSources(ScreenState(destination = Destination.Profile, bot = bot), vm) } }
+        compose.onNodeWithText("通过助手连接").performClick()
+        assertEquals(Destination.Project("foliant", origin = Destination.Profile), vm.state.value.destination)
+    }
+
+    @Test @Config(qualifiers = "w320dp-h420dp-mdpi")
+    fun recentTradeSurvivesScrollingAndNavigationAndRefreshesForANewGrant() {
+        val entry = EcosystemProject("foliant","Foliant","投资","","投资","近期成交")
+        val dir = ProjectDirectory("host", 0, listOf(entry), resourceLists=true)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val api = java.lang.reflect.Proxy.newProxyInstance(ProductApi::class.java.classLoader,arrayOf(ProductApi::class.java)) { _, method, _ ->
+            check(method.name == "resourceList")
+            calls.incrementAndGet()
+            ResourceListPage("foliant","近期成交",listOf(ProjectRecord("同一笔测试成交","买入")),null)
+        } as ProductApi
+        val store = java.lang.reflect.Proxy.newProxyInstance(StateStore::class.java.classLoader,arrayOf(StateStore::class.java)) { _, method, _ ->
+            check(method.name == "read")
+            SavedState()
+        } as StateStore
+        val repo = BotRepository(api,store)
+        val connected = BotState(connected=true,projectDirectory=dir)
+        @Suppress("UNCHECKED_CAST")
+        val bot = BotRepository::class.java.getDeclaredField("mutable").apply { isAccessible = true }.get(repo) as kotlinx.coroutines.flow.MutableStateFlow<BotState>
+        bot.value = connected
+        val vm = BotViewModel(compose.activity.application)
+        BotViewModel::class.java.getDeclaredField("repository").apply { isAccessible=true }.set(vm,repo)
+        val state = mutableStateOf(ScreenState(bot=connected))
+        val visible = mutableStateOf(true)
+        compose.setContent { BotTheme { if (visible.value) EcosystemScreen(state.value,vm) } }
+        fun showCard() {
+            compose.onAllNodes(hasScrollToIndexAction())[0].performScrollToNode(hasText("近期成交"))
+            compose.onNodeWithText("同一笔测试成交").assertExists()
+        }
+        showCard()
+        assertEquals(1,calls.get())
+        compose.runOnIdle { state.value=state.value.copy(notice="无关界面更新") }
+        compose.mainClock.advanceTimeBy(60_000)
+        compose.waitForIdle()
+        assertEquals(1,calls.get())
+        val list = compose.onAllNodes(hasScrollToIndexAction())[0]
+        list.performScrollToIndex(0)
+        compose.waitForIdle()
+        showCard()
+        assertEquals(1,calls.get())
+        compose.runOnIdle { visible.value = false }
+        compose.waitForIdle()
+        compose.runOnIdle { visible.value = true }
+        showCard()
+        assertEquals(1,calls.get())
+        list.performScrollToNode(hasContentDescription("刷新最近记录"))
+        compose.onNodeWithContentDescription("刷新最近记录").performClick()
+        showCard()
+        assertEquals(2,calls.get())
+        compose.runOnIdle {
+            val changed = connected.copy(projectDirectory = dir.copy(epoch = 1))
+            bot.value = changed
+            state.value = state.value.copy(bot = changed)
+        }
+        showCard()
+        assertEquals(3,calls.get())
     }
 }

@@ -49,11 +49,12 @@ class LifeFinanceActivity:ComponentActivity(){
         super.onCreate(savedInstanceState);enableEdgeToEdge();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent{BotTheme{
             val launch=rememberLifeChildLauncher(this@LifeFinanceActivity)
+            val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             val back={if(model.owner!=null&&model.edit!=null&&!model.busy)model.discard() else finish()}
             BackHandler(onBack=back)
             Scaffold(topBar={TopAppBar(title={Text(model.edit?.title?:model.section.title)},navigationIcon={IconButton(onClick=back){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回")}})}){pad->
-                key(model.id,model.edit,model.period,model.section){Column(Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
-                    if(model.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (model.busy) LinearProgressIndicator(Modifier.padding(pad).fillMaxWidth())
+                else pages.SaveableStateProvider("${model.section}/${model.period}/${model.id}/${model.edit}") { Column(Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
                     model.error?.let{JournalError(it,model::reload)}
                     val current=model.owner
                     if(current!=null&&!model.busy){
@@ -67,7 +68,9 @@ class LifeFinanceActivity:ComponentActivity(){
                             }
                             model.edit!=null->FinanceEditor(model,remember(current){FinanceStore(application as ShadowApp,current)})
                             model.page!=null->{
-                                FinanceContent(model,requireNotNull(model.page),{section,id,parent->
+                                FinanceContent(model,requireNotNull(model.page),{ filter ->
+                                    launch(LifeCollectionsActivity.ledgerIntent(this@LifeFinanceActivity, current, filter))
+                                },{section,id,parent->
                                     launch(intent(this@LifeFinanceActivity,current,section,id,model.period.atDay(1)).putExtra("parent",parent))
                                 },{ target->launch(LifeDayDetailActivity.intent(this@LifeFinanceActivity,current,target)) })
                                 val kind=model.section.kind;val id=model.id
@@ -92,7 +95,7 @@ internal val financeStates=mapOf("active" to "使用中","paused" to "已暂停"
     "in_use" to "已开封","tracking_only" to "仅记录周期","needs_specification" to "缺少规格","monitoring" to "余量跟踪中","replenish_now" to "需要补货",
     "daily" to "每日","weekly" to "每周","monthly" to "每月","yearly" to "每年","interval" to "间隔天数","voided" to "已撤销")
 internal fun financeLabel(value:String?)=financeStates[value]?:value.orEmpty()
-internal fun moneyLine(row:JSONObject,key:String):String?=row.reviewText(key)?.let{listOfNotNull(it,row.reviewText("currency")).joinToString(" ")}
+internal fun moneyLine(row:JSONObject,key:String):String?=row.reviewText(key)?.let{listOfNotNull(it.decimalText(),row.reviewText("currency")).joinToString(" ")}
 internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,String>{
     val title=when(s){
         LifeFinanceSection.Budgets->r.reviewText("category")?:"总预算"
@@ -108,29 +111,29 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
         LifeFinanceSection.Occurrences->"${financeLabel(r.reviewText("state"))} · 原定 ${r.getString("original_due_on")}"
         LifeFinanceSection.Wishes->listOfNotNull(financeLabel(r.reviewText("state")),moneyLine(r,"expected_amount"),r.reviewText("intended_on")).joinToString(" · ")
         LifeFinanceSection.Cards->"剩余 ${r.getInt("remaining_units")} / ${r.getInt("total_units")} ${r.getString("unit_label")} · ${financeLabel(r.reviewText("balance_status"))}"
-        LifeFinanceSection.Consumables->listOfNotNull(r.reviewText("remaining_quantity")?.let{"记录余量 $it ${r.reviewText("quantity_label")?:r.reviewText("quantity_unit").orEmpty()}"},
+        LifeFinanceSection.Consumables->listOfNotNull(r.reviewText("remaining_quantity")?.let{"记录余量 ${it.decimalText()} ${r.reviewText("quantity_label")?:r.reviewText("quantity_unit").orEmpty()}"},
             financeLabel(r.reviewText("balance_status")),r.reviewText("projected_depletion_on")?.let{"预计用尽 $it"}).joinToString(" · ")
-        LifeFinanceSection.Prices->listOfNotNull(r.reviewText("merchant"),r.getString("occurred_on"),r.reviewText("unit_price")?.let{"$it ${r.getString("currency")}/${r.getString("base_unit")}"}?:"尚不可比").joinToString(" · ")
+        LifeFinanceSection.Prices->listOfNotNull(r.reviewText("merchant"),r.getString("occurred_on"),r.reviewText("unit_price")?.let{"${it.decimalText()} ${r.getString("currency")}/${r.getString("base_unit")}"}?:"尚不可比").joinToString(" · ")
         else->""
     }
     return title to sub
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun FinanceContent(model:FinanceModel,p:FinancePage,open:(LifeFinanceSection,String?,String?)->Unit,source:(DayRecordTarget)->Unit){
+@Composable private fun FinanceContent(model:FinanceModel,p:FinancePage,ledger:(LedgerFilter)->Unit,open:(LifeFinanceSection,String?,String?)->Unit,source:(DayRecordTarget)->Unit){
     val s=model.section;val id=model.id;val mode=financeMode(s)
     if(s==LifeFinanceSection.Foreign){ForeignRecords(model,p,{open(s,it,null)},source);return}
     if(id==null && s !in listOf(LifeFinanceSection.Cards,LifeFinanceSection.Prices)){
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             IconButton(onClick={model.month(model.period.minusMonths(1))}){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"上月")}
             Box(Modifier.weight(1f),contentAlignment=Alignment.Center) {
-                JournalDateSelector(model.period.atDay(1),{model.month(YearMonth.from(it))},step=false)
+                JournalDateSelector(model.period.atDay(1),{model.month(YearMonth.from(it))},step=false,monthOnly=true)
             }
             IconButton(onClick={model.month(model.period.plusMonths(1))}){Icon(Icons.AutoMirrored.Outlined.ArrowForward,"下月")}
         }
     }
     if(s==LifeFinanceSection.Overview){
-        LedgerOverview(p.body) {
+        LedgerOverview(p.body, { currency, category, day -> ledger(LedgerFilter(model.period, currency, category, day)) }) {
             var expanded by remember { mutableStateOf(false) }
             FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 val primary = listOf(LifeFinanceSection.Budgets, LifeFinanceSection.Stats)
@@ -170,6 +173,10 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
         if (p.rows.isNotEmpty()) add?.invoke()
         if(s==LifeFinanceSection.Recurring)OutlinedButton(onClick={open(LifeFinanceSection.Occurrences,null,null)}){Text("查看本月期次")}
         if(s==LifeFinanceSection.Prices)p.body.optJSONObject("coverage")?.let{Text("可比 ${it.getInt("comparable")} / ${it.getInt("total")} 行，仅比较同币种、同基准单位的单价。")}
+        if (s == LifeFinanceSection.Prices) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            com.shadow.app.ShadowFilterChip(!model.comparableOnly, { model.showComparable(false) }, { Text("全部") })
+            com.shadow.app.ShadowFilterChip(model.comparableOnly, { model.showComparable(true) }, { Text("只看可比") })
+        }
         FinanceRecordList(s,p) { open(s,it,null) }
         if(p.rows.isEmpty()) ShadowEmptyState(Mark.Money, "没有匹配的记录。", add)
         if(p.truncated)Text("本月列表达到服务数量上限。")

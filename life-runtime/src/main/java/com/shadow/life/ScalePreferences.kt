@@ -8,6 +8,7 @@ import androidx.security.crypto.MasterKey
 import java.time.LocalDate
 
 data class ScaleProfileSettings(val sex:String="",val birthDate:String="",val heightCm:String="",val s400Bindkey:String="") {
+  val hasBodyProfile: Boolean get() = profile() != null
   fun profile():XiaomiProfile?=runCatching{XiaomiProfile(sex,LocalDate.parse(birthDate),heightCm.toDouble())}.getOrNull()?.takeIf{it.sex in setOf("male","female")&&it.heightCm in 50.0..250.0}
   val hasS400Key get()=Regex("(?i)[0-9a-f]{32}").matches(s400Bindkey)
 }

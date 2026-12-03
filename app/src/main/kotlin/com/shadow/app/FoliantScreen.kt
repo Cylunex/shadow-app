@@ -143,6 +143,9 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
     onDisconnect: () -> Unit, onExit: () -> Unit, onAsk: suspend (JSONObject) -> Unit) {
     var stack by rememberSaveable(start) { mutableStateOf(listOf(start)) }
     val history = rememberSaveableStateHolder()
+    val tradePages = remember { object : LinkedHashMap<Pair<String, String>, JSONObject>(16, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, String>, JSONObject>?) = size > 64
+    } }
     val data = remember { mutableStateMapOf<String, JSONObject>() }
     val latestRead by rememberUpdatedState(read)
     val reader = remember { FoliantBrowseReader { path, query -> latestRead(path, query) } }
@@ -161,6 +164,7 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
             val selected = when (section) {
                 "stocks", "funds" -> "stocks"
                 "trades" -> "trades"
+                "plans" -> if ("funds" in stack) "stocks" else "overview"
                 else -> "overview"
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)
@@ -183,13 +187,13 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
                         ShadowFilterChip(section == "funds", { selectPage("funds") }, label = { Text("基金") })
                     }
                     if (section == "funds" && "plans" in available)
-                        TextButton(onClick = { selectPage("plans") }) { Text("定投") }
+                        TextButton(onClick = { navigate("plans") }) { Text("定投") }
                 }
             }
         }
         history.SaveableStateProvider(route) {
             when (kind) {
-                "trades" -> FoliantTradesBrowser(argument, reader::read, { navigate("trade/$it") }, onDenied)
+                "trades" -> FoliantTradesBrowser(argument, reader::read, { navigate("trade/$it") }, onDenied, tradePages)
                 "trade" -> FoliantTradeDetail(argument.toLong(), reader::read, onAsk, onDenied, ::back)
                 "snapshots" -> FoliantPerformanceView(reader::read, onDenied)
                 "market" -> FoliantMarketBriefingView(reader::read, onDenied)

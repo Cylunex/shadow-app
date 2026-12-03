@@ -73,7 +73,7 @@ internal fun ScaleMeasurementPanel(
             if (weight != null) ShadowCard {
                 Text(if (liveWeight != null) "本次测量" else "最近一次本机读数", style = MaterialTheme.typography.labelLarge)
                 Text(buildAnnotatedString {
-                    append(weight)
+                    append(weight.decimalText())
                     withStyle(SpanStyle(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(" kg") }
                 }, style = MaterialTheme.typography.headlineLarge.copy(fontSize = 36.sp, lineHeight = 42.sp,
                     letterSpacing = (-.6).sp, fontFeatureSettings = "tnum"))
@@ -92,7 +92,7 @@ internal fun ScaleMeasurementPanel(
                             if (time != null) DataCaption(time)
                         }
                     }
-                } else latest?.scaleLastWeight?.let { DataCaption("上次称重 · $it kg") }
+                } else latest?.scaleLastWeight?.let { DataCaption("上次称重 · ${it.decimalText()} kg") }
             }
             Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = if (active) Mark.Scale.wash else MaterialTheme.colorScheme.surface) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -169,6 +169,6 @@ internal fun ScaleMeasurementPanel(
             "kcal/day" -> "kcal/天"
             else -> item.unit
         }
-        (bodyMetrics[item.key] ?: item.key) to "${item.value} $unit"
+        (bodyMetrics[item.key] ?: item.key) to "${item.value.decimalText()} $unit"
     })
 }

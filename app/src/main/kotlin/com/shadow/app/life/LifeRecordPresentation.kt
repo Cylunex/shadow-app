@@ -125,7 +125,14 @@ internal fun recordKindTitle(kind: String) = when (kind) {
                     com.shadow.app.MarkTile(mark, 36.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         DataCaption(listOfNotNull(row.kindLabel, row.date, row.state).joinToString(" · "))
-                        RecordTitle(row.title)
+                        val title = if (row.target?.kind == "activity_capture" && androidPackage.matches(row.title)) {
+                            val packages = androidx.compose.ui.platform.LocalContext.current.packageManager
+                            androidx.compose.runtime.remember(packages, row.title) {
+                                try { packages.getApplicationLabel(packages.getApplicationInfo(row.title, 0)).toString() }
+                                catch (_: android.content.pm.PackageManager.NameNotFoundException) { "应用使用记录" }
+                            }
+                        } else row.title
+                        RecordTitle(title)
                         row.supporting?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     }
                 }
@@ -134,6 +141,8 @@ internal fun recordKindTitle(kind: String) = when (kind) {
         }
     }
 }
+
+private val androidPackage = Regex("""[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+""")
 
 @Composable private fun RecordTitle(title: String) { Text(title, style = MaterialTheme.typography.titleMedium) }
 @Composable private fun MoneyAmount(amount: String) {

@@ -47,9 +47,9 @@ import org.json.JSONObject
                     else -> null
                 }
                 val split = r.reviewRows("allocations")
-                val facts = listOfNotNull(bank?.let { "实际结算" to "${it.getString("amount")} ${it.getString("currency")}" },
+                val facts = listOfNotNull(bank?.let { "实际结算" to "${it.getString("amount").decimalText()} ${it.getString("currency")}" },
                     split.takeIf { it.isNotEmpty() }?.let { "待结清份额" to "${it.count { part -> part.getString("state") == "unsettled" }}/${it.size}" })
-                ValueEntry(r.reviewText("counterparty") ?: "原币流水", lifeMoneyText(r.getString("amount"),currency,r.getInt("source_scale")),
+                ValueEntry(r.reviewText("counterparty") ?: "原币流水", lifeMoneyText(r.getString("amount"),currency),
                     listOfNotNull(r.getString("occurred_on"),r.reviewText("entry_type")?.let(::lifeRecordLabel),status).joinToString(" · "),
                     measurements = facts) { open(r.getString("id")) }
             }
@@ -58,10 +58,10 @@ import org.json.JSONObject
         return
     }
     val r=page.rows.single();Text(r.reviewText("counterparty")?:"原币流水",style=MaterialTheme.typography.headlineSmall)
-    ValuePanel("原币 · " + r.getString("occurred_on"), lifeMoneyText(r.getString("amount"),r.getString("currency"),r.getInt("source_scale"))) {
+    ValuePanel("原币 · " + r.getString("occurred_on"), lifeMoneyText(r.getString("amount"),r.getString("currency"))) {
         r.reviewText("entry_type")?.let { Text(lifeRecordLabel(it) ?: it) }
     }
-    r.reviewText("base_amount")?.let{Text("参考换算 $it ${r.getString("base_currency")} · 汇率 ${r.getString("rate")}")
+    r.reviewText("base_amount")?.let{Text("参考换算 ${it.decimalText()} ${r.getString("base_currency")} · 汇率 ${r.getString("rate").decimalText()}")
         r.reviewText("quoted_at")?.let{v->Text("报价时间 $v")};r.reviewText("source_ref")?.let{v->Text("报价来源 $v")}}
     val settlement=r.optJSONObject("settlement")
     if(settlement!=null){Text("实际结算 ${moneyLine(settlement,"amount")} · ${settlement.getString("settled_on")}");settlement.reviewText("source_ref")?.let{Text("账单来源 $it")}}
@@ -70,7 +70,7 @@ import org.json.JSONObject
     r.reviewText("trip_id")?.let{trip->TextButton(onClick={source(DayRecordTarget("travel","trip",trip,null))}){Text("查看关联旅程")}}
     for(a in r.reviewRows("allocations")){
         val state=a.getString("state")
-        ReviewRow(a.getString("participant_label"),a.getString("original_amount")+" "+r.getString("currency")+" · "+when(state){"settled"->"已结清";"waived"->"已免除";else->"待结清"})
+        ReviewRow(a.getString("participant_label"),a.getString("original_amount").decimalText()+" "+r.getString("currency")+" · "+when(state){"settled"->"已结清";"waived"->"已免除";else->"待结清"})
         if(state=="unsettled")TextButton(onClick={model.start(FinanceEdit.Allocation,r,a)}){Text("更新分摊状态")}
     }
 }

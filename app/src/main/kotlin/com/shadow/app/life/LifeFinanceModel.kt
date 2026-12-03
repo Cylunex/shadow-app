@@ -36,6 +36,14 @@ internal class FinanceModel(application:Application,private val saved:SavedState
     fun stats(value:FinanceStatsOptions){
         stats=value;saved["months"]=value.months;saved["scene"]=value.scene;saved["merchantRank"]=value.merchants;saved["itemRank"]=value.items;more(null)
     }
+    var comparableOnly by mutableStateOf(saved.get<Boolean>("comparableOnly") ?: false)
+        private set
+    fun showComparable(only: Boolean) {
+        if (comparableOnly == only) return
+        comparableOnly = only
+        saved["comparableOnly"] = only
+        more(null)
+    }
     val locked get()=saved.get<String>("envelope")!=null
     val previous get()=saved.get<String>("cursor")!=null
     private val command get()=requireNotNull(saved.get<String>("command"))
@@ -50,7 +58,7 @@ internal class FinanceModel(application:Application,private val saved:SavedState
             check(session!=null&&session.accountId==saved.get<String>("owner")&&session.subjectId==saved.get<String>("subject")&&session.generation==saved.get<Long>("generation")){"生活账号已切换，请从当前账号重新打开账本。"}
             owner=session
             if(edit!=null)observe(session) else{
-                val data=FinanceStore(app,session).read(section,period,zone,id,query,saved.get<String>("cursor"),saved.get<String>("before"),saved.get<String>("parent"),category,stats)
+                val data=FinanceStore(app,session).read(section,period,zone,id,query,saved.get<String>("cursor"),saved.get<String>("before"),saved.get<String>("parent"),category,stats,comparableOnly)
                 page=data
                 if(id!=null)data.period?.let{period=it;saved["date"]=it.atDay(1).toString()}
                 busy=false

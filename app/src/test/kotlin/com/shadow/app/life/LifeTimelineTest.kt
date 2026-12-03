@@ -100,7 +100,7 @@ class LifeTimelineTest {
         val next = readDaySlice(page(listOf("b", "c"), null), date, zone)
         val result = first.append(next)
         assertEquals(3, result.items.size)
-        assertEquals("8.50 EUR", result.items.first().amount)
+        assertEquals("8.5 EUR", result.items.first().amount)
         assertNull(result.items.first().time)
         assertTrue(result.items.all { it.related.isEmpty() })
         assertEquals("/api/life/day?view=events&date=2026-11-21&time_zone=Asia%2FShanghai&limit=30&cursor=a%2B%3A%2F",

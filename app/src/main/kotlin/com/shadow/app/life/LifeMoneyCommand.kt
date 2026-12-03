@@ -6,14 +6,9 @@ import java.time.ZoneId
 import java.util.Currency
 import java.util.Locale
 
-internal fun lifeMoneyText(raw: String, currency: String, sourceScale: Int? = null): String {
-    val number = raw.toBigDecimal()
-    val currencyScale = sourceScale?.takeIf { it in 0..6 } ?: runCatching {
-        Currency.getInstance(currency).defaultFractionDigits
-    }.getOrDefault(0)
-    val scale = maxOf(0, currencyScale, number.stripTrailingZeros().scale())
-    return number.setScale(scale).toPlainString() + " " + currency
-}
+internal fun String.decimalText(): String = toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: this
+
+internal fun lifeMoneyText(raw: String, currency: String) = "${raw.decimalText()} $currency"
 
 internal fun lifePositiveAmount(amount: String, currency: String): java.math.BigDecimal {
     val raw = amount.trim()

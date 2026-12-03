@@ -39,7 +39,7 @@ internal fun lifeReading(kind: Indicator, card: HomeCard): Reading {
     val goal = card.stepGoal.takeIf { kind == Indicator.Steps }
     val extra = if (goal != null) "每日目标 " + goal.toBigDecimal().investmentText() + " 步"
         else values.drop(1).joinToString(" · ") { (_, amount) -> amount }
-    return Reading(if (kind == Indicator.Steps) number.investmentText() else number.moneyText(), unit,
+    return Reading(number.investmentText(), unit,
         note = extra, cachedAt = card.cachedAt, goalProgress = goal?.let { (number.toDouble() / it).coerceIn(0.0, 1.0).toFloat() })
 }
 

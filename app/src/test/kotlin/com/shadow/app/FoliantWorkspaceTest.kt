@@ -101,9 +101,9 @@ class FoliantWorkspaceTest {
             else -> fail(path).let { JSONObject() }
         } })
         ui.onNodeWithText("基金持仓").assertIsDisplayed()
-        ui.onNodeWithText("¥1,950.60").assertIsDisplayed()
+        ui.onNodeWithText("¥1,950.6").assertIsDisplayed()
         ui.onNodeWithText("核算日期 · " + shortDay("2026-11-20")).assertIsDisplayed()
-        ui.onNodeWithText("+2.60 元").assertIsDisplayed()
+        ui.onNodeWithText("+2.6 元").assertIsDisplayed()
         capture("基金持仓")
         scroll("披露待核对 · 1")
         ui.onNodeWithText("披露待核对 · 1").performClick()
@@ -134,6 +134,10 @@ class FoliantWorkspaceTest {
         scroll("每周五")
         ui.onNodeWithText("每周五").assertIsDisplayed()
         capture("定投周期")
+        back()
+        back()
+        scroll("基金持仓")
+        ui.onNodeWithText("持仓").assertIsSelected()
     }
     @Test fun pendingInstallmentWithNoMatchingPlanRetainsItsOwnCode() {
         val data = JSONObject("""{"plans":[{"id":2,"code":"000002","name":"另一只基金","enabled":1}],

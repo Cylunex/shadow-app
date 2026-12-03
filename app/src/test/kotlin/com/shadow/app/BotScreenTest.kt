@@ -139,8 +139,11 @@ class BotScreenTest {
             compose.onNodeWithText("我的").performClick()
             compose.onNodeWithText("概览").performClick()
             list.performScrollToIndex(0)
-            compose.waitUntil(10_000) { compose.onAllNodesWithText("¥86.50").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("¥86.50").assertIsDisplayed()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("¥86.5").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("¥86.5").assertIsDisplayed().performClick()
+            val ledger = org.robolectric.Shadows.shadowOf(compose.activity).nextStartedActivity
+            assertEquals(com.shadow.app.life.LifeCollectionsActivity::class.java.name, ledger.component?.className)
+            assertEquals(day.toString(), ledger.getStringExtra("ledgerDay"))
         } finally {
             server.close()
             worker.join(2000)

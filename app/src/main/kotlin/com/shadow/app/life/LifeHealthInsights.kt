@@ -43,7 +43,7 @@ internal fun insightTrend(key:String,raw:JSONObject):InsightTrend {
         val label=providerMetrics[variant] ?: bodyMetrics.getValue(key)
         val points=rows.map{r->
             val number=r.getString("value")
-            InsightPoint(LocalDate.parse(r.getString("occurred_on")),number.toDouble().also{require(it.isFinite())},number,
+            InsightPoint(LocalDate.parse(r.getString("occurred_on")),number.toDouble().also{require(it.isFinite())},number.decimalText(),
                 reviewId(r.getString("id")),r.getString("source_kind"),r.reviewText("occurred_at"))
         }.sortedBy{it.day}
         InsightSeries(variant,if(field==null || field==points.singleOrNull()?.id) label else "$label · $field",unit,points)
@@ -83,7 +83,7 @@ internal val dietNutrients=linkedMapOf("energy_kcal" to ("能量" to "kcal"),"pr
     "carb_g" to ("碳水化合物" to "g"),"fiber_g" to ("膳食纤维" to "g"),"sodium_mg" to ("钠" to "mg"),"calcium_mg" to ("钙" to "mg"),"iron_mg" to ("铁" to "mg"))
 internal fun nutrientSummary(key:String,r:JSONObject):String {
     val (name,unit)=dietNutrients.getValue(key)
-    val total=r.reviewText("known_total")?.let{"$it $unit"} ?: "未记录"
+    val total=r.reviewText("known_total")?.let{"${it.decimalText()} $unit"} ?: "未记录"
     return "$name  $total · 有值 ${r.getInt("known_items")} 项，含估算 ${r.getInt("estimated_items")} 项"
 }
 internal data class InsightDay(val date:LocalDate,val data:JSONObject?,val error:String?=null)

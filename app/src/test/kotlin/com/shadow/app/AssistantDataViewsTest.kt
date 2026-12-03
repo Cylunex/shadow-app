@@ -50,16 +50,17 @@ class AssistantDataViewsTest {
     }
 
     @Test fun projectCardGroupsMoneyAndDatesWhilePreservingUnknownEvidenceAndSelection() {
-        val page = ResourcePage(ResourceRef("foliant.trade", "17"), "示例证券", "", listOf(
-            ResourceField("成交金额", "52.30"), ResourceField("方向", "买入"), ResourceField("成交时间", "2026-11-21 09:50"),
+        val page = ResourcePage(ResourceRef("foliant.trade", "17"), "示例证券", "2026-11-21T01:50:00Z", listOf(
+            ResourceField("成交金额", "52.30"), ResourceField("方向", "买入"), ResourceField("成交时间", "2026-11-21T01:50:00Z"),
             ResourceField("来源说明", "按原文件记录"), ResourceField("佣金", "0")))
         var selections = 0
         render { ResourcePageContent(page, true, { selections++ }, {}, {}, onBack = {}) }
         show("成交量价")
-        show("¥52.30")
+        show("¥52.3")
         capture("助手卡片成交依据")
         show("0")
-        show("2026-11-21 09:50")
+        show("2026-11-21 09:50:00")
+        ui.onNodeWithText("2026-11-21T01:50:00Z").assertDoesNotExist()
         show("按原文件记录")
         assertEquals(0, selections)
         ui.onNodeWithText("问助手").assertIsDisplayed()

@@ -44,7 +44,7 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
     isGroupingUsed = false
 }.format(this)
 
-@Composable internal fun JournalDateSelector(date: LocalDate, onDate: (LocalDate) -> Unit, step: Boolean = true) {
+@Composable internal fun JournalDateSelector(date: LocalDate, onDate: (LocalDate) -> Unit, step: Boolean = true, monthOnly: Boolean = false) {
     var choosing by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val onSelect by rememberUpdatedState(onDate)
@@ -72,7 +72,7 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
             IconButton(onClick = { onDate(date.plusDays(1)) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "后一天") }
         }
     } else OutlinedButton(onClick = { choosing = true }) {
-        Text(date.format(calendarDate))
+        Text(if (monthOnly) "${date.year}年${date.monthValue}月" else date.format(calendarDate))
     }
 }
 
@@ -203,7 +203,7 @@ internal fun LazyListScope.weightHistory(
                 item {
                     val last = state.weights.last()
                     Text("${last.kilograms.weightText()} kg", style = MaterialTheme.typography.headlineLarge)
-                    Text("最近测量 · ${last.date}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("每日末次测量 · 最近 ${last.date}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 item { WeightTrendChart(state.weights.map { ResourcePoint(it.date, it.kilograms) }) }
             }
@@ -220,10 +220,15 @@ internal fun LazyListScope.weightHistory(
             }
             item { TextButton(onClick = onRefresh, enabled = !state.loading) { Text("刷新测量") } }
             if (state.measurements.isNotEmpty()) item { Text("测量明细", style = MaterialTheme.typography.titleMedium) }
+            val sameDay = state.measurements.groupingBy { it.date }.eachCount()
             items(state.measurements.asReversed(), key = { it.id }) { sample ->
                 val selectable = if (onSample == null) Modifier else Modifier.clickable { onSample(sample) }
                 Row(selectable.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(sample.timeLabel(ZoneId.systemDefault()), Modifier.weight(1f))
+                    Column(Modifier.weight(1f)) {
+                        Text(sample.timeLabel(ZoneId.systemDefault()))
+                        val caption = listOfNotNull(lifeRecordLabel(sample.source), "记录尾号 ${sample.id.takeLast(8)}".takeIf { sameDay[sample.date] != 1 }).joinToString(" · ")
+                        if (caption.isNotEmpty()) DataCaption(caption)
+                    }
                     Text("${sample.kilograms.weightText()} kg")
                 }
                 HorizontalDivider(Modifier.padding(top = 8.dp))
@@ -232,8 +237,10 @@ internal fun LazyListScope.weightHistory(
     }
 }
 
-internal fun JournalWeight.timeLabel(zone: ZoneId): String {
+internal fun JournalWeight.timeLabel(zone: ZoneId) = measurementTime(date, occurredAt, zone)
+
+internal fun measurementTime(date: LocalDate, occurredAt: String?, zone: ZoneId): String {
     val local = occurredAt?.let { runCatching { Instant.parse(it).atZone(zone) }.getOrNull() } ?: return date.toString()
-    val stamp = local.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+    val stamp = local.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
     return if (local.toLocalDate() == date) stamp else "$date · 本机时间 $stamp"
 }

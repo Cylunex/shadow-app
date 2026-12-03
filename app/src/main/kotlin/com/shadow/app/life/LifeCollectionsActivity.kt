@@ -38,6 +38,12 @@ class LifeCollectionsActivity : ComponentActivity() {
     companion object {
         internal fun intent(context: Context, account: String, subject: String, initial: LifeCollection? = null, selectExpense: Boolean = false, date: java.time.LocalDate? = null) =
             Intent(context, LifeCollectionsActivity::class.java).putExtra("account", account).putExtra("subject", subject).putExtra("section", initial?.name).putExtra("selectExpense", selectExpense).putExtra("refundDate", date?.toString())
+
+        internal fun ledgerIntent(context: Context, owner: ProductSession, filter: LedgerFilter) =
+            intent(context, owner.accountId, owner.subjectId, LifeCollection.Money)
+                .putExtra("ledgerMonth", filter.month.toString()).putExtra("ledgerCurrency", filter.currency)
+                .putExtra("ledgerDay", filter.day?.toString()).putExtra("ledgerCategory", filter.category)
+                .putExtra("ledgerGeneration", owner.generation)
     }
 
     private var resumed by mutableIntStateOf(0)
@@ -50,6 +56,10 @@ class LifeCollectionsActivity : ComponentActivity() {
         enableEdgeToEdge()
         val app = application as ShadowApp
         val selectExpense = intent.getBooleanExtra("selectExpense", false)
+        val ledger = intent.getStringExtra("ledgerMonth")?.let {
+            LedgerFilter(java.time.YearMonth.parse(it), intent.getStringExtra("ledgerCurrency"),
+                intent.getStringExtra("ledgerCategory"), intent.getStringExtra("ledgerDay")?.let(java.time.LocalDate::parse))
+        }
         val initialSection = LifeCollection.entries.find { it.name == intent.getStringExtra("section") }
         val date = intent.getStringExtra("refundDate")?.let(java.time.LocalDate::parse) ?: java.time.LocalDate.now()
         setContent { BotTheme {
@@ -62,14 +72,14 @@ class LifeCollectionsActivity : ComponentActivity() {
             LaunchedEffect(resumed) {
                 try {
                     owner = withContext(Dispatchers.IO) { app.sessions.active() }?.takeIf { it.accountId == intent.getStringExtra("account") &&
-                        it.subjectId == intent.getStringExtra("subject") }
+                        it.subjectId == intent.getStringExtra("subject") && (ledger == null || it.generation == intent.getLongExtra("ledgerGeneration", -1)) }
                     if (owner == null) failure = "生活账号已切换，请从当前账号重新打开记录。"
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { failure = "无法读取本机生活账号，请重试。" }
             }
             val back = { if (domain == null || initialSection != null) finish() else domain = null }
             BackHandler(onBack = back)
-            Scaffold(topBar = { TopAppBar(title = { Text(if (selectExpense) "选择原支出" else domain?.title ?: "浏览生活记录") }, navigationIcon = {
+            Scaffold(topBar = { TopAppBar(title = { Text(if (selectExpense) "选择原支出" else ledger?.title ?: domain?.title ?: "浏览生活记录") }, navigationIcon = {
                 IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
             }) }) { padding ->
                 val active = owner
@@ -91,7 +101,7 @@ class LifeCollectionsActivity : ComponentActivity() {
                                 readBrowseCollection(app, active, options.path(term,cursor)) { options.page(it,term) }
                             } else null, actions = {
                                 when {
-                                    selectExpense -> Unit
+                                    selectExpense || ledger != null -> Unit
                                     section == LifeCollection.Money -> {
                                         TextButton(onClick = { launchChild(LifeMoneyEntryActivity.intent(this@LifeCollectionsActivity, active, date)) }) { Text("记收支") }
                                         TextButton(onClick = { launchChild(LifeFinanceActivity.intent(this@LifeCollectionsActivity, active, date = date)) }) { Text("消费规划") }
@@ -120,7 +130,7 @@ class LifeCollectionsActivity : ComponentActivity() {
                             }, filteredLibrary = if(section==LifeCollection.Library) ({ query, cursor, type ->
                                 readBrowseCollection(app,active,section.path(query,cursor,libraryType=type)){section.page(it,query)}
                             }) else null, thumbnail={id, size -> LibraryThumbnail(app,active,id,size)}, load = { query, cursor ->
-                                val path = section.path(query, cursor, expensesOnly = selectExpense)
+                                val path = section.path(query, cursor, expensesOnly = selectExpense, ledger = ledger)
                                 if (selectExpense) readLifeApi(app, active, path) { section.page(it.readLifeJson(), query) }
                                 else readBrowseCollection(app, active, path) { section.page(it, query) }
                             }) { row ->

@@ -144,7 +144,7 @@ private val valueNames = mapOf(
     "flight" to "航班", "rail" to "铁路", "hotel" to "住宿", "restaurant" to "餐厅", "activity" to "活动",
     "walk" to "步行", "bike" to "骑行", "taxi" to "出租车", "car" to "汽车", "bus" to "公交", "metro" to "地铁", "ferry" to "渡轮",
     "confirmed" to "已确认", "pending" to "待确认", "changed" to "已变更", "refunded" to "已退款", "waitlisted" to "候补",
-    "app_usage" to "应用使用", "screen_text" to "屏幕文字", "stay" to "停留", "manual" to "手动记录", "recording" to "录音",
+    "app_usage" to "应用使用", "screen_text" to "屏幕文字", "stay" to "停留", "scale" to "体脂秤", "manual" to "手动记录", "recording" to "录音",
 )
 internal fun lifeRecordLabel(value: String?) = value?.let { valueNames[it] ?: bodyMetrics[it] ?: it }
 
@@ -152,7 +152,7 @@ private val stamp = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm")
 private fun timeOf(value: String?, zone: ZoneId): String? = value?.let { Instant.parse(it).atZone(zone).format(stamp) }
 private fun JSONObject.zone() = field("time_zone")?.let(ZoneId::of) ?: ZoneId.systemDefault()
 private fun JSONObject.numberWithUnit(value: String, unit: String): String? {
-    val number = field(value) ?: return null
+    val number = field(value)?.decimalText() ?: return null
     return field(unit)?.let { "$number $it" } ?: number
 }
 
@@ -167,7 +167,10 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
     fun link(label: String, next: DayRecordTarget) { if (next.path != null && next != this) links += label to next }
     fun add(label: String, value: String?) { if (value != null) fields.add(label to value) }
     fun append(row: JSONObject, vararg columns: Pair<String, String>) {
-        for ((label, field) in columns) add(label, row.field(field))
+        for ((label, field) in columns) {
+            val value = row.field(field)
+            add(label, if (field in setOf("distance_km", "calories_kcal", "effective_calories_kcal", "latitude", "longitude")) value?.decimalText() else value)
+        }
     }
     if (domain == "meals") {
         check(json.getString("meal_id") == id && json.getString("state") == "active") { "这餐已无法查看。" }
@@ -217,7 +220,7 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
             val entry = json.getJSONObject("money_entry")
             val recordId = json.getString("record_id")
             check(entry.getString("record_id") == recordId && id in setOf(recordId, entry.getString("id")))
-            add("金额", lifeMoneyText(entry.getString("amount"), entry.getString("currency"), entry.getInt("source_scale")))
+            add("金额", lifeMoneyText(entry.getString("amount"), entry.getString("currency")))
             add("类型", lifeRecordLabel(entry.field("entry_type")))
             if (json.optString("state") == "confirmed" && entry.field("entry_type") == "expense") {
                 refundable = RefundSource(entry.getString("id"), entry.getString("currency"))
@@ -235,6 +238,11 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
                     else lifeRecordLabel(row.field("label") ?: key)
             }
             val label = metricName(fact)
+            if (kind == "measurement" || kind == "observation") {
+                val source = json.optJSONObject("raw")?.field("source_type") ?: json.optJSONObject("source")?.field("kind")
+                add("数据来源", lifeRecordLabel(source?.let(::syncLabel)))
+                add("记录编号", fact.getString("id"))
+            }
             if (fact.optBoolean("autofilled")) add("数值来源", "自动填入")
             add("测量值", fact.numberWithUnit("value", "unit"))
             append(fact, "记录日期" to "occurred_on", "起床日期" to "wake_date", "总时长（分钟）" to "total_minutes",
@@ -243,7 +251,10 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
                 "情绪评分" to "mood_score", "精力评分" to "energy_level", "睡眠质量" to "sleep_quality",
                 "完成次数" to "done_count", "习惯" to "habit_key", "备注" to "note", "备注" to "notes")
             for ((caption, key) in listOf("记录时间" to "occurred_at", "开始" to "started_at", "结束" to "ended_at")) {
-                add(caption, timeOf(fact.field(key), fact.zone()))
+                val raw = fact.field(key)
+                val date = fact.field("occurred_on")
+                add(caption, if (key == "occurred_at" && date != null && raw != null)
+                    measurementTime(LocalDate.parse(date), raw, fact.zone()) else timeOf(raw, fact.zone()))
             }
             fact.optJSONArray("related_observations")?.objects()?.filter { it.field("id") != fact.field("id") }?.forEach {
                 val value = it.numberWithUnit("value", "unit")
@@ -354,7 +365,7 @@ internal fun cachedMealDetail(record: JSONObject, date: LocalDate): DayRecordDet
             val name = food.field("name") ?: food.field("free_text") ?: "食物"
             val quantity = food.numberWithUnit("quantity", "unit")
             add("菜品" to listOfNotNull(name, quantity).joinToString(" · "))
-            nutrientFields.forEach { (key, label) -> food.field(key)?.let { add(label to it) } }
+            nutrientFields.forEach { (key, label) -> food.field(key)?.let { add(label to it.decimalText()) } }
         }
         record.field("note")?.let { add("备注" to it) }
     }

@@ -12,7 +12,7 @@ internal data class FinancePage(val rows:List<JSONObject> = emptyList(),val body
 internal class FinanceStore(private val app:ShadowApp,private val owner:ProductSession){
     private suspend fun get(path:String)=readLifeApi(app,owner,path){it.readLifeJson()}
     suspend fun read(section:LifeFinanceSection,period:YearMonth,zone:ZoneId,id:String?,query:String="",cursor:String?=null,before:String?=null,
-                     parent:String?=null,category:String?=null,stats:FinanceStatsOptions=FinanceStatsOptions()):FinancePage {
+                     parent:String?=null,category:String?=null,stats:FinanceStatsOptions=FinanceStatsOptions(), comparableOnly:Boolean=false):FinancePage {
         id?.let(::reviewId)
         val limit=50
         if(section==LifeFinanceSection.Foreign){
@@ -34,10 +34,29 @@ internal class FinanceStore(private val app:ShadowApp,private val owner:ProductS
         }
         if(section==LifeFinanceSection.Prices){
             val params=if(id!=null)"item_id=$id" else "query=${Uri.encode(query)}".takeIf {query.isNotBlank()}.orEmpty()
-            val after=cursor?.let{"&before_id=${reviewId(it)}&before_on=${java.time.LocalDate.parse(before)}"}.orEmpty()
-            val data=get("/api/life/purchase-prices?limit=$limit"+(if(params.isBlank())"" else "&$params")+after)
-            val rows=data.reviewRows("items");if(id!=null)check(rows.singleOrNull()?.getString("id")==id){"原购买行已不可用。"}
-            return FinancePage(rows,data,data.optJSONObject("next")?.reviewText("before_id"),data.optJSONObject("next")?.reviewText("before_on"))
+            val batchSize = if (comparableOnly && id == null) 100 else limit
+            val path = "/api/life/purchase-prices?limit=$batchSize" + (if (params.isBlank()) "" else "&$params")
+            var next = cursor
+            var nextDay = before
+            val visited = mutableSetOf<Pair<String?,String?>>()
+            val matches = mutableListOf<JSONObject>()
+            while (true) {
+                check(visited.add(next to nextDay)) { "比价分页未能继续，请重新读取。" }
+                val after = next?.let { "&before_id=${reviewId(it)}&before_on=${java.time.LocalDate.parse(nextDay)}" }.orEmpty()
+                val data = get(path + after)
+                val rows = data.reviewRows("items")
+                if (id != null) check(rows.singleOrNull()?.getString("id") == id) { "原购买行已不可用。" }
+                next = data.optJSONObject("next")?.reviewText("before_id")
+                nextDay = data.optJSONObject("next")?.reviewText("before_on")
+                if (!comparableOnly || id != null) return FinancePage(rows, data, next, nextDay)
+                matches += rows.filter { !it.isNull("unit_price") }
+                if (matches.size > limit) {
+                    val last = matches[limit - 1]
+                    return FinancePage(matches.take(limit), data, last.getString("id"), last.getString("occurred_on"))
+                }
+                val total = data.optJSONObject("coverage")?.optInt("comparable", -1)
+                if (next == null || cursor == null && matches.size == total) return FinancePage(matches, data)
+            }
         }
         if(section==LifeFinanceSection.Overview)return FinancePage(body=get("/api/money/summary?period=$period"))
         if(section==LifeFinanceSection.Stats){

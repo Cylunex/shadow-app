@@ -13,7 +13,7 @@ internal data class JournalFood(val name: String, val quantity: String?, val uni
 internal data class JournalMeal(
     val id: String, val mealType: String, val foods: List<JournalFood>, val note: String?, val snapshot: MealSnapshot? = null,
 )
-internal data class JournalWeight(val id: String, val date: LocalDate, val kilograms: Double, val occurredAt: String? = null)
+internal data class JournalWeight(val id: String, val date: LocalDate, val kilograms: Double, val occurredAt: String? = null, val source: String? = null)
 internal data class WeightHistory(
     val days: List<JournalWeight>, val measurements: List<JournalWeight>, val truncated: Boolean, val otherUnits: Int,
 )
@@ -131,7 +131,7 @@ internal suspend fun readJournalWeights(to: LocalDate, get: suspend (String) -> 
             else -> { otherUnits++; continue }
         }
         check(kg.isFinite()) { "体重数值无法读取。" }
-        val measurement = JournalWeight(row.getString("id"), day, kg, row.nullableText("occurred_at"))
+        val measurement = JournalWeight(row.getString("id"), day, kg, row.nullableText("occurred_at"), row.nullableText("source_kind"))
         days[day] = measurement
         measurements += measurement
     }

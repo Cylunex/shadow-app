@@ -61,9 +61,10 @@ class FoliantHistoryTest {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.55f)) {
                 BotTheme {
                     val holder = rememberSaveableStateHolder()
+                    val pages = remember { mutableMapOf<Pair<String, String>, JSONObject>() }
                     val id = selected
                     if (id == null) holder.SaveableStateProvider("account/trades/000001") {
-                        FoliantTradesBrowser("000001", read, { selected = it }, { fail(it.message) })
+                        FoliantTradesBrowser("000001", read, { selected = it }, { fail(it.message) }, pages)
                     } else FoliantTradeDetail(id, read, { asked = it.getLong("id") }, { fail(it.message) }, { selected = null })
                 }
             }
@@ -85,7 +86,7 @@ class FoliantHistoryTest {
         ui.onNodeWithContentDescription("返回成交记录").performClick()
         ui.waitUntil(5_000) { ui.onAllNodesWithText("示例股票 33").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("示例股票 33").assertIsDisplayed()
-        assertEquals(listOf("trades","trades?cursor=$cursor","trades/33","trades","trades?cursor=$cursor"), calls.map { it.first })
+        assertEquals(listOf("trades","trades?cursor=$cursor","trades/33"), calls.map { it.first })
         assertTrue(calls.filter { !it.first.startsWith("trades/") }.all { it.second == "000001" })
     }
 

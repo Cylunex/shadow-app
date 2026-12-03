@@ -18,7 +18,7 @@ internal fun domainLabels(row:JSONObject):String = row.getJSONArray("domains").l
     (0 until a.length()).mapNotNull { reviewDomains[a.getString(it)] }.joinToString("、")
 }
 internal fun limitations(row:JSONObject):List<String> = row.optJSONArray("limitations")?.let { a->List(a.length(),a::getString) }.orEmpty()
-internal fun labValue(row:JSONObject)=listOfNotNull(row.getString("value"),row.reviewText("unit")).joinToString(" ")
+internal fun labValue(row:JSONObject)=listOfNotNull(row.getString("value").decimalText(),row.reviewText("unit")).joinToString(" ")
 internal fun pointTime(row:JSONObject,zone:String):String = Instant.parse(row.getString("at")).atZone(ZoneId.of(zone)).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
 internal fun pointSummary(row:JSONObject)=listOfNotNull(row.reviewText("severity")?.let { "程度 $it/10" },row.reviewText("note")).joinToString(" · ")
 internal fun outcome(value:String?)=when(value) { "completed"->"已完成"; "not_done"->"本人记录未完成";else->"尚未记录执行结果" }

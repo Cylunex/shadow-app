@@ -28,11 +28,17 @@ import kotlinx.coroutines.withContext
                 investment.fold({ if (it != null) "已保存授权" else if (FoliantClient.configured) "待授权" else "服务未配置" }, { "暂不可用" }))
         }.also { lifeStatus = it.first; foliantStatus = it.second }
     }
+    val bot = state.bot
+    val directory = bot.projectDirectory?.takeIf { bot.connected && !state.connecting && !bot.offline && !bot.needsLogin && bot.syncIssue == null }
+    val gateway = directory?.projects?.find { it.id == "foliant" && (it.preview != null || directory.projectActivity) }
+        ?.takeUnless { FoliantClient.configured }
     var confirming by remember { mutableStateOf(false) }
     Column {
         ShadowRow(Mark.Life, "生活", note = "Life", status = lifeStatus, open = { life(LifeWorkspacePage.Today) })
         ShadowRowDivider()
-        ShadowRow(Mark.Investment, "投资", note = "Foliant", status = foliantStatus, open = { vm.navigate(Destination.Investments) })
+        ShadowRow(Mark.Investment, "投资", note = "Foliant", status = if (gateway != null) "通过助手连接" else foliantStatus, open = {
+            vm.navigate(gateway?.let { Destination.Project(it.id, origin = Destination.Profile) } ?: Destination.Investments)
+        })
         ShadowRowDivider()
         ShadowRow(Mark.Assistant, "助手服务", note = "Losna", status = when {
             state.bot.needsLogin -> "授权已失效"

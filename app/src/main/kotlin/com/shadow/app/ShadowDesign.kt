@@ -169,11 +169,7 @@ internal fun recordAmountText(value: String, currency: String?): String {
     if (amount.any { it !in "0123456789+-." }) return value
     val number = amount.toBigDecimalOrNull() ?: return value
     val unit = suffix.ifEmpty { currency.orEmpty() }
-    val precision = number.scale().coerceAtLeast(2)
-    val text = NumberFormat.getNumberInstance(Locale.CHINA).apply {
-        minimumFractionDigits = precision
-        maximumFractionDigits = precision
-    }.format(number)
+    val text = number.investmentText()
     return when (unit.uppercase(Locale.ROOT)) {
         "CNY", "RMB", "人民币", "元" -> "¥$text"
         "" -> text
@@ -207,7 +203,7 @@ internal fun recordAmountText(value: String, currency: String?): String {
 }
 
 internal fun BigDecimal.moneyText(): String = NumberFormat.getNumberInstance(Locale.CHINA).apply {
-    minimumFractionDigits = 2
+    minimumFractionDigits = 0
     maximumFractionDigits = 2
 }.format(this)
 

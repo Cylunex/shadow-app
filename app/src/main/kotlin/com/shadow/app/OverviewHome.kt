@@ -92,7 +92,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
     val portfolio = Shortcut("投资", Mark.Investment, ::investments)
     fun openCard(kind: Indicator) = when (kind) {
         Indicator.Steps -> health.open()
-        Indicator.Spending -> money.open()
+        Indicator.Spending -> openLife { LifeCollectionsActivity.ledgerIntent(context, it, LedgerFilter(java.time.YearMonth.from(day), day = day)) }
         Indicator.Portfolio -> investments()
     }
     val all = listOf(money, health, portfolio,
@@ -155,7 +155,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
             ShadowCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("最近记录", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    IconButton(onClick = { recentRefresh++ }) { Icon(Icons.Outlined.Refresh, "刷新最近记录") }
+                    IconButton(onClick = { vm.invalidateRecentRecords(); recentRefresh++ }) { Icon(Icons.Outlined.Refresh, "刷新最近记录") }
                 }
                 key(recentRefresh) {
                     DataCaption("生活")
@@ -173,7 +173,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
         }
         if (!FoliantClient.configured && foliant?.preview != null) item(key = "gateway-trades") {
             ShadowCard { ShadowRow(Mark.Investment, foliant.preview.orEmpty(), "来自助手连接", open = ::investments)
-                RecentProjectRecord(directory, foliant, vm) }
+                RecentProjectRecord(directory, foliant, vm, recentRefresh) }
         }
     }
     if (sheet != null) ModalBottomSheet(sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), onDismissRequest = { sheet = null }, containerColor = MaterialTheme.colorScheme.surface) {

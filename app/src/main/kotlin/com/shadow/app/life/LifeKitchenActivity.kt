@@ -106,9 +106,8 @@ class LifeKitchenActivity : ComponentActivity() {
 @Composable private fun KitchenProblem(message: String, retry: () -> Unit) {
     Box(Modifier.padding(horizontal = 16.dp)) { JournalError(message, retry) }
 }
-internal fun String.kitchenQuantity(): String = toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: this
 private fun JSONObject.qty(key: String = "quantity", unit: String = "unit") =
-    listOfNotNull(kText(key)?.kitchenQuantity(),kText(unit)).joinToString(" ")
+    listOfNotNull(kText(key)?.decimalText(),kText(unit)).joinToString(" ")
 
 private fun kitchenTabs(caps: Set<String>) = buildMap {
     if (KitchenKind.Plan.readCapability in caps) {
@@ -157,7 +156,7 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
             for ((meal, dishes) in entries.groupBy { it.second.getString("meal_type") }) {
                 item { Text(mealLabels[meal] ?: meal, style = MaterialTheme.typography.titleMedium) }
                 items(dishes, key = { it.second.getString("id") }) { (plan,entry) ->
-                    KitchenRecordButton(entry.getString("title"), "${entry.getString("servings").kitchenQuantity()} 份 · ${plan.getString("title")}") {
+                    KitchenRecordButton(entry.getString("title"), "${entry.getString("servings").decimalText()} 份 · ${plan.getString("title")}") {
                         openEntry(plan.getString("id"),entry.getString("id"))
                     }
                 }
@@ -225,7 +224,7 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                         val names = ingredients.orEmpty().mapNotNull { ingredient -> ingredient.kText("name")
                             ?: ingredient.optJSONObject("snapshot")?.kText("name") }
                         val summary = listOfNotNull(ingredients?.let { "${it.size} 项食材" }, names.take(4).joinToString("、").ifBlank { null }).joinToString(" · ")
-                        ValueEntry(row.getString("title"), "${row.getString("servings").kitchenQuantity()} 份", summary, mark = Mark.Meal, open = inspect)
+                        ValueEntry(row.getString("title"), "${row.getString("servings").decimalText()} 份", summary, mark = Mark.Meal, open = inspect)
                     }
                 }
               }
@@ -279,7 +278,7 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                     item { Text(date,style = MaterialTheme.typography.titleMedium) }
                     items(entries,key = { it.getString("id") }) { entry ->
                         Column {
-                            Text("${mealLabels[entry.getString("meal_type")]} · ${entry.getString("title")} · ${entry.getString("servings").kitchenQuantity()} 份")
+                            Text("${mealLabels[entry.getString("meal_type")]} · ${entry.getString("title")} · ${entry.getString("servings").decimalText()} 份")
                             discuss(ResourceRef("life.meal_plan_entry",entry.getString("id"),parentId = target.id),"讨论这餐")
                             val recipe = entry.kText("recipe_id")
                             val snapshot = entry.optJSONObject("recipe_snapshot")
@@ -334,7 +333,7 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                 if ("life.stock_recipes" in model.caps) item { KitchenStockRecipes(model,target,row.getInt("revision"),open) }
             }
             KitchenKind.Recipe -> {
-                item { Text("${row.getString("servings").kitchenQuantity()} 份" + if (row.kText("state") == "archived") " · 已归档" else "") }
+                item { Text("${row.getString("servings").decimalText()} 份" + if (row.kText("state") == "archived") " · 已归档" else "") }
                 if (row.kText("state") == "active" && "life.record_meal_from_recipe" in model.caps) item {
                     Button(onClick = logMeal) { Text("按这份食谱记一餐") }
                 }

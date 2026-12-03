@@ -287,7 +287,7 @@ class LifeTravelActivity:ComponentActivity(){
                 item{TravelHeading("旅程外币账目")}
                 data.errors["foreign"]?.let{item{Text(it)}}
                 items(data.rows("foreign")){r->TravelButton(listOfNotNull(r.travelText("occurred_on"),r.travelText("counterparty"),
-                    lifeMoneyText(r.getString("amount"),r.getString("currency"),r.getInt("source_scale"))).joinToString(" · ")){fact("money_entry",r.getString("record_id"),null)}}
+                    lifeMoneyText(r.getString("amount"),r.getString("currency"))).joinToString(" · ")){fact("money_entry",r.getString("record_id"),null)}}
                 if(data.rows("foreign").size==100)item{Text("当前显示最近 100 笔外币记录。")}
                 if(!model.offline && "travel.rail_ticket" in caps && "library.records" in caps)item{TravelTicketPicker(model,book,library)}
             }

@@ -75,6 +75,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
 @Composable internal fun FoliantTradesBrowser(
     initialQuery: String, read: suspend (String, String) -> JSONObject,
     onOpen: (Long) -> Unit, onDenied: (ApiFailure) -> Unit,
+    pages: MutableMap<Pair<String, String>, JSONObject> = remember { mutableMapOf() },
 ) {
     var input by rememberSaveable(initialQuery) { mutableStateOf(initialQuery.take(120)) }
     val query = input.trim()
@@ -100,7 +101,9 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
             if (loaded == 0 && query.isNotEmpty()) delay(250)
             while (loaded < depth && (loaded == 0 || next != null)) {
                 val cursor = next
-                val page = readLatest(cursor?.let { "trades?cursor=$it" } ?: "trades", query)
+                val path = cursor?.let { "trades?cursor=$it" } ?: "trades"
+                val key = query to path
+                val page = pages[key] ?: readLatest(path, query)
                 val records = page.getJSONArray("records")
                 val batch = List(records.length()) { index ->
                     val row = records.getJSONObject(index)
@@ -110,6 +113,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                 }
                 val after = if (page.isNull("next_cursor")) null else page.getString("next_cursor")
                 check(after == null || tradeCursor.matches(after) && after != cursor && after !in seen) { "成交分页已变化，请刷新。" }
+                pages[key] = page
                 rows = (rows + batch).distinctBy(DatedTrade::id)
                 cursor?.let(seen::add)
                 next = after
@@ -123,6 +127,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                 seen.clear()
                 loaded = 0
                 next = null
+                pages.clear()
                 deny(failure)
             }
             error = (failure as? ApiFailure)?.message ?: "未能读取成交记录。"
@@ -147,6 +152,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
         item(key = "search") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FolioHeading("成交记录", refresh = {
+                    pages.clear()
                     seen.clear(); loaded = 0; next = null; rows = emptyList()
                     depth = 1; retry++; anchor = 0; offset = 0
                 }, enabled = !busy)
