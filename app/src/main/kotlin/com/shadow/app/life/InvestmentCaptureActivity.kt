@@ -124,6 +124,7 @@ class InvestmentCaptureActivity : ComponentActivity() {
     private var draftVersion by mutableStateOf<String?>(null)
     private var submissionId by mutableStateOf<String?>(null)
     private var savingId: String? = null
+    private var submittedDraftVersion: String? = null
     private var saving by mutableStateOf(false)
     private var error by mutableStateOf<String?>(null)
     private var warning by mutableStateOf<String?>(null)
@@ -136,6 +137,7 @@ class InvestmentCaptureActivity : ComponentActivity() {
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
         out.putString("submission", submissionId ?: savingId)
+        out.putString("submission_draft_version", submittedDraftVersion)
     }
 
     override fun onResume() {
@@ -147,15 +149,20 @@ class InvestmentCaptureActivity : ComponentActivity() {
             return
         }
         val kind = requireNotNull(scene)
+        val receipt = submissionId
+        val submittedVersion = submittedDraftVersion
         load = lifecycleScope.launch {
             try {
                 val (draft, submitted) = withContext(Dispatchers.IO) {
-                    val stored = submissionId?.let { storedPages(active, it) }
-                    val draft = if (stored == null) InvestmentDraftStore(app, active, kind).read() else null
+                    val store = InvestmentDraftStore(app, active, kind)
+                    val stored = receipt?.let { storedPages(active, it) }
+                    // Room may publish the receipt before the old Activity finishes clearing the draft.
+                    if (stored != null && submittedVersion != null) store.clearSubmitted(submittedVersion)
+                    val draft = if (stored == null) store.read() else null
                     draft to stored
                 }
                 check(isOwner(app.sessions.active()))
-                if (submitted == null) submissionId = null
+                if (submitted == null) submissionId = null else submittedDraftVersion = null
                 draftVersion = draft?.version
                 warning = null
                 val captured = page
@@ -182,6 +189,7 @@ class InvestmentCaptureActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         submissionId = savedInstanceState?.getString("submission")
+        submittedDraftVersion = savedInstanceState?.getString("submission_draft_version")
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent { BotTheme {
@@ -294,10 +302,12 @@ class InvestmentCaptureActivity : ComponentActivity() {
 
     private fun submit(active: ProductSession, capture: InvestmentPages) = work {
         val (key, input) = capture.command(active)
+        val version = draftVersion
         savingId = key
+        submittedDraftVersion = version
         withContext(Dispatchers.IO) {
             check(isOwner(app.sessions.active())) { "账号或采集设置已变化。" }
-            InvestmentDraftStore(app, active, capture.evidence.scene).finish(draftVersion) {
+            InvestmentDraftStore(app, active, capture.evidence.scene).finish(version) {
                 // Different scroll positions can produce the same complete rows. The first sealed receipt wins.
                 val stored = storedPages(active, key)
                 if (stored == null) journal.enqueue(active, key, JournalCommand("library.capture", input))
@@ -305,6 +315,7 @@ class InvestmentCaptureActivity : ComponentActivity() {
             }
         }
         submissionId = key
+        submittedDraftVersion = null
         draftVersion = null
         warning = null
     }

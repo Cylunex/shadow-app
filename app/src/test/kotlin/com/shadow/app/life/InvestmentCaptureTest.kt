@@ -157,6 +157,9 @@ class InvestmentCaptureTest {
         val stale = runBlocking { store.read()!! }
         runBlocking { store.persist(stale.version, first) }
         assertThrows(IllegalStateException::class.java) { runBlocking { store.finish(stale.version) {} } }
+        val newer = runBlocking { store.read()!! }
+        runBlocking { store.clearSubmitted(stale.version) }
+        assertEquals(newer, runBlocking { store.read() })
         val bob = testLifeSession(app, "shake-bob")
         assertThrows(IllegalStateException::class.java) { runBlocking { store.read() } }
         assertNull(runBlocking { InvestmentDraftStore(app, bob, InvestmentScene.Trades).read() })

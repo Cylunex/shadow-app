@@ -123,7 +123,15 @@ internal class InvestmentDraftStore(private val app: ShadowApp, private val owne
     suspend fun finish(version: String?, action: suspend () -> Unit) = lock.withLock {
         checkVersion(version)
         action()
-        if (version != null) check(prefs.edit().remove(key).commit()) { "未能清除已结束的草稿，请重试。" }
+        if (version != null) removeDraft()
+    }
+
+    suspend fun clearSubmitted(version: String) = lock.withLock {
+        if (current()?.version == version) removeDraft()
+    }
+
+    private fun removeDraft() {
+        check(prefs.edit().remove(key).commit()) { "未能清除已结束的草稿，请重试。" }
     }
 
     private fun checkVersion(version: String?) {
