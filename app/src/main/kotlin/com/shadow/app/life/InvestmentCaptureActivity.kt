@@ -29,10 +29,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.shadow.app.BotTheme
-import com.shadow.app.FoliantClient
-import com.shadow.app.FoliantGrant
-import com.shadow.app.OidcLoginActivity
-import com.shadow.app.SecureStateStore
 import com.shadow.bot.ApiFailure
 import com.shadow.life.InvestmentEvidence
 import com.shadow.life.InvestmentScene
@@ -134,9 +130,7 @@ class InvestmentCaptureActivity : ComponentActivity() {
     private var saving by mutableStateOf(false)
     private var error by mutableStateOf<String?>(null)
     private var warning by mutableStateOf<String?>(null)
-    private val connections by lazy { SecureStateStore(this) }
     private var foliantReceipt by mutableStateOf<String?>(null)
-    private var foliantLoginRequired by mutableStateOf(false)
     private var load: Job? = null
 
     private fun isOwner(session: ProductSession?) = session != null && session.accountId == intent.getStringExtra("account_id") &&
@@ -148,7 +142,6 @@ class InvestmentCaptureActivity : ComponentActivity() {
         out.putString("submission", submissionId ?: savingId)
         out.putString("submission_draft_version", submittedDraftVersion)
         out.putString("foliant_receipt", foliantReceipt)
-        out.putBoolean("foliant_login_required", foliantLoginRequired)
     }
 
     override fun onResume() {
@@ -202,7 +195,6 @@ class InvestmentCaptureActivity : ComponentActivity() {
         submissionId = savedInstanceState?.getString("submission")
         submittedDraftVersion = savedInstanceState?.getString("submission_draft_version")
         foliantReceipt = savedInstanceState?.getString("foliant_receipt")
-        foliantLoginRequired = savedInstanceState?.getBoolean("foliant_login_required") == true
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent { BotTheme {
@@ -224,17 +216,13 @@ class InvestmentCaptureActivity : ComponentActivity() {
                         val status = state
                         val showDraftActions = submissionId == null && (status == null || draftVersion != null)
                         val evidence = capture.evidence
-                        val canImport = evidence.scene == InvestmentScene.Trades && FoliantClient.configured
+                        val canImport = evidence.scene == InvestmentScene.Trades && active.captureUsesShadowSession()
                         val needsDate = remember(evidence) { canImport && evidence.needsTradeDate() }
                         var dateText by rememberSaveable(key) { mutableStateOf("") }
                         val confirmedDate = remember(dateText) { runCatching { LocalDate.parse(dateText) }.getOrNull() }
                         val tradeImport = remember(evidence, confirmedDate) {
                             if (canImport && (!needsDate || confirmedDate != null))
                                 runCatching { evidence.capturedTradeImport(confirmedDate) } else null
-                        }
-                        val connectionRevision by FoliantClient.identityChanges.collectAsState()
-                        val tradeGrant = remember(active, connectionRevision) {
-                            FoliantClient.captureGrant(connections, active.issuer, active.oidcSub)
                         }
                         var screen by rememberSaveable(key) { mutableIntStateOf(-1) }
                         val slice = capture.screens.getOrNull(screen)
@@ -288,18 +276,9 @@ class InvestmentCaptureActivity : ComponentActivity() {
                         tradeImport?.exceptionOrNull()?.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         val tradePayload = tradeImport?.getOrNull()
                         if (tradePayload != null && foliantReceipt == null) {
-                            Button(onClick = {
-                                if (tradeGrant == null || foliantLoginRequired) {
-                                    foliantLoginRequired = false
-                                    startActivity(Intent(this@InvestmentCaptureActivity, OidcLoginActivity::class.java)
-                                        .putExtra("foliant", true).putExtra("foliant-trade-import", true))
-                                } else importTrades(active, capture, tradeGrant, tradePayload)
-                            }, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
-                                Text(when {
-                                    saving -> "正在处理"
-                                    tradeGrant == null || foliantLoginRequired -> "授权 Foliant 成交录入"
-                                    else -> "录入 Foliant · ${tradePayload.count} 笔"
-                                })
+                            Button(onClick = { importTrades(active, capture, tradePayload) }, enabled = !saving,
+                                modifier = Modifier.fillMaxWidth()) {
+                                Text(if (saving) "正在处理" else "录入 Foliant · ${tradePayload.count} 笔")
                             }
                         }
                         if (showDraftActions) {
@@ -360,15 +339,13 @@ class InvestmentCaptureActivity : ComponentActivity() {
         return InvestmentPages.restore(source).also { check(it.evidence.command(active).first == key && it.evidence.scene == scene) }
     }
 
-    private fun importTrades(active: ProductSession, capture: InvestmentPages, grant: FoliantGrant,
-                             request: CapturedTradeImport) = work {
+    private fun importTrades(active: ProductSession, capture: InvestmentPages, request: CapturedTradeImport) = work {
         if (submissionId != capture.evidence.command(active).first) submit(active, capture)
         check(isOwner(app.sessions.active())) { "生活账号已切换。" }
         try {
-            val receipt = FoliantClient.importCapturedTrades(this, active.issuer, active.oidcSub, grant, request.key, request.body)
+            val receipt = request.record(app, active)
             foliantReceipt = request.summary(receipt)
         } catch (e: ApiFailure) {
-            if (e.status == 401 || e.status == 403) foliantLoginRequired = true
             throw e
         } catch (e: java.io.IOException) {
             error = "暂未确认 Foliant 入账，重试会核对已录入的成交。"

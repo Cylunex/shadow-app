@@ -1,16 +1,92 @@
 package com.shadow.app.life
 
+import androidx.core.net.toUri
+import com.shadow.auth.OidcConnections
+import com.shadow.bot.ApiFailure
+import com.shadow.life.BuildConfig
 import com.shadow.life.InvestmentEvidence
 import com.shadow.life.InvestmentScene
+import com.shadow.life.ProductSession
+import com.shadow.life.SessionRefresh
+import com.shadow.life.ShadowApp
+import com.shadow.life.fresh
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.URI
 import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal class CapturedTradeImport(val body: JSONObject, val count: Int, val key: String)
+
+internal fun ProductSession.captureUsesShadowSession(): Boolean =
+    oidcSub.isNotBlank() && issuer == BuildConfig.SHADOW_OIDC_ISSUER && issuer.isNotBlank() &&
+        apiBase.trimEnd('/') == BuildConfig.SHADOW_API_BASE.trimEnd('/')
+
+internal suspend fun CapturedTradeImport.record(app: ShadowApp, owner: ProductSession): JSONObject = withContext(Dispatchers.IO) {
+    val base = URI(owner.apiBase.trimEnd('/'))
+    check(owner.captureUsesShadowSession() && base.scheme == "https" && base.host != null && base.rawUserInfo == null &&
+        base.path.isEmpty() && base.query == null && base.fragment == null)
+    fun checkOwner() {
+        val active = app.sessions.active()
+        check(active?.accountId == owner.accountId && active.subjectId == owner.subjectId && active.generation == owner.generation) {
+            "Shadow 登录账号已切换。"
+        }
+    }
+    checkOwner()
+    val session = when (val fresh = app.sessions.fresh(owner.accountId, app)) {
+        is SessionRefresh.Ready -> fresh.value
+        SessionRefresh.ReauthRequired -> throw ApiFailure(401, "Shadow 登录已失效，请回到账号页登录。")
+        SessionRefresh.Retryable -> throw java.io.IOException("暂时无法刷新 Shadow 登录。")
+    }
+    checkOwner()
+    val connection = OidcConnections.openConnection("$base/api/life/foliant/trades/capture".toUri())
+    try {
+        val bytes = body.toString().toByteArray(Charsets.UTF_8)
+        require(bytes.size <= 96_000)
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.setRequestProperty("Authorization", "Bearer ${session.accessToken}")
+        connection.setRequestProperty("Accept", "application/json")
+        connection.setRequestProperty("Content-Type", "application/json")
+        connection.setRequestProperty("Idempotency-Key", key)
+        connection.setFixedLengthStreamingMode(bytes.size)
+        connection.outputStream.use { it.write(bytes) }
+        val status = connection.responseCode
+        if (status != 200) {
+            val detail = if (status == 409 || status == 422) runCatching {
+                connection.errorStream?.use { JSONObject(it.captureResponse()).opt("detail") as? String }
+            }.getOrNull()?.take(200) else null
+            throw ApiFailure(status, when (status) {
+                401 -> "当前 Shadow 登录未通过验证，请回到账号页查看登录状态。"
+                403 -> "当前账号未绑定这个 Foliant 账本。"
+                404 -> "当前服务尚未启用 Shadow 成交录入。"
+                409, 422 -> detail ?: "请核对采集的成交，再重试录入。"
+                else -> "暂未确认 Foliant 入账，可以重试。"
+            })
+        }
+        checkOwner()
+        JSONObject(connection.inputStream.use { it.captureResponse() })
+    } finally { connection.disconnect() }
+}
+
+private fun InputStream.captureResponse(): String {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(4096)
+    while (true) {
+        val read = read(buffer)
+        if (read < 0) break
+        require(output.size() + read <= 16_384) { "成交回执超出限制。" }
+        output.write(buffer, 0, read)
+    }
+    return output.toString("UTF-8")
+}
 
 private val fullDate = Regex("[0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2}")
 private val fullTime = Regex("[0-9]{1,2}:[0-9]{2}:[0-9]{2}")
