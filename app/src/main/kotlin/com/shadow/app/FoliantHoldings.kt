@@ -21,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -190,26 +191,112 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
         } else HoldingDetail(row, funds, data, refresh) { navigate((if (funds) "fund-history/" else "trades/") + Uri.encode(code)) }
         return
     }
+    if (funds) FundHoldingList(data, holdings, refresh, navigate)
+    else StockHoldingList(data, holdings, refresh, navigate)
+}
+
+private fun JSONObject.matchesHolding(query: String) = listOf("code", "name").any { field ->
+    folioText(field)?.contains(query, ignoreCase = true) == true
+}
+
+@Composable private fun StockHoldingList(data: JSONObject, holdings: List<JSONObject>, refresh: () -> Unit, navigate: (String) -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var byCode by rememberSaveable { mutableStateOf(false) }
+    val total = remember(holdings) { stockCostTotal(holdings) }
+    val visible = remember(holdings, query, byCode) {
+        val matching = holdings.filter { it.matchesHolding(query.trim()) }
+        if (byCode) matching.sortedBy { it.folioText("code") }
+        else matching.sortedWith(compareByDescending<JSONObject> { it.costAmount() }.thenBy { it.folioText("code") })
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val stacked = (maxWidth - 32.dp) / LocalDensity.current.fontScale < 280.dp
+        LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+            item {
+                FolioHeading("股票持仓", refresh)
+                StockHoldingTotals(data, holdings)
+                Spacer(Modifier.height(10.dp))
+                ShadowSearchBar(query, { query = it.take(120) }, "搜索名称或代码")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ShadowFilterChip(!byCode, { byCode = false }, label = { Text("按成本金额") })
+                    ShadowFilterChip(byCode, { byCode = true }, label = { Text("按代码") })
+                }
+            }
+            if (visible.isEmpty()) item {
+                ShadowEmptyState(Mark.Investment, if (query.isBlank()) "暂无持仓。" else "没有匹配的持仓。")
+            } else if (!stacked) item {
+                FolioTableHeader("证券／代码" to 1.2f, "数量／单位成本" to 1f, "成本额／占比" to 1f)
+            }
+            items(visible, key = { it.getString("code") }) { row ->
+                val symbol = row.getString("code")
+                StockHoldingRow(row, symbol, total, stacked) { navigate("stock/" + Uri.encode(symbol)) }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+        }
+    }
+}
+
+@Composable private fun StockHoldingTotals(data: JSONObject, holdings: List<JSONObject>) {
+    val valuation = data.optJSONObject("valuation")
+    val knownCosts = remember(holdings) { holdings.mapNotNull { it.costAmount() } }
+    val complete = knownCosts.size == holdings.size
+    val cost = if (complete) data.folioNumber("total_cost") ?: knownCosts.sumOf { it }
+        else knownCosts.takeIf { it.isNotEmpty() }?.sumOf { it }
+    val costLabel = if (complete) "持仓成本（元）" else "已知持仓成本（元）"
+    val valuationDate = shortDay(valuation?.folioText("snap_date"))
+    val marketValue = valuation?.folioNumber("total_mv")
+    val caption = listOfNotNull(valuationDate?.let { "估值截至 $it" },
+        if (complete) null else "成本已知 ${knownCosts.size} / ${holdings.size} 只")
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.medium) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            FolioMetrics("组合市值（元）" to (marketValue?.moneyText() ?: "暂无估值"), costLabel to (cost?.moneyText() ?: "暂无"))
+            if (caption.isNotEmpty()) Text(caption.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable private fun StockHoldingRow(row: JSONObject, symbol: String, total: BigDecimal?, stacked: Boolean, open: () -> Unit) {
+    val amount = row.costAmount()
+    val share = if (amount != null && total != null) amount.movePointRight(2).divide(total, 1, RoundingMode.HALF_UP)
+        .investmentText() + "%" else null
+    val cost = amount?.moneyText() ?: "—"
+    val quantity = row.folioNumber("quantity")?.display(6) ?: "—"
+    val price = row.folioNumber("cost_price")?.display(6) ?: "—"
+    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).heightIn(min = 50.dp).padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FolioTableCell(row.folioText("name") ?: symbol, row.folioText("name")?.let { symbol }, Modifier.weight(1.2f))
+            if (!stacked) FolioTableCell(quantity, price, Modifier.weight(1f), endAligned = true)
+            FolioTableCell(if (stacked) "成本 $cost" else cost, share?.let { if (stacked) "占比 $it" else it },
+                Modifier.weight(1f), endAligned = true)
+        }
+        if (stacked) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FolioTableCell("数量 $quantity", null, Modifier.weight(1.2f))
+            FolioTableCell("成本价 $price", null, Modifier.weight(1f), endAligned = true)
+        }
+    }
+}
+
+@Composable private fun FundHoldingList(data: JSONObject, holdings: List<JSONObject>, refresh: () -> Unit, navigate: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var byCode by rememberSaveable { mutableStateOf(false) }
     var pendingOnly by rememberSaveable { mutableStateOf(false) }
-    val pending = remember(holdings, funds) {
-        if (funds) holdings.filter { it.folioText("state") in setOf("pending_disclosure", "partial", "stale", "error") } else emptyList()
+    val pending = remember(holdings) {
+        holdings.filter { it.folioText("state") in setOf("pending_disclosure", "partial", "stale", "error") }
     }
-    val denominator = remember(data, funds) { if (funds) data.folioNumber("total_mv") else stockCostTotal(holdings) }
-    val comparable = remember(holdings, funds, denominator) {
-        denominator != null && denominator.signum() > 0 && (!funds || holdings.all { (it.folioNumber("mv")?.signum() ?: 0) >= 0 })
+    val denominator = remember(data) { data.folioNumber("total_mv") }
+    val comparable = remember(holdings, denominator) {
+        denominator != null && denominator.signum() > 0 && holdings.all { (it.folioNumber("mv")?.signum() ?: 0) >= 0 }
     }
     val visible = remember(holdings, query, byCode, pending, pendingOnly) {
         val source = if (pendingOnly && pending.isNotEmpty()) pending else holdings
-        val filtered = source.filter { listOfNotNull(it.folioText("code"), it.folioText("name")).any { v -> v.contains(query.trim(), ignoreCase = true) } }
-        if (byCode) filtered.sortedBy { it.folioText("code") } else filtered.sortedWith(compareByDescending<JSONObject> {
-            if (funds) it.folioNumber("mv") else it.costAmount()
-        }.thenBy { it.folioText("code") })
+        val filtered = source.filter { it.matchesHolding(query.trim()) }
+        if (byCode) filtered.sortedBy { it.folioText("code") }
+        else filtered.sortedWith(compareByDescending<JSONObject> { it.folioNumber("mv") }.thenBy { it.folioText("code") })
     }
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { FolioHeading(if (funds) "基金持仓" else "股票持仓", refresh) }
-        if (funds) item {
+        item { FolioHeading("基金持仓", refresh) }
+        item {
             FolioBanner("已估值基金市值 · CNY", data.folioNumber("total_mv")?.let { "¥" + it.moneyText() }, listOfNotNull(
                 shortDay(data.folioText("as_of"))?.let { "核算日期 · $it" },
                 "有估值 ${data.folioValue("valuation_count")} / ${data.folioValue("total_count")} 只"), emptyLabel = "暂无估值")
@@ -221,7 +308,7 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
         item { ShadowSearchBar(query, { query = it.take(120) }, "搜索名称或代码") }
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ShadowFilterChip(!byCode, { byCode = false }, label = { Text(if (funds) "按市值" else "按成本金额") })
+                ShadowFilterChip(!byCode, { byCode = false }, label = { Text("按市值") })
                 ShadowFilterChip(byCode, { byCode = true }, label = { Text("按代码") })
                 if (pending.isNotEmpty()) ShadowFilterChip(pendingOnly, { pendingOnly = !pendingOnly },
                     label = { Text("披露待核对 · ${pending.size}") })
@@ -230,21 +317,21 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
         if (visible.isEmpty()) item { ShadowEmptyState(Mark.Investment, if (query.isBlank()) "暂无持仓。" else "没有匹配的持仓。") }
         items(visible, key = { it.getString("code") }) { row ->
             val symbol = row.getString("code")
-            val amount = if (funds) row.folioNumber("mv") else row.costAmount()
+            val amount = row.folioNumber("mv")
             val share = if (comparable && amount != null && denominator != null && amount <= denominator)
                 amount.divide(denominator, 6, RoundingMode.HALF_UP) else null
-            ShadowCard(onClick = { navigate((if (funds) "fund/" else "stock/") + Uri.encode(symbol)) }, padding = 16.dp) {
+            ShadowCard(onClick = { navigate("fund/" + Uri.encode(symbol)) }, padding = 16.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(row.folioText("name") ?: symbol, style = MaterialTheme.typography.titleMedium)
-                    Text("$symbol · " + if (funds) row.folioValue("shares", " 份", 6) else "数量 " + row.folioValue("quantity", places = 6),
+                    Text("$symbol · " + row.folioValue("shares", " 份", 6),
                         style = MaterialTheme.typography.bodySmall)
-                    Text((if (funds) "市值 " else "持仓成本 ") + (amount?.moneyText()?.plus(" 元") ?: "暂无"), style = MaterialTheme.typography.titleMedium)
+                    Text("市值 " + (amount?.moneyText()?.plus(" 元") ?: "暂无"), style = MaterialTheme.typography.titleMedium)
                     if (share != null) {
-                        Text((if (funds) "已估值市值占比 " else "持仓成本占比 ") + share.movePointRight(2).display(1) + "%",
+                        Text("已估值市值占比 " + share.movePointRight(2).display(1) + "%",
                             style = MaterialTheme.typography.labelMedium)
                         CostShareBar(share)
                     }
-                    if (funds) navStatus[row.folioText("state")]?.let { FolioBadge(it, row.folioText("state") == "ready") }
+                    navStatus[row.folioText("state")]?.let { FolioBadge(it, row.folioText("state") == "ready") }
                 }
             }
         }

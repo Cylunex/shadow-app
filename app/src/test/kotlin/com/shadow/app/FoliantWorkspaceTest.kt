@@ -72,8 +72,8 @@ class FoliantWorkspaceTest {
         scroll("全部持仓")
         ui.onNodeWithText("全部持仓").performClick()
         ui.onNodeWithContentDescription("搜索名称或代码").performTextInput("证券乙")
-        scroll("持仓成本占比 66.7%")
-        ui.onNodeWithText("持仓成本占比 66.7%").assertIsDisplayed()
+        scroll("占比 66.7%")
+        ui.onNodeWithText("占比 66.7%").assertIsDisplayed()
         capture("股票成本占比")
         scroll("证券乙")
         ui.onNode(hasText("证券乙") and !hasSetTextAction()).performClick()
@@ -87,6 +87,19 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("证券甲").assertDoesNotExist()
         ui.onNode(hasSetTextAction() and hasText("证券乙")).assertExists()
         assertEquals(1, calls.count { it.first == "portfolio" })
+    }
+
+    @Test
+    @Config(qualifiers = "w392dp-h800dp-mdpi")
+    fun stockListPairsCostsAndKeepsValuationDated() {
+        val data = JSONObject(portfolio)
+        ui.setContent { BotTheme { HoldingPages("stocks", "", data, {}, {}, {}) } }
+        ui.onNodeWithText("组合市值（元）").assertIsDisplayed()
+        ui.onNodeWithText("74.36").assertIsDisplayed()
+        ui.onNodeWithText("估值截至", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("数量／单位成本").assertIsDisplayed()
+        ui.onNode(hasText("证券乙") and hasText("66.7%") and hasText("40")).assertIsDisplayed()
+        capture("股票持仓表")
     }
 
     @Test fun delayedFundNavAndInstallmentUseDifferentEvidenceAndSupportBack() {
@@ -195,6 +208,12 @@ class FoliantWorkspaceTest {
         render(read = { _, _ -> data })
         scroll("已知持仓成本 · 40 元（1 / 2 只）")
         ui.onAllNodes(hasText("成本占比", substring = true)).assertCountEquals(0)
+        scroll("全部持仓")
+        ui.onNodeWithText("全部持仓").performClick()
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("成本已知 1 / 2 只", substring = true))
+        scroll("证券甲")
+        ui.onNode(hasText("证券甲") and hasText("成本 —")).assertIsDisplayed()
+        ui.onAllNodes(hasText("占比 ", substring = true)).assertCountEquals(0)
     }
 
     @Test fun intradayObservationsKeepTheSavedActionAndDataQualityTogether() {

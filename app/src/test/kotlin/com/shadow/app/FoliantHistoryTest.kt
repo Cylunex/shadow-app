@@ -21,6 +21,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w320dp-h640dp-mdpi", application = Application::class)
@@ -106,6 +108,51 @@ class FoliantHistoryTest {
         ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("示例股票 32"))
         ui.onNodeWithText("示例股票 32").performClick()
         assertEquals(32L, opened)
+    }
+
+    @Test
+    @Config(qualifiers = "w392dp-h800dp-mdpi")
+    fun recentSellFilterSkipsNonmatchingPagesAndUsesShanghaiDates() {
+        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+        val first = trade(4).put("trade_time", "${today.minusDays(1)}T15:01:00+08:00")
+        val boundary = trade(3).put("trade_type", "卖出").put("trade_time", "${today.minusDays(7)}T16:01:00Z")
+        val older = trade(2).put("trade_type", "卖出").put("trade_time", "${today.minusDays(7)}T15:59:00Z")
+        val calls = mutableListOf<Pair<String, String>>()
+        val cursor = "v1.123.4"
+        ui.setContent {
+            BotTheme {
+                FoliantTradesBrowser("000001", { path, query ->
+                    calls += path to query
+                    when (path) {
+                        "trades" -> JSONObject().put("records", JSONArray().put(first)).put("next_cursor", cursor)
+                        "trades?cursor=$cursor" -> JSONObject().put("records", JSONArray().put(boundary).put(older))
+                            .put("next_cursor", "v1.122.2")
+                        else -> error("Already past the selected range: $path")
+                    }
+                }, {}, { fail(it.message) })
+            }
+        }
+        ui.onNodeWithText("全部日期").performClick()
+        ui.onNodeWithText("近一周").performClick()
+        ui.onNodeWithText("全部方向").performClick()
+        ui.onNodeWithText("卖出").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("示例股票 3").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText(today.minusDays(6).toString()).assertIsDisplayed()
+        ui.onNode(hasText("示例股票 3") and hasText("8.1265") and hasText("100") and hasText("812.65")).assertIsDisplayed()
+        ui.onNodeWithText("示例股票 4").assertDoesNotExist()
+        ui.onNodeWithText("示例股票 2").assertDoesNotExist()
+        ui.onNodeWithText("更多成交").assertDoesNotExist()
+        assertEquals(listOf("trades" to "000001", "trades?cursor=$cursor" to "000001"), calls)
+        ui.onNode(hasClickAction() and hasText("卖出") and !hasText("示例股票 3")).performClick()
+        ui.onNodeWithText("全部方向").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("更多成交").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("更多成交").performClick()
+        ui.onNodeWithText("示例股票 4").assertIsDisplayed()
+        ui.onNodeWithText("示例股票 3").assertIsDisplayed()
+        capture("成交记录表")
+        ui.runOnIdle { appearancePreferences(ui.activity).edit().putString("theme", "Dark").apply() }
+        capture("成交记录表-dark")
+        ui.runOnIdle { appearancePreferences(ui.activity).edit().putString("theme", "Light").apply() }
     }
 
     @Test fun aDeniedContinuationRetractsTheListAndMismatchedDetailCannotBeShared() {

@@ -2,15 +2,18 @@ package com.shadow.app
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import java.math.MathContext
@@ -23,6 +26,29 @@ import java.math.MathContext
         -1 -> Color(if (dark) 0xFF7CC4A0 else 0xFF286F50)
         else -> colors.onSurfaceVariant
     }
+}
+
+@Composable internal fun FolioTableCell(
+    primary: String, secondary: String?, modifier: Modifier, endAligned: Boolean = false,
+    secondaryColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
+    val align = if (endAligned) TextAlign.End else TextAlign.Start
+    Column(modifier, horizontalAlignment = if (endAligned) Alignment.End else Alignment.Start) {
+        Text(primary, textAlign = align,
+            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
+        if (secondary != null) Text(secondary, textAlign = align, color = secondaryColor,
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+    }
+}
+
+@Composable internal fun FolioTableHeader(vararg columns: Pair<String, Float>) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        columns.forEachIndexed { index, (label, width) ->
+            Text(label, Modifier.weight(width), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium, textAlign = if (index == 0) TextAlign.Start else TextAlign.End)
+        }
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 @Composable internal fun FolioMetrics(vararg metrics: Pair<String, String>, changes: Map<String, BigDecimal?> = emptyMap()) {

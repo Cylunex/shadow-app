@@ -2,21 +2,25 @@ package com.shadow.app
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.ApiFailure
 import kotlinx.coroutines.CancellationException
@@ -68,7 +72,25 @@ internal data class TradeTime(val day: String, val time: String) {
 
 private data class DatedTrade(val id: Long, val stamp: TradeTime, val row: JSONObject) {
     val side = row.folioText("trade_type") ?: "方向未记录"
+    val date = runCatching { LocalDate.parse(stamp.day) }.getOrNull()
 }
+
+private enum class TradePeriod(val label: String) {
+    ALL("全部日期"), WEEK("近一周"), MONTH("近一月"), QUARTER("近三月");
+
+    fun start(today: LocalDate): LocalDate? = when (this) {
+        ALL -> null
+        WEEK -> today.minusDays(6)
+        MONTH -> today.minusMonths(1)
+        QUARTER -> today.minusMonths(3)
+    }
+}
+
+private enum class TradeDirection(val label: String) {
+    ALL("全部方向"), BUY("买入"), SELL("卖出")
+}
+
+private data class TradeFilters(val query: String, val start: LocalDate?, val direction: TradeDirection)
 
 private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
 
@@ -80,21 +102,26 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     var input by rememberSaveable(initialQuery) { mutableStateOf(initialQuery.take(120)) }
     val query = input.trim()
     var daily by rememberSaveable { mutableStateOf(initialQuery.isBlank()) }
-    var expanded by rememberSaveable(query) { mutableStateOf<String?>(null) }
+    var period by rememberSaveable { mutableStateOf(TradePeriod.ALL) }
+    var direction by rememberSaveable { mutableStateOf(TradeDirection.ALL) }
+    val today = LocalDate.now(tradingZone)
+    val start = period.start(today)
+    val filters = TradeFilters(query, start, direction)
+    var expanded by rememberSaveable(filters) { mutableStateOf<String?>(null) }
     val readLatest by rememberUpdatedState(read)
     val deny by rememberUpdatedState(onDenied)
     val list = rememberLazyListState()
-    var anchor by rememberSaveable(query) { mutableIntStateOf(-1) }
-    var offset by rememberSaveable(query) { mutableIntStateOf(0) }
-    var depth by rememberSaveable(query) { mutableIntStateOf(1) }
-    var loaded by remember(query) { mutableIntStateOf(0) }
-    var rows by remember(query) { mutableStateOf(emptyList<DatedTrade>()) }
-    var next by remember(query) { mutableStateOf<String?>(null) }
-    var busy by remember(query) { mutableStateOf(true) }
-    var error by remember(query) { mutableStateOf<String?>(null) }
-    var retry by remember(query) { mutableIntStateOf(0) }
-    val seen = remember(query) { mutableSetOf<String>() }
-    LaunchedEffect(query, depth, retry) {
+    var anchor by rememberSaveable(filters) { mutableIntStateOf(-1) }
+    var offset by rememberSaveable(filters) { mutableIntStateOf(0) }
+    var depth by rememberSaveable(filters) { mutableIntStateOf(1) }
+    var loaded by remember(filters) { mutableIntStateOf(0) }
+    var rows by remember(filters) { mutableStateOf(emptyList<DatedTrade>()) }
+    var next by remember(filters) { mutableStateOf<String?>(null) }
+    var busy by remember(filters) { mutableStateOf(true) }
+    var error by remember(filters) { mutableStateOf<String?>(null) }
+    var retry by remember(filters) { mutableIntStateOf(0) }
+    val seen = remember(filters) { mutableSetOf<String>() }
+    LaunchedEffect(filters, depth, retry) {
         busy = true
         error = null
         try {
@@ -113,11 +140,17 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                 }
                 val after = if (page.isNull("next_cursor")) null else page.getString("next_cursor")
                 check(after == null || tradeCursor.matches(after) && after != cursor && after !in seen) { "成交分页已变化，请刷新。" }
+                val matches = batch.filter { trade ->
+                    (direction == TradeDirection.ALL || direction.label == trade.side) &&
+                        (start == null || trade.date != null && trade.date in start..today)
+                }
                 pages[key] = page
-                rows = (rows + batch).distinctBy(DatedTrade::id)
+                rows = (rows + matches).distinctBy(DatedTrade::id)
                 cursor?.let(seen::add)
-                next = after
-                loaded++
+                // The server sorts by actual trade time, newest first.
+                val olderThanPeriod = start != null && batch.any { it.date != null && it.date < start }
+                next = after.takeUnless { olderThanPeriod }
+                if (matches.isNotEmpty() || next == null) loaded++
             }
         } catch (cancel: CancellationException) {
             throw cancel
@@ -137,8 +170,8 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     }
     val byDay = remember(rows) { rows.groupBy { it.stamp.day } }
     val windowWidth = LocalWindowInfo.current.containerSize.width
-    val stackAmount = with(LocalDensity.current) { windowWidth.toDp() / fontScale < 360.dp }
-    LaunchedEffect(query, byDay, busy, error) {
+    val stacked = with(LocalDensity.current) { (windowWidth.toDp() - 32.dp) / fontScale < 280.dp }
+    LaunchedEffect(filters, byDay, busy, error) {
         if (!busy && error == null && anchor >= 0) {
             val recordCount = if (daily) byDay[expanded]?.size ?: 0 else rows.size
             val target = anchor.coerceAtMost(recordCount + byDay.size)
@@ -147,8 +180,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
             anchor = -1
         }
     }
-    LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
         item(key = "search") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FolioHeading("成交记录", refresh = {
@@ -157,35 +189,35 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                     depth = 1; retry++; anchor = 0; offset = 0
                 }, enabled = !busy)
                 ShadowSearchBar(input, { input = it.take(120) }, "搜索成交")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TradeFilterMenu(period, TradePeriod.entries, TradePeriod::label) { period = it }
+                    TradeFilterMenu(direction, TradeDirection.entries, TradeDirection::label) { direction = it }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ShadowFilterChip(daily, { daily = true }, label = { Text("按日汇总") })
                     ShadowFilterChip(!daily, { daily = false }, label = { Text("逐笔明细") })
                 }
+                if (!daily && !stacked && rows.isNotEmpty()) TradeTableHeader()
             }
         }
         for ((day, batch) in byDay) {
             item(key = "day/$day") {
-                if (daily) DailyTradeTotals(day, batch, expanded == day) { expanded = if (expanded == day) null else day }
-                else Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    Text(day, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                    val counts = remember(batch) { batch.groupingBy(DatedTrade::side).eachCount() }
-                    Text("已载入 · " + counts.entries.joinToString("  /  ") { "${it.key} ${it.value} 笔" },
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                if (daily) {
+                    DailyTradeTotals(day, batch, expanded == day, includeNet = direction == TradeDirection.ALL) {
+                        expanded = if (expanded == day) null else day
+                    }
+                    if (expanded == day && !stacked) TradeTableHeader()
+                } else Text(day, Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (daily && expanded != day) continue
-            itemsIndexed(batch, key = { _, trade -> trade.id }) { index, trade ->
-                if (index > 0) ShadowRowDivider()
-                val row = trade.row
-                val amount = row.folioNumber("amount")?.let { it.moneyText() + " 元" }.orEmpty()
-                val details = listOfNotNull(row.folioText("trade_type"), row.folioText("code"), trade.stamp.time).joinToString(" · ")
-                ShadowRow(Mark.Investment, row.folioText("name") ?: row.folioText("code") ?: "成交记录",
-                    note = if (stackAmount && amount.isNotEmpty()) "$amount\n$details" else details,
-                    value = if (stackAmount) "" else amount, titleMaxLines = 2) {
+            items(batch, key = { it.id }) { trade ->
+                ExecutionRow(trade, stacked) {
                     anchor = list.firstVisibleItemIndex
                     offset = list.firstVisibleItemScrollOffset
                     onOpen(trade.id)
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
         item {
@@ -194,14 +226,59 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                 error != null -> Column { Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = { retry++ }) { Text("重试") } }
                 next != null -> OutlinedButton(onClick = { depth = loaded + 1 }) { Text("更多成交") }
-                rows.isEmpty() -> ShadowEmptyState(Mark.Investment, if (query.isBlank()) "暂无成交记录" else "没有匹配的成交记录")
+                rows.isEmpty() -> ShadowEmptyState(Mark.Investment,
+                    if (query.isBlank() && start == null && direction == TradeDirection.ALL) "暂无成交记录" else "没有匹配的成交记录")
             }
         }
 
     }
 }
 
-@Composable private fun DailyTradeTotals(day: String, rows: List<DatedTrade>, expanded: Boolean, toggle: () -> Unit) {
+@Composable private fun <T> TradeFilterMenu(selection: T, options: List<T>, label: (T) -> String, select: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        ShadowFilterChip(selection != options.first(), { open = true }, label = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label(selection))
+                Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(16.dp))
+            }
+        })
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(text = { Text(label(option)) }, onClick = { open = false; select(option) })
+            }
+        }
+    }
+}
+
+@Composable private fun TradeTableHeader() {
+    FolioTableHeader("证券／时间" to 1.3f, "价格／数量" to .9f, "成交额／方向" to 1f)
+}
+
+@Composable private fun ExecutionRow(trade: DatedTrade, stacked: Boolean, open: () -> Unit) {
+    val row = trade.row
+    val code = row.folioText("code")
+    val name = row.folioText("name") ?: code ?: "成交记录"
+    val identity = listOfNotNull(code?.takeUnless { it == name }, trade.stamp.time).joinToString(" · ")
+    val price = row.folioNumber("price").investmentText()
+    val quantity = row.folioNumber("quantity").investmentText()
+    val amount = row.folioNumber("amount").investmentText()
+    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).heightIn(min = 50.dp).padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FolioTableCell(name, identity, Modifier.weight(1.3f))
+            if (!stacked) FolioTableCell(price, quantity, Modifier.weight(.9f), endAligned = true)
+            FolioTableCell(if (stacked && amount != "—") "$amount 元" else amount, trade.side, Modifier.weight(1f), endAligned = true,
+                secondaryColor = investmentTradeColor(trade.side))
+        }
+        if (stacked) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FolioTableCell("成交价 $price", null, Modifier.weight(1.3f))
+            FolioTableCell("成交量 $quantity", null, Modifier.weight(1f), endAligned = true)
+        }
+    }
+}
+
+@Composable private fun DailyTradeTotals(day: String, rows: List<DatedTrade>, expanded: Boolean, includeNet: Boolean, toggle: () -> Unit) {
     val sides = remember(rows) { rows.groupBy(DatedTrade::side) }
     val amounts = remember(sides) {
         sides.mapValues { (_, trades) ->
@@ -212,21 +289,23 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     val denominator = amounts.values.filterNotNull().fold(BigDecimal.ZERO, BigDecimal::add)
     val comparable = denominator.signum() > 0 && amounts.values.all { it != null && it.signum() >= 0 }
     val buySell = comparable && sides.keys.all { it == "买入" || it == "卖出" }
-    ShadowCard(onClick = toggle, padding = 16.dp) {
+    ShadowCard(Modifier.padding(bottom = 8.dp), onClick = toggle, padding = 12.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(day, style = MaterialTheme.typography.titleLarge)
             Text("已载入 ${rows.size} 笔", style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (buySell) {
+            if (includeNet && buySell) {
                 val buy = amounts["买入"] ?: BigDecimal.ZERO
                 val sell = amounts["卖出"] ?: BigDecimal.ZERO
                 val difference = buy - sell
-                val label = when (difference.signum()) { 1 -> "净买入成交额"; -1 -> "净卖出成交额"; else -> "买卖成交额差" }
-                Text("$label ${difference.abs().moneyText()} 元", style = MaterialTheme.typography.titleMedium)
+                val netSide = when (difference.signum()) { 1 -> "买入"; -1 -> "卖出"; else -> "" }
+                val label = if (netSide.isEmpty()) "买卖成交额差" else "净${netSide}成交额"
+                Text("$label ${difference.abs().moneyText()} 元", style = MaterialTheme.typography.titleMedium,
+                    color = investmentTradeColor(netSide))
                 Row(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape)) {
-                    for ((amount, mark) in listOf(buy to Mark.Investment, sell to Mark.Assistant)) {
+                    for ((amount, side) in listOf(buy to "买入", sell to "卖出")) {
                         val share = amount.divide(denominator, MathContext.DECIMAL64).toFloat()
-                        if (share > 0) Spacer(Modifier.weight(share).fillMaxHeight().background(mark.ink))
+                        if (share > 0) Spacer(Modifier.weight(share).fillMaxHeight().background(investmentTradeColor(side)))
                     }
                 }
             }
@@ -234,14 +313,24 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                 val amount = amounts[side]
                 val label = amount?.let { "${it.investmentText()} 元" } ?: "金额未完整"
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val color = when (side) { "买入" -> Mark.Investment.ink; "卖出" -> Mark.Assistant.ink; else -> Mark.Overview.ink }
-                    Spacer(Modifier.size(8.dp).background(color, CircleShape))
-                    Text("$side ${trades.size} 笔 · $label", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.size(8.dp).background(investmentTradeColor(side), CircleShape))
+                    Text("$side ${trades.size} 笔 · $label", style = MaterialTheme.typography.bodyMedium,
+                        color = investmentTradeColor(side))
                 }
             }
             Text(if (expanded) "收起明细" else "查看逐笔明细", style = MaterialTheme.typography.labelLarge,
                 color = Mark.Investment.ink)
         }
+    }
+}
+
+@Composable private fun investmentTradeColor(side: String): Color {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.surface.luminance() < .4f
+    return when (side) {
+        "买入" -> Color(if (dark) 0xFFFF7075 else 0xFFBD2631)
+        "卖出" -> Color(if (dark) 0xFF52D683 else 0xFF087741)
+        else -> colors.onSurfaceVariant
     }
 }
 
@@ -297,15 +386,17 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                 }
             } else Column(Modifier.fillMaxSize()) {
                 val stamp = TradeTime.parse(row.folioText("trade_time"))
+                val side = row.folioText("trade_type") ?: "方向未记录"
                 LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    item { FolioBanner(row.folioText("name") ?: "成交记录", row.folioNumber("amount")?.let { it.moneyText() + " 元" },
-                        listOf(listOfNotNull(row.folioText("code"), row.folioText("trade_type")).joinToString(" · ")), emptyLabel = "金额未提供") }
-                item { InvestmentFact("成交时间（北京时间）", "${stamp.day}  ${stamp.time}") }
-                item { FolioMetrics("成交价（元）" to row.folioNumber("price").investmentText(),
-                    "成交数量" to row.folioNumber("quantity").investmentText()) }
-                item { FolioMetrics("佣金（元）" to row.folioNumber("commission").investmentText(),
-                    "税费（元）" to row.folioNumber("tax").investmentText()) }
-                item { InvestmentFact("成交编号", tradeId.toString()) }
+                    item { FolioBanner(row.folioText("name") ?: "成交记录", row.folioNumber("amount")?.let { it.investmentText() + " 元" },
+                        listOfNotNull(row.folioText("code")), emptyLabel = "金额未提供") }
+                    item { InvestmentFact("成交方向", side, investmentTradeColor(side)) }
+                    item { InvestmentFact("成交时间（北京时间）", "${stamp.day}  ${stamp.time}") }
+                    item { FolioMetrics("成交价（元）" to row.folioNumber("price").investmentText(),
+                        "成交数量" to row.folioNumber("quantity").investmentText()) }
+                    item { FolioMetrics("佣金（元）" to row.folioNumber("commission").investmentText(),
+                        "税费（元）" to row.folioNumber("tax").investmentText()) }
+                    item { InvestmentFact("成交编号", tradeId.toString()) }
                 }
                 AskAssistantBar(label = if (asking) "正在核对账本…" else "问助手", enabled = !asking) {
                     if (!asking) {
