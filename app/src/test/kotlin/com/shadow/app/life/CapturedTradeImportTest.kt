@@ -1,0 +1,47 @@
+package com.shadow.app.life
+
+import com.shadow.life.InvestmentEvidence
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class CapturedTradeImportTest {
+    private val compact = """
+        {"version":1,"scene":"Trades","columns":["证券名称","成交时间","成交价","成交量","买卖方向","成交额"],
+         "rows":[["测试证券","10:08:02","16.080","700","卖出","11256.000"]]}
+    """.trimIndent()
+
+    @Test fun copiesTheExecutedSaleWithShanghaiDateAndStableRequestKey() {
+        val source = JSONObject(compact).put("today_trades", true).toString()
+        val evidence = InvestmentEvidence.from(source, "2026-12-04")
+        val request = evidence.capturedTradeImport()
+        assertEquals("2026-12-04T10:08:02+08:00", request.body.getJSONArray("rows").getJSONObject(0).getString("trade_time"))
+        val fill = request.body.getJSONArray("rows").getJSONObject(0)
+        assertEquals("卖出", fill.getString("trade_type"))
+        assertEquals("16.08", fill.getString("price"))
+        assertEquals(700, fill.getInt("quantity"))
+        assertEquals("11256", fill.getString("amount"))
+        assertEquals(request.key, InvestmentPages.restore(evidence.originalSource().toString()).evidence.capturedTradeImport().key)
+        assertEquals("Foliant 已新增 0 笔，跳过已录入 1 笔。",
+            request.summary(JSONObject("""{"status":"complete","imported":0,"skipped_existing":1}""")))
+    }
+
+    @Test fun doesNotUseTheCaptureDateForAnUndatedHistoryListOrInventSeconds() {
+        assertThrows(IllegalArgumentException::class.java) {
+            InvestmentEvidence.from(compact, "2026-12-04").capturedTradeImport()
+        }
+        val dated = InvestmentEvidence.from(compact, "2026-12-04")
+            .capturedTradeImport(LocalDate.parse("2026-11-30"))
+        assertEquals("2026-11-30T10:08:02+08:00", dated.body.getJSONArray("rows").getJSONObject(0).getString("trade_time"))
+        val missingSeconds = JSONObject(compact.replace("10:08:02", "10:08")).put("today_trades", true)
+        assertThrows(IllegalArgumentException::class.java) {
+            InvestmentEvidence.from(missingSeconds.toString(), "2026-12-04").capturedTradeImport()
+        }
+    }
+}

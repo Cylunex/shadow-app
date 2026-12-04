@@ -69,6 +69,10 @@ class InvestmentShakeTest {
             listOf("样本科技", "09:38:42", "12.340", "200", "买入", "2468.000"),
             listOf("样本科技", "14:01:05", "12.340", "200", "卖出", "2468.000"),
         ), InvestmentEvidence.from(snapshot.json().toString(), "2026-12-04").rows)
+        assertFalse(snapshot.todayTrades)
+        assertTrue(requireNotNull(investmentSnapshot(scene.pkg, page.map {
+            if (it.text == "当日成交") it.copy(selected = true) else it
+        })).todayTrades)
         assertNull(investmentSnapshot(scene.pkg, page.map { it.copy(viewId = null) }))
         assertNull(investmentSnapshot(scene.pkg, headings + first))
         assertNull(investmentSnapshot("com.tencent.mm", page))

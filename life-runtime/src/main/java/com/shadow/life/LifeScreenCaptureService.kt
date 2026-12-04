@@ -248,8 +248,9 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
    val snapshot=boxes?.let{investmentSnapshot(pkg,it)}
    if(snapshot!=null) {
      if(!InvestmentShake.enabled(this,owner,snapshot.scene)){feedback("此投资列表的摇一摇尚未开启。");return}
-     val target=lifeWorkspaceIntent(this,"com.shadow.life.INVESTMENT_PREVIEW_ACTIVITY").bindCaptureOwner(owner)
-       .putExtra("investment_snapshot",snapshot.json().toString()).putExtra("investment_date",java.time.LocalDate.now().toString())
+	     val zone = if (snapshot.scene == InvestmentScene.Trades) ZoneId.of("Asia/Shanghai") else ZoneId.systemDefault()
+	     val target=lifeWorkspaceIntent(this,"com.shadow.life.INVESTMENT_PREVIEW_ACTIVITY").bindCaptureOwner(owner)
+	       .putExtra("investment_snapshot",snapshot.json().toString()).putExtra("investment_date",java.time.LocalDate.now(zone).toString())
        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
      startActivity(target)
      return

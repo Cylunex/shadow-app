@@ -39,7 +39,8 @@ internal data class InvestmentPages(
 
     /** Only compare the last screen's suffix with the new screen's prefix, preserving repeated fills. */
     fun next(page: InvestmentEvidence): InvestmentPages {
-        require(evidence.scene == page.scene && evidence.columns == page.columns && evidence.date == page.date) {
+        require(evidence.scene == page.scene && evidence.columns == page.columns && evidence.date == page.date &&
+            evidence.todayTrades == page.todayTrades) {
             "这屏的来源、列名或采集日期已变化。先收存现有草稿，再开始新列表。"
         }
         val last = screens.last()

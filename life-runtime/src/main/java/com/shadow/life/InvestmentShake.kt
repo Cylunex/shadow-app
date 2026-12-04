@@ -77,8 +77,10 @@ private fun matchesScene(scene:InvestmentScene,keys:Set<String>):Boolean {
     }
 }
 
-internal data class InvestmentSnapshot(val scene:InvestmentScene,val columns:List<String>,val rows:List<List<String>>) {
+internal data class InvestmentSnapshot(val scene:InvestmentScene,val columns:List<String>,val rows:List<List<String>>,
+                                       val todayTrades: Boolean = false) {
     fun json()=JSONObject().put("version",1).put("scene",scene.name).put("columns",JSONArray(columns)).put("rows",JSONArray(rows.map{JSONArray(it)}))
+        .apply { if (todayTrades) put("today_trades", true) }
 }
 
 private fun fundName(text:String)=namePattern.matches(text) && text !in InvestmentScene.Funds.markers &&
@@ -115,6 +117,10 @@ private fun compactHexinTrades(boxes: List<OrderTextBox>, headerBottom: Int): In
 internal fun investmentSnapshot(pkg:String,boxes:List<OrderTextBox>):InvestmentSnapshot? {
     val candidates=InvestmentScene.entries.filter { s->s.pkg==pkg && boxes.any { it.text.trim() in s.markers } }
     if(candidates.isEmpty())return null
+    val todayTabs = boxes.filter { it.text.trim() in setOf("当日成交", "今日成交") }
+    val historyTabs = boxes.filter { it.text.trim() == "历史成交" }
+    val todayTrades = todayTabs.isNotEmpty() && (historyTabs.isEmpty() ||
+        (todayTabs.any { it.selected } && historyTabs.none { it.selected }))
     val lines=mutableListOf<MutableList<OrderTextBox>>()
     for(box in boxes.sortedBy(::center)){
         val line=lines.lastOrNull()
@@ -125,7 +131,8 @@ internal fun investmentSnapshot(pkg:String,boxes:List<OrderTextBox>):InvestmentS
         val compactHeader = lines.firstOrNull { line ->
             line.sortedBy { it.x }.map { header(it.text) } == listOf("成交时间", "成交价", "成交数量", "成交金额")
         }
-        if (compactHeader != null) compactHexinTrades(boxes, compactHeader.maxOf { it.bottom })?.let { return it }
+        if (compactHeader != null) compactHexinTrades(boxes, compactHeader.maxOf { it.bottom })
+            ?.let { return it.copy(todayTrades = todayTrades) }
     }
     fun parse(table:List<Heading>, row:List<OrderTextBox>, level:Int):List<String>? {
         val columns=table.filter { level<it.keys.size }
@@ -173,12 +180,15 @@ internal fun investmentSnapshot(pkg:String,boxes:List<OrderTextBox>):InvestmentS
                 rows+=top+next
             } else rows+=top
         }
-        if(rows.isNotEmpty())return InvestmentSnapshot(scene,(if(fundCards)listOf("基金名称") else emptyList()) +labels,rows)
+        if(rows.isNotEmpty())return InvestmentSnapshot(scene,(if(fundCards)listOf("基金名称") else emptyList()) +labels,
+            rows, scene == InvestmentScene.Trades && todayTrades)
     }
     return null
 }
 
-data class InvestmentEvidence(val scene:InvestmentScene,val columns:List<String>,val rows:List<List<String>>,val date:LocalDate){
+data class InvestmentEvidence(val scene:InvestmentScene,val columns:List<String>,val rows:List<List<String>>,
+                              val date:LocalDate, val todayTrades: Boolean = false){
+    val fieldNames: List<String> get() = columns.map { requireNotNull(header(it)) }
     companion object {
         fun from(encoded:String,on:String):InvestmentEvidence {
             require(encoded.length<=60_000)
@@ -190,10 +200,11 @@ data class InvestmentEvidence(val scene:InvestmentScene,val columns:List<String>
             require(keys.distinct().size==keys.size && matchesScene(scene,keys.toSet()))
             val rows=obj.getJSONArray("rows").let{a->List(a.length()){strings(a.getJSONArray(it))}}
             require(rows.size in 1..300 && rows.all{it.size==keys.size && it.zip(keys).all{(value,key)->acceptable(key,value)}})
-            return InvestmentEvidence(scene,columns,rows,LocalDate.parse(on)).also{require(it.originalSource().toString().length<=20_000)}
+            val todayTrades = scene == InvestmentScene.Trades && obj.optBoolean("today_trades")
+            return InvestmentEvidence(scene,columns,rows,LocalDate.parse(on),todayTrades).also{require(it.originalSource().toString().length<=20_000)}
         }
     }
-    fun originalSource():JSONObject=InvestmentSnapshot(scene,columns,rows).json().put("package",scene.pkg).put("captured_on",date.toString())
+    fun originalSource():JSONObject=InvestmentSnapshot(scene,columns,rows,todayTrades).json().put("package",scene.pkg).put("captured_on",date.toString())
     fun command(owner:ProductSession):Pair<String,JSONObject> {
         val source=originalSource().toString()
         val key=investmentDigest(JSONArray(listOf(owner.apiBase,owner.issuer,owner.environmentId,owner.accountId,owner.subjectId,source)).toString())

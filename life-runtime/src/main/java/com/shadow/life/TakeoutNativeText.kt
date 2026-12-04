@@ -28,7 +28,7 @@ internal fun readTakeoutNodeBoxes(root:TakeoutTextNode,width:Int,height:Int):Lis
     val right=(b.x+b.width).coerceAtMost(width);val bottom=b.bottom.coerceAtMost(height)
     // A whole card's description has no reliable per-line geometry; do not invent positions.
     if(text.length<=300&&!text.contains('\n')&&right>x&&bottom>y&&b.height<=height*.12)
-     result+=OrderTextBox(x,y,right-x,bottom-y,text,b.viewId)
+     result+=OrderTextBox(x,y,right-x,bottom-y,text,b.viewId,b.selected)
    }
    return true
   }finally{node.release()}
@@ -44,7 +44,9 @@ private class AndroidTakeoutNode(private val node:AccessibilityNodeInfo):Takeout
  override val text get()=node.text?.toString()
  override val description get()=node.contentDescription?.toString()
  override val childCount get()=node.childCount
- override val bounds get()=Rect().also(node::getBoundsInScreen).let{OrderTextBox(it.left,it.top,it.width(),it.height(),"",node.viewIdResourceName)}
+ override val bounds get()=Rect().also(node::getBoundsInScreen).let{
+  OrderTextBox(it.left,it.top,it.width(),it.height(),"",node.viewIdResourceName,node.isSelected || node.isChecked)
+ }
  override fun child(index:Int)=node.getChild(index)?.let(::AndroidTakeoutNode)
  override fun release(){node.recycle()}
 }

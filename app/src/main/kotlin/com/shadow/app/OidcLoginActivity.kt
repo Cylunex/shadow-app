@@ -33,6 +33,7 @@ class OidcLoginActivity : ComponentActivity() {
     private var message by mutableStateOf("正在打开统一登录…")
     private var loginFailed by mutableStateOf(false)
     private val foliant get() = intent.getBooleanExtra("foliant", false)
+    private val foliantTradeImport get() = foliant && intent.getBooleanExtra("foliant-trade-import", false)
     private val domain get() = if (foliant) "foliant" else "losna"
     private val attemptFile get() = if (foliant) "foliant-login" else "oidc-login"
     private var attemptId = ""
@@ -71,7 +72,7 @@ class OidcLoginActivity : ComponentActivity() {
         }
         scope.launch {
             try {
-                val config = if (foliant) FoliantClient.config() else {
+                val config = if (foliant) FoliantClient.config(foliantTradeImport) else {
                     val base = HttpProductApi.normalizeBase(requireNotNull(intent.getStringExtra("base")))
                     val current = store.read()
                     require(current.pending.isEmpty() || current.session?.let { it.baseUrl == base && it.gateway == null } == true) { "请先处理原服务的待发记录。" }
@@ -93,7 +94,11 @@ class OidcLoginActivity : ComponentActivity() {
                         require(document.optJSONArray("code_challenge_methods_supported")?.let { (0 until it.length()).any { i -> it.getString(i) == "S256" } } == true)
                         require(!document.optBoolean("require_pushed_authorization_requests")) { "当前认证要求暂不支持的登录方式。" }
                         val request = AuthorizationRequest.Builder(discovery, config.clientId, ResponseTypeValues.CODE, Uri.parse(if (foliant) FoliantClient.redirect else OIDC_REDIRECT))
-                            .setScope(if (foliant) FoliantClient.scope else "openid profile offline_access").setAdditionalParameters(mapOf("resource" to config.resource)).build()
+                            .setScope(when {
+                                foliantTradeImport -> FoliantClient.tradeScope
+                                foliant -> FoliantClient.scope
+                                else -> "openid profile offline_access"
+                            }).setAdditionalParameters(mapOf("resource" to config.resource)).build()
                         check(request.codeVerifier != null && request.nonce != null && request.state != null)
                         check(com.shadow.auth.BrowserLogin.owns(this@OidcLoginActivity, domain, attemptId))
                         store.writePrivate(attemptFile, JSONObject().put("id", attemptId).put("created", System.currentTimeMillis())
@@ -106,6 +111,7 @@ class OidcLoginActivity : ComponentActivity() {
                 }, OidcConnections)
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) { failed(when {
+                error is ApiFailure && foliant -> error.message ?: "Foliant 登录暂不可用。"
                 error is ApiFailure && error.status in setOf(401, 404) -> "当前服务尚未启用统一登录，可返回使用口令连接。"
                 error is IllegalArgumentException -> error.message ?: "登录地址无效。"
                 else -> "统一认证暂不可用，请检查网络后重试。"
@@ -142,7 +148,7 @@ class OidcLoginActivity : ComponentActivity() {
                         val base = attempt.getString("base")
                         if (foliant) {
                             check(base == FoliantClient.base && attempt.getString("issuer") == com.shadow.life.BuildConfig.SHADOW_OIDC_ISSUER)
-                            FoliantClient.admit(store, requireNotNull(tokens.accessToken), auth.jsonSerializeString(), attemptId)
+                            FoliantClient.admit(store, requireNotNull(tokens.accessToken), auth.jsonSerializeString(), attemptId, foliantTradeImport)
                             setResult(RESULT_OK)
                             finish()
                             return@launch
@@ -169,6 +175,7 @@ class OidcLoginActivity : ComponentActivity() {
                         finish()
                     } catch (error: CancellationException) { throw error }
                     catch (error: Exception) { failed(when {
+                        error is ApiFailure && foliant -> error.message ?: "Foliant 登录暂不可用。"
                         error is ApiFailure && error.status == 403 -> "此账号未获准访问当前伙伴，请使用已绑定的本人账号。"
                         error is IllegalArgumentException -> error.message ?: "无法保存登录。"
                         else -> "登录尚未完成，请检查网络后重试。"
