@@ -22,25 +22,21 @@ private val captureSections = linkedMapOf(
     "reviews" to "回顾", "sources" to "采集来源", "search" to "搜索", "archive" to "归档"
 )
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun CaptureSectionSelector(section: String, select: (String) -> Unit, allowSearch: Boolean) {
+@Composable internal fun CaptureSectionSelector(section: String, select: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box {
-            FilledTonalButton(onClick = { expanded = true }) {
-                Text(captureSections.getValue(section))
-                Icon(Icons.Outlined.KeyboardArrowDown, "切换采集页面")
-            }
-            DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-                for ((id, title) in captureSections) DropdownMenuItem(text = { Text(title) }, onClick = {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        OutlinedButton(onClick = { expanded = true }) {
+            Text(captureSections.getValue(section), style = MaterialTheme.typography.labelLarge)
+            Icon(Icons.Outlined.KeyboardArrowDown, "切换采集页面", Modifier.size(18.dp))
+        }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            for ((id, title) in captureSections) {
+                if (id == "sources" || id == "search") continue
+                DropdownMenuItem(text = { Text(title) }, onClick = {
                     expanded = false
                     select(id)
                 }, trailingIcon = { if (id == section) Icon(Icons.Outlined.Check, "已选择") })
             }
-        }
-        if (section != "sources") TextButton(onClick = { select("sources") }) { Text("采集来源") }
-        if (section != "search" && allowSearch) IconButton(onClick = { select("search") }) {
-            Icon(Icons.Outlined.Search, "搜索来源")
         }
     }
 }

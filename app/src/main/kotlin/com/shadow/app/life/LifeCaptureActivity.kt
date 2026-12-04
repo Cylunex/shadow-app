@@ -27,6 +27,8 @@ import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -35,6 +37,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
+import com.shadow.app.ShadowChipRow
+import com.shadow.app.ShadowFilterChip
+import com.shadow.app.ShadowRefresh
 import com.shadow.life.CaptureAppPermissions
 import com.shadow.life.ProductSession
 import org.json.JSONObject
@@ -78,20 +83,28 @@ class LifeCaptureActivity:ComponentActivity(){
                 } else finish()
             }
             BackHandler(onBack=back)
+            val showSections = model.owner != null && model.receipt == null && !model.removed &&
+                model.command == null && model.edit == null && model.target == null
+            val allowSearch = "life.capture_search" in model.caps
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background){ Column(Modifier.safeDrawingPadding().fillMaxSize()){
                 Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
                     Text(model.edit?.label ?: when (model.target?.kind) {
                         "recording" -> "录音详情"; "activity_capture" -> "活动来源"; "capture_order" -> "订单来源"; else -> "采集工作区"
                     }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    if (model.owner != null && model.edit == null && !sourceSettings) IconButton(onClick = model::resume, enabled = !model.busy) {
+                    if (showSections) {
+                        if (section != "sources") IconButton(onClick = { selectSection("sources") }) {
+                            Icon(Icons.Outlined.Settings, "采集来源")
+                        }
+                        if (section != "search" && allowSearch) IconButton(onClick = { selectSection("search") }) {
+                            Icon(Icons.Outlined.Search, "搜索来源")
+                        }
+                    } else if (model.owner != null && model.edit == null && !sourceSettings) IconButton(onClick = model::resume, enabled = !model.busy) {
                         Icon(Icons.Outlined.Refresh, "刷新采集")
                     }
                 }
                 val owner = model.owner
-                val showSections = owner != null && model.receipt == null && !model.removed &&
-                    model.command == null && model.edit == null && model.target == null
-                if (showSections) CaptureSectionSelector(section, ::selectSection, "life.capture_search" in model.caps)
+                if (showSections) CaptureSectionSelector(section, ::selectSection)
                 if (!sourceSettings || owner == null) {
                     if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     model.issue?.let { issue ->
@@ -195,7 +208,8 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
     tabPages.SaveableStateProvider(section) {
       key(model.day) {
         if (section == "search" && "life.capture_search" in caps) CaptureSearchPanel(model, owner, open)
-        else LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        else ShadowRefresh(model.busy, model::resume, "刷新采集记录", Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         if (section != "archive") item(key="day"){JournalDateSelector(model.day,model::chooseDay);model.message?.let{Text(it)}}
         when(section){
             "archive"->item{archive();CaptureQueuePanel(model,owner,w)}
@@ -253,8 +267,12 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     else -> true
                 } }
                 item {
+                    ShadowChipRow {
+                        val labels = linkedMapOf("全部订单" to "全部", "待核对" to "待核对", "已关联账目" to "已关联")
+                        for ((key, label) in labels) ShadowFilterChip(orderFilter == key, { orderFilter = key },
+                            label = { Text(label, style = MaterialTheme.typography.labelMedium) })
+                    }
                     if (orders.isNotEmpty()) DataCaption("当天已加载 ${orders.size} 份订单材料")
-                    TravelTabs(listOf("全部订单","待核对","已关联账目").associateWith { it }, orderFilter) { orderFilter = it }
                 }
                 if (shown.isEmpty()) item {
                     ShadowEmptyState(Mark.Money, if (orders.isEmpty()) "当天没有订单材料。" else "当天没有符合筛选条件的订单。")
@@ -296,7 +314,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             }
         }
         if(w.optBoolean("truncated") && section in listOf("orders","originals"))item{Text("当日列表达到服务显示上限。")}
-      } }
+      } } }
     }
 }
 

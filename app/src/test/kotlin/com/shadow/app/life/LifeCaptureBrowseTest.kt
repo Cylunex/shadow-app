@@ -199,8 +199,8 @@ class LifeCaptureBrowseTest {
             }
             val intent = LifeCaptureActivity.intent(app, owner, date = day).putExtra("featureTab", "orders")
             ActivityScenario.launch<LifeCaptureActivity>(intent).use { scenario ->
-                awaitText("采集来源")
-                ui.onNodeWithText("采集来源").performClick()
+                awaitItem("order/order_fixture")
+                ui.onNodeWithContentDescription("采集来源").performClick()
                 ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("采集权限与设备"))
                 ui.onNodeWithText("采集权限与设备").assertIsDisplayed()
                 ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("订单与应用规则"))
@@ -211,7 +211,7 @@ class LifeCaptureBrowseTest {
                 screenshot(scenario, "capture-orders-320.png")
                 ui.onNodeWithText("待核对").performClick()
                 ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("当天没有符合筛选条件的订单。"))
-                ui.onNodeWithText("采集来源").performClick()
+                ui.onNodeWithContentDescription("采集来源").performClick()
                 ui.onNodeWithContentDescription("返回").performClick()
                 ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("当天没有符合筛选条件的订单。"))
                 ui.onNodeWithContentDescription("搜索来源").performClick()

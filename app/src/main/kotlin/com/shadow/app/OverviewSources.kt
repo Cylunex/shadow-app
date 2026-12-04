@@ -122,11 +122,11 @@ internal data class OverviewRow(
     var cachedAt by remember(query, current) { mutableStateOf<Long?>(null) }
     SourceRows(query, current to day, "生活", if (query.isEmpty()) "今天暂无生活记录" else "没有找到生活记录",
         status = { LifeOfflineLabel(cachedAt) }, refresh = refresh, render = { row: CollectionRow ->
-            CollectionRecord(row, preview = null) {
+            CollectionRecord(row, preview = null, open = {
                 val target = if (row.library) LifeReferenceActivity.forAccount(context, row.id, current.accountId, current.subjectId)
                     else LifeDayDetailActivity.intent(context, current, requireNotNull(row.target))
                 launch.value(target)
-            }
+            })
         }) {
         val rows = if (query.isEmpty()) {
             val zone = ZoneId.systemDefault()

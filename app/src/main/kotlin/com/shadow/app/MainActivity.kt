@@ -192,7 +192,7 @@ class MainActivity : ComponentActivity() {
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
         if (state.destination.isHomeTab) ShadowNavigation(state.destination) { if (it == Destination.Conversations) vm.enterAssistant() else vm.navigate(it) }
     }, topBar = {
-        if (!investmentDestination && !nativeResource && state.destination != Destination.Ecosystem && state.destination != Destination.Profile) ShadowTopAppBar(title = {
+        if (!investmentDestination && !nativeResource && state.destination !in setOf(Destination.Ecosystem, Destination.Profile, Destination.Library)) ShadowTopAppBar(title = {
             if (state.destination == Destination.Chat) Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BotAvatar(role?.name ?: "S", role?.id.orEmpty(), 34.dp)
@@ -270,7 +270,7 @@ class MainActivity : ComponentActivity() {
                 is Destination.InvestmentHolding -> FoliantScreen(vm, initialHolding = destination)
                 is Destination.Resource -> if (nativeResource) ResourceScreen(state, vm, destination.ref, back, projectBrowser::refresh)
                     else FoliantScreen(vm, destination.ref.id)
-                Destination.Library -> PersonalLibraryScreen(vm::discussInAssistant, state.libraryIncomingText, vm::libraryTextHandled)
+                Destination.Library -> PersonalLibraryScreen(vm::discussInAssistant, state.libraryIncomingText, vm::libraryTextHandled, onBack = back)
                 Destination.Conversations -> Contacts(state, vm)
                 Destination.Chat -> key(state.bot.selected) { Chat(state, vm, chatListState) }
                 Destination.Settings -> Settings(state, vm)

@@ -18,6 +18,7 @@ import com.shadow.app.Mark
 import com.shadow.app.MarkTile
 import com.shadow.app.MarkIcon
 import com.shadow.app.ShadowCard
+import com.shadow.app.shadowCardBorder
 import com.shadow.app.ShadowRow
 import com.shadow.app.ShadowRowDivider
 
@@ -58,7 +59,7 @@ internal data class LifeShortcut(val mark: Mark, val title: String, val open: ()
                 Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (entry in row) {
                         Surface(entry.open, Modifier.weight(1f).fillMaxHeight(), shape = MaterialTheme.shapes.large,
-                            color = MaterialTheme.colorScheme.surface) {
+                            color = MaterialTheme.colorScheme.surface, border = shadowCardBorder()) {
                             if (count == 1) {
                                 Row(Modifier.heightIn(min = 56.dp).padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

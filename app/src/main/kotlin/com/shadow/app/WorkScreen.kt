@@ -150,7 +150,7 @@ import com.shadow.bot.BotState
         if (work.result.isNotBlank()) item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionTitle("最新结果")
-                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
+                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = shadowCardBorder()) {
                     SelectionContainer { Text(work.result, Modifier.fillMaxWidth().padding(16.dp)) }
                 }
                 if (detail.resultTruncated) Text("结果较长，已显示前 16000 字；可在聊天中继续询问。", style = MaterialTheme.typography.labelSmall)
@@ -159,7 +159,7 @@ import com.shadow.bot.BotState
         if (detail.artifacts.isNotEmpty()) item { SectionTitle("成果 · ${detail.artifacts.size}") }
         items(detail.artifacts, key = { it.id }) { artifact ->
             val canPreview = artifact.textPreview && "artifactText" in state.bot.capabilities
-            Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
+            Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = shadowCardBorder(),
                 modifier = Modifier.fillMaxWidth().clickable(enabled = canPreview) { vm.previewArtifact(artifact.id) }) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     MarkIcon(Mark.List)

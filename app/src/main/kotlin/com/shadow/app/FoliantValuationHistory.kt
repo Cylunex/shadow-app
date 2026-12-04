@@ -48,12 +48,14 @@ import java.util.Locale
 import kotlin.math.abs
 import com.shadow.app.life.DataCaption
 
-private fun BigDecimal?.snapshotAmount(): String =
-    this?.let { amount -> NumberFormat.getNumberInstance(Locale.CHINA).apply {
+internal fun BigDecimal.investmentAmount(): String =
+    NumberFormat.getNumberInstance(Locale.CHINA).apply {
         minimumFractionDigits = 2
         maximumFractionDigits = 2
         roundingMode = RoundingMode.HALF_UP
-    }.format(amount) } ?: "—"
+    }.format(this)
+
+private fun BigDecimal?.snapshotAmount() = this?.investmentAmount() ?: "—"
 
 private fun BigDecimal.signedPercentNumber(): String {
     val rounded = setScale(2, RoundingMode.HALF_UP)

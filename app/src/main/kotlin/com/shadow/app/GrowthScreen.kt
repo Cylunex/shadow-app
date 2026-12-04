@@ -2,6 +2,7 @@ package com.shadow.app
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -20,11 +21,15 @@ import androidx.compose.ui.unit.dp
     val reading = readingChoice ?: (page != null && page.habits.isEmpty() && page.views.isNotEmpty())
     val list = remember(page, reading) { LazyListState() }
     var expanded by remember(page) { mutableStateOf<Set<Int>>(emptySet()) }
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val canRead = "growth" in state.bot.capabilities && !state.bot.needsLogin && !state.connecting
+    val growthItems: LazyListScope.() -> Unit = {
         if ("growth" !in state.bot.capabilities) item { Text("当前服务尚未开放成长手记。") }
         else {
             if (growth.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            growth.error?.let { error -> item { Text(error, color = MaterialTheme.colorScheme.error) } }
+            growth.error?.let { error -> item {
+                Text(error, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = vm::reloadGrowth, enabled = canRead && !growth.loading) { Text("重试") }
+            } }
             if (page == null && growth.error == null && state.bot.syncIssue != null) item { Text("连接暂时不可用，恢复后会重新读取手记。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (page != null) {
                 item {
@@ -73,7 +78,10 @@ import androidx.compose.ui.unit.dp
                     }
                 }
             }
-            item { TextButton(onClick = vm::reloadGrowth, enabled = !growth.loading && !state.bot.needsLogin) { Text("重新读取手记") } }
         }
+    }
+    ShadowRefresh(growth.loading, vm::reloadGrowth, "刷新成长手记", Modifier.fillMaxSize(), enabled = canRead) {
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp), content = growthItems)
     }
 }

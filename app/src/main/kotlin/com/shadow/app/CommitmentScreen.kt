@@ -6,6 +6,8 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
@@ -16,7 +18,7 @@ import com.shadow.bot.*
 import java.time.Instant
 import java.time.ZoneId
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable internal fun CommitmentScreen(state: ScreenState, vm: BotViewModel) {
     val data = state.bot.commitments
     val page = data.page?.takeIf { it.entryId == state.bot.selected }
@@ -28,7 +30,8 @@ import java.time.ZoneId
     LaunchedEffect(data.query, data.status, page?.revision) { list.scrollToItem(0) }
     val pending = state.bot.pending.filter { it.entryId == state.bot.selected && it.commitmentId != null }
     val enabled = !state.bot.busy && !state.bot.needsLogin && !state.connecting && !data.loading
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (page == null && !data.loading) item { Text("新委托可在伙伴聊天里说明。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if ("commitmentDetails" !in state.bot.capabilities) item { Text("当前服务尚未开放手机持续事项管理，可在聊天中继续处理。") }
         else {
@@ -39,11 +42,14 @@ import java.time.ZoneId
                     onSubmit = { if (enabled) vm.searchCommitments(query, data.status) },
                     onClear = { query = ""; if (enabled) vm.searchCommitments("", data.status) })
             }
-            item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("ongoing" to "跟进中", "ended" to "已结束", "all" to "全部").forEach { (value, label) ->
-                        ShadowFilterChip(selected = filter == value, onClick = { filter = value; if (browse) vm.searchCommitments(data.query, if (value == "all") "" else value) }, label = { Text(label) })
+            stickyHeader("commitment-status") {
+                Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
+                    FlowRow(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("ongoing" to "跟进中", "ended" to "已结束", "all" to "全部").forEach { (value, label) ->
+                            ShadowFilterChip(selected = filter == value, onClick = { filter = value; if (browse) vm.searchCommitments(data.query, if (value == "all") "" else value) }, label = { Text(label) })
+                        }
                     }
+                    HorizontalDivider(thickness = .5.dp)
                 }
             }
             if (page != null) {
@@ -86,11 +92,24 @@ import java.time.ZoneId
                                         supportingText = { Text("继续或更新时替换目标；最多 4000 字。") }, minLines = 2, maxLines = 6,
                                         isError = text.length > 4000, modifier = Modifier.fillMaxWidth())
                                 }
-                                item.allowedActions.filter { it in commitmentActions }.forEach { action ->
+                                val actions = item.allowedActions.filter { it in commitmentActions }
+                                @Composable fun Action(action: String, modifier: Modifier) {
                                     AssistantAction(commitmentActionLabel(action), { vm.submitCommitment(item, action) },
                                         enabled = enabled && pending.none { it.commitmentId == item.id } && (!commitmentNeedsText(action) || text.isNotBlank() && text.length <= 4000),
-                                        destructive = action == "commitment.cancel", primary = action == "commitment.resume", modifier = Modifier.fillMaxWidth())
+                                        destructive = action == "commitment.cancel", primary = action == "commitment.resume", modifier = modifier)
                                 }
+                                val followUp = listOf("commitment.pause", "commitment.resume").filter { it in actions }
+                                if (followUp.size == 2) {
+                                    val fullLine = (56 * androidx.compose.ui.platform.LocalDensity.current.fontScale + 29).dp * 2 + 8.dp
+                                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                        if (maxWidth >= fullLine) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            followUp.forEach { Action(it, Modifier.weight(1f)) }
+                                        } else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            followUp.forEach { Action(it, Modifier.fillMaxWidth()) }
+                                        }
+                                    }
+                                }
+                                actions.filterNot { followUp.size == 2 && it in followUp }.forEach { Action(it, Modifier.fillMaxWidth()) }
                                 if ("commitment.cancel" in item.allowedActions) Text("停止后不再跟进，已有结果和外部操作会保留。", style = MaterialTheme.typography.bodySmall)
                                 item.workId?.takeIf { "workDetails" in state.bot.capabilities }?.let { workId ->
                                     TextButton(onClick = { vm.openWork(workId) }) { Text("查看关联工作与成果") }

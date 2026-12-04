@@ -82,7 +82,7 @@ import androidx.compose.ui.text.input.VisualTransformation
             Box {
                 PrimaryScrollableTabRow(index, edgePadding = 4.dp, containerColor = colors.background,
                     contentColor = colors.primary, minTabWidth = 76.dp, scrollState = scroll, tabs = labels)
-                ScrollEdges(scroll)
+                ScrollEdges(scroll, width = 28.dp)
             }
         }
     }
@@ -91,11 +91,12 @@ import androidx.compose.ui.text.input.VisualTransformation
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun ShadowRefresh(
     refreshing: Boolean, refresh: () -> Unit, label: String, modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val request = { if (!refreshing) refresh() }
+    val request = { if (enabled && !refreshing) refresh() }
     PullToRefreshBox(refreshing, request, modifier.semantics {
-        if (!refreshing) customActions = listOf(CustomAccessibilityAction(label) { request(); true })
+        if (enabled && !refreshing) customActions = listOf(CustomAccessibilityAction(label) { request(); true })
     }, content = content)
 }
 
@@ -107,13 +108,14 @@ import androidx.compose.ui.text.input.VisualTransformation
     }
 }
 
-@Composable private fun BoxScope.ScrollEdges(scroll: ScrollState) {
+@Composable private fun BoxScope.ScrollEdges(scroll: ScrollState, width: androidx.compose.ui.unit.Dp = 16.dp) {
     val background = MaterialTheme.colorScheme.background
     Box(Modifier.matchParentSize()) {
-        if (scroll.canScrollBackward) Spacer(Modifier.align(Alignment.CenterStart).width(18.dp).fillMaxHeight()
-            .background(Brush.horizontalGradient(listOf(background, Color.Transparent))))
-        if (scroll.canScrollForward) Spacer(Modifier.align(Alignment.CenterEnd).width(18.dp).fillMaxHeight()
-            .background(Brush.horizontalGradient(listOf(Color.Transparent, background))))
+        val transparent = background.copy(alpha = 0f)
+        if (scroll.value > 0 && scroll.canScrollBackward) Spacer(Modifier.align(Alignment.CenterStart).width(width).fillMaxHeight()
+            .background(Brush.horizontalGradient(listOf(background, transparent))))
+        if (scroll.canScrollForward) Spacer(Modifier.align(Alignment.CenterEnd).width(width).fillMaxHeight()
+            .background(Brush.horizontalGradient(listOf(transparent, background))))
     }
 }
 

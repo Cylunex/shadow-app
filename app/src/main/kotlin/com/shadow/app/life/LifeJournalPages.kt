@@ -8,6 +8,7 @@ import com.shadow.app.ShadowRowDivider
 import com.shadow.app.Mark
 import com.shadow.app.MarkTile
 import com.shadow.app.MarkIcon
+import com.shadow.app.shadowCardBorder
 
 import android.app.DatePickerDialog
 import androidx.compose.foundation.layout.*
@@ -68,7 +69,7 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
     }
     if (step) {
         val format = if (date.year == LocalDate.now().year) DateTimeFormatter.ofPattern("M月d日 E", Locale.CHINA) else calendarDate
-        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
+        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, border = shadowCardBorder()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { onSelect(date.minusDays(1)) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "前一天") }
                 TextButton(onClick = { choosing = true }, modifier = Modifier.weight(1f),

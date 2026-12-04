@@ -66,7 +66,7 @@ import kotlinx.coroutines.launch
             (!activeOnly || it.activeWorks > 0)
     }.sortedByDescending { it.lastMessageAt }
     val pendingCounts = remember(state.bot.pending) { state.bot.pending.groupingBy { it.entryId }.eachCount() }
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+    Column(Modifier.fillMaxSize()) {
         if (state.sharedText != null || state.sharedUris.isNotEmpty() || state.sharedResource != null) Surface(color = Mark.Assistant.wash) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
                 Text(when {
@@ -343,7 +343,8 @@ import kotlinx.coroutines.launch
                         inner()
                     })
                 FilledIconButton(onClick = onSend, enabled = (text.isNotBlank() || attachments.isNotEmpty() || hasResource) && (!hasResource || canPickResource) && enabled && attachments.all { it.uploaded != null }, modifier = Modifier.size(48.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(disabledContainerColor = Color.Transparent,
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary, disabledContainerColor = Color.Transparent,
                         disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
                     Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "发送消息", modifier = Modifier.size(21.dp))
                 }

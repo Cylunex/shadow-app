@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -179,14 +180,21 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
             anchor = -1
         }
     }
-    LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+    val refresh = {
+        pages.clear()
+        seen.clear()
+        loaded = 0
+        next = null
+        rows = emptyList()
+        depth = 1
+        retry++
+        anchor = 0
+        offset = 0
+    }
+    val tradeItems: LazyListScope.() -> Unit = {
         item(key = "search") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                FolioHeading("成交记录", refresh = {
-                    pages.clear()
-                    seen.clear(); loaded = 0; next = null; rows = emptyList()
-                    depth = 1; retry++; anchor = 0; offset = 0
-                }, enabled = !busy)
+                Text("成交记录", style = MaterialTheme.typography.headlineSmall)
                 ShadowSearchBar(input, { input = it.take(120) }, "搜索成交")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TradeFilterMenu(period, TradePeriod.entries, TradePeriod::label) { period = it }
@@ -221,7 +229,8 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
         }
         item {
             when {
-                busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                busy && rows.isEmpty() -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                busy -> Unit
                 error != null -> Column { Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = { retry++ }) { Text("重试") } }
                 next != null -> OutlinedButton(onClick = { depth = loaded + 1 }) { Text("更多成交") }
@@ -229,7 +238,10 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                     if (query.isBlank() && start == null && direction == TradeDirection.ALL) "暂无成交记录" else "没有匹配的成交记录")
             }
         }
-
+    }
+    ShadowRefresh(busy, refresh, "刷新成交记录", Modifier.fillMaxSize()) {
+        LazyColumn(state = list, modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), content = tradeItems)
     }
 }
 
@@ -323,7 +335,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     }
 }
 
-@Composable private fun investmentTradeColor(side: String): Color = ledgerDirectionColor(when (side) {
+@Composable private fun investmentTradeColor(side: String): Color = investmentDirectionColor(when (side) {
     "买入" -> 1
     "卖出" -> -1
     else -> null

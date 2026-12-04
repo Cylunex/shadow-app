@@ -1,14 +1,17 @@
 package com.shadow.app
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,12 +26,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     onDiscuss: (String) -> Unit,
     incomingText: String? = null,
     onIncomingHandled: (String) -> Unit = {},
+    onBack: (() -> Unit)? = null,
 ) {
-    PersonalLibraryContent(viewModel(), onDiscuss, incomingText, onIncomingHandled)
+    PersonalLibraryContent(viewModel(), onDiscuss, incomingText, onIncomingHandled, onBack)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun PersonalLibraryContent(vm: PersonalLibraryViewModel, onDiscuss: (String) -> Unit,
-    incomingText: String?, onIncomingHandled: (String) -> Unit) {
+    incomingText: String?, onIncomingHandled: (String) -> Unit, onBack: (() -> Unit)? = null) {
     LaunchedEffect(vm) { vm.load() }
     val handled by rememberUpdatedState(onIncomingHandled)
     val draft = vm.editor
@@ -44,24 +49,27 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 
     var sites by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var readingId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val shelfList = rememberLazyListState()
     val reading = vm.notes.find { it.id == readingId }
+    val showSites = sites && draft == null && incomingText == null
+    val showReader = reading != null && draft == null && incomingText == null
+    val snackbars = remember { SnackbarHostState() }
+    LaunchedEffect(vm.notice) {
+        vm.notice?.let { snackbars.showSnackbar(it, withDismissAction = true, duration = SnackbarDuration.Short) }
+    }
     fun discuss(note: PersonalNote) {
         val text = note.asText()
         if (text.length <= 4000) onDiscuss(text) else excerpt = text
     }
-    if (sites && draft == null && incomingText == null) {
-        fun closeSites() {
+    val goBack: (() -> Unit)? = when {
+        showSites -> ({
             sites = false
             vm.load()
-        }
-        androidx.activity.compose.BackHandler { closeSites() }
-        Column(Modifier.fillMaxSize()) {
-            TextButton(onClick = ::closeSites, modifier = Modifier.padding(start = 12.dp)) { Text("返回笔记") }
-            vm.notice?.let { Text(it, Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            PersonalSites(vm.store, vm::showNotice)
-        }
-        return
+        })
+        showReader -> ({ readingId = null })
+        else -> onBack
     }
+    BackHandler(showSites || showReader) { goBack?.invoke() }
 
     val toRemove = remove
     if (toRemove != null) AlertDialog(onDismissRequest = { remove = null }, title = { Text("移除笔记？") },
@@ -78,57 +86,67 @@ import androidx.lifecycle.viewmodel.compose.viewModel
             enabled = selectedText.isNotBlank() && selectedText.length <= 4000) { Text("加入草稿") } },
         dismissButton = { TextButton(onClick = { excerpt = null }) { Text("取消") } })
 
-    Column(Modifier.fillMaxSize()) {
-        vm.notice?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (!vm.ready) {
-            if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            else TextButton(onClick = vm::load, modifier = Modifier.padding(horizontal = 14.dp)) { Text("重新读取资料") }
-        } else if (draft != null) {
-            if (incomingText != null && (draft.original != null || draft.note.body != incomingText)) {
-                Text("还有一段待收录的文字，完成当前编辑后即可继续。", Modifier.padding(horizontal = 20.dp))
-            }
-            PersonalNoteEditor(draft, vm.busy, vm::edit, vm::save, vm::discard)
-        } else if (reading != null && incomingText == null) {
-            androidx.activity.compose.BackHandler { readingId = null }
-            PersonalNoteReader(reading, vm.busy, { readingId = null }, { vm.edit(LibraryEditor(reading, reading)) },
-                { discuss(reading) }, vm::showNotice)
-        } else {
-            if (incomingText != null && vm.notice != null && !vm.busy) {
-                TextButton(onClick = { vm.receive(incomingText) { handled(incomingText) } }) { Text("重新接收文字") }
-            }
-            val results = remember(vm.notes, query) { vm.notes.filter { it.matches(query) } }
-            LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Text("资料架", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                        Button(onClick = { vm.edit(LibraryEditor.new()) }, enabled = !vm.busy) { Text("新建笔记") }
-                        Box {
-                            IconButton(onClick = { menu = true }, enabled = !vm.busy) { Icon(Icons.Outlined.MoreVert, "资料文件") }
-                            DropdownMenu(menu, { menu = false }) {
-                                DropdownMenuItem(text = { Text("导入 JSON 文件") }, onClick = {
-                                    menu = false; importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
-                                })
-                                DropdownMenuItem(text = { Text("导出明文 JSON") }, enabled = vm.notes.isNotEmpty(), onClick = {
-                                    menu = false; exporter.launch("shadow-personal-library.json")
-                                })
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            ShadowTopAppBar(title = { Text(when { showSites -> "我的站点"; showReader -> "笔记"; else -> "我的资料" }) },
+                navigationIcon = {
+                    if (goBack != null) IconButton(onClick = goBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
+                })
+        },
+        snackbarHost = { SnackbarHost(snackbars) },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+            if (showSites) PersonalSites(vm.store, vm::showNotice)
+            else if (!vm.ready) {
+                if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else TextButton(onClick = vm::load, modifier = Modifier.padding(horizontal = 14.dp)) { Text("重新读取资料") }
+            } else if (draft != null) {
+                if (incomingText != null && (draft.original != null || draft.note.body != incomingText)) {
+                    Text("还有一段待收录的文字，完成当前编辑后即可继续。", Modifier.padding(horizontal = 20.dp))
+                }
+                PersonalNoteEditor(draft, vm.busy, vm::edit, vm::save, vm::discard)
+            } else if (showReader) {
+                PersonalNoteReader(reading, vm.busy, { vm.edit(LibraryEditor(reading, reading)) },
+                    { discuss(reading) }, vm::showNotice)
+            } else {
+                if (incomingText != null && vm.notice != null && !vm.busy) {
+                    TextButton(onClick = { vm.receive(incomingText) { handled(incomingText) } }) { Text("重新接收文字") }
+                }
+                val results = remember(vm.notes, query) { vm.notes.filter { it.matches(query) } }
+                LazyColumn(state = shelfList, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Text("资料架", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                            Button(onClick = { vm.edit(LibraryEditor.new()) }, enabled = !vm.busy) { Text("新建笔记") }
+                            Box {
+                                IconButton(onClick = { menu = true }, enabled = !vm.busy) { Icon(Icons.Outlined.MoreVert, "资料文件") }
+                                DropdownMenu(menu, { menu = false }) {
+                                    DropdownMenuItem(text = { Text("导入 JSON 文件") }, onClick = {
+                                        menu = false; importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                                    })
+                                    DropdownMenuItem(text = { Text("导出明文 JSON") }, enabled = vm.notes.isNotEmpty(), onClick = {
+                                        menu = false; exporter.launch("shadow-personal-library.json")
+                                    })
+                                }
                             }
                         }
                     }
-                }
-                item {
-                    val links = remember(vm.notes) { vm.notes.count { personalSiteAddress(it.body) != null } }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ShadowFilterChip(true, {}, label = { Text("全部资料 ${vm.notes.size}") })
-                        ShadowFilterChip(false, { sites = true }, label = { Text("我的站点 $links") })
+                    item {
+                        val links = remember(vm.notes) { vm.notes.count { personalSiteAddress(it.body) != null } }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ShadowFilterChip(true, {}, label = { Text("全部资料 ${vm.notes.size}") })
+                            ShadowFilterChip(false, { sites = true }, label = { Text("我的站点 $links") })
+                        }
+                        if (vm.notes.isNotEmpty()) ShadowSearchBar(query, { query = it }, "搜索标题或正文")
                     }
-                    if (vm.notes.isNotEmpty()) ShadowSearchBar(query, { query = it }, "搜索标题或正文")
-                }
-                if (results.isEmpty()) item {
-                    ShadowEmptyState(Mark.Library, if (vm.notes.isEmpty())
-                        "在这里记下想法、收藏片段，或导入已有笔记。资料会加密保存在本机。" else "没有找到匹配的笔记。")
-                }
-                items(results, key = { it.id }) { note ->
-                    PersonalNoteCard(note, vm.busy, onRead = { readingId = note.id }, onEdit = { vm.edit(LibraryEditor(note, note)) }, onDiscuss = { discuss(note) }, onRemove = { remove = note }, onNotice = vm::showNotice)
+                    if (results.isEmpty()) item {
+                        ShadowEmptyState(Mark.Library, if (vm.notes.isEmpty())
+                            "在这里记下想法、收藏片段，或导入已有笔记。资料会加密保存在本机。" else "没有找到匹配的笔记。")
+                    }
+                    items(results, key = { it.id }) { note ->
+                        PersonalNoteCard(note, vm.busy, onRead = { readingId = note.id }, onEdit = { vm.edit(LibraryEditor(note, note)) }, onDiscuss = { discuss(note) }, onRemove = { remove = note }, onNotice = vm::showNotice)
+                    }
                 }
             }
         }
@@ -163,14 +181,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     }
 }
 
-@Composable private fun PersonalNoteReader(note: PersonalNote, busy: Boolean, back: () -> Unit, edit: () -> Unit,
+@Composable private fun PersonalNoteReader(note: PersonalNote, busy: Boolean, edit: () -> Unit,
     discuss: () -> Unit, notice: (String) -> Unit) {
     val context = LocalContext.current
     val address = remember(note.body) { personalSiteAddress(note.body) }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            TextButton(onClick = back) { Text("返回资料架") }
             Text(address?.host ?: "本机笔记", color = Mark.Library.ink, style = MaterialTheme.typography.labelLarge)
             SelectionContainer { Text(note.title, style = MaterialTheme.typography.headlineMedium) }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

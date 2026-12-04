@@ -18,22 +18,14 @@ import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import java.math.MathContext
 
-@Composable internal fun investmentChangeColor(value: BigDecimal?): Color {
-    val colors = MaterialTheme.colorScheme
-    val dark = colors.surface.luminance() < .4f
-    return when (value?.signum()) {
-        1 -> Color(if (dark) 0xFFEE8B7A else 0xFFC2412D)
-        -1 -> Color(if (dark) 0xFF7CC4A0 else 0xFF286F50)
-        else -> colors.onSurfaceVariant
-    }
-}
+@Composable internal fun investmentChangeColor(value: BigDecimal?): Color = investmentDirectionColor(value?.signum())
 
-@Composable internal fun ledgerDirectionColor(sign: Int?): Color {
+@Composable internal fun investmentDirectionColor(sign: Int?): Color {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < .4f
     return when (sign) {
-        1 -> Color(if (dark) 0xFFFF7075 else 0xFFBD2631)
-        -1 -> Color(if (dark) 0xFF52D683 else 0xFF087741)
+        1 -> Color(if (dark) 0xFFE88276 else 0xFFB84233)
+        -1 -> Color(if (dark) 0xFF6BC29E else 0xFF246B53)
         else -> colors.onSurfaceVariant
     }
 }

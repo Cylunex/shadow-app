@@ -37,7 +37,9 @@ class PersonalLibraryScreenTest {
         val active = mutableStateOf(model)
         val share = mutableStateOf<String?>("分享进来的原文")
         var handoff: String? = null
-        compose.setContent { BotTheme { PersonalLibraryContent(active.value, { handoff = it }, share.value) { share.value = null } } }
+        compose.setContent { BotTheme {
+            PersonalLibraryContent(active.value, { handoff = it }, share.value, onIncomingHandled = { share.value = null }, onBack = {})
+        } }
         awaitState { share.value == null && draft?.contains("分享进来的原文") == true }
         compose.onNodeWithText("正文").assertExists()
         compose.onNodeWithText("标题").performTextInput("摘录")
@@ -49,6 +51,7 @@ class PersonalLibraryScreenTest {
         compose.captureUiPage("personal-note-editor-320")
         compose.onNodeWithText("保存笔记").performClick()
         awaitState { model.editor == null && model.notes.size == 1 && draft.isNullOrEmpty() }
+        compose.onNodeWithText("笔记已保存到本机。").assertExists()
         compose.captureUiPage("personal-library-320")
         compose.onNodeWithContentDescription("搜索标题或正文").performTextInput("不匹配")
         compose.onNodeWithText("没有找到匹配的笔记。").assertExists()
@@ -57,7 +60,7 @@ class PersonalLibraryScreenTest {
         compose.onNodeWithText("摘录").performClick()
         compose.onNodeWithText("编辑笔记").assertIsDisplayed()
         compose.captureUiPage("personal-note-reading-320")
-        compose.onNodeWithText("返回资料架").performClick()
+        compose.onNodeWithContentDescription("返回").performClick()
         compose.onNodeWithContentDescription("摘录的操作").performClick()
         compose.onNodeWithText("加入助手草稿").performClick()
         assertEquals("摘录\n\n分享进来的原文", handoff)

@@ -77,11 +77,12 @@ internal fun recordKindTitle(kind: String) = when (kind) {
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text("$label  ${value.completed} / ${value.total}", style = MaterialTheme.typography.labelLarge)
         LinearProgressIndicator(progress = { value.completed.toFloat() / value.total }, modifier = Modifier.fillMaxWidth(),
-            color = Mark.Life.ink, trackColor = Mark.Life.wash, drawStopIndicator = {})
+            color = MaterialTheme.colorScheme.primary, trackColor = MaterialTheme.colorScheme.primaryContainer, drawStopIndicator = {})
     }
 }
 
-@Composable internal fun CollectionRecord(row: CollectionRow, preview: (@Composable () -> Unit)?, open: (() -> Unit)?) {
+@Composable internal fun CollectionRecord(row: CollectionRow, preview: (@Composable () -> Unit)?, open: (() -> Unit)?,
+    showProjectState: Boolean = true) {
     ShadowCard(Modifier.padding(vertical = 3.dp), onClick = open, padding = 0.dp) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             val data = row.previewData
@@ -99,7 +100,7 @@ internal fun recordKindTitle(kind: String) = when (kind) {
                     row.supporting?.let { DataCaption(it) }
                 }
                 is CollectionPreview.Project -> {
-                    row.state?.let { DataCaption(it) }
+                    if (showProjectState) row.state?.let { DataCaption(it) }
                     RecordTitle(row.title)
                     data.goal?.let { Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                     data.actions?.let { LifeProgressMeter("已完成行动", it) }

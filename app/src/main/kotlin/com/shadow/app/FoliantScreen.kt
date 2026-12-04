@@ -184,14 +184,16 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
                 else -> "overview"
             }
             ShadowTabs(primary, selected, { if (section != it) selectPage(it) }, Modifier.padding(horizontal = 20.dp))
-            if (section == "stocks" || section == "funds") {
-                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val plansFromHoldings = section == "plans" && "funds" in stack
+            if (section in setOf("stocks", "funds") || plansFromHoldings) {
+                ShadowChipRow(Modifier.padding(horizontal = 16.dp)) {
                     if ("funds" in available) {
                         ShadowFilterChip(section == "stocks", { selectPage("stocks") }, label = { Text("股票") })
                         ShadowFilterChip(section == "funds", { selectPage("funds") }, label = { Text("基金") })
                     }
-                    if (section == "funds" && "plans" in available)
-                        TextButton(onClick = { navigate("plans") }) { Text("定投") }
+                    if ((section == "funds" || plansFromHoldings) && "plans" in available) {
+                        ShadowFilterChip(plansFromHoldings, { if (!plansFromHoldings) navigate("plans") }, label = { Text("定投") })
+                    }
                 }
             }
         }
@@ -209,7 +211,13 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
                         "intraday" -> "intraday"
                         else -> "portfolio"
                     }
-                    FoliantDataset(endpoint, data, reader::read, onDenied) { result, refresh ->
+                    val refreshLabel = when (kind) {
+                        "overview" -> "刷新账本概览"
+                        "stocks" -> "刷新股票持仓"
+                        "funds" -> "刷新基金持仓"
+                        else -> null
+                    }
+                    FoliantDataset(endpoint, data, reader::read, onDenied, refreshLabel) { result, refresh ->
                         when (kind) {
                             "overview" -> PortfolioOverview(result, available.keys, ::selectPage, { symbol -> navigate("stock/" + Uri.encode(symbol)) }, onDisconnect)
                             "stocks", "stock", "funds", "fund" -> HoldingPages(kind, argument, result, refresh, ::navigate, ::back)
@@ -225,7 +233,7 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
 }
 
 @Composable private fun FoliantDataset(path: String, cache: MutableMap<String, JSONObject>, read: FoliantRead,
-    onDenied: (ApiFailure) -> Unit, body: @Composable (JSONObject, () -> Unit) -> Unit) {
+    onDenied: (ApiFailure) -> Unit, refreshLabel: String?, body: @Composable (JSONObject, () -> Unit) -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(cache[path] == null) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -245,11 +253,11 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
         finally { loading = false }
     }
     Column {
-        if (loading && (path != "portfolio" || cache[path] == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (loading && (refreshLabel == null || cache[path] == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
         message?.let { TextButton(onClick = { attempt++ }) { Text("$it  重试") } }
         cache[path]?.let { result ->
             val refresh = { if (!loading) attempt++; Unit }
-            if (path == "portfolio") ShadowRefresh(loading, refresh, "刷新账本概览", Modifier.fillMaxSize()) { body(result, refresh) }
+            if (refreshLabel != null) ShadowRefresh(loading, refresh, refreshLabel, Modifier.fillMaxSize()) { body(result, refresh) }
             else body(result, refresh)
         }
     }

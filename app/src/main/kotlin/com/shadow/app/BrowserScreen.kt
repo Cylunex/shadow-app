@@ -5,6 +5,7 @@ import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -24,15 +25,18 @@ import com.shadow.bot.*
     val enabled = !state.bot.busy && !state.bot.needsLogin && !state.connecting && !data.loading
     val list = rememberLazyListState()
     LaunchedEffect(view?.sessionId, view?.version) { list.scrollToItem(0) }
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    val refreshEnabled = view == null && "browserHandoff" in state.bot.capabilities && enabled
+    val browserItems: LazyListScope.() -> Unit = {
         item { Text("操作伙伴正在使用的网页。交回浏览器只结束人工接手；需要继续执行时，在原事项接着做。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if ("browserHandoff" !in state.bot.capabilities) item { Text("当前服务尚未开放手机浏览器接手。") }
         else {
             if (data.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             data.notice?.let { item { Text(it) } }
             if (view == null) data.followupWorkId?.let { id -> item { TextButton(onClick = { vm.openWork(id) }, enabled = enabled) { Text("打开原事项") } } }
-            data.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
-            item { TextButton(onClick = vm::reloadBrowser, enabled = enabled) { Text("重新读取接手列表") } }
+            data.error?.let { item {
+                Text(it, color = MaterialTheme.colorScheme.error)
+                if (view == null) TextButton(onClick = vm::reloadBrowser, enabled = enabled) { Text("重试") }
+            } }
             if (view == null && data.loaded && data.error == null && data.sessions.isEmpty()) item {
                 ShadowEmptyState(Mark.Assistant, "当前伙伴没有等待接手的页面。")
             }
@@ -79,6 +83,11 @@ import com.shadow.bot.*
             }
         }
     }
+    if (view == null) ShadowRefresh(data.loading, vm::reloadBrowser, "刷新接手列表", Modifier.fillMaxSize(), enabled = refreshEnabled) {
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp), content = browserItems)
+    } else LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp), content = browserItems)
 }
 
 @OptIn(ExperimentalLayoutApi::class)

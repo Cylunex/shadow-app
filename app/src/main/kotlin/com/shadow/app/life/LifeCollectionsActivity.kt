@@ -335,7 +335,8 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
                     val row = band.rows.single()
                     CollectionRecord(row,
                         preview = row.thumbnail?.takeIf { cachedAt == null }?.let { id -> thumbnail?.let { draw -> { draw(id, Modifier.size(56.dp)) } } },
-                        open = if (row.library || row.target != null) ({ openRecord(row) }) else null)
+                        open = if (row.library || row.target != null) ({ openRecord(row) }) else null,
+                        showProjectState = section != LifeCollection.Plans)
                 }
             }
             item(key = "status") {

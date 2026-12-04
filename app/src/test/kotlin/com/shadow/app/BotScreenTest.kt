@@ -6,6 +6,8 @@ import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.shadow.bot.*
@@ -24,6 +26,9 @@ import java.io.File
 class BotScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val now = System.currentTimeMillis()
+    private fun hasRefreshAction(label: String) = SemanticsMatcher("支持$label") {
+        it.config.getOrNull(SemanticsActions.CustomActions).orEmpty().any { action -> action.label == label }
+    }
     private val roles = listOf(
         BotRole("assistant", "c1", "小影 · 日常助手", preview = "周末的安排整理好了，随时可以接着聊。", lastMessageAt = now, activeWorks = 2),
         BotRole("reading", "c2", "阅读伙伴", preview = "这本书的三条线索，已经替你整理好了。", lastMessageAt = now - 90_000),
@@ -32,12 +37,14 @@ class BotScreenTest {
     )
     private val bot = BotState(connected = true, roles = roles, capabilities = setOf("createRole", "personas", "memories", "workDetails", "artifactText", "attachments"))
     private fun model() = BotViewModel(compose.activity.application)
+    private fun drawScreen(): Bitmap = compose.runOnIdle {
+        val view = compose.activity.window.decorView
+        Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
+    }
+
     private fun screenshot(name: String) {
         System.getProperty("botScreenshots")?.let { directory ->
-            val bitmap = compose.runOnIdle {
-                val view = compose.activity.window.decorView
-                Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
-            }
+            val bitmap = drawScreen()
             File(directory).mkdirs()
             File(directory, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bitmap.recycle()
@@ -326,6 +333,13 @@ class BotScreenTest {
             screen.value = state.copy(drafts = mapOf("assistant" to "看看周末的安排"))
         }
         compose.onNodeWithContentDescription("发送消息").assertIsEnabled()
+        val bounds = compose.onNodeWithContentDescription("发送消息").fetchSemanticsNode().boundsInWindow
+        val width = bounds.width.toInt()
+        val height = bounds.height.toInt()
+        val pixels = IntArray(width * height)
+        drawScreen().getPixels(pixels, 0, width, bounds.left.toInt(), bounds.top.toInt(), width, height)
+        assertTrue(pixels.contains(0xFF7EC5B7.toInt()))
+        assertTrue(pixels.contains(0xFF152D29.toInt()))
         screenshot("chat-dark-320")
         compose.onNodeWithText("好，先从阅读开始。").performTouchInput { longClick() }
         compose.onNodeWithText("复制全文").assertIsDisplayed()
@@ -413,6 +427,11 @@ class BotScreenTest {
         compose.onNodeWithText("当前完整目标与要求").assertIsDisplayed()
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("继续跟进"))
         compose.onNodeWithText("继续跟进").assertIsDisplayed(); compose.onNodeWithText("确认目标已完成").assertDoesNotExist()
+        val pause = compose.onNodeWithText("暂停跟进").getUnclippedBoundsInRoot()
+        val resume = compose.onNodeWithText("继续跟进").getUnclippedBoundsInRoot()
+        assertEquals(pause.top, resume.top)
+        assertTrue(pause.left < resume.left)
+        compose.onNodeWithText("全部").assertIsDisplayed()
         screenshot("commitments-actions-320")
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("查看关联工作与成果"))
         compose.onNodeWithText("查看关联工作与成果").performScrollTo().assertIsDisplayed()
@@ -479,7 +498,7 @@ class BotScreenTest {
         compose.onNodeWithText("今天回复简短一点。").assertDoesNotExist()
         compose.onNodeWithText("合成电台录音").assertDoesNotExist()
         compose.onNodeWithText("暂时无法读取成长手记，请重试。").assertIsDisplayed()
-        compose.onNodeWithText("重新读取手记").assertIsDisplayed()
+        compose.onNodeWithText("重试").assertIsDisplayed()
     }
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi") fun growthEmptyStateSupportsLargeTypeWithoutClaimingNoMemory() {
         val vm = model(); val page = growthPage().copy(habits = emptyList(), views = emptyList())
@@ -491,8 +510,7 @@ class BotScreenTest {
         }
         compose.onNodeWithText("暂时没有可沿用的相处习惯，不代表没有共同记忆。").performScrollTo().assertIsDisplayed()
         screenshot("growth-empty-large-type-320")
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("重新读取手记"))
-        compose.onNodeWithText("重新读取手记").assertIsDisplayed()
+        compose.onNode(hasRefreshAction("刷新成长手记")).assertExists()
     }
 
     @Test fun workFiltersAndResultsRemainReadable() {
@@ -767,7 +785,7 @@ class BotScreenTest {
     @Test fun browserUnknownOutcomeHasNoRetryButtonOrStaleControls() {
         val state = handoffState().let { it.copy(bot = it.bot.copy(browser = BrowserHandoffState(active = true, notice = "操作结果未知。请重新查看页面核对，不要重复点击。"))) }
         compose.setContent { BotTheme { BotScreen(state, model()) } }
-        compose.onNodeWithText("重新读取接手列表").assertIsDisplayed()
+        compose.onNode(hasRefreshAction("刷新接手列表")).assertExists()
         compose.onNodeWithText("点击选中控件").assertDoesNotExist()
         compose.onNodeWithText("交回伙伴").assertDoesNotExist()
     }

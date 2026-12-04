@@ -75,32 +75,35 @@ internal fun ScaleMeasurementPanel(
             val liveWeight = progress?.weight
             val weight = liveWeight ?: latest?.scaleLastWeight
             val savedSync = scaleUploadLabel(reading?.queueState)?.takeIf { latest != null && status.scaleState in setOf("queued", "committed") }
-            if (weight != null) ShadowCard {
-                Text(if (liveWeight != null) "本次测量" else "最近一次本机读数", style = MaterialTheme.typography.titleMedium)
-                Text(buildAnnotatedString {
-                    append(weight.decimalText())
-                    withStyle(SpanStyle(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(" kg") }
-                }, style = MaterialTheme.typography.displaySmall)
-                if (liveWeight == null && latest != null) {
-                    val device = when (latest.scaleLastModel) {
-                        "XMTZC05HM" -> "小米体脂秤 2"
-                        "MJTZC01YM/S400" -> "小米体脂秤 S400"
-                        else -> latest.scaleLastModel
-                    }
-                    val time = latest.scaleMeasuredAt.takeIf { it > 0 }?.let {
-                        dayLabel(it) + " " + Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
-                    }
-                    if (!device.isNullOrBlank() || time != null) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (!device.isNullOrBlank()) DataCaption(device)
-                            if (time != null) DataCaption(time)
+            val idle = status.scaleState in setOf("idle", "queued", "committed")
+            val showStatus = weight == null || active || notice != null || status.scaleActive || !idle
+            ShadowCard(color = if (active && weight == null) Mark.Scale.wash else MaterialTheme.colorScheme.surface) {
+                if (weight != null) {
+                    Text(if (liveWeight != null) "本次测量" else "最近一次本机读数", style = MaterialTheme.typography.titleMedium)
+                    Text(buildAnnotatedString {
+                        append(weight.decimalText())
+                        withStyle(SpanStyle(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(" kg") }
+                    }, style = MaterialTheme.typography.displaySmall)
+                    if (liveWeight == null && latest != null) {
+                        val device = when (latest.scaleLastModel) {
+                            "XMTZC05HM" -> "小米体脂秤 2"
+                            "MJTZC01YM/S400" -> "小米体脂秤 S400"
+                            else -> latest.scaleLastModel
                         }
-                    }
-                    if (savedSync != null) DataCaption(savedSync)
-                } else latest?.scaleLastWeight?.let { DataCaption("上次称重 · ${it.decimalText()} kg") }
-            }
-            Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = if (active) Mark.Scale.wash else MaterialTheme.colorScheme.surface) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val time = latest.scaleMeasuredAt.takeIf { it > 0 }?.let {
+                            dayLabel(it) + " " + Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
+                        }
+                        if (!device.isNullOrBlank() || time != null) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (!device.isNullOrBlank()) DataCaption(device)
+                                if (time != null) DataCaption(time)
+                            }
+                        }
+                        if (savedSync != null) DataCaption(savedSync)
+                    } else latest?.scaleLastWeight?.let { DataCaption("上次称重 · ${it.decimalText()} kg") }
+                }
+                if (showStatus) {
+                    if (weight != null) HorizontalDivider(thickness = .5.dp)
                     val heading = when (progress?.stage) {
                         "scanning" -> "请上秤并站稳"
                         "detected" -> "等待稳定读数"
@@ -118,19 +121,18 @@ internal fun ScaleMeasurementPanel(
                         progress != null -> Text(progress.message)
                         notice != null -> Text(notice)
                         status.scaleActive -> Text("上次测量已中断，可重新开始。")
-                        status.scaleState in setOf("idle", "queued", "committed") ->
-                            DataCaption(if (weight == null) "还没有本次读数" else "开始称重可记录新的读数")
+                        idle -> DataCaption("还没有本次读数")
                         else -> Text(status.scaleMessage)
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (active) OutlinedButton(onClick = stop, enabled = progress != null && progress.stage != "reading",
-                            colors = ButtonDefaults.outlinedButtonColors(disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) { Text("停止扫描") }
-                        else Button(onClick = start) { Text("开始称重") }
-                        if (needsBluetooth) TextButton(onClick = bluetoothSettings) { Text("打开蓝牙设置") }
-                        if (!active && reading?.queueState in setOf("failed", "blocked", "unknown")) {
-                            TextButton(onClick = openQueue) { Text("查看同步队列") }
-                        }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (active) OutlinedButton(onClick = stop, enabled = progress != null && progress.stage != "reading",
+                        colors = ButtonDefaults.outlinedButtonColors(disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) { Text("停止扫描") }
+                    else Button(onClick = start) { Text("开始称重") }
+                    if (needsBluetooth) TextButton(onClick = bluetoothSettings) { Text("打开蓝牙设置") }
+                    if (!active && reading?.queueState in setOf("failed", "blocked", "unknown")) {
+                        TextButton(onClick = openQueue) { Text("查看同步队列") }
                     }
                 }
             }

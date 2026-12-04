@@ -270,7 +270,14 @@ class LifeTravelActivity:ComponentActivity(){
                             .put("title", trip.getString("title")).put("note", trip.travelText("note")))
                     })
                 } else emptyList()
-                if (actions.isNotEmpty()) item { LifeActionPanel(actions.first(), actions.drop(1)) }
+                if (actions.size == 1) item {
+                    val action = actions.single()
+                    Button(onClick = action.open) {
+                        com.shadow.app.MarkIcon(action.mark, Modifier.size(17.dp), LocalContentColor.current)
+                        Spacer(Modifier.width(6.dp))
+                        Text(action.title)
+                    }
+                } else if (actions.isNotEmpty()) item { LifeActionPanel(actions.first(), actions.drop(1)) }
                 if (extras.isNotEmpty()) item {
                     var expanded by rememberSaveable { mutableStateOf(false) }
                     Box {
