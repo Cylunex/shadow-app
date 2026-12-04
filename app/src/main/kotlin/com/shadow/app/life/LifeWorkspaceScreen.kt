@@ -1,11 +1,14 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowRefresh
+
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -147,6 +150,7 @@ internal fun LifeWorkspaceContent(
             state.subjectId != null && state.sessionGeneration != null) DeviceOwner(state.accountId, state.sessionGeneration, state.subjectId) else null
         val activeTiles=tiles.filter(HomeTile::visible).mapTo(mutableSetOf()){it.section}
         val expandedTiles=tiles.filter{it.visible && !it.compact}.mapTo(mutableSetOf()){it.section}
+        val remoteTiles = activeTiles - setOf(HomeSection.Scale, HomeSection.Meals)
         var homeRevision by remember{mutableIntStateOf(0)}
         val homeCards=remember(state.date,state.accountId,state.subjectId,state.sessionGeneration,state.verifyingOwner,homeRevision){mutableStateMapOf<HomeSection,HomeCard>()}
         LaunchedEffect(onHome,homeRevision,state.accountId,state.subjectId,state.sessionGeneration,state.date,activeTiles,expandedTiles) {
@@ -154,9 +158,9 @@ internal fun LifeWorkspaceContent(
             try{
                 val current=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){homeApp.sessions.active()}
                 check(current!=null && current.accountId==state.accountId && current.subjectId==state.subjectId && current.generation==state.sessionGeneration)
-                loadHomeCards(homeApp,current,state.date,activeTiles - HomeSection.Scale,expandedTiles){homeCards.putAll(it)}
+                loadHomeCards(homeApp,current,state.date,remoteTiles,expandedTiles){homeCards.putAll(it)}
             }catch(c:kotlinx.coroutines.CancellationException){throw c}
-            catch(e:Exception){homeCards.putAll((activeTiles - HomeSection.Scale).associateWith{HomeCard("无法读取此账号的首页数据。",error=true)})}
+            catch(e:Exception){homeCards.putAll(remoteTiles.associateWith{HomeCard("无法读取此账号的首页数据。",error=true)})}
         }
         val showScaleReading = onHome && HomeSection.Scale in activeTiles
         LaunchedEffect(showScaleReading, homeRevision, state.accountId, state.subjectId, state.sessionGeneration, state.date) {
@@ -310,11 +314,7 @@ internal fun LifeWorkspaceContent(
                     val detailListState = key(mealId, showQueue) { rememberLazyListState() }
                     val selectedMeal = mealId
                     val latest = state.submission
-                    LazyColumn(
-                        state = if (selectedMeal != null || showQueue) detailListState else listState,
-                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
+                    val journalItems: LazyListScope.() -> Unit = {
                         val cachedAt = when {
                             showQueue -> null
                             selectedMeal != null || page == LifeWorkspacePage.Meals -> state.mealsCachedAt
@@ -373,9 +373,16 @@ internal fun LifeWorkspaceContent(
                                     item("home-date") { JournalDateSelector(state.date, onDate) }
                                     tiles.filter(HomeTile::visible).forEach { tile ->
                                         when (tile.section) {
-                                            HomeSection.Summary -> item(key="summary") { JournalDaySummary(state,onMeals = { page = LifeWorkspacePage.Meals },
-                                                onWeight = { page = LifeWorkspacePage.Weight }, onRefresh = onRefresh)
-                                                if(onOpenHome!=null)HomeDomainCard(tile,homeCards[tile.section],{target->onOpenHome(tile.section,target)},{homeRevision++})
+                                            HomeSection.Summary -> {
+                                                item("summary") {
+                                                    JournalDaySummary(state, onMeals = { page = LifeWorkspacePage.Meals },
+                                                        onWeight = { page = LifeWorkspacePage.Weight }, onRefresh = onRefresh,
+                                                        showMeals = onOpenHome == null || HomeSection.Meals !in activeTiles)
+                                                }
+                                                if (onOpenHome != null) item("summary-domains") {
+                                                    HomeDomainCard(tile, homeCards[tile.section],
+                                                        { target -> onOpenHome(tile.section, target) }, { homeRevision++ })
+                                                }
                                             }
                                             HomeSection.Entries -> {
                                                 item("record-actions") {
@@ -401,10 +408,16 @@ internal fun LifeWorkspaceContent(
                                                 }
                                             } else Unit
                                             HomeSection.Meals -> {
-                                                if(onOpenHome!=null)item(key="meals-summary"){
-                                                    HomeDomainCard(tile,homeCards[tile.section],{page=LifeWorkspacePage.Meals},{homeRevision++})
+                                                if (onOpenHome != null) item("meals-summary") {
+                                                    val reading = remember(state.meals, state.mealError, state.loading, state.mealsCachedAt) {
+                                                        journalMealsHomeCard(state)
+                                                    }
+                                                    HomeDomainCard(tile, reading, { page = LifeWorkspacePage.Meals }, onRefresh)
                                                 }
-                                                if(!tile.compact)mealList(state,onRefresh,onMeal = { mealId = it })
+                                                if (!tile.compact && (onOpenHome == null || (state.mealError == null && state.meals.isNotEmpty()))) {
+                                                    mealList(state, onRefresh, onMeal = { mealId = it },
+                                                        showHeading = onOpenHome == null, showEnergy = onOpenHome == null)
+                                                }
                                             }
                                             else -> if(onOpenHome!=null)item(key="home-"+tile.section.name){
                                                 HomeDomainCard(tile,homeCards[tile.section],{target->
@@ -435,6 +448,20 @@ internal fun LifeWorkspaceContent(
                             }
                         }
                     }
+                    @Composable fun journalContent() {
+                        LazyColumn(Modifier.fillMaxSize(),
+                            state = if (selectedMeal != null || showQueue) detailListState else listState,
+                            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp), content = journalItems)
+                    }
+                    if (selectedMeal == null && !showQueue && page in setOf(LifeWorkspacePage.Today, LifeWorkspacePage.Meals)) {
+                        ShadowRefresh(state.loading, {
+                            onRefresh()
+                            if (page == LifeWorkspacePage.Today) homeRevision++
+                        }, if (page == LifeWorkspacePage.Meals) "刷新餐食" else "刷新生活记录", Modifier.fillMaxSize()) {
+                            journalContent()
+                        }
+                    } else journalContent()
                 }
             }
         }

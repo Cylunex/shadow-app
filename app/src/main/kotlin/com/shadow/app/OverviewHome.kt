@@ -9,20 +9,20 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -37,7 +37,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import kotlin.math.roundToInt
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -114,8 +113,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
     val secondary = availableIndicators.filterNot { it == hero }
     val showLifeRecords = owner != null || life?.preview != null
     val showInvestmentRecords = FoliantClient.configured || foliant?.preview != null
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val overviewItems: LazyListScope.() -> Unit = {
         item(key = "header") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -123,14 +121,11 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                     DataCaption(day.format(DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.CHINA)))
                 }
                 IconButton(onClick = { vm.navigate(Destination.OverviewSearch) }) { Icon(Icons.Outlined.Search, "搜索记录或事项") }
-                IconButton(onClick = { vm.navigate(Destination.Profile) }, modifier = Modifier.semantics { contentDescription = "打开我的" }) {
-                    Box {
-                        ProfileAvatar(state.loginName, 36.dp)
-                        if (state.bot.needsLogin || state.bot.offline || state.bot.syncIssue != null)
-                            Spacer(Modifier.align(Alignment.BottomEnd).size(11.dp).background(Mark.Quick.ink, CircleShape)
-                                .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
-                                .semantics { stateDescription = if (state.bot.needsLogin) "需要重新连接" else "连接中断" })
-                    }
+                IconButton(onClick = {
+                    if (owner == null) workspace(LifeWorkspacePage.QuickRecord)
+                    else launch(LifeMoneyEntryActivity.intent(context, owner, day))
+                }) {
+                    Icon(Icons.Outlined.Add, "记一笔", tint = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -168,10 +163,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
         }
         if (showLifeRecords || showInvestmentRecords) item(key = "recent") {
             ShadowCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("最近记录", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    IconButton(onClick = { vm.invalidateRecentRecords(); recentRefresh++ }) { Icon(Icons.Outlined.Refresh, "刷新最近记录") }
-                }
+                Text("最近记录", style = MaterialTheme.typography.titleLarge)
                 key(recentRefresh) {
                     if (showLifeRecords) {
                         DataCaption("生活")
@@ -191,6 +183,14 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                 }
             }
         }
+    }
+    ShadowRefresh(recentRefresh > 0 && ownerResult == null, {
+        vm.invalidateRecentRecords()
+        recentRefresh++
+        retry++
+    }, "刷新最近记录", Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp), content = overviewItems)
     }
     if (sheet != null) ModalBottomSheet(sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), onDismissRequest = { sheet = null }, containerColor = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
@@ -301,7 +301,13 @@ private fun Reading.tileNote(kind: Indicator): String =
         }
         return
     }
-    Surface(onClick = open, shape = MaterialTheme.shapes.extraLarge, color = colors.surface) {
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    Surface(onClick = {
+        if (kind == Indicator.Steps && reading?.goalProgress != null) {
+            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick)
+        }
+        open()
+    }, shape = MaterialTheme.shapes.extraLarge, color = colors.surface, border = shadowCardBorder()) {
         Row(Modifier.fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -333,9 +339,11 @@ private fun Reading.tileNote(kind: Indicator): String =
             }
             val progress = reading?.goalProgress
             if (progress != null) Box(contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(with(LocalDensity.current) { 58.sp.toDp() }.coerceIn(68.dp, 104.dp)),
-                    color = ink, trackColor = kind.mark.wash, strokeWidth = 7.dp, strokeCap = StrokeCap.Round)
-                Text("${(progress * 100).roundToInt()}%", color = ink, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+                val animated by androidx.compose.animation.core.animateFloatAsState(progress, tween(240), label = "目标进度")
+                val progressInk = if (progress >= 1f) colors.tertiary else ink
+                CircularProgressIndicator(progress = { animated }, modifier = Modifier.size(with(LocalDensity.current) { 58.sp.toDp() }.coerceIn(68.dp, 104.dp)),
+                    color = progressInk, trackColor = kind.mark.wash, strokeWidth = 7.dp, strokeCap = StrokeCap.Round)
+                Text("${(progress * 100).roundToInt()}%", color = progressInk, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
             } else Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ink)
         }
     }

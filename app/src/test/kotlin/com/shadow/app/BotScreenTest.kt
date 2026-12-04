@@ -106,6 +106,14 @@ class BotScreenTest {
             }
             val device = org.robolectric.Shadows.shadowOf(app)
             device.grantPermissions(android.Manifest.permission.BLUETOOTH_SCAN, android.Manifest.permission.BLUETOOTH_CONNECT)
+            val activity = org.robolectric.Shadows.shadowOf(compose.activity)
+            compose.onNodeWithContentDescription("记一笔").performClick()
+            assertEquals(com.shadow.app.life.LifeMoneyEntryActivity::class.java.name, activity.nextStartedActivity.component?.className)
+            compose.onNodeWithText("小米体脂秤").performClick()
+            val scaleDetails = activity.nextStartedActivity
+            assertEquals(com.shadow.app.life.DeviceSettingsActivity::class.java.name, scaleDetails.component?.className)
+            assertFalse(scaleDetails.getBooleanExtra("start_scan", true))
+            assertNull(device.nextStartedService)
             compose.onNodeWithText("称重").performClick()
             val service = requireNotNull(device.nextStartedService)
             assertEquals(com.shadow.life.ScaleScanService::class.java.name, service.component?.className)
@@ -163,7 +171,7 @@ class BotScreenTest {
         val vm = model()
         compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value.copy(bot = bot), vm) } }
         for ((label, mode) in listOf("浅色" to com.shadow.life.Appearance.Light, "深色" to com.shadow.life.Appearance.Dark)) {
-            compose.onNodeWithContentDescription("打开我的").performClick()
+            compose.onNodeWithText("我的").performClick()
             compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
             compose.onNodeWithText(label).performClick().assertIsSelected()
             compose.runOnIdle { assertEquals(mode, appearance(compose.activity)) }

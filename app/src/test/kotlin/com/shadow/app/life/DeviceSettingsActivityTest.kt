@@ -290,8 +290,12 @@ class DeviceSettingsActivityTest {
         ActivityScenario.launch<DeviceSettingsActivity>(details.route(app, session, java.time.LocalDate.now())).use { screen ->
             compose.waitUntil(10000) { compose.onAllNodesWithText("498 Ω").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("小米体脂秤 2").assertIsDisplayed()
-            compose.onNodeWithText("体成分估算").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("体脂率 · 估算").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("22.1 %").performScrollTo().assertIsDisplayed()
+            val resistance = compose.onNodeWithText("498 Ω").getUnclippedBoundsInRoot()
+            val bodyFat = compose.onNodeWithText("22.1 %").getUnclippedBoundsInRoot()
+            assertEquals(resistance.top, bodyFat.top)
+            assertTrue(resistance.left < bodyFat.left)
             assertNull(shadowOf(app).nextStartedService)
             scaleScreenshot(screen, "scale-body-composition")
             compose.runOnIdle { com.shadow.app.appearancePreferences(app).edit().putString("theme", "Dark").apply() }

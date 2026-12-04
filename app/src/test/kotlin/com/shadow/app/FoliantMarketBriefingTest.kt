@@ -109,10 +109,11 @@ class FoliantMarketBriefingTest {
             }, { denied = true })
         } }
         ui.onNodeWithText("暂时没有已保存的晨报。").assertIsDisplayed()
-        ui.onNodeWithContentDescription("刷新市场晨报").performClick()
+        val list = ui.onNode(hasScrollToIndexAction())
+        list.performTouchInput { swipeDown(startY = height * .12f, endY = height * .92f) }
         ui.onNodeWithText("上证指数").assertIsDisplayed()
-        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasContentDescription("刷新市场晨报"))
-        ui.onNodeWithContentDescription("刷新市场晨报").performClick()
+        list.performScrollToIndex(0)
+        list.performTouchInput { swipeDown(startY = height * .12f, endY = height * .92f) }
         ui.onNodeWithText("授权已撤回").assertIsDisplayed()
         ui.onNodeWithText("上证指数").assertDoesNotExist()
         assertTrue(denied)

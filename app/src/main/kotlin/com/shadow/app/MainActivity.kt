@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Add
@@ -233,7 +234,8 @@ class MainActivity : ComponentActivity() {
             }
         }, actions = {
             if (state.destination.isHomeTab) {
-                IconButton(onClick = { vm.navigate(Destination.Settings) }) { Icon(Icons.Outlined.Settings, "连接设置") }
+                IconButton(onClick = { vm.navigate(Destination.Settings) },
+                    modifier = Modifier.semantics { contentDescription = "连接设置" }) { MarkIcon(Mark.Settings) }
                 if (state.destination == Destination.Conversations && "createRole" in state.bot.capabilities) IconButton(onClick = { vm.navigate(Destination.CreateRole) }) { Icon(Icons.Outlined.Add, "添加伙伴") }
             } else if (state.destination == Destination.Chat) {
                 Box {
@@ -315,6 +317,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable private fun ShadowNavigation(selected: Destination, navigate: (Destination) -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     Column {
         HorizontalDivider(color = colors.outlineVariant)
         NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp) {
@@ -323,7 +326,10 @@ class MainActivity : ComponentActivity() {
                 Triple(Destination.Conversations, "助手", Mark.Assistant),
                 Triple(Destination.Profile, "我的", Mark.Profile),
             ).forEach { (tab, name, mark) ->
-                NavigationBarItem(selected = selected == tab, onClick = { if (selected != tab) navigate(tab) },
+                NavigationBarItem(selected = selected == tab, onClick = { if (selected != tab) {
+                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick)
+                    navigate(tab)
+                } },
                     colors = NavigationBarItemDefaults.colors(
                         indicatorColor = colors.primaryContainer,
                         selectedTextColor = colors.onSurface, unselectedTextColor = colors.onSurfaceVariant),

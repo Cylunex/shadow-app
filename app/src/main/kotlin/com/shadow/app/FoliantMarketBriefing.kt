@@ -48,7 +48,7 @@ private fun JSONObject.quotePercent(): String {
 ) {
     var section by rememberSaveable { mutableStateOf("指数") }
     val holder = rememberSaveableStateHolder()
-    FoliantReadPage("market-briefing", read, onDenied) { data, refresh ->
+    FoliantReadPage("market-briefing", read, onDenied, pullRefreshLabel = "刷新市场晨报") { data, _ ->
         val stamp = remember(data) {
             val seconds = data.optLong("saved_at", Long.MIN_VALUE)
             if (seconds == Long.MIN_VALUE) null else runCatching { briefingStamp.format(Instant.ofEpochSecond(seconds)) }.getOrNull()
@@ -56,13 +56,13 @@ private fun JSONObject.quotePercent(): String {
         holder.SaveableStateProvider(section) {
             LazyColumn(state = rememberLazyListState(), modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item(key = "heading") { FolioHeading("市场晨报", refresh) }
+                item(key = "heading") { Text("市场晨报", style = MaterialTheme.typography.headlineSmall) }
                 if (stamp != null) {
                     item {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val muted = MaterialTheme.colorScheme.onSurfaceVariant
-                            Text("保存时间 · 北京时间", color = muted, style = MaterialTheme.typography.labelMedium)
-                            Text(stamp, color = muted, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                            Text("保存时间 · 北京时间", Modifier.alignByBaseline(), color = muted, style = MaterialTheme.typography.labelMedium)
+                            Text(stamp, Modifier.alignByBaseline(), color = muted, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
                         }
                     }
                     item {
@@ -143,13 +143,24 @@ private fun JSONObject.quotePercent(): String {
 }
 
 private fun LazyListScope.sectorQuotes(title: String, rows: List<JSONObject>, max: BigDecimal?) {
-    item { Text(title, style = MaterialTheme.typography.titleMedium) }
-    if (rows.isEmpty()) item { Text("未记录板块行情。") }
-    items(rows) { row ->
-        QuoteCard(row.quoteLabel("name").orEmpty()) {
-            Text("涨跌幅 ${row.quotePercent()}", color = investmentChangeColor(row.folioNumber("change_pct")), style = MaterialTheme.typography.titleMedium)
-            PercentBar(row.folioNumber("change_pct"), max)
-            row.quoteLabel("leader")?.let { Text("领涨股 · $it") }
+    item {
+        ShadowCard(padding = 16.dp) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (rows.isEmpty()) Text("未记录板块行情。", style = MaterialTheme.typography.bodyMedium)
+            rows.forEachIndexed { index, row ->
+                if (index > 0) HorizontalDivider(thickness = .5.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(row.quoteLabel("name").orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        Text("涨跌幅 ${row.quotePercent()}", color = investmentChangeColor(row.folioNumber("change_pct")),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                    }
+                    PercentBar(row.folioNumber("change_pct"), max)
+                    row.quoteLabel("leader")?.let { Text("领涨股 · $it", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+            }
         }
     }
 }

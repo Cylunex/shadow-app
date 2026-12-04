@@ -8,7 +8,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -163,7 +162,7 @@ import com.shadow.bot.BotState
             Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.fillMaxWidth().clickable(enabled = canPreview) { vm.previewArtifact(artifact.id) }) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.AutoMirrored.Outlined.List, null)
+                    MarkIcon(Mark.List)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(artifact.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(if (artifact.size > 0) "${(artifact.size + 1023) / 1024} KB · ${artifact.type}" else artifact.type,

@@ -351,8 +351,8 @@ class EcosystemScreenTest {
         compose.runOnIdle { visible.value = true }
         showCard()
         assertEquals(1,calls.get())
-        list.performScrollToNode(hasContentDescription("刷新最近记录"))
-        compose.onNodeWithContentDescription("刷新最近记录").performClick()
+        list.performScrollToIndex(0)
+        list.performTouchInput { swipeDown(startY = height * .08f, endY = height * .95f) }
         showCard()
         assertEquals(2,calls.get())
         compose.runOnIdle {

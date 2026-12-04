@@ -27,6 +27,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -35,7 +36,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -50,11 +55,15 @@ import androidx.compose.ui.text.input.VisualTransformation
     if (tabs.isEmpty()) return
     val colors = MaterialTheme.colorScheme
     val style = MaterialTheme.typography.titleSmall
+    val haptics = LocalHapticFeedback.current
     val index = tabs.keys.indexOf(selected).coerceAtLeast(0)
     val measurer = rememberTextMeasurer()
     val labels: @Composable () -> Unit = {
         for ((key, label) in tabs) {
-            Tab(selected = key == selected, onClick = { onSelect(key) },
+            Tab(selected = key == selected, onClick = {
+                if (key != selected) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                onSelect(key)
+            },
                 selectedContentColor = colors.primary, unselectedContentColor = colors.onSurfaceVariant) {
                 Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
                     Text(label, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -77,6 +86,17 @@ import androidx.compose.ui.text.input.VisualTransformation
             }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun ShadowRefresh(
+    refreshing: Boolean, refresh: () -> Unit, label: String, modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val request = { if (!refreshing) refresh() }
+    PullToRefreshBox(refreshing, request, modifier.semantics {
+        if (!refreshing) customActions = listOf(CustomAccessibilityAction(label) { request(); true })
+    }, content = content)
 }
 
 @Composable internal fun ShadowChipRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
@@ -118,7 +138,11 @@ import androidx.compose.ui.text.input.VisualTransformation
     val colors = MaterialTheme.colorScheme
     val fill by animateColorAsState(if (selected) colors.primaryContainer else Color.Transparent, tween(150), label = "筛选背景")
     val ink by animateColorAsState(if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant, tween(150), label = "筛选文字")
-    FilterChip(selected, onClick, label, modifier = modifier, enabled = enabled, leadingIcon = leadingIcon,
+    val haptics = LocalHapticFeedback.current
+    FilterChip(selected, {
+        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+        onClick()
+    }, label, modifier = modifier, enabled = enabled, leadingIcon = leadingIcon,
         shape = CircleShape,
         border = FilterChipDefaults.filterChipBorder(enabled, selected,
             borderColor = colors.outlineVariant, selectedBorderColor = colors.primaryContainer),

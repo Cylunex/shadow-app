@@ -697,6 +697,11 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         if (repository == null) connectShadowAssistant()
         if (mutable.value.storageError) restoreConnection() else viewModelScope.launch { repository?.refresh() }
     }
+    internal fun refreshAssistantOnOpen() {
+        val current = repository ?: return
+        val bot = mutable.value.bot
+        if (bot.connected && !bot.needsLogin && !bot.busy) viewModelScope.launch { current.refresh(silent = true) }
+    }
     fun openNotification(entry: String, sessionId: String?) {
         if (sessionId == null || attachedSession?.id != sessionId) return
         if (mutable.value.sharedText != null || mutable.value.sharedUris.isNotEmpty() || mutable.value.sharedResource != null) return

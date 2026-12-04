@@ -40,9 +40,10 @@ import kotlinx.coroutines.withContext
         ?.takeUnless { FoliantClient.configured }
     var confirming by remember { mutableStateOf(false) }
     Column {
-        ShadowRow(Mark.Life, "生活", note = "Life", status = lifeStatus, open = { life(LifeWorkspacePage.Today) })
+        ShadowRow(Mark.Life, "生活", note = "Life", status = lifeStatus, statusActive = lifeStatus == "已连接", open = { life(LifeWorkspacePage.Today) })
         ShadowRowDivider()
-        ShadowRow(Mark.Investment, "投资", note = "Foliant", status = if (gateway != null) "通过助手连接" else foliantStatus, open = {
+        ShadowRow(Mark.Investment, "投资", note = "Foliant", status = if (gateway != null) "通过助手连接" else foliantStatus,
+            statusActive = gateway != null || foliantStatus == "已连接", open = {
             vm.navigate(gateway?.let { Destination.Project(it.id, origin = Destination.Profile) } ?: Destination.Investments)
         })
         ShadowRowDivider()
@@ -53,7 +54,8 @@ import kotlinx.coroutines.withContext
             state.bot.connected -> "已连接"
             state.baseUrl.isBlank() -> "服务未配置"
             else -> "待连接"
-        }, open = { if (shadowAccountConfigured) vm.enterAssistant() else vm.navigate(Destination.Settings) })
+        }, statusActive = bot.connected && !bot.needsLogin && !bot.offline && bot.syncIssue == null && !state.connecting,
+            open = { if (shadowAccountConfigured) vm.enterAssistant() else vm.navigate(Destination.Settings) })
         if (state.baseUrl.isNotEmpty() || lifeStatus == "已连接" || foliantStatus == "已保存授权") {
             if (confirming) {
                 Text("退出此手机上的三个来源？原账号的待发记录将在重新登录后恢复。")

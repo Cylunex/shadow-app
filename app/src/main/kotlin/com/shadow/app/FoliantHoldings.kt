@@ -88,11 +88,11 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
 }
 
 @Composable internal fun PortfolioOverview(data: JSONObject, available: Set<String>, go: (String) -> Unit, openStock: (String) -> Unit,
-    refresh: () -> Unit, disconnect: (() -> Unit)?) {
+    disconnect: (() -> Unit)?) {
     val holdings = remember(data) { data.folioRows("holdings").sortedByDescending { it.costAmount() } }
     val total = remember(holdings) { stockCostTotal(holdings) }
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { FolioHeading("账本概览", refresh) }
+        item { Text("账本概览", style = MaterialTheme.typography.headlineSmall) }
         item { InvestmentValuation(data) }
         item {
             ShadowCard(padding = 16.dp) {

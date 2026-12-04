@@ -104,6 +104,12 @@ class LifeHealthTravelDisplayTest {
             body.performScrollToNode(hasText("6842 步"))
             ui.onNodeWithText("6842 步").assertIsDisplayed()
             shot(scenario, "life-activity-week.png")
+            val chart = ui.onNodeWithContentDescription("趋势图，6 个观测值")
+            chart.performTouchInput { click(androidx.compose.ui.geometry.Offset(width * 5f / 6f, center.y)) }
+            ui.onNodeWithText("11月29日 · 0 步").assertIsDisplayed()
+            chart.performTouchInput { click(androidx.compose.ui.geometry.Offset(width * 4f / 6f, center.y)) }
+            ui.onNodeWithText("11月29日 · 0 步").assertIsDisplayed()
+            shot(scenario, "life-activity-point.png")
             body.performScrollToNode(hasText("1.2 km"))
             ui.onNodeWithText("力量训练").assertExists()
             ui.onNode(hasText("距离") and hasText("1.2 km")).assertExists()

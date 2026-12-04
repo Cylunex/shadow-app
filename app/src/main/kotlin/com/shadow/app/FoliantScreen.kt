@@ -211,7 +211,7 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
                     }
                     FoliantDataset(endpoint, data, reader::read, onDenied) { result, refresh ->
                         when (kind) {
-                            "overview" -> PortfolioOverview(result, available.keys, ::selectPage, { symbol -> navigate("stock/" + Uri.encode(symbol)) }, refresh, onDisconnect)
+                            "overview" -> PortfolioOverview(result, available.keys, ::selectPage, { symbol -> navigate("stock/" + Uri.encode(symbol)) }, onDisconnect)
                             "stocks", "stock", "funds", "fund" -> HoldingPages(kind, argument, result, refresh, ::navigate, ::back)
                             "fund-history" -> FundHistoryPage(result, argument, refresh)
                             "plans", "plan" -> FundPlanPages(argument, result, refresh, ::navigate, ::back)
@@ -245,8 +245,12 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
         finally { loading = false }
     }
     Column {
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (loading && (path != "portfolio" || cache[path] == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
         message?.let { TextButton(onClick = { attempt++ }) { Text("$it  重试") } }
-        cache[path]?.let { result -> body(result) { if (!loading) attempt++ } }
+        cache[path]?.let { result ->
+            val refresh = { if (!loading) attempt++; Unit }
+            if (path == "portfolio") ShadowRefresh(loading, refresh, "刷新账本概览", Modifier.fillMaxSize()) { body(result, refresh) }
+            else body(result, refresh)
+        }
     }
 }

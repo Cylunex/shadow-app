@@ -359,8 +359,13 @@ class LifeValueDisplayTest {
         } }) { owner ->
             ActivityScenario.launch<LifeFinanceActivity>(LifeFinanceActivity.intent(app,owner,date=day)).use { scenario ->
                 waitForText("本月净支出 · CNY")
+                val ledger = ui.onNode(hasScrollToIndexAction())
+                fun show(matcher: SemanticsMatcher): SemanticsNodeInteraction {
+                    ledger.performScrollToNode(matcher)
+                    return ui.onNode(matcher)
+                }
                 ui.onNodeWithText("¥130").assertIsDisplayed()
-                ui.onNodeWithText("餐饮").performScrollTo().performClick()
+                show(hasText("餐饮")).performClick()
                 scenario.onActivity {
                     val intent = shadowOf(it).nextStartedActivity
                     assertEquals(LifeCollectionsActivity::class.java.name, intent.component?.className)
@@ -368,23 +373,25 @@ class LifeValueDisplayTest {
                     assertEquals("CNY", intent.getStringExtra("ledgerCurrency"))
                     assertEquals("2026-11", intent.getStringExtra("ledgerMonth"))
                 }
-                ui.onNodeWithContentDescription("上月").performScrollTo()
+                ledger.performScrollToIndex(0)
                 ui.onNodeWithText("USD").assertIsDisplayed().performClick()
-                ui.onNodeWithText("本月净支出 · USD").performScrollTo().assertIsDisplayed()
-                ui.onNode(hasText("$105.12") and hasAnySibling(hasText("本月净支出 · USD"))).performScrollTo().assertIsDisplayed()
-                ui.onNodeWithText("分类支出 · USD").performScrollTo().assertIsDisplayed()
+                show(hasText("本月净支出 · USD")).assertIsDisplayed()
+                show(hasText("$105.12") and hasAnySibling(hasText("本月净支出 · USD"))).assertIsDisplayed()
+                show(hasText("分类支出 · USD")).assertIsDisplayed()
                 ui.onNodeWithText("分类支出 · CNY").assertDoesNotExist()
-                ui.onNodeWithContentDescription("上月").performScrollTo()
+                ledger.performScrollToIndex(0)
                 ui.onNodeWithText("USD").assertIsSelected()
                 screenshot(scenario,"life-ledger-currencies.png")
-                ui.onNodeWithText("CNY").assertIsDisplayed().performClick()
-                ui.onNodeWithText("逐日净支出").performScrollTo().performClick()
-                ui.onNodeWithContentDescription("2026-11-09 · 净退款 5 CNY").performScrollTo().performClick()
-                ui.onNodeWithText("已选日期").performScrollTo().assertIsDisplayed()
+                ui.onNode(hasText("CNY") and hasClickAction()).assertIsDisplayed().performClick()
+                show(hasText("逐日净支出")).performClick()
+                show(hasContentDescription("2026-11-09 · 净退款 5 CNY")).performClick()
+                show(hasText("已选日期")).assertIsDisplayed()
                 ui.onNodeWithText("有收支记录").assertExists()
-                ui.onNodeWithText("净退款 ¥5").performScrollTo().assertIsDisplayed()
+                show(hasText("净退款 ¥5")).assertIsDisplayed()
                 ui.onNodeWithText("2026-11-09 · 1 笔").assertExists()
-                ui.onNodeWithText("查看当日收支明细").performScrollTo().performClick()
+                show(hasText("查看当日收支明细"))
+                ui.onNodeWithText("逐日净支出").assertIsDisplayed().assertIsSelected()
+                ui.onNodeWithText("查看当日收支明细").performClick()
                 scenario.onActivity {
                     val intent = shadowOf(it).nextStartedActivity
                     assertEquals("2026-11-09", intent.getStringExtra("ledgerDay"))
@@ -398,7 +405,7 @@ class LifeValueDisplayTest {
                 ui.waitForIdle()
                 screenshot(scenario,"life-ledger-calendar-dark.png")
                 ui.runOnIdle { appearancePreferences(app).edit().putString("theme", "Light").apply() }
-                ui.onNodeWithText("预算").performScrollTo().performClick()
+                show(hasText("预算")).performClick()
                 scenario.onActivity {
                     val intent = shadowOf(it).nextStartedActivity
                     assertEquals(LifeFinanceSection.Budgets.name,intent.getStringExtra("section"))

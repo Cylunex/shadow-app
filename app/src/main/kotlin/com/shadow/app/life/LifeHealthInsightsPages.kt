@@ -56,7 +56,8 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
                 if (points.isEmpty()) DataCaption("近七天暂无该指标的可显示数据。")
                 else {
                     DataCaption("${points.size} 天有记录")
-                    InsightChart(points, daily = true, ink = ink, selected = day, dateRange = day.minusDays(6)..day)
+                    val unit = if (sleep || metric == "active_minutes") "分钟" else if (metric == "calories_kcal") "kcal" else "步"
+                    InsightChart(points, daily = true, ink = ink, selected = day, dateRange = day.minusDays(6)..day, valueUnit = unit)
                     if (points.size < week.size) DataCaption("未记录的日期留白")
                 }
             }

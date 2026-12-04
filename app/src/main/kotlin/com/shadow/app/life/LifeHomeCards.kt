@@ -261,6 +261,20 @@ internal fun homeScaleCard(devices: com.shadow.life.DeviceSyncStatus, subject: S
     else HomeCard("本机最近一次读数 $weight kg", metrics = listOf("本机最近体重" to "$weight kg"))
 }
 
+internal fun journalMealsHomeCard(state: LifeJournalState): HomeCard? {
+    state.mealError?.let { return HomeCard(it, error = true) }
+    if (state.loading && state.meals.isEmpty()) return null
+    if (state.meals.isEmpty()) return HomeCard("当天还没有餐食记录。", cachedAt = state.mealsCachedAt)
+    val count = "${state.meals.size} 餐"
+    val energy = mealEnergy(state.meals.flatMap(JournalMeal::foods))
+    return HomeCard(
+        summary = listOfNotNull(count, energy?.let { "已知 " + it.first }).joinToString(" · "),
+        lines = listOfNotNull(energy?.let { HomeLine(it.second) }),
+        metrics = listOfNotNull("已记餐次" to count, energy?.let { "已知摄入能量" to it.first }),
+        cachedAt = state.mealsCachedAt,
+    )
+}
+
 @Composable internal fun HomeDomainCard(tile: HomeTile, data: HomeCard?, open: (DayRecordTarget?) -> Unit, retry: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     ShadowCard(onClick = { open(null) }, padding = 0.dp) {
@@ -280,7 +294,7 @@ internal fun homeScaleCard(devices: com.shadow.life.DeviceSyncStatus, subject: S
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = colors.outline)
             }
             when {
-                data == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                data == null -> DataCaption("正在读取…")
                 data.error -> JournalError(data.summary, retry)
                 else -> {
                     LifeOfflineLabel(data.cachedAt)

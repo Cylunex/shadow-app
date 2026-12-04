@@ -3,6 +3,7 @@ package com.shadow.app
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -67,6 +68,9 @@ private enum class DomainTone(val lightInk: Long, val lightWash: Long, val darkI
 internal val warningInk: Color
     @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() < .4f) Color(0xFFE3B262) else Color(0xFF875817)
 
+@Composable internal fun shadowCardBorder(): BorderStroke = BorderStroke(.5.dp,
+    if (MaterialTheme.colorScheme.surface.luminance() < .4f) Color.White.copy(alpha = .07f) else Color(0xFFEAE6DD))
+
 internal enum class Mark(private val tone: DomainTone, val path: String) {
     Overview(DomainTone.Neutral, "M3 4H10V13H3Z M14 4H21V9H14Z M3 17H10V21H3Z M14 13H21V21H14Z"),
     Life(DomainTone.Neutral, "M4 18Q1 6 19 3Q22 17 11 19Q7 20 4 18 M3 21L15 9"),
@@ -81,7 +85,10 @@ internal enum class Mark(private val tone: DomainTone, val path: String) {
     Meal(DomainTone.Meal, "M5 3V8Q5 12 9 12Q13 12 13 8V3 M9 3V21 M19 21V3Q15 7 16 13H19"),
     Travel(DomainTone.Investment, "M19 10Q19 14 12 21Q5 14 5 10A7 7 0 1 1 19 10Z M14 9A2 2 0 1 1 10 9A2 2 0 1 1 14 9Z"),
     Quick(DomainTone.Neutral, "M5 16L16 5L20 9L9 20L4 21Z M14 7L18 11"),
-    More(DomainTone.Neutral, "M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z");
+    More(DomainTone.Neutral, "M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z"),
+    Calendar(DomainTone.Neutral, "M5 4H19Q21 4 21 6V19Q21 21 19 21H5Q3 21 3 19V6Q3 4 5 4Z M7.5 2V6 M16.5 2V6 M3 9H21 M8 14H16"),
+    List(DomainTone.Neutral, "M8 5H21 M8 12H21 M8 19H21 M3 5H3.4 M3 12H3.4 M3 19H3.4"),
+    Settings(DomainTone.Neutral, "M10 3H14L14.7 5.6L16.3 6.6L19 5.9L21 9.4L19.1 11.3V12.7L21 14.6L19 18.1L16.3 17.4L14.7 18.4L14 21H10L9.3 18.4L7.7 17.4L5 18.1L3 14.6L4.9 12.7V11.3L3 9.4L5 5.9L7.7 6.6L9.3 5.6Z M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z");
 
     fun inkFor(dark: Boolean): Color = tone.ink(dark)
     fun washFor(dark: Boolean): Color = tone.wash(dark)
@@ -103,21 +110,24 @@ internal enum class Mark(private val tone: DomainTone, val path: String) {
         contentAlignment = Alignment.Center) { MarkIcon(mark, Modifier.size(size * .54f)) }
 }
 
-@Composable internal fun ShadowCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, padding: Dp = 20.dp, color: Color = MaterialTheme.colorScheme.surface, content: @Composable ColumnScope.() -> Unit) {
+@Composable internal fun ShadowCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, padding: Dp = 20.dp,
+    color: Color = MaterialTheme.colorScheme.surface, onClickLabel: String? = null, content: @Composable ColumnScope.() -> Unit) {
     val source = if (onClick != null) remember { MutableInteractionSource() } else null
     val feedback = if (source != null) {
         val pressed by source.collectIsPressedAsState()
         val scale by animateFloatAsState(if (pressed) .98f else 1f, tween(150), label = "卡片按压")
         Modifier.graphicsLayer { scaleX = scale; scaleY = scale }
     } else Modifier
-    Surface(modifier.fillMaxWidth().then(feedback), shape = MaterialTheme.shapes.extraLarge, color = color) {
+    Surface(modifier.fillMaxWidth().then(feedback), shape = MaterialTheme.shapes.extraLarge, color = color,
+        border = shadowCardBorder()) {
         val action = if (onClick != null) Modifier.clickable(interactionSource = source, indication = LocalIndication.current,
-            role = Role.Button, onClick = onClick) else Modifier
+            role = Role.Button, onClickLabel = onClickLabel, onClick = onClick) else Modifier
         Column(Modifier.fillMaxWidth().then(action).padding(padding), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
 }
 
-@Composable internal fun ShadowRow(mark: Mark, title: String, note: String = "", value: String = "", status: String? = null, titleMaxLines: Int = 1, open: (() -> Unit)? = null) {
+@Composable internal fun ShadowRow(mark: Mark, title: String, note: String = "", value: String = "", status: String? = null,
+    titleMaxLines: Int = 1, statusActive: Boolean = true, open: (() -> Unit)? = null) {
     val action = if (open != null) Modifier.clickable(role = Role.Button, onClick = open) else Modifier
     Row(Modifier.fillMaxWidth().then(action).heightIn(min = 48.dp).padding(vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -126,7 +136,9 @@ internal enum class Mark(private val tone: DomainTone, val path: String) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis)
             if (note.isNotBlank()) DataCaption(note)
         }
-        if (status != null) Surface(shape = CircleShape, color = mark.wash, contentColor = mark.ink) {
+        if (status != null) Surface(shape = CircleShape,
+            color = if (statusActive) mark.wash else MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = if (statusActive) mark.ink else MaterialTheme.colorScheme.onSurfaceVariant) {
             Text(status, Modifier.padding(horizontal = 9.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium)
         } else if (value.isNotBlank()) {
             Text(value, Modifier.widthIn(max = 140.dp), color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.End,

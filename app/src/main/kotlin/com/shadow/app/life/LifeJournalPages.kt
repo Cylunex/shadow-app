@@ -7,6 +7,7 @@ import com.shadow.app.ShadowRow
 import com.shadow.app.ShadowRowDivider
 import com.shadow.app.Mark
 import com.shadow.app.MarkTile
+import com.shadow.app.MarkIcon
 
 import android.app.DatePickerDialog
 import androidx.compose.foundation.layout.*
@@ -16,13 +17,14 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -49,7 +51,11 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
 @Composable internal fun JournalDateSelector(date: LocalDate, onDate: (LocalDate) -> Unit, step: Boolean = true, monthOnly: Boolean = false) {
     var choosing by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
-    val onSelect by rememberUpdatedState(onDate)
+    val haptics = LocalHapticFeedback.current
+    val onSelect by rememberUpdatedState<(LocalDate) -> Unit>({ next ->
+        if (next != date) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+        onDate(next)
+    })
     if (choosing) DisposableEffect(context, date, step) {
         val picker = DatePickerDialog(context, { _, year, month, day ->
             choosing = false
@@ -64,20 +70,20 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
         val format = if (date.year == LocalDate.now().year) DateTimeFormatter.ofPattern("M月d日 E", Locale.CHINA) else calendarDate
         Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { onDate(date.minusDays(1)) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "前一天") }
+                IconButton(onClick = { onSelect(date.minusDays(1)) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "前一天") }
                 TextButton(onClick = { choosing = true }, modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) {
-                    Icon(Icons.Outlined.DateRange, null, Modifier.size(18.dp), tint = Mark.Life.ink)
+                    MarkIcon(Mark.Calendar, Modifier.size(18.dp), tint = Mark.Life.ink)
                     Spacer(Modifier.width(7.dp))
                     Text(date.format(format), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
-                IconButton(onClick = { onDate(date.plusDays(1)) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "后一天") }
+                IconButton(onClick = { onSelect(date.plusDays(1)) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "后一天") }
             }
         }
     } else if (monthOnly) {
         TextButton(onClick = { choosing = true }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) {
-            Icon(Icons.Outlined.DateRange, null, Modifier.size(18.dp), tint = Mark.Money.ink)
+            MarkIcon(Mark.Calendar, Modifier.size(18.dp), tint = Mark.Money.ink)
             Spacer(Modifier.width(7.dp))
             Text("${date.year}年${date.monthValue}月", textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
@@ -86,7 +92,8 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
     }
 }
 
-@Composable internal fun JournalDaySummary(state: LifeJournalState, onMeals: () -> Unit, onWeight: () -> Unit, onRefresh: () -> Unit) {
+@Composable internal fun JournalDaySummary(state: LifeJournalState, onMeals: () -> Unit, onWeight: () -> Unit, onRefresh: () -> Unit,
+    showMeals: Boolean = true) {
     @Composable fun meals(modifier: Modifier) {
         val value = state.meals.size.takeIf { it > 0 && state.mealError == null }?.let { "$it 餐" }
         val status = when {
@@ -106,7 +113,8 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
         }
         SummaryLink(Mark.Scale, "近 30 天体重", value, status, onWeight, modifier, onRefresh.takeIf { state.weightError != null })
     }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    if (!showMeals) weight(Modifier.fillMaxWidth())
+    else BoxWithConstraints(Modifier.fillMaxWidth()) {
         if (maxWidth < 310.dp || LocalDensity.current.fontScale > 1.4f) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 meals(Modifier.fillMaxWidth())
@@ -163,13 +171,9 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
     }
 }
 
-internal fun LazyListScope.mealList(state: LifeJournalState, onRefresh: () -> Unit, onMeal: (String) -> Unit, showCoverage: Boolean = true) {
-    item {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            LifeSectionTitle("当日餐食", Modifier.weight(1f))
-            if (state.mealError == null) TextButton(onClick = onRefresh, enabled = !state.loading) { Text("刷新") }
-        }
-    }
+internal fun LazyListScope.mealList(state: LifeJournalState, onRefresh: () -> Unit, onMeal: (String) -> Unit,
+    showCoverage: Boolean = true, showHeading: Boolean = true, showEnergy: Boolean = true) {
+    if (showHeading) item { LifeSectionTitle("当日餐食") }
     when {
         state.mealError != null -> item { JournalError(state.mealError, onRefresh) }
         state.loading && state.meals.isEmpty() -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -187,7 +191,9 @@ internal fun LazyListScope.mealList(state: LifeJournalState, onRefresh: () -> Un
                         meal.note?.takeIf(String::isNotBlank) ?: "查看餐食详情"
                     }
                     val info = listOfNotNull(meal.snapshot?.recordedTime(), "${meal.foods.size} 项食物".takeIf { meal.foods.isNotEmpty() },
-                        mealEnergy(meal.foods)?.let { (value, coverage) -> if (showCoverage) "已知 $value · $coverage" else "已知 $value" }).joinToString(" · ")
+                        meal.foods.takeIf { showEnergy }?.let(::mealEnergy)?.let { (value, coverage) ->
+                            if (showCoverage) "已知 $value · $coverage" else "已知 $value"
+                        }).joinToString(" · ")
                     ShadowCard(padding = 12.dp) {
                         ShadowRow(Mark.Meal, title, note = info, titleMaxLines = 3, open = { onMeal(meal.id) })
                     }

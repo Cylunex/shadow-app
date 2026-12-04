@@ -8,7 +8,6 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -17,7 +16,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -33,12 +31,12 @@ import com.shadow.life.ShadowApp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 
-@Composable internal fun ScaleCardRow(caption: String, label: String? = null, action: (() -> Unit)? = null,
-    measuring: Boolean = false, details: @Composable ColumnScope.() -> Unit = {}) {
-    ShadowCard(padding = 0.dp) {
+@Composable private fun ScaleCardRow(caption: String, label: String, action: (() -> Unit)?,
+    openDetails: () -> Unit, measuring: Boolean, details: @Composable ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    ShadowCard(padding = 0.dp, onClick = openDetails, onClickLabel = "读数与设置") {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
-            val tap = if (action == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = action)
-            Row(Modifier.fillMaxWidth().then(tap).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+            Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (measuring) Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.fillMaxSize(), strokeWidth = 2.dp, color = Mark.Scale.ink, trackColor = Mark.Scale.wash)
@@ -48,9 +46,11 @@ import kotlinx.coroutines.flow.catch
                     Text("小米体脂秤", style = MaterialTheme.typography.titleMedium)
                     DataCaption(caption)
                 }
-                if (label != null) Surface(shape = CircleShape, color = Mark.Scale.wash,
-                    contentColor = Mark.Scale.ink) {
-                    Text(label, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge)
+                FilledTonalButton(onClick = { action?.invoke() }, enabled = action != null, shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 4.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.primaryContainer,
+                        contentColor = colors.onPrimaryContainer)) {
+                    Text(label, style = MaterialTheme.typography.labelLarge)
                 }
             }
             details()
@@ -151,10 +151,9 @@ import kotlinx.coroutines.flow.catch
         live != null && live.stage != "reading" -> ({ control(true) })
         live == null && !starting && !awaitingPermission -> ::start
         else -> null
+    }, openDetails = {
+        if (currentOwner()) context.startActivity(DeviceSettingsActivity.scaleDetailsIntent(context, owner))
     }, measuring = starting || live?.stage in setOf("scanning", "detected", "collecting", "reading")) {
-        TextButton(onClick = {
-            if (currentOwner()) context.startActivity(DeviceSettingsActivity.scaleDetailsIntent(context, owner))
-        }) { Text("读数与设置") }
         if (message != null) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.padding(bottom = 6.dp),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (live?.stage in setOf("needs_config", "key_mismatch")) TextButton(onClick = {

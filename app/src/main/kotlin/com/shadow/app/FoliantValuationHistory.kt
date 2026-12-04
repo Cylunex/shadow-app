@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -53,11 +55,16 @@ private fun BigDecimal?.snapshotAmount(): String =
         roundingMode = RoundingMode.HALF_UP
     }.format(amount) } ?: "—"
 
+private fun BigDecimal.signedPercentNumber(): String {
+    val rounded = setScale(2, RoundingMode.HALF_UP)
+    return (if (rounded.signum() > 0) "+" else "") + rounded.toPlainString()
+}
+
 private data class FoliantSnapshot(
     val day: LocalDate, val marketValue: BigDecimal?, val cost: BigDecimal?,
     val pnlRatio: BigDecimal?, val count: BigDecimal?, val valueChange: BigDecimal?,
 ) {
-    val percent get() = pnlRatio?.movePointRight(2)?.setScale(2, RoundingMode.HALF_UP)?.stripTrailingZeros()?.toPlainString()?.let { "$it%" } ?: "—"
+    val percent get() = pnlRatio?.movePointRight(2)?.signedPercentNumber()?.let { "$it%" } ?: "—"
 }
 
 private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
@@ -140,7 +147,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                         "持仓盈亏率" -> point.pnlRatio?.movePointRight(2)
                         else -> point.marketValue
                     } }
-                    if (series == "持仓盈亏率") DatedInvestmentChart(points, series, "%")
+                    if (series == "持仓盈亏率") DatedInvestmentChart(points, series, "%") { it.signedPercentNumber() }
                     else DatedInvestmentChart(points, series, " 元") { it.snapshotAmount() }
                 }
                 item(key = "header") {
@@ -153,7 +160,8 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                             Text("市值 ${point.marketValue.snapshotAmount()} 元", style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"))
                             if (series == "持仓成本" && point.cost != null) Text("持仓成本 ${point.cost.snapshotAmount()} 元",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
-                            Text("持仓盈亏率 ${point.percent}", style = MaterialTheme.typography.labelMedium, color = investmentChangeColor(point.pnlRatio))
+                            Text("持仓盈亏率 ${point.percent}", style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = investmentChangeColor(point.pnlRatio))
                         }
                     }
                 }
@@ -206,14 +214,16 @@ internal const val MIN_TREND_POINTS = 4
     val axisText = MaterialTheme.typography.labelSmall
     val axisHeight = with(LocalDensity.current) { axisText.lineHeight.toDp() }
     var selected by remember(samples, label) { mutableIntStateOf(samples.lastIndex) }
+    val haptics = LocalHapticFeedback.current
     val (day, value) = samples[selected]
     val reading = "$day · $label ${format(value)}$unit"
-    fun step(direction: Int): Boolean {
-        val next = selected + direction
-        if (next !in samples.indices) return false
+    fun select(next: Int): Boolean {
+        if (next !in samples.indices || next == selected) return false
         selected = next
+        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
         return true
     }
+    fun step(direction: Int) = select(selected + direction)
     val description = "${label}趋势，$first 至 $last，最低 ${format(low)}$unit，最高 ${format(high)}$unit。" +
         gapNote?.let { "$it。" }.orEmpty()
     ShadowCard(padding = 14.dp) {
@@ -229,12 +239,12 @@ internal const val MIN_TREND_POINTS = 4
             }
         }
         Box(Modifier.fillMaxWidth()) {
-            Canvas(Modifier.fillMaxWidth().height(110.dp + axisHeight * 2).pointerInput(samples, label, first, days) {
+            Canvas(Modifier.fillMaxWidth().height(110.dp + axisHeight * 2).pointerInput(samples, label, first, days, haptics) {
                 detectTapGestures { position ->
                     val inset = 6.dp.toPx()
                     val portion = ((position.x - inset) / (size.width - 2 * inset).coerceAtLeast(1f)).coerceIn(0f, 1f)
                     val dateAtTap = first.toEpochDay() + days * portion.toDouble()
-                    selected = samples.indices.minBy { abs(samples[it].first.toEpochDay() - dateAtTap) }
+                    select(samples.indices.minBy { abs(samples[it].first.toEpochDay() - dateAtTap) })
                 }
             }.onKeyEvent { event ->
                 event.type == KeyEventType.KeyDown && when (event.key) {

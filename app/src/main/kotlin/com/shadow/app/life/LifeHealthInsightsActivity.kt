@@ -18,6 +18,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,6 +32,12 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -43,6 +50,7 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
+import kotlin.math.roundToLong
 
 class LifeHealthInsightsActivity:ComponentActivity() {
     companion object {
@@ -147,7 +155,7 @@ class LifeHealthInsightsActivity:ComponentActivity() {
 internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value).trimEnd('0').trimEnd('.')
 @Composable internal fun InsightChart(values: List<Pair<LocalDate, Double>>, daily: Boolean = false,
     ink: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary, selected: LocalDate? = null,
-    dateRange: ClosedRange<LocalDate>? = null) {
+    dateRange: ClosedRange<LocalDate>? = null, valueUnit: String = "") {
     if (values.isEmpty()) return
     val first = dateRange?.start ?: values.minOf { it.first }
     val last = dateRange?.endInclusive ?: values.maxOf { it.first }
@@ -156,14 +164,48 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val surface = MaterialTheme.colorScheme.surface
     val rule = MaterialTheme.colorScheme.outlineVariant
+    val haptics = LocalHapticFeedback.current
+    var inspected by remember(values, selected) { mutableStateOf<LocalDate?>(null) }
+    val inspectedPoint = values.firstOrNull { it.first == inspected }
+    val reading = inspectedPoint?.let { (day, value) ->
+        "${day.monthValue}月${day.dayOfMonth}日 · ${insightNumber(value)} $valueUnit".trimEnd()
+    }
+    fun inspect(day: LocalDate): Boolean {
+        if (day == inspected) return false
+        inspected = day
+        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+        return true
+    }
+    val observed = values.sortedBy { it.first }
+    val input = if (daily) Modifier.pointerInput(observed, first, last, haptics) {
+        detectTapGestures { position ->
+            val span = last.toEpochDay() - first.toEpochDay()
+            val day = first.plusDays((span * (position.x / size.width).toDouble()).roundToLong().coerceIn(0L, span))
+            if (observed.any { it.first == day }) inspect(day)
+        }
+    } else Modifier
     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         Column(Modifier.height(96.dp), verticalArrangement = if (low == high) Arrangement.Center else Arrangement.SpaceBetween) {
             Text(insightNumber(high), style = MaterialTheme.typography.labelSmall, color = muted)
             if (high != low) Text(insightNumber(low), style = MaterialTheme.typography.labelSmall, color = muted)
         }
         Column(Modifier.weight(1f)) {
-            Canvas(Modifier.fillMaxWidth().height(96.dp).padding(horizontal = 3.dp, vertical = 7.dp)
-                .semantics { contentDescription = "趋势图，${values.size} 个观测值" }) {
+            Canvas(Modifier.fillMaxWidth().height(96.dp).padding(horizontal = 3.dp, vertical = 7.dp).then(input)
+                .semantics {
+                    contentDescription = "趋势图，${values.size} 个观测值"
+                    if (reading != null) stateDescription = reading
+                    if (daily) {
+                        val index = observed.indexOfFirst { it.first == (inspected ?: selected) }
+                        customActions = buildList {
+                            observed.getOrNull(if (index < 0) observed.lastIndex else index - 1)?.let { point ->
+                                add(CustomAccessibilityAction("上一个数据点") { inspect(point.first) })
+                            }
+                            observed.getOrNull(index + 1)?.let { point ->
+                                add(CustomAccessibilityAction("下一个数据点") { inspect(point.first) })
+                            }
+                        }
+                    }
+                }) {
                 if (low == high) {
                     drawLine(rule, Offset(0f,center.y), Offset(size.width,center.y), 1.dp.toPx())
                 } else {
@@ -179,7 +221,7 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
                     if (!daily || values[index].first.plusDays(1)==values[index+1].first) drawLine(ink,a,b,2.dp.toPx())
                 }
                 pts.forEachIndexed { i, point ->
-                    val active = values[i].first == selected
+                    val active = values[i].first == (inspected ?: selected)
                     drawCircle(ink,if (active) 4.5.dp.toPx() else 2.5.dp.toPx(),point)
                     if (active) drawCircle(surface,2.dp.toPx(),point)
                 }
@@ -188,6 +230,7 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
                 Text(first.toString(), style = MaterialTheme.typography.labelSmall, color = muted)
                 if (first != last) Text(last.toString(), style = MaterialTheme.typography.labelSmall, color = muted)
             }
+            if (reading != null) DataCaption(reading)
         }
     }
 }

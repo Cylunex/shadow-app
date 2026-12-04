@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -21,7 +22,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
@@ -32,6 +32,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -56,6 +57,7 @@ import kotlinx.coroutines.launch
 @Composable internal fun Contacts(state: ScreenState, vm: BotViewModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val life = com.shadow.app.life.rememberLifeLauncher(vm, state)
+    LaunchedEffect(vm) { vm.refreshAssistantOnOpen() }
     var query by rememberSaveable { mutableStateOf("") }
     var activeOnly by rememberSaveable { mutableStateOf(false) }
     var archived by rememberSaveable { mutableStateOf(false) }
@@ -104,21 +106,19 @@ import kotlinx.coroutines.launch
             return@Column
         }
         ShadowSearchBar(query, { query = it }, "搜索伙伴或最近消息", Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ContactFilter(!activeOnly && !archived, "全部 ${state.bot.roles.count { !it.archived }}") { activeOnly = false; archived = false }
-                if ("contactArchive" in state.bot.capabilities) ContactFilter(archived, "已归档") { archived = !archived; activeOnly = false }
-                ContactFilter(activeOnly, "进行中 ${state.bot.roles.count { !it.archived && it.activeWorks > 0 }}") { activeOnly = true; archived = false }
-            }
-            IconButton(onClick = vm::refresh, enabled = !state.bot.busy) { Icon(Icons.Outlined.Refresh, "刷新会话") }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ContactFilter(!activeOnly && !archived, "全部 ${state.bot.roles.count { !it.archived }}") { activeOnly = false; archived = false }
+            if ("contactArchive" in state.bot.capabilities) ContactFilter(archived, "已归档") { archived = !archived; activeOnly = false }
+            ContactFilter(activeOnly, "进行中 ${state.bot.roles.count { !it.archived && it.activeWorks > 0 }}") { activeOnly = true; archived = false }
         }
-        // Reserve the slot so even an explicit refresh never shifts the list.
-        Box(Modifier.fillMaxWidth().height(2.dp)) {
-            if (state.bot.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (state.bot.syncIssue != null) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("连接暂时中断", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = vm::refresh, enabled = !state.bot.busy) { Text("重试") }
         }
-        if (state.bot.syncIssue != null) Text("连接暂时中断，正在重试", Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        val contactItems: LazyListScope.() -> Unit = {
             if (roles.isEmpty()) item {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 56.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -163,6 +163,9 @@ import kotlinx.coroutines.launch
                         replacement?.let { it.title.ifBlank { it.ref.label } }) { vm.open(role) }
                 }
             }
+        }
+        ShadowRefresh(state.bot.busy, vm::refresh, "刷新会话", Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), content = contactItems)
         }
     }
 }
@@ -225,7 +228,7 @@ import kotlinx.coroutines.launch
             shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
             Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.AutoMirrored.Outlined.List, null, Modifier.size(20.dp))
+                MarkIcon(Mark.List, Modifier.size(20.dp), LocalContentColor.current)
                 Text("有 $ongoing 件事在继续", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                 Text("查看", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp))
@@ -339,7 +342,9 @@ import kotlinx.coroutines.launch
                             style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         inner()
                     })
-                FilledIconButton(onClick = onSend, enabled = (text.isNotBlank() || attachments.isNotEmpty() || hasResource) && (!hasResource || canPickResource) && enabled && attachments.all { it.uploaded != null }, modifier = Modifier.size(48.dp)) {
+                FilledIconButton(onClick = onSend, enabled = (text.isNotBlank() || attachments.isNotEmpty() || hasResource) && (!hasResource || canPickResource) && enabled && attachments.all { it.uploaded != null }, modifier = Modifier.size(48.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(disabledContainerColor = Color.Transparent,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
                     Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "发送消息", modifier = Modifier.size(21.dp))
                 }
             }
@@ -419,7 +424,7 @@ import kotlinx.coroutines.launch
         modifier = modifier,
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp),
         color = colors.primaryContainer,
-        contentColor = colors.onPrimaryContainer,
+        contentColor = colors.onSurface,
     ) {
         Text(text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp))

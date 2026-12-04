@@ -332,31 +332,37 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
 @Composable internal fun FoliantReadPage(
     path: String, read: suspend (String, String) -> JSONObject, onDenied: (ApiFailure) -> Unit,
     header: @Composable (refresh: () -> Unit, enabled: Boolean) -> Unit = { _, _ -> },
+    pullRefreshLabel: String? = null,
     content: @Composable (JSONObject, () -> Unit) -> Unit,
 ) {
     val currentRead by rememberUpdatedState(read)
     val deny by rememberUpdatedState(onDenied)
     var attempt by remember(path) { mutableIntStateOf(0) }
-    var value by remember(path, attempt) { mutableStateOf<JSONObject?>(null) }
+    var value by remember(path) { mutableStateOf<JSONObject?>(null) }
     var error by remember(path, attempt) { mutableStateOf<String?>(null) }
+    var loading by remember(path, attempt) { mutableStateOf(true) }
     LaunchedEffect(path, attempt) {
         try {
             value = currentRead(path, "")
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
+            value = null
             if (failure is ApiFailure && failure.status in setOf(401, 403)) deny(failure)
             error = (failure as? ApiFailure)?.message ?: "暂时无法读取投资记录。"
-        }
+        } finally { loading = false }
     }
     val data = value
-    header({ attempt++ }, data != null || error != null)
-    if (data != null) content(data) { attempt++ }
+    val refresh = { if (!loading) attempt++; Unit }
+    header(refresh, !loading)
+    if (data != null && pullRefreshLabel != null) {
+        ShadowRefresh(loading, refresh, pullRefreshLabel, Modifier.fillMaxSize()) { content(data, refresh) }
+    } else if (data != null) content(data, refresh)
     else Column(Modifier.fillMaxWidth().padding(16.dp)) {
         val message = error
         if (message == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else {
             Text(message, color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = { attempt++ }) { Text("重试") }
+            TextButton(onClick = refresh) { Text("重试") }
         }
     }
 }

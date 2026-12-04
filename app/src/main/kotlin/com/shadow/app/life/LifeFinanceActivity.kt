@@ -65,8 +65,14 @@ class LifeFinanceActivity:ComponentActivity(){
                     scrollBehavior = topBarScroll)
             }) { pad ->
                 if (model.busy) LinearProgressIndicator(Modifier.padding(pad).fillMaxWidth())
-                else pages.SaveableStateProvider("${model.section}/${model.period}/${model.id}/${model.edit}") { Column(Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
-                    model.error?.let{JournalError(it,model::reload)}
+                else pages.SaveableStateProvider("${model.section}/${model.period}/${model.id}/${model.edit}") {
+                  val scroll = rememberScrollState()
+                  val ledgerOverview = model.section == LifeFinanceSection.Overview && model.page != null && model.owner != null &&
+                      model.edit == null && model.receipt == null
+                  val content = Modifier.fillMaxSize().padding(pad).imePadding()
+                  Column(if (ledgerOverview) content else content.verticalScroll(scroll).padding(20.dp),
+                      verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (!ledgerOverview) model.error?.let { JournalError(it, model::reload) }
                     val current=model.owner
                     if(current!=null&&!model.busy){
                         val receipt=model.receipt
@@ -89,7 +95,8 @@ class LifeFinanceActivity:ComponentActivity(){
                             }
                         }
                     }
-                }}
+                  }
+                }
             }
         }}
     }
@@ -134,19 +141,13 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
 @Composable private fun FinanceContent(model:FinanceModel,p:FinancePage,ledger:(LedgerFilter)->Unit,open:(LifeFinanceSection,String?,String?)->Unit,source:(DayRecordTarget)->Unit){
     val s=model.section;val id=model.id;val mode=financeMode(s)
     if(s==LifeFinanceSection.Foreign){ForeignRecords(model,p,{open(s,it,null)},source);return}
-    if(id==null && s !in listOf(LifeFinanceSection.Cards,LifeFinanceSection.Prices)){
-        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { model.month(model.period.minusMonths(1)) }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "上月") }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    JournalDateSelector(model.period.atDay(1), { model.month(YearMonth.from(it)) }, step = false, monthOnly = true)
-                }
-                IconButton(onClick = { model.month(model.period.plusMonths(1)) }) { Icon(Icons.AutoMirrored.Outlined.ArrowForward, "下月") }
-            }
-        }
-    }
     if(s==LifeFinanceSection.Overview){
-        LedgerOverview(p.body, { currency, category, day -> ledger(LedgerFilter(model.period, currency, category, day)) }) {
+        LedgerOverview(p.body, { currency, category, day -> ledger(LedgerFilter(model.period, currency, category, day)) }, tools = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                FinanceMonthSwitcher(model)
+                model.error?.let { JournalError(it, model::reload) }
+            }
+        }) {
             var expanded by rememberSaveable { mutableStateOf(false) }
             val main = listOf(LifeFinanceSection.Budgets to Mark.Money, LifeFinanceSection.Stats to Mark.Investment,
                 LifeFinanceSection.Foreign to Mark.Exchange)
@@ -166,6 +167,7 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
         }
         return
     }
+    if (id == null && s !in listOf(LifeFinanceSection.Cards, LifeFinanceSection.Prices)) FinanceMonthSwitcher(model)
     if(s in listOf(LifeFinanceSection.Cards,LifeFinanceSection.Prices,LifeFinanceSection.Stats) && id==null){
         var filter by rememberSaveable(model.query){mutableStateOf(model.query)}
         val hint = when (s) {
@@ -211,4 +213,16 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
     }
     p.next?.let{OutlinedButton(onClick={model.more(it,p.nextDay)}){Text("下一页")}}
     if(model.previous)TextButton(onClick={model.more(null)}){Text("回到第一页")}
+}
+
+@Composable private fun FinanceMonthSwitcher(model: FinanceModel) {
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { model.month(model.period.minusMonths(1)) }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "上月") }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                JournalDateSelector(model.period.atDay(1), { model.month(YearMonth.from(it)) }, step = false, monthOnly = true)
+            }
+            IconButton(onClick = { model.month(model.period.plusMonths(1)) }) { Icon(Icons.AutoMirrored.Outlined.ArrowForward, "下月") }
+        }
+    }
 }

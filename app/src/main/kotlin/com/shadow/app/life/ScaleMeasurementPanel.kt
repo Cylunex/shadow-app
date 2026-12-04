@@ -151,9 +151,8 @@ internal fun ScaleMeasurementPanel(
                     } else {
                         val raw = metrics.filter { !it.estimated && it.key != "weight" }
                         val estimated = metrics.filter { it.estimated }
-                        if (raw.isNotEmpty()) ScaleMetricGroup("秤上读数", raw)
-                        if (estimated.isNotEmpty()) ScaleMetricGroup("体成分估算", estimated)
-                        else DataCaption(if (raw.isEmpty()) "这次只记录了体重。" else "这次记录没有体成分估算。")
+                        LifeMetricGrid((raw + estimated).map(::scaleMetricReading))
+                        if (estimated.isEmpty()) DataCaption(if (raw.isEmpty()) "这次只记录了体重。" else "这次记录没有体成分估算。")
                     }
                     TextButton(onClick = healthHistory) { Text("查看健康指标历史") }
                 }
@@ -162,15 +161,13 @@ internal fun ScaleMeasurementPanel(
     }
 }
 
-@Composable private fun ScaleMetricGroup(label: String, rows: List<ScaleMetric>) {
-    Text(label, style = MaterialTheme.typography.titleSmall, color = Mark.Scale.ink)
-    LifeMetricGrid(rows.map { item ->
-        val unit = when (item.unit) {
-            "ohm" -> "Ω"
-            "level" -> "级"
-            "kcal/day" -> "kcal/天"
-            else -> item.unit
-        }
-        (bodyMetrics[item.key] ?: item.key) to "${item.value.decimalText()} $unit"
-    })
+private fun scaleMetricReading(item: ScaleMetric): Pair<String, String> {
+    val unit = when (item.unit) {
+        "ohm" -> "Ω"
+        "level" -> "级"
+        "kcal/day" -> "kcal/天"
+        else -> item.unit
+    }
+    val label = bodyMetrics[item.key] ?: item.key
+    return (if (item.estimated) "$label · 估算" else label) to "${item.value.decimalText()} $unit"
 }

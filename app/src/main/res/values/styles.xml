@@ -4,20 +4,20 @@
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
-        <item name="android:windowBackground">#F6F5F1</item>
-        <item name="android:statusBarColor">#F6F5F1</item>
-        <item name="android:navigationBarColor">#F6F5F1</item>
+        <item name="android:windowBackground">#F7F6F2</item>
+        <item name="android:statusBarColor">#F7F6F2</item>
+        <item name="android:navigationBarColor">#F7F6F2</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:colorAccent">#2E5E58</item>
+        <item name="android:colorAccent">#24524C</item>
     </style>
     <style name="Theme.Shadow.Dark" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:windowBackground">#121211</item>
-        <item name="android:statusBarColor">#121211</item>
-        <item name="android:navigationBarColor">#121211</item>
+        <item name="android:windowBackground">#111110</item>
+        <item name="android:statusBarColor">#111110</item>
+        <item name="android:navigationBarColor">#111110</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:colorAccent">#8CC2B8</item>
+        <item name="android:colorAccent">#7EC5B7</item>
     </style>
 </resources>
