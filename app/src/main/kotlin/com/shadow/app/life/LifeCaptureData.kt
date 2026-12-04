@@ -41,7 +41,8 @@ internal enum class CaptureEdit(val label:String,val cap:String) {
 internal val capturePlatforms=linkedMapOf("generic" to "通用","taobao" to "淘宝","jd" to "京东","meituan" to "美团","alipay" to "支付宝","wechat" to "微信")
 internal val captureState=mapOf("queued" to "待处理","running" to "转写中","failed" to "转写失败","completed" to "已转写",
     "paid" to "已支付","pending" to "待付款","cancelled" to "已取消","refunded" to "已退款","unknown" to "待核对","refund_pending" to "退款中")
-internal fun captureBody(action:CaptureEdit,row:JSONObject?,fields:JSONObject,day:LocalDate,zone:ZoneId): JournalCommand{
+internal fun captureBody(action:CaptureEdit,row:JSONObject?,fields:JSONObject,day:LocalDate,zone:ZoneId,
+    ruleAcceptsRevision:Boolean=true): JournalCommand{
     val out=JSONObject()
     when(action){
         CaptureEdit.Transcript->{
@@ -95,7 +96,8 @@ internal fun captureBody(action:CaptureEdit,row:JSONObject?,fields:JSONObject,da
             val enabled=fields.getBoolean("enabled");val accounting=fields.getBoolean("auto_accounting")
             require(enabled||!accounting){"启用自动记账前需开启订单归集。"}
             out.put("app_package",pkg).put("platform",platform).put("source_account",source).put("enabled",enabled)
-                .put("auto_accounting",accounting).put("expected_revision",fields.getInt("revision"))
+                .put("auto_accounting",accounting)
+            if (ruleAcceptsRevision) out.put("expected_revision",fields.getInt("revision"))
         }
         CaptureEdit.Review->{
             val period=fields.getString("period");require(period in setOf("day","week","month"))
@@ -109,6 +111,10 @@ internal fun captureBody(action:CaptureEdit,row:JSONObject?,fields:JSONObject,da
         }
     }
     return JournalCommand(action.cap,out)
+}
+internal fun captureRuleAcceptsRevision(capability:JSONObject):Boolean {
+    check(capability.getString("name") == CaptureEdit.Rule.cap) { "采集规则接口与请求不一致。" }
+    return capability.getJSONObject("input_schema").getJSONObject("properties").has("expected_revision")
 }
 internal fun captureDatePath(day:LocalDate,zone:ZoneId,recordingCursor:String?=null)="/api/life/capture-workspace?date=$day&time_zone=${Uri.encode(zone.id)}"+
     recordingCursor?.let{"&recordings_before_id=${travelId(it)}"}.orEmpty()

@@ -126,7 +126,9 @@ class LifeAssistantTest {
     }
     @Test fun reopenedConversationReadsItsOriginalRunAndDropsItsHistoryOnIdentitySwitch(){
         val app=RuntimeEnvironment.getApplication() as ShadowApp
-        val msg=JSONObject().put("items",JSONArray().put(JSONObject().put("id","message_example").put("role","user").put("content","核对水果支出"))).put("next_cursor",JSONObject.NULL)
+        val msg=JSONObject().put("items",JSONArray().put(JSONObject().put("id","message_example").put("role","user").put("content","核对水果支出"))).put("next_cursor","older")
+        val older=JSONObject().put("items",JSONArray().put(JSONObject().put("id","message_earlier").put("role","assistant")
+            .put("content","早先的对账结果"))).put("next_cursor",JSONObject.NULL)
         ServerSocket(0,8,InetAddress.getByName("127.0.0.1")).use{server->
             val owner=testLifeSession(app,"assistant-fixture").copy(apiBase="http://127.0.0.1:${server.localPort}");app.sessions.save(owner)
             val runPage=page(committed(owner.subjectId));val runs=JSONObject().put("items",JSONArray().put(runPage.getJSONObject("run")))
@@ -134,14 +136,29 @@ class LifeAssistantTest {
                 try{while(!server.isClosed)server.accept().use{c->
                     val input=c.getInputStream().bufferedReader();val path=input.readLine().substringAfter(' ').substringBefore(' ')
                     while(!input.readLine().isNullOrEmpty())Unit
-                    val body=when(path){"/api/threads/$t/messages?limit=30"->msg;"/api/threads/$t/runs"->runs;"/api/runs/$r?after=0&limit=100"->runPage;else->null}
+                    val body = when (path) {
+                        "/api/threads/$t/messages?limit=30" -> msg
+                        "/api/threads/$t/messages?limit=30&cursor=older" -> older
+                        "/api/threads/$t/runs" -> runs
+                        "/api/runs/$r?after=0&limit=100" -> runPage
+                        else -> null
+                    }
                     val bytes=(body?.toString()?:"{}").toByteArray()
                     c.getOutputStream().apply{write("HTTP/1.1 ${if(body==null)"404 Not Found" else "200 OK"}\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray());write(bytes);flush()}
                 }}catch(closed:SocketException){if(!server.isClosed)throw closed}
             }
-            ActivityScenario.launch<LifeAssistantActivity>(LifeAssistantActivity.intent(app,owner,threadId=t)).use{scenario->
-                awaitText("核对水果支出");awaitText("查看已保存的回执 · money.record_entry")
-                scenario.recreate();awaitText("查看已保存的回执 · money.record_entry")
+            val intent = LifeAssistantActivity.intent(app, owner, threadId = t).putExtra("focusMessage", "message_earlier")
+            ActivityScenario.launch<LifeAssistantActivity>(intent).use{scenario->
+                val list = compose.onNode(hasScrollToIndexAction())
+                val receipt = hasText("查看已保存的回执 · money.record_entry")
+                awaitText("定位到的消息");awaitText("早先的对账结果")
+                list.performScrollToNode(receipt)
+                compose.onNode(receipt).assertIsDisplayed()
+                scenario.recreate()
+                list.performScrollToIndex(0)
+                awaitText("定位到的消息")
+                list.performScrollToNode(receipt)
+                compose.onNode(receipt).assertIsDisplayed()
                 testLifeSession(app,"assistant-switched");scenario.recreate();awaitText("生活账号已切换，请从当前账号重新打开。")
                 compose.onNodeWithText("核对水果支出").assertDoesNotExist()
             }

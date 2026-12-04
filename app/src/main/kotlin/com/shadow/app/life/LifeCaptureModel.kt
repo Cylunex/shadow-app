@@ -166,17 +166,27 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
     fun save(){
         val account=owner?:return;val action=edit?:return
         if(busy||command!=null)return
-        val payload=try{check(action.cap in caps && (action!=CaptureEdit.Classify || "life.projects" in caps)){"采集授权已变化。"};captureBody(action,if(action==CaptureEdit.Policy)policy else record,fields,day,zone)}catch(e:Exception){issue=captureIssue(e);return}
-        val id=journalCommandId(UUID.randomUUID().toString());command=id;saved["command"]=id
-        act{try{
-            if(action==CaptureEdit.Rule)withContext(Dispatchers.IO){
-                val pkg=payload.input.getString("app_package")
-                if(!fields.optBoolean("local"))captureSetLocalAuto(app,account,payload.input,false)
-                CaptureAppPermissions.save(app,account,pkg,fields.optBoolean("shake")&&CaptureAppPermissions.shake(app,account,pkg),
-                    fields.optBoolean("screen")&&CaptureAppPermissions.screen(app,account,pkg))
+        val draft = fields
+        act {
+            check(action.cap in caps && (action != CaptureEdit.Classify || "life.projects" in caps)) { "采集授权已变化。" }
+            val ruleAcceptsRevision = action != CaptureEdit.Rule ||
+                captureRuleAcceptsRevision(get(account, "/api/capabilities/${action.cap}"))
+            val payload = captureBody(action, if (action == CaptureEdit.Policy) policy else record, draft, day, zone, ruleAcceptsRevision)
+            val id = journalCommandId(UUID.randomUUID().toString())
+            command = id
+            saved["command"] = id
+            try {
+                if (action == CaptureEdit.Rule) withContext(Dispatchers.IO) {
+                    val pkg = payload.input.getString("app_package")
+                    if (!draft.optBoolean("local")) captureSetLocalAuto(app, account, payload.input, false)
+                    CaptureAppPermissions.save(app, account, pkg, draft.optBoolean("shake") && CaptureAppPermissions.shake(app, account, pkg),
+                        draft.optBoolean("screen") && CaptureAppPermissions.screen(app, account, pkg))
+                }
+                store.enqueue(account, id, payload)
+            } finally {
+                observe(account)
             }
-            store.enqueue(account,id,payload)
-        }finally{observe(account)}}
+        }
     }
     private fun observe(account:ProductSession){
         val id=command?:return

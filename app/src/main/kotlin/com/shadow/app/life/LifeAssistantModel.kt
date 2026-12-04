@@ -88,17 +88,34 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
                         if(form!=null) watchQueue(o);loadItems(o,0)
                     }
                     thread==null -> threads=get(o,"/api/threads").children("items")
-                    else -> { assistantId(thread);history(o,null);readRuns(o)
-                        saved.get<String>("focusMessage")?.let{key->
-                            val message=assistantId(key)
-                            val focus=get(o,"/api/life/assistant-records/assistant_message/$message?thread_id=$thread")
-                            check(focus.getString("id")==message && focus.getString("kind")=="assistant_message" && focus.getString("thread_id")==thread)
-                            focusedMessage=focus
-                        } }
+                    else -> {
+                        assistantId(thread)
+                        history(o, null)
+                        readRuns(o)
+                        saved.get<String>("focusMessage")?.let { focusedMessage = readFocusedMessage(o, thread, assistantId(it)) }
+                    }
                 }
             } catch(c:CancellationException){throw c}
             catch(e:Exception){ error=issue(e) }
             finally{ busy=false }
+        }
+    }
+    private suspend fun readFocusedMessage(o: ProductSession, threadId: String, messageId: String): JSONObject {
+        try {
+            return get(o, "/api/life/assistant-records/assistant_message/$messageId?thread_id=$threadId").also {
+                check(it.getString("id") == messageId && it.getString("kind") == "assistant_message" && it.getString("thread_id") == threadId)
+            }
+        } catch (failure: LifeHttpFailure) {
+            if (failure.status != 404) throw failure
+            val seen = mutableSetOf<String>()
+            while (true) {
+                messages.firstOrNull { it.getString("id") == messageId }?.let {
+                    return JSONObject().put("id", messageId).put("text", it.getString("content"))
+                }
+                val cursor = earlier ?: throw failure
+                check(seen.add(cursor)) { "会话分页已变化，请重新打开。" }
+                history(o, cursor)
+            }
         }
     }
     private suspend fun history(o:ProductSession,cursor:String?) {
