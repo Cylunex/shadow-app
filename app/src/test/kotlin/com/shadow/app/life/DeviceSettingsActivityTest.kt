@@ -294,6 +294,10 @@ class DeviceSettingsActivityTest {
             compose.onNodeWithText("22.1 %").performScrollTo().assertIsDisplayed()
             assertNull(shadowOf(app).nextStartedService)
             scaleScreenshot(screen, "scale-body-composition")
+            compose.runOnIdle { com.shadow.app.appearancePreferences(app).edit().putString("theme", "Dark").apply() }
+            compose.waitForIdle()
+            scaleScreenshot(screen, "scale-body-composition-dark")
+            compose.runOnIdle { com.shadow.app.appearancePreferences(app).edit().putString("theme", "Light").apply() }
             runBlocking { app.database.commands().setCommandState(commandId, "committed") }
             compose.waitUntil(5000) { compose.onAllNodesWithText("已同步").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("已同步").performScrollTo().assertIsDisplayed()

@@ -178,7 +178,6 @@ class MainActivity : ComponentActivity() {
             else -> Destination.Conversations
         })
     }
-    val backDispatcher = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     val investmentDestination = when (val current = state.destination) {
         Destination.Investments, is Destination.InvestmentTrade, is Destination.InvestmentHolding -> true
         is Destination.Resource -> current.ref.kind == "foliant.trade" && FoliantClient.configured
@@ -192,7 +191,7 @@ class MainActivity : ComponentActivity() {
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
         if (state.destination.isHomeTab) ShadowNavigation(state.destination) { if (it == Destination.Conversations) vm.enterAssistant() else vm.navigate(it) }
     }, topBar = {
-        if (!nativeResource && state.destination != Destination.Ecosystem && state.destination != Destination.Profile) TopAppBar(title = {
+        if (!investmentDestination && !nativeResource && state.destination != Destination.Ecosystem && state.destination != Destination.Profile) ShadowTopAppBar(title = {
             if (state.destination == Destination.Chat) Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BotAvatar(role?.name ?: "S", role?.id.orEmpty(), 34.dp)
@@ -229,7 +228,7 @@ class MainActivity : ComponentActivity() {
             Destination.Growth -> "成长手记"
             Destination.Persona -> "角色与人设"
         }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }, navigationIcon = {
-            if (!state.destination.isHomeTab) IconButton(onClick = { if (investmentDestination && backDispatcher != null) backDispatcher.onBackPressed() else back() }) {
+            if (!state.destination.isHomeTab) IconButton(onClick = back) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
             }
         }, actions = {
@@ -252,7 +251,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-        }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background))
+        })
     }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()) {
             val error = state.notice ?: state.bot.error.takeUnless { state.destination == Destination.Library }

@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.Mark
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowFilterChip
@@ -62,7 +64,7 @@ class LifeMealItemsActivity : ComponentActivity() {
             }
             val back = { if (model.visible && model.mealId != null && model.mode != null) model.returnToMeal() else finish() }
             BackHandler(onBack = back)
-            Scaffold(topBar = { TopAppBar(title = { Text(when (model.mode) {
+            Scaffold(topBar = { ShadowTopAppBar(title = { Text(when (model.mode) {
                 MealAction.Create -> "逐项记一餐"; MealAction.AddFood -> "添加菜品"; MealAction.EditFood -> "更正菜品"; MealAction.RemoveFood -> "移除菜品"
                 MealAction.Payment -> "补记实际付款"; MealAction.LinkPayment -> "关联已有支出"; MealAction.Photo -> "添加餐照"
                 null -> "菜品与付款"

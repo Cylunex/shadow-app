@@ -1,9 +1,14 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 
 import com.shadow.app.ShadowSearchBar
+import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowRow
+import com.shadow.app.ShadowRowDivider
 
 import android.content.Context
 import android.content.Intent
@@ -25,6 +30,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
 import com.shadow.bot.ResourceRef
@@ -52,7 +58,12 @@ class LifeFinanceActivity:ComponentActivity(){
             val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             val back={if(model.owner!=null&&model.edit!=null&&!model.busy)model.discard() else finish()}
             BackHandler(onBack=back)
-            Scaffold(topBar={TopAppBar(title={Text(model.edit?.title?:model.section.title)},navigationIcon={IconButton(onClick=back){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回")}})}){pad->
+            val topBarScroll = TopAppBarDefaults.pinnedScrollBehavior()
+            Scaffold(Modifier.nestedScroll(topBarScroll.nestedScrollConnection), topBar = {
+                ShadowTopAppBar(title = { Text(model.edit?.title ?: model.section.title) },
+                    navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
+                    scrollBehavior = topBarScroll)
+            }) { pad ->
                 if (model.busy) LinearProgressIndicator(Modifier.padding(pad).fillMaxWidth())
                 else pages.SaveableStateProvider("${model.section}/${model.period}/${model.id}/${model.edit}") { Column(Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
                     model.error?.let{JournalError(it,model::reload)}
@@ -138,13 +149,18 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
         LedgerOverview(p.body, { currency, category, day -> ledger(LedgerFilter(model.period, currency, category, day)) }) {
             var expanded by rememberSaveable { mutableStateOf(false) }
             val main = listOf(LifeFinanceSection.Budgets to Mark.Money, LifeFinanceSection.Stats to Mark.Investment,
-                LifeFinanceSection.Foreign to Mark.Travel)
-            LifeShortcutGrid(main.map { (tool, mark) -> LifeShortcut(mark, tool.title) { open(tool, null, null) } })
-            Box {
-                OutlinedButton(onClick = { expanded = true }) { Text("更多消费规划") }
-                DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-                    for (tool in LifeFinanceSection.entries.filter { it != s && main.none { (page, _) -> page == it } })
-                        DropdownMenuItem(text = { Text(tool.title) }, onClick = { expanded = false; open(tool, null, null) })
+                LifeFinanceSection.Foreign to Mark.Exchange)
+            ShadowCard(padding = 12.dp) {
+                for ((tool, mark) in main) {
+                    ShadowRow(mark, tool.title, open = { open(tool, null, null) })
+                    ShadowRowDivider()
+                }
+                Box {
+                    ShadowRow(Mark.More, "更多消费规划", open = { expanded = true })
+                    DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                        for (tool in LifeFinanceSection.entries.filter { it != s && main.none { (page, _) -> page == it } })
+                            DropdownMenuItem(text = { Text(tool.title) }, onClick = { expanded = false; open(tool, null, null) })
+                    }
                 }
             }
         }

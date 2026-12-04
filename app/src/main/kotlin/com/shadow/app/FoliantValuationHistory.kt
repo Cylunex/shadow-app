@@ -40,8 +40,18 @@ import org.json.JSONObject
 import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
+import java.text.NumberFormat
 import java.time.LocalDate
+import java.util.Locale
 import kotlin.math.abs
+import com.shadow.app.life.DataCaption
+
+private fun BigDecimal?.snapshotAmount(): String =
+    this?.let { amount -> NumberFormat.getNumberInstance(Locale.CHINA).apply {
+        minimumFractionDigits = 2
+        maximumFractionDigits = 2
+        roundingMode = RoundingMode.HALF_UP
+    }.format(amount) } ?: "—"
 
 private data class FoliantSnapshot(
     val day: LocalDate, val marketValue: BigDecimal?, val cost: BigDecimal?,
@@ -88,10 +98,10 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                 else {
                     val point = history[index]
                     item { SnapshotHeader(point) }
-                    item { FolioMetrics("持仓成本（元）" to point.cost.investmentText(),
+                    item { FolioMetrics("持仓成本（元）" to point.cost.snapshotAmount(),
                         "持仓盈亏率" to point.percent, "持仓股票数" to point.count.investmentText(), changes = mapOf("持仓盈亏率" to point.pnlRatio)) }
                     if (index > 0 && point.valueChange != null) item {
-                        InvestmentFact("快照记录的市值变动（元）", point.valueChange.investmentText(), investmentChangeColor(point.valueChange))
+                        InvestmentFact("快照记录的市值变动（元）", point.valueChange.snapshotAmount(), investmentChangeColor(point.valueChange))
                         Text("${history[index - 1].day} 至 ${point.day}", style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -120,7 +130,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                             }
                         }
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ShadowChipRow {
                         for ((period, label) in listOf(30 to "近30天", 90 to "近90天", 0 to "全部")) {
                             ShadowFilterChip(selected = days == period, onClick = { days = period }, label = { Text(label) })
                         }
@@ -130,7 +140,8 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                         "持仓盈亏率" -> point.pnlRatio?.movePointRight(2)
                         else -> point.marketValue
                     } }
-                    DatedInvestmentChart(points, series, if (series == "持仓盈亏率") "%" else " 元")
+                    if (series == "持仓盈亏率") DatedInvestmentChart(points, series, "%")
+                    else DatedInvestmentChart(points, series, " 元") { it.snapshotAmount() }
                 }
                 item(key = "header") {
                     Text("估值记录 · ${visible.size} 份", style = MaterialTheme.typography.titleMedium)
@@ -139,7 +150,9 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                     ShadowCard(onClick = { selected = point.day.toString() }, padding = 14.dp) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(point.day.toString(), style = MaterialTheme.typography.titleSmall)
-                            Text("市值 ${point.marketValue.investmentText()} 元", style = MaterialTheme.typography.bodyLarge)
+                            Text("市值 ${point.marketValue.snapshotAmount()} 元", style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"))
+                            if (series == "持仓成本" && point.cost != null) Text("持仓成本 ${point.cost.snapshotAmount()} 元",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
                             Text("持仓盈亏率 ${point.percent}", style = MaterialTheme.typography.labelMedium, color = investmentChangeColor(point.pnlRatio))
                         }
                     }
@@ -150,26 +163,20 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
 }
 
 @Composable private fun SnapshotHeader(point: FoliantSnapshot) {
-    FolioBanner("股票组合市值（元）", point.marketValue.investmentText(), listOf("估值日期 · ${point.day}"))
+    FolioBanner("股票组合市值（元）", point.marketValue?.snapshotAmount(), listOf("估值日期 · ${point.day}"), emptyLabel = "暂无估值")
 }
 
-@Composable internal fun DatedInvestmentChart(points: List<Pair<LocalDate, BigDecimal?>>, label: String, unit: String) {
+internal const val MIN_TREND_POINTS = 4
+
+@Composable internal fun DatedInvestmentChart(points: List<Pair<LocalDate, BigDecimal?>>, label: String, unit: String,
+    format: (BigDecimal) -> String = { it.investmentText() }) {
     val samples = remember(points) { points.mapNotNull { (day, value) -> value?.let { day to it } } }
     if (samples.isEmpty()) {
-        ShadowEmptyState(Mark.Investment, "所选区间没有可绘制的${label}。")
+        DataCaption("所选区间暂无${label}记录")
         return
     }
-    if (samples.size <= 3) {
-        ShadowCard(padding = 14.dp) {
-            Text("$label · ${samples.size} 条记录", style = MaterialTheme.typography.titleMedium)
-            for ((date, value) in samples.asReversed()) {
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(shortDay(date.toString()).orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium)
-                    Text(value.investmentText() + unit, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
-                }
-            }
-        }
+    if (samples.size < MIN_TREND_POINTS) {
+        DataCaption("记录不足，暂不绘图")
         return
     }
     val low = samples.minOf { it.second }
@@ -200,14 +207,14 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
     val axisHeight = with(LocalDensity.current) { axisText.lineHeight.toDp() }
     var selected by remember(samples, label) { mutableIntStateOf(samples.lastIndex) }
     val (day, value) = samples[selected]
-    val reading = "$day · $label ${value.investmentText()}$unit"
+    val reading = "$day · $label ${format(value)}$unit"
     fun step(direction: Int): Boolean {
         val next = selected + direction
         if (next !in samples.indices) return false
         selected = next
         return true
     }
-    val description = "${label}趋势，$first 至 $last，最低 ${low.investmentText()}$unit，最高 ${high.investmentText()}$unit。" +
+    val description = "${label}趋势，$first 至 $last，最低 ${format(low)}$unit，最高 ${format(high)}$unit。" +
         gapNote?.let { "$it。" }.orEmpty()
     ShadowCard(padding = 14.dp) {
         FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -218,7 +225,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(label, style = axisText, color = muted)
-                Text(value.investmentText() + unit, style = MaterialTheme.typography.titleLarge)
+                Text(format(value) + unit, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
             }
         }
         Box(Modifier.fillMaxWidth()) {
@@ -294,8 +301,8 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                 }
             }
             if (span.signum() != 0) {
-                Text("高 ${high.investmentText()}$unit", Modifier.align(Alignment.TopStart), style = axisText, color = muted)
-                Text("低 ${low.investmentText()}$unit", Modifier.align(Alignment.BottomStart), style = axisText, color = muted)
+                Text("高 ${format(high)}$unit", Modifier.align(Alignment.TopStart), style = axisText, color = muted)
+                Text("低 ${format(low)}$unit", Modifier.align(Alignment.BottomStart), style = axisText, color = muted)
             }
         }
         if (first != last) {

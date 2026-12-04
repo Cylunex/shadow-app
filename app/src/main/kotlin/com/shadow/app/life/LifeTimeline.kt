@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 import com.shadow.app.MarkTile
@@ -160,7 +162,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
         }
     }
     Scaffold(topBar = {
-        TopAppBar(title = { Text("生活时间线") }, navigationIcon = {
+        ShadowTopAppBar(title = { Text("生活时间线") }, navigationIcon = {
             IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
         }, actions = {
             val current = owner

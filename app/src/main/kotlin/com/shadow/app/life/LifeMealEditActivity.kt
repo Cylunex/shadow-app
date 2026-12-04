@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowFilterChip
 
@@ -51,7 +53,7 @@ class LifeMealEditActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent { BotTheme {
-            Scaffold(topBar = { TopAppBar(title = { Text("更正餐食") }, navigationIcon = {
+            Scaffold(topBar = { ShadowTopAppBar(title = { Text("更正餐食") }, navigationIcon = {
                 IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
             }) }) { padding -> Box(Modifier.padding(padding)) { MealEditForm(model, ::finish) } }
         } }

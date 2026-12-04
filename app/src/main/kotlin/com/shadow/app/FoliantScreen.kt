@@ -3,9 +3,12 @@ package com.shadow.app
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -82,54 +85,68 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
         val externalScope = initialTrade?.substringAfter('_') ?: initialHolding?.ledger
         val id = initialTrade?.substringBefore('_')?.toLongOrNull()
         val scope = rememberCoroutineScope()
-        when {
-            !ready -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            issue != null || current == null -> Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(issue ?: if (FoliantClient.configured) "授权后可查看本人投资账本。" else "此版本尚未配置投资服务。")
-                if (FoliantClient.configured) Button(onClick = {
-                    launcher.launch(Intent(context, OidcLoginActivity::class.java).putExtra("foliant", true))
-                }) { Text("使用统一账号授权") }
-                if (issue != null) TextButton(onClick = { retry++ }) { Text("重新读取") }
-            }
-            (externalScope != null && externalScope != current.ledger) || (initialTrade != null && (id == null || id <= 0)) ->
-                Text("这条记录与当前投资账本不匹配。", Modifier.padding(20.dp))
-            else -> {
-                val start = when {
-                    id != null -> "trade/$id"
-                    initialHolding != null -> "stock/" + Uri.encode(initialHolding.code)
-                    else -> "overview"
+        val onExit = {
+            vm.navigate(when (val route = vm.state.value.destination) {
+                is Destination.Resource -> route.origin
+                is Destination.InvestmentTrade -> route.origin
+                is Destination.InvestmentHolding -> route.origin
+                else -> vm.state.value.investmentOrigin
+            })
+        }
+        val matches = (externalScope == null || externalScope == current?.ledger) &&
+            (initialTrade == null || id != null && id > 0)
+        Column(Modifier.fillMaxSize()) {
+            if (!ready || issue != null || current == null || !matches) InvestmentTopBar(onExit)
+            when {
+                !ready -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                issue != null || current == null -> Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(issue ?: if (FoliantClient.configured) "授权后可查看本人投资账本。" else "此版本尚未配置投资服务。")
+                    if (FoliantClient.configured) Button(onClick = {
+                        launcher.launch(Intent(context, OidcLoginActivity::class.java).putExtra("foliant", true))
+                    }) { Text("使用统一账号授权") }
+                    if (issue != null) TextButton(onClick = { retry++ }) { Text("重新读取") }
                 }
-                history.SaveableStateProvider(current.generation + "/" + start) {
-                    FoliantWorkspace(start, read = { path, query -> FoliantClient.read(context, path, current.generation, query) },
-                        onDenied = { issue = it.message; grant = null },
-                        onDisconnect = { scope.launch { FoliantClient.logout(store) } },
-                        onExit = { vm.navigate(when (val route = vm.state.value.destination) {
-                            is Destination.Resource -> route.origin
-                            is Destination.InvestmentTrade -> route.origin
-                            is Destination.InvestmentHolding -> route.origin
-                            else -> vm.state.value.investmentOrigin
-                        }) },
-                        onAsk = { row ->
-                            val ref = runCatching { ResourceRef("foliant.trade", "${row.getLong("id")}_${current.ledger}") }.getOrNull()
-                            val directory = vm.state.value.bot.projectDirectory
-                            if (ref == null) vm.shareError("这个成交编号超出助手卡片支持的范围。")
-                            else if (directory?.nativeResources != true) vm.shareError("连接支持投资卡片的助手后即可提问。")
-                            else {
-                                try {
-                                    val fresh = FoliantClient.read(context, "trades/${row.getLong("id")}", current.generation)
-                                    check(fresh.getLong("id") == row.getLong("id"))
-                                    val page = vm.readResource(directory, ref)
-                                    check(page.ref == ref && vm.state.value.bot.projectDirectory == directory &&
-                                        withContext(Dispatchers.IO) { FoliantClient.activeGrant(store) } == current)
-                                    vm.shareResource(ref, listOf("name","code","trade_type").mapNotNull(fresh::folioText).joinToString(" · "))
-                                } catch (cancel: CancellationException) { throw cancel }
-                                catch (_: Exception) { vm.shareError("当前助手连接无法核对这笔成交的账本。") }
-                            }
-                        })
+                !matches ->
+                    Text("这条记录与当前投资账本不匹配。", Modifier.padding(20.dp))
+                else -> {
+                    val start = when {
+                        id != null -> "trade/$id"
+                        initialHolding != null -> "stock/" + Uri.encode(initialHolding.code)
+                        else -> "overview"
+                    }
+                    history.SaveableStateProvider(current.generation + "/" + start) {
+                        FoliantWorkspace(start, read = { path, query -> FoliantClient.read(context, path, current.generation, query) },
+                            onDenied = { issue = it.message; grant = null },
+                            onDisconnect = { scope.launch { FoliantClient.logout(store) } },
+                            onExit = onExit,
+                            onAsk = { row ->
+                                val ref = runCatching { ResourceRef("foliant.trade", "${row.getLong("id")}_${current.ledger}") }.getOrNull()
+                                val directory = vm.state.value.bot.projectDirectory
+                                if (ref == null) vm.shareError("这个成交编号超出助手卡片支持的范围。")
+                                else if (directory?.nativeResources != true) vm.shareError("连接支持投资卡片的助手后即可提问。")
+                                else {
+                                    try {
+                                        val fresh = FoliantClient.read(context, "trades/${row.getLong("id")}", current.generation)
+                                        check(fresh.getLong("id") == row.getLong("id"))
+                                        val page = vm.readResource(directory, ref)
+                                        check(page.ref == ref && vm.state.value.bot.projectDirectory == directory &&
+                                            withContext(Dispatchers.IO) { FoliantClient.activeGrant(store) } == current)
+                                        vm.shareResource(ref, listOf("name","code","trade_type").mapNotNull(fresh::folioText).joinToString(" · "))
+                                    } catch (cancel: CancellationException) { throw cancel }
+                                    catch (_: Exception) { vm.shareError("当前助手连接无法核对这笔成交的账本。") }
+                                }
+                            })
+                    }
                 }
             }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun InvestmentTopBar(onBack: () -> Unit) {
+    ShadowTopAppBar(title = { Text("投资账本", style = MaterialTheme.typography.titleLarge) },
+        navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } })
 }
 
 @Composable internal fun FoliantWorkspace(start: String, read: FoliantRead, onDenied: (ApiFailure) -> Unit,
@@ -150,8 +167,10 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
     fun navigate(path: String) { if (stack.last() != path) stack = stack + path }
     fun selectPage(page: String) { stack = if (page == "overview") listOf(page) else listOf("overview", page) }
     fun back() { if (stack.size > 1) stack = stack.dropLast(1) else onExit() }
-    BackHandler(stack.size > 1) { back() }
+    BackHandler { back() }
+    val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     Column(Modifier.fillMaxSize()) {
+        InvestmentTopBar { if (dispatcher != null) dispatcher.onBackPressed() else back() }
         if (kind in investmentPages && (start in investmentPages || stack.size > 1)) {
             val primary = linkedMapOf("overview" to "组合", "stocks" to "持仓", "trades" to "成交")
             val selected = when (section) {
@@ -175,7 +194,7 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
         history.SaveableStateProvider(route) {
             when (kind) {
                 "trades" -> FoliantTradesBrowser(argument, reader::read, { navigate("trade/$it") }, onDenied, tradePages)
-                "trade" -> FoliantTradeDetail(argument.toLong(), reader::read, onAsk, onDenied, ::back)
+                "trade" -> FoliantTradeDetail(argument.toLong(), reader::read, onAsk, onDenied)
                 "snapshots" -> FoliantPerformanceView(reader::read, onDenied)
                 "market" -> FoliantMarketBriefingView(reader::read, onDenied)
                 else -> {

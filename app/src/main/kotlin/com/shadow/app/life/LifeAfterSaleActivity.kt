@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowEmptyState
 
 import com.shadow.app.ShadowFilterChip
@@ -69,7 +71,7 @@ class LifeAfterSaleActivity : ComponentActivity() {
                 model.itemId != null -> "商品售后"
                 else -> "购买售后"
             }
-            Scaffold(topBar = { TopAppBar(title = { Text(title) }, navigationIcon = {
+            Scaffold(topBar = { ShadowTopAppBar(title = { Text(title) }, navigationIcon = {
                 IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
             }) }) { padding ->
                 key(model.draft != null, model.detail?.case?.id) {

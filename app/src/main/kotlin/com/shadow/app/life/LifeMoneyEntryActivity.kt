@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowFilterChip
 
@@ -84,7 +86,7 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                     error = (failure as? IllegalStateException)?.message ?: "无法读取生活账号。"
                 }
             }
-            Scaffold(topBar = { TopAppBar(title = { Text("记收支") }, navigationIcon = {
+            Scaffold(topBar = { ShadowTopAppBar(title = { Text("记收支") }, navigationIcon = {
                 IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
             }) }) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding)) {

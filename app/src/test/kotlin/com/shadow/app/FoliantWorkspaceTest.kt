@@ -58,13 +58,17 @@ class FoliantWorkspaceTest {
             if (path == "portfolio") JSONObject(portfolio) else JSONObject("""{"records":[],"next_cursor":null}""")
         })
         ui.onNodeWithText("账本概览").assertIsDisplayed()
+        ui.onNodeWithText("投资账本").assertIsDisplayed()
         capture("投资概览")
+        ui.runOnIdle { appearancePreferences(ui.activity).edit().putString("theme", "Dark").apply() }
+        capture("投资概览-dark")
+        ui.runOnIdle { appearancePreferences(ui.activity).edit().putString("theme", "Light").apply() }
         scroll("证券乙")
         ui.onNodeWithText("成本构成").assertIsDisplayed()
         capture("股票持仓构成")
         ui.onNodeWithText("证券乙").performClick()
         scroll("查看这只证券的成交")
-        back()
+        ui.onNodeWithContentDescription("返回").assertIsDisplayed().performClick()
         scroll("全部持仓")
         ui.onNodeWithText("全部持仓").performClick()
         ui.onNodeWithContentDescription("搜索名称或代码").performTextInput("证券乙")
@@ -115,10 +119,12 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("2026-11-18").assertIsDisplayed()
         scroll("查看历史披露与流水")
         ui.onNodeWithText("查看历史披露与流水").performClick()
-        scroll("单位净值 · 3 条记录")
-        ui.onNodeWithText("1.312").assertExists()
+        scroll("记录不足，暂不绘图")
         capture("基金历史净值")
-        scroll("单位净值 1.3456")
+        scroll("1.3456")
+        scroll("1.3120")
+        ui.onAllNodesWithText("1.3120").assertCountEquals(1)
+        scroll("1.3200")
         scroll("基金流水")
         ui.onNodeWithText("基金流水").performClick()
         scroll("历史流水 · 尚未核验")
@@ -149,7 +155,7 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("35 元 · 待确认").assertIsDisplayed()
     }
 
-    @Test fun moneyFundChartsReportedRatesAndPreservesUntypedOlderDisclosures() {
+    @Test fun sparseMoneyFundPreservesReportedRatesAndUntypedOlderDisclosures() {
         val history = JSONObject("""{"code":"000003","navs":[
             {"nav_date":"2026-11-22","unit_nav":1,"unit_nav_kind":"accounting_reference","reported_unit_nav":"1.0000","income_per_10000":"-0.000012345678901234","yield_7d":"1.234567890123450"},
             {"nav_date":"2026-11-21","unit_nav":1,"unit_nav_kind":"accounting_reference","income_per_10000":"0","yield_7d":null},
@@ -167,8 +173,8 @@ class FoliantWorkspaceTest {
         scroll("1.234567890123450%")
         scroll("查看历史披露与流水")
         ui.onNodeWithText("查看历史披露与流水").performClick()
-        scroll("每万份收益走势")
-        ui.onNodeWithText("单位净值走势").assertDoesNotExist()
+        scroll("记录不足，暂不绘图")
+        ui.onNodeWithText("每万份收益走势").assertDoesNotExist()
         scroll("-0.000012345678901234")
         val reading = mutableListOf<TextLayoutResult>()
         ui.onNodeWithText("-0.000012345678901234", useUnmergedTree = true)
@@ -180,10 +186,6 @@ class FoliantWorkspaceTest {
         scroll("未披露")
         scroll("已存披露值（口径未注明） 1")
         scroll("累计栏原值 1.03")
-        scroll("历史披露")
-        ui.onAllNodesWithText("七日年化收益率")[0].performClick()
-        scroll("七日年化收益率走势")
-        scroll("七日年化收益率 · 2 条记录")
         scroll("0%")
     }
 
@@ -205,6 +207,7 @@ class FoliantWorkspaceTest {
             else -> error(path)
         } })
         scroll("数据不全")
+        ui.onNodeWithText("投资账本").assertIsDisplayed()
         scroll("2 只")
         ui.onNodeWithText("2 只").assertIsDisplayed()
         scroll("报价条件未满足")

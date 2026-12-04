@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowEmptyState
 
 import com.shadow.app.ShadowFilterChip
@@ -286,7 +288,7 @@ class LifeInboxActivity : ComponentActivity() {
     }
     val settingsVisible = showSettings && account != null
     androidx.activity.compose.BackHandler(settingsVisible) { showSettings = false }
-    Scaffold(topBar = { TopAppBar(title = { Text(if (settingsVisible) "提醒设置" else "提醒收件箱") }, navigationIcon = {
+    Scaffold(topBar = { ShadowTopAppBar(title = { Text(if (settingsVisible) "提醒设置" else "提醒收件箱") }, navigationIcon = {
         IconButton(onClick = { if (settingsVisible) showSettings = false else onExit() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
     }, actions = {
         if (!showSettings && state.preferences != null) TextButton(onClick = { showSettings = true }) { Text("设置") }

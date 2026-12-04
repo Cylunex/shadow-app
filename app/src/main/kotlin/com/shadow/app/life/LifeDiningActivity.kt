@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowEmptyState
 
 import com.shadow.app.Mark
@@ -23,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
+import com.shadow.app.ShadowCard
 import com.shadow.bot.ResourceRef
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
@@ -46,7 +49,7 @@ class LifeDiningActivity : ComponentActivity() {
     private val draft by viewModels<JournalCommandDraft>()
     private var resumes by mutableIntStateOf(0)
     override fun onResume() { super.onResume(); resumes++ }
-    @OptIn(ExperimentalMaterial3Api::class)
+    @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(); window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -59,6 +62,7 @@ class LifeDiningActivity : ComponentActivity() {
             var owner by remember { mutableStateOf<ProductSession?>(null) }
             var day by rememberSaveable { mutableStateOf(intent.getStringExtra("date") ?: LocalDate.now().toString()) }
             var merchant by rememberSaveable { mutableStateOf(intent.getStringExtra("merchant").orEmpty()) }
+            var merchants by rememberSaveable { mutableStateOf(emptyList<String>()) }
             var applied by rememberSaveable { mutableStateOf("") }
             var refresh by rememberSaveable { mutableIntStateOf(0) }
             var data by remember { mutableStateOf<JSONObject?>(null) }
@@ -84,6 +88,11 @@ class LifeDiningActivity : ComponentActivity() {
                         else -> emptyMap()
                     }
                     require(continuation.isEmpty() || continuation!=params) { "服务返回了重复的分页位置。" }
+                    body.optJSONObject("directory")?.let { directory ->
+                        merchants = (directory.diningRows("merchants").map { it.diningText("name") } +
+                            directory.diningText("default_merchant") + directory.diningRows("takeout").map { it.diningText("merchant") })
+                            .filter(String::isNotBlank).distinct()
+                    }
                     data=body; rows=(if(more) rows else emptyList())+list.diningRows("items"); next=continuation
                 } catch(cancel:CancellationException){ throw cancel }
                 catch(e:Exception){ if(requestEpoch==epoch) failure=e.message ?: "读取失败。" }
@@ -104,7 +113,7 @@ class LifeDiningActivity : ComponentActivity() {
                 "stats" -> "菜品统计"; "prefs" -> "饮食偏好"; "dish" -> rows.firstOrNull()?.diningText("dish") ?: "菜品"
                 "pref" -> "菜品偏好"; "prefEdit" -> "编辑饮食偏好"; "edit" -> "编辑菜品档案"; else -> "食堂与门店"
             }
-            Scaffold(topBar={ TopAppBar(title={Text(title)},navigationIcon={
+            Scaffold(topBar={ ShadowTopAppBar(title={Text(title)},navigationIcon={
                 IconButton(onClick=::finish){ Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
             }) }) { padding ->
                 val body=data
@@ -116,18 +125,20 @@ class LifeDiningActivity : ComponentActivity() {
                     if (page in setOf("menu","stats","prefs")) {
                         if (page!="prefs") item { JournalDateSelector(date,{ day=it.toString() }) }
                         item {
-                            DiningBrowseForm(merchant,applied,showQuery=page!="prefs",enabled=!loading) { m,q -> merchant=m; applied=q; refresh++ }
+                            DiningBrowseForm(merchant,merchants,applied,showQuery=page!="prefs",enabled=!loading) { m,q -> merchant=m; applied=q; refresh++ }
                         }
                         if (page=="menu") item {
-                            LifeActionPanel(LifeShortcut(Mark.Meal, "收录一道菜") {
-                                open("edit", shop = body?.diningText("merchant").orEmpty().ifBlank { merchant })
-                            }, listOf(LifeShortcut(Mark.Meal, "饮食偏好") { open("prefs") },
-                                LifeShortcut(Mark.Meal, "菜品统计") { open("stats") }))
+                            ShadowCard(padding = 14.dp) {
+                                Button(onClick = { open("edit", shop = body?.diningText("merchant").orEmpty().ifBlank { merchant }) }) {
+                                    Text("收录一道菜")
+                                }
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = { open("prefs") }) { Text("饮食偏好") }
+                                    TextButton(onClick = { open("stats") }) { Text("菜品统计") }
+                                }
+                            }
                         }
                         if (page=="prefs") item { OutlinedButton(onClick={open("prefEdit")}) { Text("记一项偏好") } }
-                        if (page == "menu" && merchant.isNotBlank()) item {
-                            TextButton(onClick = { merchant = ""; applied = "" }) { Text("全部门店") }
-                        }
                         val directory = body?.optJSONObject("directory")?.takeIf { page == "menu" && merchant.isBlank() && applied.isBlank() }
                         val hasDirectory = directory != null && (listOf("merchants", "dishes", "takeout").any { directory.diningRows(it).isNotEmpty() } ||
                             directory.diningText("default_merchant").isNotBlank())

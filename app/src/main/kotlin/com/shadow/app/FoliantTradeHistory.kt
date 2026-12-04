@@ -279,14 +279,15 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
 
 @Composable internal fun FoliantTradeDetail(
     tradeId: Long, read: suspend (String, String) -> JSONObject, onAsk: suspend (JSONObject) -> Unit,
-    onDenied: (ApiFailure) -> Unit, onBack: () -> Unit,
+    onDenied: (ApiFailure) -> Unit, onBack: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var asking by remember(tradeId) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         FoliantReadPage("trades/$tradeId", read, onDenied, header = { refresh, enabled ->
             Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回成交记录") }
+                if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回成交记录") }
+                else Spacer(Modifier.width(16.dp))
                 FolioHeading("成交详情", refresh, enabled)
             }
         }) { row, _ ->

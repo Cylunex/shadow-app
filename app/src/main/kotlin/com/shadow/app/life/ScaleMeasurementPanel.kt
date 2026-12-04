@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.text.SpanStyle
@@ -22,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -57,10 +60,12 @@ internal fun ScaleMeasurementPanel(
     val latest = status.takeIf { it.scaleMeasurementSubject == owner.subject }
     val needsBluetooth = !active && (status.scaleState == "bluetooth_off" ||
         status.scaleState == "error" && status.scaleMessage == "蓝牙未开启")
-    Scaffold(topBar = {
-        TopAppBar(
+    val topBarScroll = TopAppBarDefaults.pinnedScrollBehavior()
+    Scaffold(Modifier.nestedScroll(topBarScroll.nestedScrollConnection), topBar = {
+        ShadowTopAppBar(
             title = { Text("小米体脂秤") },
             navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
+            scrollBehavior = topBarScroll,
         )
     }) { padding ->
         Column(
@@ -71,7 +76,7 @@ internal fun ScaleMeasurementPanel(
             val weight = liveWeight ?: latest?.scaleLastWeight
             val savedSync = scaleUploadLabel(reading?.queueState)?.takeIf { latest != null && status.scaleState in setOf("queued", "committed") }
             if (weight != null) ShadowCard {
-                Text(if (liveWeight != null) "本次测量" else "最近一次本机读数", style = MaterialTheme.typography.labelLarge)
+                Text(if (liveWeight != null) "本次测量" else "最近一次本机读数", style = MaterialTheme.typography.titleMedium)
                 Text(buildAnnotatedString {
                     append(weight.decimalText())
                     withStyle(SpanStyle(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(" kg") }
@@ -91,6 +96,7 @@ internal fun ScaleMeasurementPanel(
                             if (time != null) DataCaption(time)
                         }
                     }
+                    if (savedSync != null) DataCaption(savedSync)
                 } else latest?.scaleLastWeight?.let { DataCaption("上次称重 · ${it.decimalText()} kg") }
             }
             Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = if (active) Mark.Scale.wash else MaterialTheme.colorScheme.surface) {
@@ -103,20 +109,17 @@ internal fun ScaleMeasurementPanel(
                         "needs_config", "key_mismatch" -> "检查 S400 配对"
                         else -> when {
                             starting -> "正在启动测量"
-                            savedSync != null -> "本次称重结果"
-                            status.scaleState == "committed" && latest?.scaleLastWeight != null -> "称重已同步"
-                            status.scaleState == "queued" && latest?.scaleLastWeight != null -> "读数已保存"
                             else -> "称重"
                         }
                     }
-                    Text(heading, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.headlineSmall)
+                    Text(heading, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleMedium)
                     when {
                         starting && progress == null -> LinearProgressIndicator(Modifier.fillMaxWidth(), color = Mark.Scale.ink, trackColor = MaterialTheme.colorScheme.surface)
                         progress != null -> Text(progress.message)
                         notice != null -> Text(notice)
-                        savedSync != null -> DataCaption(savedSync)
-                        latest == null && status.scaleState in setOf("queued", "committed") -> Unit
                         status.scaleActive -> Text("上次测量已中断，可重新开始。")
+                        status.scaleState in setOf("idle", "queued", "committed") ->
+                            DataCaption(if (weight == null) "还没有本次读数" else "开始称重可记录新的读数")
                         else -> Text(status.scaleMessage)
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -139,7 +142,7 @@ internal fun ScaleMeasurementPanel(
             if (showSetup) scaleSetup()
             if (liveWeight == null && latest?.scaleLastWeight != null) {
                 ShadowCard {
-                    Text("同次测量", style = MaterialTheme.typography.titleLarge)
+                    Text("同次测量", style = MaterialTheme.typography.titleMedium)
                     val metrics = reading?.metrics
                     if (reading == null && latest.scaleLastCommandId != null) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())

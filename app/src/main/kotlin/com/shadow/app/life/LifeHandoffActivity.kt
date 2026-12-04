@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import android.app.Activity
 import android.app.Application
 import android.content.ComponentName
@@ -169,7 +171,7 @@ class LifeHandoffActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent { BotTheme {
-            Scaffold(topBar={TopAppBar(title={Text("接收旧 Life 本机数据")},navigationIcon={TextButton(onClick=::finish){Text("返回")}})}) { padding->
+            Scaffold(topBar={ShadowTopAppBar(title={Text("接收旧 Life 本机数据")},navigationIcon={TextButton(onClick=::finish){Text("返回")}})}) { padding->
                 val owner=model.owner
                 val groups=remember(model.fields){handoffGroups(model.fields)}
                 LazyColumn(Modifier.fillMaxSize().padding(padding),contentPadding=PaddingValues(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {

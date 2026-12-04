@@ -144,10 +144,9 @@ internal fun ResourcePage.librarySummary(): String = buildList {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun ResourceHeader(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
-    TopAppBar(title = { Text(title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+    ShadowTopAppBar(title = { Text(title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
-        actions = actions, windowInsets = WindowInsets(0),
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background))
+        actions = actions, windowInsets = WindowInsets(0))
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -177,7 +176,8 @@ internal fun ResourcePage.librarySummary(): String = buildList {
             item { ShadowCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MarkTile(mark, 28.dp)
-                    Text("$project · ${page.ref.label}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (page.ref.isWeightTrend) "健康 · 体重" else "$project · ${page.ref.label}",
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 SelectionContainer { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
                 if (page.subtitle.isNotBlank() && page.subtitle != tradeTime?.value) Text(page.subtitle, style = MaterialTheme.typography.bodyMedium)

@@ -6,24 +6,50 @@ import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowSearchBar
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.time.LocalDate
 
-@Composable internal fun DiningBrowseForm(merchant:String,query:String,showQuery:Boolean,enabled:Boolean,search:(String,String)->Unit) {
-    var shop by rememberSaveable(merchant) { mutableStateOf(merchant) }
+@Composable internal fun DiningBrowseForm(merchant: String, merchants: List<String>, query: String,
+    showQuery: Boolean, enabled: Boolean, search: (String, String) -> Unit) {
     var name by rememberSaveable(query) { mutableStateOf(query) }
-    val submit = { search(shop.trim(), name.trim()) }
-    ShadowSearchBar(shop, { shop = it.take(160) }, "门店", onSubmit = submit, submitEnabled = enabled,
-        onClear = { shop = ""; search("", name.trim()) })
-    if (showQuery) ShadowSearchBar(name, { name = it.take(160) }, "菜名或别名", onSubmit = submit, submitEnabled = enabled,
-        onClear = { name = ""; search(shop.trim(), "") })
+    var menu by remember { mutableStateOf(false) }
+    var enteringShop by rememberSaveable { mutableStateOf(false) }
+    var shop by rememberSaveable(merchant) { mutableStateOf(merchant) }
+    fun select(value: String) { menu = false; search(value, name.trim()) }
+    Box {
+        ShadowFilterChip(merchant.isNotBlank(), { menu = true }, enabled = enabled,
+            modifier = Modifier.semantics { contentDescription = "筛选门店" },
+            leadingIcon = { Icon(Icons.Outlined.ArrowDropDown, null) }, label = {
+                Text(merchant.ifBlank { "全部门店" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            })
+        DropdownMenu(menu, { menu = false }) {
+            DropdownMenuItem(text = { Text("全部门店") }, onClick = { select("") })
+            for (option in (merchants + merchant).filter(String::isNotBlank).distinct()) {
+                DropdownMenuItem(text = { Text(option) }, onClick = { select(option) })
+            }
+            DropdownMenuItem(text = { Text("按名称选门店") }, onClick = { menu = false; enteringShop = true })
+        }
+    }
+    if (enteringShop) AlertDialog(onDismissRequest = { enteringShop = false },
+        title = { Text("按名称选门店") },
+        text = { ShadowTextField(shop, { shop = it.take(160) }, label = { Text("门店名称") }, singleLine = true) },
+        confirmButton = { TextButton(onClick = { enteringShop = false; select(shop.trim()) },
+            enabled = shop.isNotBlank() && enabled) { Text("应用") } },
+        dismissButton = { TextButton(onClick = { enteringShop = false }) { Text("取消") } })
+    if (showQuery) ShadowSearchBar(name, { name = it.take(160) }, "菜名或别名", onSubmit = { search(merchant, name.trim()) },
+        submitEnabled = enabled, onClear = { name = ""; search(merchant, "") })
 }
 
 @Composable internal fun DiningDishDetail(body:JSONObject,row:JSONObject,open:(String,String)->Unit) {

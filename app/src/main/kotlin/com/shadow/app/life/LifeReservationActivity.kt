@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowCard
 import com.shadow.app.Mark
 
@@ -46,7 +48,7 @@ class LifeReservationActivity : ComponentActivity() {
             val launchChild = rememberLifeChildLauncher(this@LifeReservationActivity)
             val current = model.record
             val account = model.owner
-            Scaffold(topBar = { TopAppBar(title = { Text(if (current?.row == null) "新增预订" else "预订登记") }, navigationIcon = {
+            Scaffold(topBar = { ShadowTopAppBar(title = { Text(if (current?.row == null) "新增预订" else "预订登记") }, navigationIcon = {
                 IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
             }) }) { padding ->
                 LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(), contentPadding = PaddingValues(20.dp),

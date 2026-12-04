@@ -1,6 +1,11 @@
 package com.shadow.app
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -29,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -67,6 +73,7 @@ internal enum class Mark(private val tone: DomainTone, val path: String) {
     Health(DomainTone.Health, "M2 12H7L10 5L14 19L17 12H22"),
     Scale(DomainTone.Health, "M6 3H18Q21 3 21 6V18Q21 21 18 21H6Q3 21 3 18V6Q3 3 6 3Z M7 8Q12 3 17 8L14 12H10Z M12 10L14 7"),
     Money(DomainTone.Money, "M20 8H4V6L17 3V8 M4 8Q3 8 3 10V18Q3 20 5 20H21V8Z M21 12H16V16H21"),
+    Exchange(DomainTone.Money, "M3 7H20L16 3 M20 7L16 11 M21 17H4L8 13 M4 17L8 21"),
     Investment(DomainTone.Investment, "M3 4V20H21 M6 14L11 9L15 12L21 5 M17 5H21V9"),
     Assistant(DomainTone.Assistant, "M10 3Q11 10 17 12Q11 13 10 21Q9 14 3 12Q9 10 10 3Z M19 2L20 5L23 6L20 7L19 10L18 7L15 6L18 5Z"),
     Profile(DomainTone.Neutral, "M16 7A4 4 0 1 1 8 7A4 4 0 1 1 16 7Z M4 21V19Q4 14 12 14Q20 14 20 19V21"),
@@ -97,8 +104,15 @@ internal enum class Mark(private val tone: DomainTone, val path: String) {
 }
 
 @Composable internal fun ShadowCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, padding: Dp = 20.dp, color: Color = MaterialTheme.colorScheme.surface, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, color = color) {
-        val action = if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier
+    val source = if (onClick != null) remember { MutableInteractionSource() } else null
+    val feedback = if (source != null) {
+        val pressed by source.collectIsPressedAsState()
+        val scale by animateFloatAsState(if (pressed) .98f else 1f, tween(150), label = "卡片按压")
+        Modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+    } else Modifier
+    Surface(modifier.fillMaxWidth().then(feedback), shape = MaterialTheme.shapes.extraLarge, color = color) {
+        val action = if (onClick != null) Modifier.clickable(interactionSource = source, indication = LocalIndication.current,
+            role = Role.Button, onClick = onClick) else Modifier
         Column(Modifier.fillMaxWidth().then(action).padding(padding), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
 }

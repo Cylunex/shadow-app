@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowEmptyState
 
 import com.shadow.app.ShadowTextField
@@ -76,7 +78,7 @@ class LifePersonalActivity : ComponentActivity() {
                 else -> finish()
             }
             BackHandler { back() }
-            Scaffold(topBar = { TopAppBar(title = { Text(if (picking != null) "选择" + step?.fields?.find { it.key == picking }?.title.orEmpty() else if (model.viewingSource) model.sourceRecord?.let(::personalRowTitle) ?: "原记录" else step?.title ?: group?.title ?: "个人记录") },navigationIcon = {
+            Scaffold(topBar = { ShadowTopAppBar(title = { Text(if (picking != null) "选择" + step?.fields?.find { it.key == picking }?.title.orEmpty() else if (model.viewingSource) model.sourceRecord?.let(::personalRowTitle) ?: "原记录" else step?.title ?: group?.title ?: "个人记录") },navigationIcon = {
                 IconButton(onClick = { back() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
             }) }) { padding ->
                 key(group?.title,step?.title) {

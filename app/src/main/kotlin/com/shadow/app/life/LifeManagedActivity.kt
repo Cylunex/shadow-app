@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowFilterChip
 import com.shadow.app.Mark
@@ -79,7 +81,7 @@ class LifeManagedActivity : ComponentActivity() {
         if (edit != null && model.recordId != null && model.owner != null) model.leaveEditor() else exit()
     }
     BackHandler(onBack = back)
-    Scaffold(topBar = { TopAppBar(title = { Text(title) }, navigationIcon = {
+    Scaffold(topBar = { ShadowTopAppBar(title = { Text(title) }, navigationIcon = {
         IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
     }) }) { padding ->
         key(edit, model.recordId) { LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(), contentPadding = PaddingValues(20.dp),

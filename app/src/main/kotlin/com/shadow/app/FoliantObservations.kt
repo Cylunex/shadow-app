@@ -14,6 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 import java.time.LocalDate
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 private fun JSONObject.scheduleLabel(): String {
     val day = optInt("day_of")
@@ -61,7 +63,7 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
             }
             else -> {
                 item {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ShadowChipRow {
                         for (name in listOf("全部", "执行中", "待确认")) {
                             ShadowFilterChip(filter == name, { filter = name }, label = { Text(name) })
                         }
@@ -138,7 +140,7 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<S
 }
 
 @Composable internal fun IntradayPage(data: JSONObject, refresh: () -> Unit) {
-    val groups = linkedMapOf("holdings" to "持仓", "formal_top5" to "正式候选", "formal_top15_watch" to "观察名单")
+    val groups = linkedMapOf("holdings" to "持仓股", "formal_top5" to "正式候选", "formal_top15_watch" to "观察名单")
     var group by rememberSaveable { mutableStateOf("holdings") }
     val rows = remember(data, group) { data.folioRows(group) }
     var unpricedOnly by rememberSaveable(group) { mutableStateOf(false) }
@@ -163,7 +165,10 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<S
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                ShadowTabs(groups, group, { group = it })
+                ShadowChipRow {
+                    for ((key, label) in groups) ShadowFilterChip(group == key, { group = key },
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) })
+                }
                 if (unpriced.isNotEmpty()) ShadowFilterChip(unpricedOnly, { unpricedOnly = !unpricedOnly },
                     label = { Text("报价条件未满足 · ${unpriced.size}") })
             }
@@ -211,48 +216,64 @@ private fun JSONObject.disclosedNumber(field: String) = when (field) {
     else -> folioNumber(field)
 }
 
+private fun BigDecimal.unitNavText() = setScale(4, RoundingMode.HALF_UP).toPlainString()
+
 internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
-    disclosedNumber(field)?.let { it.toPlainString() + suffix } ?: "未披露"
+    disclosedNumber(field)?.let {
+        val fixedNav = folioText("unit_nav_kind") == "confirmed" && field in setOf("nav", "unit_nav", "acc_nav")
+        (if (fixedNav) it.unitNavText() else it.toPlainString()) + suffix
+    } ?: "未披露"
 
 @Composable private fun FundChart(rows: List<JSONObject>) {
-    val series = remember(rows) {
-        FundSeries.entries.filter { metric -> rows.count { it.folioText("unit_nav_kind") == metric.kind && it.disclosedNumber(metric.field) != null } > 1 }
+    val history = remember(rows) {
+        val dated = rows.mapNotNull { row ->
+            runCatching { LocalDate.parse(row.folioText("nav_date")) }.getOrNull()?.let { it to row }
+        }.sortedBy { it.first }
+        FundSeries.entries.associateWith { metric ->
+            dated.map { (day, row) ->
+                day to row.takeIf { it.folioText("unit_nav_kind") == metric.kind }?.disclosedNumber(metric.field)
+            }
+        }
     }
-    if (series.isEmpty()) return
+    val series = history.keys.filter { metric -> history.getValue(metric).count { it.second != null } >= MIN_TREND_POINTS }
+    if (series.isEmpty()) {
+        if (history.values.any { points -> points.any { it.second != null } }) DataCaption("记录不足，暂不绘图")
+        return
+    }
     var choice by rememberSaveable { mutableStateOf("") }
     val active = series.firstOrNull { it.name == choice } ?: series.first()
     if (series.size > 1) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        ShadowChipRow {
             series.forEach { metric ->
                 ShadowFilterChip(active == metric, { choice = metric.name }, label = { Text(metric.label) })
             }
         }
     }
-    val points = remember(rows, active) {
-        rows.mapNotNull { row ->
-            val day = runCatching { LocalDate.parse(row.folioText("nav_date")) }.getOrNull()
-            day?.let { it to row.disclosedNumber(active.field).takeIf { row.folioText("unit_nav_kind") == active.kind } }
-        }.sortedBy { it.first }
-    }
-    if (points.count { it.second != null } > 1) {
-        Text(active.label + "走势", style = MaterialTheme.typography.titleMedium)
-        DatedInvestmentChart(points, active.label, active.suffix)
+    Text(active.label + "走势", style = MaterialTheme.typography.titleMedium)
+    DatedInvestmentChart(history.getValue(active), active.label, active.suffix) {
+        if (active == FundSeries.Nav) it.unitNavText() else it.toPlainString()
     }
 }
 
 @Composable private fun FundDisclosureRow(row: JSONObject) {
+    val numberStyle = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum")
     Text(row.folioText("nav_date") ?: "日期待核对", style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (row.folioText("unit_nav_kind") == "accounting_reference") {
         FolioMetrics("每万份收益（元）" to row.disclosureText("income_per_10000"),
             "七日年化收益率" to row.disclosureText("yield_7d", "%"))
         Text("会计参考值 " + row.disclosureText("unit_nav"), style = MaterialTheme.typography.bodySmall)
+    } else if (row.folioText("unit_nav_kind") == "confirmed") {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(row.navLabel(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Text(row.disclosureText("unit_nav"), style = numberStyle)
+        }
     } else {
-        Text(row.navLabel() + " " + row.disclosureText("unit_nav"), style = MaterialTheme.typography.titleMedium)
+        Text(row.navLabel() + " " + row.disclosureText("unit_nav"), style = numberStyle)
     }
     if (row.disclosedNumber("acc_nav") != null) {
         val label = if (row.folioText("unit_nav_kind") == "confirmed") "累计净值" else "累计栏原值"
-        Text(label + " " + row.disclosureText("acc_nav"), style = MaterialTheme.typography.bodyMedium)
+        Text(label + " " + row.disclosureText("acc_nav"), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
     }
     HorizontalDivider()
 }

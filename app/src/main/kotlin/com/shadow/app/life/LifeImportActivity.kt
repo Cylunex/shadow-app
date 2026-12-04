@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 import com.shadow.app.ShadowCard
@@ -86,7 +88,7 @@ class LifeImportActivity : ComponentActivity() {
                 m.candidateId != null -> "候选账目"; m.fileId != null -> "账单原件"; m.batchId != null -> "账单批次"
                 monthly -> "按月核对账单"; creating -> "导入账单"; else -> "账单导入"
             }
-            Scaffold(topBar = { TopAppBar(title = { Text(title) },navigationIcon = {
+            Scaffold(topBar = { ShadowTopAppBar(title = { Text(title) },navigationIcon = {
                 IconButton(onClick=back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
             }) }) { padding ->
                 if (owner == null) {

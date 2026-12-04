@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.ui.graphics.StrokeCap
@@ -100,7 +102,9 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
                 } else {
                     val leaders = holdings.take(3)
                     val remainder = total?.minus(leaders.sumOf { requireNotNull(it.costAmount()) })
-                    val colors = listOf(Mark.Investment.ink, Mark.Assistant.ink, Mark.Health.ink, Mark.Money.ink)
+                    val colors = if (MaterialTheme.colorScheme.surface.luminance() < .4f) {
+                        listOf(Color(0xFFB9C7DE), Color(0xFF94ACD1), Color(0xFF6986B4), Color(0xFF465E84))
+                    } else listOf(Color(0xFF3F5C8C), Color(0xFF7F97BF), Color(0xFF9DB1D2), Color(0xFFB9C7DE))
                     if (total != null) {
                         val costs = leaders.map { requireNotNull(it.costAmount()) } + listOfNotNull(remainder?.takeIf { it.signum() > 0 })
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {

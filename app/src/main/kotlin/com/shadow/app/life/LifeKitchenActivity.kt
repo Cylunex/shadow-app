@@ -233,8 +233,9 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                             days <= 7 -> "$days 天后到期"
                             else -> null
                         }
-                        ValueEntry(row.getString("name"), row.qty(), listOfNotNull(whenDue, expiry?.let { "$it 到期" }).joinToString(" · "),
-                            warning = group != "已用完" && days != null && days <= 7, open = inspect)
+                        val urgent = group != "已用完" && days != null && days <= 7
+                        val detail = listOfNotNull(whenDue.takeUnless { urgent }, expiry?.let { "$it 到期" }).joinToString(" · ")
+                        ValueEntry(row.getString("name"), row.qty(), detail, warningLabel = whenDue.takeIf { urgent }, open = inspect)
                     }
                     KitchenKind.Recipe -> {
                         val ingredients = row.optJSONArray("items")?.mealRows()

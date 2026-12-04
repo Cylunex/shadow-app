@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,6 +21,7 @@ import androidx.core.view.WindowCompat
 import com.shadow.life.Appearance
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.LocalTonalElevationEnabled
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -124,6 +126,7 @@ internal fun android.app.Activity.applyShadowTheme() {
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     val useDark = mode == Appearance.Dark || mode == Appearance.System && isSystemInDarkTheme()
+    val colors = if (useDark) dark else light
     val window = LocalActivity.current?.window
     SideEffect {
         if (window != null) WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -131,14 +134,16 @@ internal fun android.app.Activity.applyShadowTheme() {
             isAppearanceLightNavigationBars = !useDark
         }
     }
-    CompositionLocalProvider(LocalAppearance provides mode, LocalTonalElevationEnabled provides false) {
+    CompositionLocalProvider(LocalAppearance provides mode, LocalTonalElevationEnabled provides false,
+        LocalContentColor provides colors.onBackground) {
         MaterialTheme(
-            colorScheme = if (useDark) dark else light,
+            colorScheme = colors,
             typography = typography,
             shapes = Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(18.dp),
                 large = RoundedCornerShape(20.dp), extraLarge = RoundedCornerShape(24.dp)),
-            content = content
-        )
+        ) {
+            Box(Modifier.fillMaxSize().background(colors.background)) { content() }
+        }
     }
 }
 

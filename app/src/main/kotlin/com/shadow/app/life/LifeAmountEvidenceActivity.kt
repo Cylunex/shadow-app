@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 
@@ -85,7 +87,7 @@ class LifeAmountEvidenceActivity : ComponentActivity() {
                     owner=active
                 }catch(cancel:CancellationException){throw cancel}catch(e:Exception){failure=e.message ?: "无法读取金额依据。"}
             }
-            Scaffold(topBar={TopAppBar(title={Text("金额依据")},navigationIcon={IconButton(onClick=::finish){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回")}})}){pad->
+            Scaffold(topBar={ShadowTopAppBar(title={Text("金额依据")},navigationIcon={IconButton(onClick=::finish){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回")}})}){pad->
                 LazyColumn(Modifier.padding(pad),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                     failure?.let{item{JournalError(it){revision++}}}
                     if(rows==null && failure==null)item{LinearProgressIndicator(Modifier.fillMaxWidth())}

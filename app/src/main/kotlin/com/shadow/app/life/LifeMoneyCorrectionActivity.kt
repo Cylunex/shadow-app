@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowFilterChip
 
@@ -44,7 +46,7 @@ class LifeMoneyCorrectionActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent { BotTheme {
-            Scaffold(topBar = { TopAppBar(title = { Text("更正账目") }, navigationIcon = {
+            Scaffold(topBar = { ShadowTopAppBar(title = { Text("更正账目") }, navigationIcon = {
                 IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
             }) }) { padding ->
                 LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(), contentPadding = PaddingValues(20.dp),

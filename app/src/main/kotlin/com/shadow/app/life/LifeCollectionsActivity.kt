@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 import com.shadow.app.ShadowCard
@@ -82,7 +84,7 @@ class LifeCollectionsActivity : ComponentActivity() {
             }
             val back = { if (domain == null || initialSection != null) finish() else domain = null }
             BackHandler(onBack = back)
-            Scaffold(topBar = { TopAppBar(title = { Text(if (selectExpense) "选择原支出" else ledger?.title ?: domain?.title ?: "浏览生活记录") }, navigationIcon = {
+            Scaffold(topBar = { ShadowTopAppBar(title = { Text(if (selectExpense) "选择原支出" else ledger?.title ?: domain?.title ?: "浏览生活记录") }, navigationIcon = {
                 IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
             }) }) { padding ->
                 val active = owner

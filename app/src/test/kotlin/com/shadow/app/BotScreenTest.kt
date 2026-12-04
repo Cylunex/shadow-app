@@ -99,6 +99,7 @@ class BotScreenTest {
                 assertTrue("称重入口应在常用入口下方", scale.top >= shortcuts.bottom)
                 compose.onNodeWithText("Losna").assertDoesNotExist()
                 val metricCard = compose.onNodeWithText("今日净支出").getUnclippedBoundsInRoot()
+                compose.onNodeWithText("暂无估值 · 打开投资").assertIsDisplayed()
                 val navigation = compose.onNodeWithText("概览").getUnclippedBoundsInRoot()
                 screenshot("dashboard-$name")
                 assertTrue("首排指标卡底部 ${metricCard.bottom} 应在底栏 ${navigation.top} 上方", metricCard.bottom <= navigation.top)

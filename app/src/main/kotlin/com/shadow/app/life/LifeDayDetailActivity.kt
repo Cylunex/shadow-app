@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -155,7 +157,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                 }
             }
             Scaffold(topBar = {
-                TopAppBar(title = { Text("记录详情") }, navigationIcon = {
+                ShadowTopAppBar(title = { Text("记录详情") }, navigationIcon = {
                     IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
                 })
             }, bottomBar = {

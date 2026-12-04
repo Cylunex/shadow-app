@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowFilterChip
 
@@ -96,7 +98,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (failure: Exception) { error = failure.message ?: "无法读取本机账号。" }
             }
-            Scaffold(topBar = { TopAppBar(title = { Text(form.label) }, navigationIcon = {
+            Scaffold(topBar = { ShadowTopAppBar(title = { Text(form.label) }, navigationIcon = {
                 IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
             }) }) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding)) {

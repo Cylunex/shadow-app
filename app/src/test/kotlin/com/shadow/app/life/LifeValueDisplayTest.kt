@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
 import com.shadow.app.TestLifeMasterKeys
+import com.shadow.app.appearancePreferences
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import java.io.File
@@ -367,12 +368,21 @@ class LifeValueDisplayTest {
                     assertEquals("CNY", intent.getStringExtra("ledgerCurrency"))
                     assertEquals("2026-11", intent.getStringExtra("ledgerMonth"))
                 }
-                screenshot(scenario,"life-ledger-currencies.png")
+                ui.onNodeWithContentDescription("上月").performScrollTo()
+                ui.onNodeWithText("USD").assertIsDisplayed().performClick()
                 ui.onNodeWithText("本月净支出 · USD").performScrollTo().assertIsDisplayed()
                 ui.onNode(hasText("$105.12") and hasAnySibling(hasText("本月净支出 · USD"))).performScrollTo().assertIsDisplayed()
+                ui.onNodeWithText("分类支出 · USD").performScrollTo().assertIsDisplayed()
+                ui.onNodeWithText("分类支出 · CNY").assertDoesNotExist()
+                ui.onNodeWithContentDescription("上月").performScrollTo()
+                ui.onNodeWithText("USD").assertIsSelected()
+                screenshot(scenario,"life-ledger-currencies.png")
+                ui.onNodeWithText("CNY").assertIsDisplayed().performClick()
                 ui.onNodeWithText("逐日净支出").performScrollTo().performClick()
-                ui.onNodeWithContentDescription("2026-11-09 · 净支出 -5 CNY").performScrollTo().performClick()
-                ui.onNodeWithText("退款超过支出").performScrollTo().assertIsDisplayed()
+                ui.onNodeWithContentDescription("2026-11-09 · 净退款 5 CNY").performScrollTo().performClick()
+                ui.onNodeWithText("已选日期").performScrollTo().assertIsDisplayed()
+                ui.onNodeWithText("有收支记录").assertExists()
+                ui.onNodeWithText("净退款 ¥5").performScrollTo().assertIsDisplayed()
                 ui.onNodeWithText("2026-11-09 · 1 笔").assertExists()
                 ui.onNodeWithText("查看当日收支明细").performScrollTo().performClick()
                 scenario.onActivity {
@@ -384,6 +394,10 @@ class LifeValueDisplayTest {
                 scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
                 waitForText("2026-11-09 · 1 笔")
                 screenshot(scenario,"life-ledger-calendar.png")
+                ui.runOnIdle { appearancePreferences(app).edit().putString("theme", "Dark").apply() }
+                ui.waitForIdle()
+                screenshot(scenario,"life-ledger-calendar-dark.png")
+                ui.runOnIdle { appearancePreferences(app).edit().putString("theme", "Light").apply() }
                 ui.onNodeWithText("预算").performScrollTo().performClick()
                 scenario.onActivity {
                     val intent = shadowOf(it).nextStartedActivity
@@ -422,6 +436,8 @@ class LifeValueDisplayTest {
         } }) { owner ->
             ActivityScenario.launch<LifeKitchenActivity>(LifeKitchenActivity.intent(app,owner,day=day).putExtra("tab","lots")).use { scene ->
                 waitForText("已到期和临期 · 1")
+                ui.onNodeWithText("按日").assertIsDisplayed()
+                ui.onNodeWithText("库存").assertIsSelected()
                 val list = ui.onNode(hasScrollToIndexAction())
                 list.performScrollToNode(hasText("小米"))
                 list.performScrollToNode(hasText("已到期和临期 · 1"))
@@ -450,11 +466,12 @@ class LifeValueDisplayTest {
                 val list = ui.onNode(hasScrollToIndexAction())
                 list.performScrollToNode(hasText("来自外卖记录"))
                 ui.onNodeWithText("来自外卖记录").performClick()
-                waitForText("全部门店")
+                waitForText("山野面馆")
                 list.performScrollToNode(hasText("手工面"))
                 ui.onNodeWithText("我的门店").assertDoesNotExist()
                 screenshot(scene,"life-dining-menu-320.png")
-                list.performScrollToNode(hasText("全部门店"))
+                list.performScrollToNode(hasContentDescription("筛选门店"))
+                ui.onNodeWithContentDescription("筛选门店").performClick()
                 ui.onNodeWithText("全部门店").performClick()
                 waitForText("我的门店")
                 list.performScrollToNode(hasText("外卖购买"))

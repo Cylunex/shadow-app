@@ -2,6 +2,13 @@ package com.shadow.app
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -257,6 +264,11 @@ private fun Reading.displayValue() = when {
     else -> listOf(value, unit).filter(String::isNotBlank).joinToString(" ")
 }
 
+private fun Reading.tileNote(kind: Indicator): String =
+    if (kind == Indicator.Portfolio && value.isBlank() && !failed) {
+        "${note.ifBlank { "暂无估值" }} · 打开投资"
+    } else note
+
 @Composable private fun IndicatorTile(kind: Indicator, reading: Reading?, modifier: Modifier, retry: () -> Unit, open: () -> Unit) {
     ShadowCard(modifier, onClick = open, padding = 0.dp) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -268,7 +280,8 @@ private fun Reading.displayValue() = when {
                 if (reading.value.isNotBlank()) Text(reading.displayValue(), color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum", letterSpacing = (-.6).sp),
                     autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(15.sp, 24.sp), maxLines = 1)
-                if (reading.note.isNotBlank()) DataCaption(reading.note)
+                val note = reading.tileNote(kind)
+                if (note.isNotBlank()) DataCaption(note)
                 if (reading.failed) TextButton(onClick = retry) { Text("重试") }
                 LifeOfflineLabel(reading.cachedAt)
             }
@@ -281,7 +294,7 @@ private fun Reading.displayValue() = when {
     val colors = MaterialTheme.colorScheme
     if (!lead) {
         ShadowCard(onClick = open, padding = 14.dp) {
-            ShadowRow(kind.mark, kind.label, reading?.note.orEmpty(), reading?.displayValue().orEmpty())
+            ShadowRow(kind.mark, kind.label, reading?.tileNote(kind).orEmpty(), reading?.displayValue().orEmpty())
             if (reading == null) ReadingSkeleton()
             if (reading?.failed == true) TextButton(onClick = retry) { Text("重试") }
             LifeOfflineLabel(reading?.cachedAt)
@@ -298,13 +311,17 @@ private fun Reading.displayValue() = when {
                 }
                 if (reading == null) ReadingSkeleton()
                 else if (reading.value.isNotBlank()) {
-                    val display = reading.displayValue()
-                    Text(buildAnnotatedString {
-                        append(display.substringBefore(' '))
-                        if (' ' in display) withStyle(SpanStyle(fontSize = 14.sp, color = colors.onSurfaceVariant)) {
-                            append(" " + display.substringAfter(' '))
-                        }
-                    }, color = colors.onSurface, style = MaterialTheme.typography.displaySmall)
+                    AnimatedContent(reading.displayValue(), transitionSpec = {
+                        (slideInVertically(tween(150)) { it / 4 } + fadeIn(tween(150))) togetherWith
+                            (slideOutVertically(tween(150)) { -it / 4 } + fadeOut(tween(150)))
+                    }, label = "概览读数") { display ->
+                        Text(buildAnnotatedString {
+                            append(display.substringBefore(' '))
+                            if (' ' in display) withStyle(SpanStyle(fontSize = 14.sp, color = colors.onSurfaceVariant)) {
+                                append(" " + display.substringAfter(' '))
+                            }
+                        }, color = colors.onSurface, style = MaterialTheme.typography.displaySmall)
+                    }
                 }
                 if (!reading?.note.isNullOrBlank()) DataCaption(reading!!.note)
                 if (reading != null && reading.value.isEmpty() && !reading.failed) Text(when (kind) {

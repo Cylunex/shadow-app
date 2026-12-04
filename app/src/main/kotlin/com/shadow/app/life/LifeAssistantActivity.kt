@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowEmptyState
 
 import com.shadow.app.Mark
@@ -61,7 +63,7 @@ class LifeAssistantActivity:ComponentActivity() {
             val child=rememberLifeChildLauncher(host);val drafts=rememberSaveableStateHolder()
             val back={ if(m.selectedReceipt!=null)m.closeReceipt() else if(m.form!=null && m.known && !m.busy && (m.submission==null || m.verified))m.cancelForm() else finish() }
             BackHandler(onBack=back)
-            Scaffold(topBar={TopAppBar(title={Text(if(m.section=="threads")"生活助手" else assistantSections[m.section].orEmpty())},navigationIcon={
+            Scaffold(topBar={ShadowTopAppBar(title={Text(if(m.section=="threads")"生活助手" else assistantSections[m.section].orEmpty())},navigationIcon={
                 IconButton(onClick=back){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回")}
             })}){padding->
                 if(owner==null) Box(Modifier.padding(padding).padding(20.dp)){

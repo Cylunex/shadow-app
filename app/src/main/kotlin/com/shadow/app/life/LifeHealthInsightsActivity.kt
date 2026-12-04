@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 import com.shadow.app.MarkTile
@@ -76,9 +78,9 @@ class LifeHealthInsightsActivity:ComponentActivity() {
             val background = MaterialTheme.colorScheme.background
             Surface(Modifier.fillMaxSize(), color = background) { Column(Modifier.safeDrawingPadding().fillMaxSize()){
                 val meal = intent.getStringExtra("meal")
-                TopAppBar(title = { Text(if (meal == null) "健康与饮食" else "单餐营养复盘") },
+                ShadowTopAppBar(title = { Text(if (meal == null) "健康与饮食" else "单餐营养复盘") },
                     navigationIcon = { IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
-                    windowInsets = WindowInsets(0), colors = TopAppBarDefaults.topAppBarColors(containerColor = background))
+                    windowInsets = WindowInsets(0))
                 val s=owner
                 if(s==null){if(failure==null)LinearProgressIndicator(Modifier.fillMaxWidth()) else Text(failure.orEmpty())}
                 else retained.SaveableStateProvider(libraryOwnerKey(s,"insights")){

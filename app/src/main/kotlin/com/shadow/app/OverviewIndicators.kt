@@ -71,7 +71,7 @@ internal fun lifeReading(kind: Indicator, card: HomeCard): Reading {
     val investment by key(identity, resumed, retry) {
         produceState<Reading?>(null) {
             if (!resumed) return@produceState
-            value = if (!FoliantClient.configured) Reading() else try {
+            value = if (!FoliantClient.configured) Reading(note = "暂无估值") else try {
                 val grant = withContext(Dispatchers.IO) { FoliantClient.activeGrant(SecureStateStore(context)) }
                 if (grant == null) Reading(note = "待授权账本") else {
                     val valuation = FoliantClient.read(context, "portfolio", grant.generation).optJSONObject("valuation")

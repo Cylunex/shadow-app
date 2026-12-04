@@ -1,11 +1,15 @@
 package com.shadow.app
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -15,18 +19,28 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.VisualTransformation
 
@@ -35,12 +49,66 @@ import androidx.compose.ui.text.input.VisualTransformation
     modifier: Modifier = Modifier) {
     if (tabs.isEmpty()) return
     val colors = MaterialTheme.colorScheme
-    PrimaryScrollableTabRow(tabs.keys.indexOf(selected).coerceAtLeast(0), modifier = modifier, edgePadding = 0.dp,
-        containerColor = colors.background, contentColor = colors.primary) {
-        for ((key, label) in tabs) Tab(selected = key == selected, onClick = { onSelect(key) },
-            selectedContentColor = colors.primary, unselectedContentColor = colors.onSurfaceVariant,
-            text = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+    val style = MaterialTheme.typography.titleSmall
+    val index = tabs.keys.indexOf(selected).coerceAtLeast(0)
+    val measurer = rememberTextMeasurer()
+    val labels: @Composable () -> Unit = {
+        for ((key, label) in tabs) {
+            Tab(selected = key == selected, onClick = { onSelect(key) },
+                selectedContentColor = colors.primary, unselectedContentColor = colors.onSurfaceVariant) {
+                Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                    Text(label, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
     }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val widest = with(LocalDensity.current) {
+            tabs.values.maxOf { measurer.measure(AnnotatedString(it), style, maxLines = 1).size.width }.toDp()
+        }
+        if (tabs.size <= 4 && maxWidth / tabs.size >= widest + 16.dp) {
+            PrimaryTabRow(index, containerColor = colors.background, contentColor = colors.primary, tabs = labels)
+        } else {
+            val scroll = rememberScrollState()
+            Box {
+                PrimaryScrollableTabRow(index, edgePadding = 4.dp, containerColor = colors.background,
+                    contentColor = colors.primary, minTabWidth = 76.dp, scrollState = scroll, tabs = labels)
+                ScrollEdges(scroll)
+            }
+        }
+    }
+}
+
+@Composable internal fun ShadowChipRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    val scroll = rememberScrollState()
+    Box(modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(6.dp), content = content)
+        ScrollEdges(scroll)
+    }
+}
+
+@Composable private fun BoxScope.ScrollEdges(scroll: ScrollState) {
+    val background = MaterialTheme.colorScheme.background
+    Box(Modifier.matchParentSize()) {
+        if (scroll.canScrollBackward) Spacer(Modifier.align(Alignment.CenterStart).width(18.dp).fillMaxHeight()
+            .background(Brush.horizontalGradient(listOf(background, Color.Transparent))))
+        if (scroll.canScrollForward) Spacer(Modifier.align(Alignment.CenterEnd).width(18.dp).fillMaxHeight()
+            .background(Brush.horizontalGradient(listOf(Color.Transparent, background))))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun ShadowTopAppBar(
+    title: @Composable () -> Unit,
+    navigationIcon: @Composable () -> Unit = {},
+    actions: @Composable RowScope.() -> Unit = {},
+    windowInsets: WindowInsets = TopAppBarDefaults.windowInsets,
+    scrollBehavior: TopAppBarScrollBehavior? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    TopAppBar(title = title, navigationIcon = navigationIcon, actions = actions, windowInsets = windowInsets,
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background,
+            scrolledContainerColor = colors.surfaceContainer), scrollBehavior = scrollBehavior)
 }
 
 @Composable internal fun ShadowFilterChip(
@@ -48,13 +116,14 @@ import androidx.compose.ui.text.input.VisualTransformation
     modifier: Modifier = Modifier, enabled: Boolean = true, leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    val fill by animateColorAsState(if (selected) colors.primaryContainer else Color.Transparent, tween(150), label = "筛选背景")
+    val ink by animateColorAsState(if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant, tween(150), label = "筛选文字")
     FilterChip(selected, onClick, label, modifier = modifier, enabled = enabled, leadingIcon = leadingIcon,
         shape = CircleShape,
         border = FilterChipDefaults.filterChipBorder(enabled, selected,
             borderColor = colors.outlineVariant, selectedBorderColor = colors.primaryContainer),
         colors = FilterChipDefaults.filterChipColors(
-            containerColor = androidx.compose.ui.graphics.Color.Transparent, labelColor = colors.onSurfaceVariant,
-            selectedContainerColor = colors.primaryContainer, selectedLabelColor = colors.onPrimaryContainer,
+            containerColor = fill, labelColor = ink, selectedContainerColor = fill, selectedLabelColor = ink,
             selectedLeadingIconColor = colors.onPrimaryContainer,
         ))
 }

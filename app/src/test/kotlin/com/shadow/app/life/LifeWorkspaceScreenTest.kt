@@ -91,6 +91,9 @@ class LifeWorkspaceScreenTest {
         compose.onNodeWithText("账本").assertIsDisplayed().performClick()
         compose.onNodeWithText("健康").assertIsDisplayed().performClick()
         assertEquals(listOf(HomeSection.Money, HomeSection.Health), opened)
+        compose.runOnIdle { com.shadow.app.appearancePreferences(compose.activity).edit().putString("theme", "Dark").apply() }
+        screenshot("life-workspace-dark.png")
+        compose.runOnIdle { com.shadow.app.appearancePreferences(compose.activity).edit().putString("theme", "Light").apply() }
         compose.onNodeWithText("全部功能").assertIsDisplayed().performClick()
         assertTrue(directory)
         compose.onNodeWithText("饮食").assertIsDisplayed().performClick()

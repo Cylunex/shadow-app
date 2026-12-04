@@ -67,6 +67,7 @@ internal fun valueFraction(value: BigDecimal?, total: BigDecimal?): Float? {
 
 @Composable internal fun ValueEntry(title: String, value: String, detail: String = "", fraction: Float? = null,
                                      warning: Boolean = false, mark: Mark = Mark.Money, measurements: List<Pair<String, String>> = emptyList(),
+                                     warningLabel: String? = null,
                                      open: (() -> Unit)? = null) {
     val content: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -75,6 +76,10 @@ internal fun valueFraction(value: BigDecimal?, total: BigDecimal?): Float? {
                 color = if (warning) warningInk else MaterialTheme.colorScheme.onSurface)
             ValueBar(fraction, mark, warning)
             com.shadow.app.MetricGrid(measurements, MaterialTheme.typography.titleMedium)
+            if (warningLabel != null) Surface(shape = MaterialTheme.shapes.small, color = Mark.Money.wash) {
+                Text(warningLabel, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelMedium, color = warningInk)
+            }
             if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -121,35 +126,39 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun LedgerOverview(body: JSONObject, openLedger: (String, String?, LocalDate?) -> Unit, navigation: @Composable () -> Unit) {
     val totals = body.reviewRows("totals")
-    if (totals.isEmpty()) ShadowEmptyState(Mark.Money, "本月没有已确认的收支。")
-    for (total in totals) {
-        val currency = total.getString("currency")
-        ValuePanel("本月净支出 · $currency", ledgerAmount(total.getString("net_spending"), currency)) {
-            ValueFacts(listOf("支出原额" to ledgerAmount(total.getString("gross_expense"), currency, symbol = false), "退款" to ledgerAmount(total.getString("refund"), currency, symbol = false),
-                "收入" to ledgerAmount(total.getString("income"), currency, symbol = false)) + listOfNotNull(total.reviewText("net_cashflow")?.let { "净现金流" to ledgerAmount(it, currency, symbol = false) }))
-        }
+    if (totals.isEmpty()) {
+        ShadowEmptyState(Mark.Money, "本月没有已确认的收支。")
+        navigation()
+        return
+    }
+    val byCurrency = totals.associateBy { it.getString("currency") }
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    val currency = selected?.takeIf { it in byCurrency } ?: byCurrency.keys.first()
+    val total = byCurrency.getValue(currency)
+    if (byCurrency.size > 1) com.shadow.app.ShadowChipRow {
+        for (code in byCurrency.keys) ShadowFilterChip(code == currency, { selected = code },
+            label = { Text(code) })
+    }
+    ValuePanel("本月净支出 · $currency", ledgerAmount(total.getString("net_spending"), currency)) {
+        ValueFacts(listOf("支出原额" to ledgerAmount(total.getString("gross_expense"), currency, symbol = false), "退款" to ledgerAmount(total.getString("refund"), currency, symbol = false),
+            "收入" to ledgerAmount(total.getString("income"), currency, symbol = false)) + listOfNotNull(total.reviewText("net_cashflow")?.let { "净现金流" to ledgerAmount(it, currency, symbol = false) }))
     }
     navigation()
-    val days = body.reviewRows("days")
-    val categories = body.reviewRows("categories")
+    val days = body.reviewRows("days").filter { it.reviewText("currency") == currency }.sortedBy { it.getString("on") }
+    val categories = body.reviewRows("categories").filter { it.reviewText("currency") == currency }.sortedByDescending { it.decimal("gross_expense") }
     var daily by rememberSaveable { mutableStateOf(false) }
     if (categories.isNotEmpty() && days.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ShadowFilterChip(!daily,{ daily = false },label = { Text("分类支出") })
-        ShadowFilterChip(daily,{ daily = true },label = { Text("逐日净支出") })
+        ShadowFilterChip(!daily, { daily = false }, label = { Text("分类支出") })
+        ShadowFilterChip(daily, { daily = true }, label = { Text("逐日净支出") })
     }
-    for (total in totals) {
-        val currency = total.getString("currency")
-        if (days.isNotEmpty() && (daily || categories.isEmpty())) {
-            val matched = days.filter { it.reviewText("currency") == currency }.sortedBy { it.getString("on") }
-            if (matched.isNotEmpty()) Text("逐日净支出 · $currency", style = MaterialTheme.typography.titleMedium)
-            if (matched.isNotEmpty()) LedgerDayBreakdown(matched, currency) { day -> openLedger(currency, null, day) }
-        } else {
-            val matched = categories.filter { it.reviewText("currency") == currency }.sortedByDescending { it.decimal("gross_expense") }
-            if (matched.isNotEmpty()) Text("分类支出 · $currency", style = MaterialTheme.typography.titleMedium)
-            for (row in matched) ValueEntry(row.reviewText("category") ?: "未分类", ledgerAmount(row.getString("gross_expense"), currency),
-                fraction = valueFraction(row.decimal("gross_expense"), total.decimal("gross_expense")),
-                open = { openLedger(currency, row.reviewText("category").orEmpty(), null) })
-        }
+    if (days.isNotEmpty() && (daily || categories.isEmpty())) {
+        Text("逐日净支出 · $currency", style = MaterialTheme.typography.titleMedium)
+        LedgerDayBreakdown(days, currency) { day -> openLedger(currency, null, day) }
+    } else if (categories.isNotEmpty()) {
+        Text("分类支出 · $currency", style = MaterialTheme.typography.titleMedium)
+        for (row in categories) ValueEntry(row.reviewText("category") ?: "未分类", ledgerAmount(row.getString("gross_expense"), currency),
+            fraction = valueFraction(row.decimal("gross_expense"), total.decimal("gross_expense")),
+            open = { openLedger(currency, row.reviewText("category").orEmpty(), null) })
     }
 }
 
@@ -164,13 +173,17 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
     ShadowCard(padding = 14.dp) {
         val month = YearMonth.from(date)
         Text("${month.year} 年 ${month.monthValue} 月", style = MaterialTheme.typography.titleMedium)
+        fun description(day: LocalDate, entry: JSONObject): String {
+            val amount = entry.getString("net_spending").toBigDecimal()
+            return "$day · ${ledgerNetLabel(amount)} ${amount.abs().stripTrailingZeros().toPlainString()} $currency"
+        }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
             if (maxWidth / 7 < (21f * scale + 7f).dp) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for ((day, entry) in byDate) ShadowFilterChip(day == date, { selected = day.toString() },
                         label = { Text("${day.monthValue}/${day.dayOfMonth}") }, modifier = Modifier.semantics {
-                            contentDescription = "$day · 净支出 ${entry.getString("net_spending").decimalText()} $currency"
+                            contentDescription = description(day, entry)
                         })
                 }
             } else Column {
@@ -193,7 +206,7 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
                             val ink = if (amount != null && amount.signum() < 0) MaterialTheme.colorScheme.onSurfaceVariant else Mark.Money.ink
                             val shape = MaterialTheme.shapes.small
                             val modifier = if (entry == null) Modifier else Modifier.selectable(isSelected, role = Role.Button) { selected = day.toString() }
-                                .semantics { contentDescription = "$day · 净支出 ${entry.getString("net_spending").decimalText()} $currency" }
+                                .semantics { contentDescription = description(day, entry) }
                             Column(Modifier.weight(1f).clip(shape).then(when {
                                 isSelected -> Modifier.background(MaterialTheme.colorScheme.primaryContainer)
                                 entry != null -> Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
@@ -212,15 +225,29 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
                         }
                     }
                 }
+                FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LedgerLegendKey(MaterialTheme.colorScheme.primaryContainer, "已选日期")
+                    LedgerLegendKey(MaterialTheme.colorScheme.surfaceContainerHigh, "有收支记录")
+                }
                 DataCaption("底部短线表示净支出或净退款的相对金额")
             }
         }
         HorizontalDivider()
         val net = row.getString("net_spending")
         DataCaption(listOfNotNull(date.toString(), row.reviewText("entries")?.let { "$it 笔" }).joinToString(" · "))
-        Text(ledgerAmount(net,currency), style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"))
+        val amount = net.toBigDecimal()
+        Text("${ledgerNetLabel(amount)} ${ledgerAmount(amount.abs().toPlainString(), currency)}",
+            style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"))
         TextButton(onClick = { open(date) }) { Text("查看当日收支明细") }
-        if (net.toBigDecimal().signum() < 0) DataCaption("退款超过支出")
+    }
+}
+
+private fun ledgerNetLabel(amount: BigDecimal) = if (amount.signum() < 0) "净退款" else "净支出"
+
+@Composable private fun LedgerLegendKey(color: androidx.compose.ui.graphics.Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Spacer(Modifier.size(12.dp).clip(MaterialTheme.shapes.small).background(color))
+        DataCaption(label)
     }
 }
 

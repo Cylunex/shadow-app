@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 
@@ -56,7 +58,7 @@ class LifeReviewActivity : ComponentActivity() {
             val launchChild = rememberLifeChildLauncher(this@LifeReviewActivity)
             val back = { if (model.edit != null && model.owner != null && !model.busy) model.discard() else finish() }
             BackHandler(onBack=back)
-            Scaffold(topBar={ TopAppBar(title={ Text(model.edit?.title ?: model.section.title) },navigationIcon={
+            Scaffold(topBar={ ShadowTopAppBar(title={ Text(model.edit?.title ?: model.section.title) },navigationIcon={
                 IconButton(onClick=back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
             }) }) { padding ->
                 val owner=model.owner

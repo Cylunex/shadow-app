@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 
@@ -63,7 +65,7 @@ class LifeTrainingActivity : ComponentActivity() {
                 TrainingScreen.PlanEditor -> if (model.id == null) "新建训练计划" else "编辑训练计划"
                 TrainingScreen.Session -> "记录训练组次"
             }
-            Scaffold(topBar = { TopAppBar(title = { Text(title) },navigationIcon = {
+            Scaffold(topBar = { ShadowTopAppBar(title = { Text(title) },navigationIcon = {
                 IconButton(onClick = { model.back(::finish) }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
             }) }) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding)) {
