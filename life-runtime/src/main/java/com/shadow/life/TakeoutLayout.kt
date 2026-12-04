@@ -8,7 +8,7 @@ import kotlinx.serialization.json.*
 internal val takeoutPackages=mapOf("me.ele" to "eleme","me.ele.mall" to "eleme","com.taobao.taobao" to "eleme","com.jingdong.app.mall" to "jd","com.sankuai.meituan" to "meituan","com.sankuai.meituan.takeoutnew" to "meituan")
 // General shopping apps still need visible takeout evidence.
 internal val dedicatedTakeoutPackages=setOf("me.ele","me.ele.mall","com.sankuai.meituan.takeoutnew")
-internal data class OrderTextBox(val x:Int,val y:Int,val width:Int,val height:Int,val text:String){val bottom get()=y+height}
+internal data class OrderTextBox(val x:Int,val y:Int,val width:Int,val height:Int,val text:String,val viewId:String?=null){val bottom get()=y+height}
 internal fun takeoutText(boxes:List<OrderTextBox>)=boxes.sortedWith(compareBy<OrderTextBox>{it.y}.thenBy{it.x}).joinToString("\n"){it.text}
 internal fun isTakeoutPage(boxes:List<OrderTextBox>,knownTakeoutApp:Boolean=false)=isTakeoutDetailText(takeoutText(boxes),knownTakeoutApp)
 internal fun isNativeOrderPage(pkg:String,boxes:List<OrderTextBox>):Boolean {

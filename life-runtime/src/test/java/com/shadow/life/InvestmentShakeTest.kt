@@ -45,6 +45,35 @@ class InvestmentShakeTest {
         assertEquals(2,snapshot.rows.size)
     }
 
+    @Test fun compactHexinTradesReadNativeStackedCellsWithoutBorrowingFromTheNextRow() {
+        val scene = InvestmentScene.Trades
+        val title = row(221, "当日成交", "历史成交")
+        val headings = listOf("成交时间", "成交价", "成交量", "成交额").mapIndexed { i, label ->
+            OrderTextBox(listOf(46, 303, 554, 805)[i], 443, 154, 105, label)
+        }
+        fun trade(top: Int, name: String, time: String, direction: String) = listOf(
+            OrderTextBox(46, top, 154, 56, name, "${scene.pkg}:id/stock_name"),
+            OrderTextBox(92, top + 56, 199, 56, time, "${scene.pkg}:id/deal_time"),
+            OrderTextBox(303, top + 30, 251, 51, "12.340", "${scene.pkg}:id/price"),
+            OrderTextBox(554, top + 30, 251, 51, "200", "${scene.pkg}:id/amount"),
+            OrderTextBox(805, top, 229, 56, direction, "${scene.pkg}:id/opt_type"),
+            OrderTextBox(805, top + 56, 229, 56, "2468.000", "${scene.pkg}:id/deal_money"),
+        )
+        val first = trade(573, "样本科技", "09:38:42", "买入")
+        val clipped = trade(734, "样本制造", "10:21:03", "卖出").dropLast(1)
+        val third = trade(895, "样本科技", "14:01:05", "卖出")
+        val page = title + headings + first + clipped + third
+        val snapshot = requireNotNull(investmentSnapshot(scene.pkg, page))
+        assertEquals(listOf("证券名称", "成交时间", "成交价", "成交量", "买卖方向", "成交额"), snapshot.columns)
+        assertEquals(listOf(
+            listOf("样本科技", "09:38:42", "12.340", "200", "买入", "2468.000"),
+            listOf("样本科技", "14:01:05", "12.340", "200", "卖出", "2468.000"),
+        ), InvestmentEvidence.from(snapshot.json().toString(), "2026-12-04").rows)
+        assertNull(investmentSnapshot(scene.pkg, page.map { it.copy(viewId = null) }))
+        assertNull(investmentSnapshot(scene.pkg, headings + first))
+        assertNull(investmentSnapshot("com.tencent.mm", page))
+    }
+
     @Test fun repeatedFundCardsKeepTheirOwnHoldingAmountsAndIgnoreFooter(){
         val page=row(10,"基金持仓")+row(50,"沪深指数A")+row(80,"持有金额","昨日收益","持有收益")+
             row(115,"230.05","+12.11","-18")+row(175,"试验债券C")+row(209,"持有金额","昨日收益","持有收益")+

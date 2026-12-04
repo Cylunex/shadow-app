@@ -41,7 +41,7 @@ private val headerNames=mapOf(
     "成交时间" to "成交时间","时间" to "成交时间","成交日期" to "成交日期","日期" to "成交日期",
     "买卖方向" to "方向","操作" to "方向","买卖" to "方向","方向" to "方向","业务名称" to "方向",
     "价格" to "成交价","数量" to "成交数量","成交量" to "成交数量","成交价格" to "成交价","成交均价" to "成交均价","成交价" to "成交价","成交数量" to "成交数量","成交股数" to "成交股数",
-    "成交金额" to "成交金额","成交编号" to "成交编号","合同编号" to "合同编号"
+    "成交金额" to "成交金额","成交额" to "成交金额","成交编号" to "成交编号","合同编号" to "合同编号"
 )
 private val money=Regex("[+−-]?(?:[¥￥]\\s*)?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\\.[0-9]+)?(?:元|万元|万|%)?")
 private val quantity = Regex("[+−-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\\.[0-9]+)?(?:股|份)?")
@@ -84,16 +84,48 @@ internal data class InvestmentSnapshot(val scene:InvestmentScene,val columns:Lis
 private fun fundName(text:String)=namePattern.matches(text) && text !in InvestmentScene.Funds.markers &&
     listOf("指数","股票","债券","混合","联接","货币","基金","ETF","FOF","QDII","中证","沪深","成长").any{text.contains(it,true)}
 
-/** Preserve visible row order and repeated cells. Only complete rows on the same visual baseline are accepted. */
+private fun center(box: OrderTextBox) = box.y + box.height / 2.0
+
+private fun compactHexinTrades(boxes: List<OrderTextBox>, headerBottom: Int): InvestmentSnapshot? {
+    // The stock and time share the left column; direction and amount share the right column.
+    val fields = linkedMapOf("stock_name" to "证券名称", "deal_time" to "成交时间", "price" to "成交价",
+        "amount" to "成交量", "opt_type" to "买卖方向", "deal_money" to "成交额")
+    val prefix = "${InvestmentScene.Trades.pkg}:id/"
+    val cells = fields.mapValues { (id, label) ->
+        boxes.filter { it.viewId == prefix + id && center(it) > headerBottom && acceptable(requireNotNull(header(label)), it.text.trim()) }
+    }
+    val names = cells.getValue("stock_name").sortedBy(::center)
+    val rows = names.mapIndexedNotNull { index, name ->
+        val bottom = minOf(name.y + name.height * 2.2, names.getOrNull(index + 1)?.y?.toDouble() ?: Double.MAX_VALUE)
+        val row = fields.keys.map { field ->
+            cells.getValue(field).singleOrNull { center(it) >= name.y && center(it) < bottom } ?: return@mapIndexedNotNull null
+        }
+        val time = row[1]; val priceCell = row[2]; val quantityCell = row[3]; val direction = row[4]; val amount = row[5]
+        val tolerance = name.height * 0.5
+        if (time.x >= priceCell.x || priceCell.x >= quantityCell.x || quantityCell.x >= direction.x || quantityCell.x >= amount.x ||
+            abs(center(direction) - center(name)) > tolerance || abs(center(time) - center(amount)) > tolerance ||
+            abs(center(priceCell) - center(quantityCell)) > tolerance || center(priceCell) !in center(name)..center(time) ||
+            center(time) - center(name) < tolerance) return@mapIndexedNotNull null
+        row.map { it.text.trim() }
+    }
+    return rows.takeIf { it.isNotEmpty() }?.let { InvestmentSnapshot(InvestmentScene.Trades, fields.values.toList(), it) }
+}
+
+/** Keep complete visible rows in screen order, including repeated values. */
 internal fun investmentSnapshot(pkg:String,boxes:List<OrderTextBox>):InvestmentSnapshot? {
     val candidates=InvestmentScene.entries.filter { s->s.pkg==pkg && boxes.any { it.text.trim() in s.markers } }
     if(candidates.isEmpty())return null
     val lines=mutableListOf<MutableList<OrderTextBox>>()
-    fun center(b:OrderTextBox)=b.y+b.height*.5
     for(box in boxes.sortedBy(::center)){
         val line=lines.lastOrNull()
         if(line!=null && abs(center(box)-center(line.first())) <= minOf(box.height,line.first().height)*.50)line.add(box)
         else lines.add(mutableListOf(box))
+    }
+    if (InvestmentScene.Trades in candidates) {
+        val compactHeader = lines.firstOrNull { line ->
+            line.sortedBy { it.x }.map { header(it.text) } == listOf("成交时间", "成交价", "成交数量", "成交金额")
+        }
+        if (compactHeader != null) compactHexinTrades(boxes, compactHeader.maxOf { it.bottom })?.let { return it }
     }
     fun parse(table:List<Heading>, row:List<OrderTextBox>, level:Int):List<String>? {
         val columns=table.filter { level<it.keys.size }
