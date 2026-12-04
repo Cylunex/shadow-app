@@ -72,10 +72,8 @@ class FoliantWorkspaceTest {
         scroll("全部持仓")
         ui.onNodeWithText("全部持仓").performClick()
         ui.onNodeWithContentDescription("搜索名称或代码").performTextInput("证券乙")
-        scroll("占比 66.7%")
-        ui.onNodeWithText("占比 66.7%").assertIsDisplayed()
-        capture("股票成本占比")
         scroll("证券乙")
+        capture("股票持仓大字号")
         ui.onNode(hasText("证券乙") and !hasSetTextAction()).performClick()
         scroll("查看这只证券的成交")
         ui.onNodeWithText("查看这只证券的成交").performClick()
@@ -91,15 +89,25 @@ class FoliantWorkspaceTest {
 
     @Test
     @Config(qualifiers = "w392dp-h800dp-mdpi")
-    fun stockListPairsCostsAndKeepsValuationDated() {
-        val data = JSONObject(portfolio)
+    fun stockListDisplaysNamePnlQuantityAndCostInOrder() {
+        val data = JSONObject(portfolio).apply {
+            getJSONArray("holdings").getJSONObject(0).put("pnl", "-5.64").put("pnl_pct", "-0.282")
+            getJSONArray("holdings").getJSONObject(1).put("pnl", "20").put("pnl_pct", "0.5")
+        }
         ui.setContent { BotTheme { HoldingPages("stocks", "", data, {}, {}, {}) } }
         ui.onNodeWithText("组合市值（元）").assertIsDisplayed()
         ui.onNodeWithText("74.36").assertIsDisplayed()
-        ui.onNodeWithText("估值截至", substring = true).assertIsDisplayed()
-        ui.onNodeWithText("数量／单位成本").assertIsDisplayed()
-        ui.onNode(hasText("证券乙") and hasText("66.7%") and hasText("40")).assertIsDisplayed()
+        ui.onNodeWithText("盈亏按快照估算", substring = true).assertIsDisplayed()
+        val headers = listOf("名称", "盈亏", "数量", "成本").map { label ->
+            ui.onNodeWithText(label).assertIsDisplayed().getUnclippedBoundsInRoot().left
+        }
+        assertTrue(headers.zipWithNext().all { (left, right) -> left < right })
+        ui.onNode(hasText("证券乙") and hasText("+20") and hasText("+50%") and hasText("8") and hasText("合计 40")).assertIsDisplayed()
+        ui.onNode(hasText("证券甲") and hasText("-5.64") and hasText("-28.2%")).assertIsDisplayed()
         capture("股票持仓表")
+        ui.runOnIdle { appearancePreferences(ui.activity).edit().putString("theme", "Dark").apply() }
+        capture("股票持仓表-dark")
+        ui.runOnIdle { appearancePreferences(ui.activity).edit().putString("theme", "Light").apply() }
     }
 
     @Test fun delayedFundNavAndInstallmentUseDifferentEvidenceAndSupportBack() {
@@ -212,8 +220,7 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("全部持仓").performClick()
         ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("成本已知 1 / 2 只", substring = true))
         scroll("证券甲")
-        ui.onNode(hasText("证券甲") and hasText("成本 —")).assertIsDisplayed()
-        ui.onAllNodes(hasText("占比 ", substring = true)).assertCountEquals(0)
+        ui.onNode(hasText("证券甲") and hasText("—")).assertIsDisplayed()
     }
 
     @Test fun intradayObservationsKeepTheSavedActionAndDataQualityTogether() {

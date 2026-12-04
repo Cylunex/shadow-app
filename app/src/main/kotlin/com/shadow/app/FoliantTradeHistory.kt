@@ -17,7 +17,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
@@ -324,15 +323,11 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     }
 }
 
-@Composable private fun investmentTradeColor(side: String): Color {
-    val colors = MaterialTheme.colorScheme
-    val dark = colors.surface.luminance() < .4f
-    return when (side) {
-        "买入" -> Color(if (dark) 0xFFFF7075 else 0xFFBD2631)
-        "卖出" -> Color(if (dark) 0xFF52D683 else 0xFF087741)
-        else -> colors.onSurfaceVariant
-    }
-}
+@Composable private fun investmentTradeColor(side: String): Color = ledgerDirectionColor(when (side) {
+    "买入" -> 1
+    "卖出" -> -1
+    else -> null
+})
 
 @Composable internal fun FoliantReadPage(
     path: String, read: suspend (String, String) -> JSONObject, onDenied: (ApiFailure) -> Unit,

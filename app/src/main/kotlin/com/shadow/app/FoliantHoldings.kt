@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
@@ -202,14 +204,15 @@ private fun JSONObject.matchesHolding(query: String) = listOf("code", "name").an
 @Composable private fun StockHoldingList(data: JSONObject, holdings: List<JSONObject>, refresh: () -> Unit, navigate: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var byCode by rememberSaveable { mutableStateOf(false) }
-    val total = remember(holdings) { stockCostTotal(holdings) }
     val visible = remember(holdings, query, byCode) {
         val matching = holdings.filter { it.matchesHolding(query.trim()) }
         if (byCode) matching.sortedBy { it.folioText("code") }
         else matching.sortedWith(compareByDescending<JSONObject> { it.costAmount() }.thenBy { it.folioText("code") })
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val stacked = (maxWidth - 32.dp) / LocalDensity.current.fontScale < 280.dp
+        val horizontalScroll = rememberScrollState()
+        val tableWidth = maxOf(maxWidth - 32.dp, 280.dp * LocalDensity.current.fontScale)
+        val table = Modifier.horizontalScroll(horizontalScroll).width(tableWidth)
         LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
             item {
                 FolioHeading("股票持仓", refresh)
@@ -223,13 +226,17 @@ private fun JSONObject.matchesHolding(query: String) = listOf("code", "name").an
             }
             if (visible.isEmpty()) item {
                 ShadowEmptyState(Mark.Investment, if (query.isBlank()) "暂无持仓。" else "没有匹配的持仓。")
-            } else if (!stacked) item {
-                FolioTableHeader("证券／代码" to 1.2f, "数量／单位成本" to 1f, "成本额／占比" to 1f)
+            } else item {
+                Column(table) {
+                    FolioTableHeader("名称" to 1.2f, "盈亏" to 1f, "数量" to .75f, "成本" to 1.05f)
+                }
             }
             items(visible, key = { it.getString("code") }) { row ->
-                val symbol = row.getString("code")
-                StockHoldingRow(row, symbol, total, stacked) { navigate("stock/" + Uri.encode(symbol)) }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(table) {
+                    val symbol = row.getString("code")
+                    StockHoldingRow(row, symbol) { navigate("stock/" + Uri.encode(symbol)) }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
             }
         }
     }
@@ -244,7 +251,9 @@ private fun JSONObject.matchesHolding(query: String) = listOf("code", "name").an
     val costLabel = if (complete) "持仓成本（元）" else "已知持仓成本（元）"
     val valuationDate = shortDay(valuation?.folioText("snap_date"))
     val marketValue = valuation?.folioNumber("total_mv")
+    val hasPnl = remember(holdings) { holdings.any { it.folioNumber("pnl") != null } }
     val caption = listOfNotNull(valuationDate?.let { "估值截至 $it" },
+        if (hasPnl) "盈亏按快照估算" else null,
         if (complete) null else "成本已知 ${knownCosts.size} / ${holdings.size} 只")
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.medium) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -255,25 +264,23 @@ private fun JSONObject.matchesHolding(query: String) = listOf("code", "name").an
     }
 }
 
-@Composable private fun StockHoldingRow(row: JSONObject, symbol: String, total: BigDecimal?, stacked: Boolean, open: () -> Unit) {
-    val amount = row.costAmount()
-    val share = if (amount != null && total != null) amount.movePointRight(2).divide(total, 1, RoundingMode.HALF_UP)
-        .investmentText() + "%" else null
-    val cost = amount?.moneyText() ?: "—"
+private fun BigDecimal.signedHoldingValue() = (if (signum() > 0) "+" else "") + investmentText()
+
+@Composable private fun StockHoldingRow(row: JSONObject, symbol: String, open: () -> Unit) {
+    val pnl = row.folioNumber("pnl")?.setScale(2, RoundingMode.HALF_UP)
+    val pnlPercent = row.folioNumber("pnl_pct")?.movePointRight(2)?.setScale(2, RoundingMode.HALF_UP)
+    val pnlColor = ledgerDirectionColor(pnl?.signum()?.takeUnless { it == 0 } ?: pnlPercent?.signum())
     val quantity = row.folioNumber("quantity")?.display(6) ?: "—"
     val price = row.folioNumber("cost_price")?.display(6) ?: "—"
-    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).heightIn(min = 50.dp).padding(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FolioTableCell(row.folioText("name") ?: symbol, row.folioText("name")?.let { symbol }, Modifier.weight(1.2f))
-            if (!stacked) FolioTableCell(quantity, price, Modifier.weight(1f), endAligned = true)
-            FolioTableCell(if (stacked) "成本 $cost" else cost, share?.let { if (stacked) "占比 $it" else it },
-                Modifier.weight(1f), endAligned = true)
-        }
-        if (stacked) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FolioTableCell("数量 $quantity", null, Modifier.weight(1.2f))
-            FolioTableCell("成本价 $price", null, Modifier.weight(1f), endAligned = true)
-        }
+    val total = row.costAmount()?.let { "合计 " + it.moneyText() }
+    val name = row.folioText("name")
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).heightIn(min = 50.dp).padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        FolioTableCell(name ?: symbol, name?.let { symbol }, Modifier.weight(1.2f))
+        FolioTableCell(pnl?.signedHoldingValue() ?: "—", pnlPercent?.let { it.signedHoldingValue() + "%" },
+            Modifier.weight(1f), endAligned = true, secondaryColor = pnlColor, primaryColor = pnlColor)
+        FolioTableCell(quantity, null, Modifier.weight(.75f), endAligned = true)
+        FolioTableCell(price, total, Modifier.weight(1.05f), endAligned = true)
     }
 }
 

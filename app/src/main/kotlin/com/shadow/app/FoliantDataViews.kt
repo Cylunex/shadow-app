@@ -28,13 +28,24 @@ import java.math.MathContext
     }
 }
 
+@Composable internal fun ledgerDirectionColor(sign: Int?): Color {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.surface.luminance() < .4f
+    return when (sign) {
+        1 -> Color(if (dark) 0xFFFF7075 else 0xFFBD2631)
+        -1 -> Color(if (dark) 0xFF52D683 else 0xFF087741)
+        else -> colors.onSurfaceVariant
+    }
+}
+
 @Composable internal fun FolioTableCell(
     primary: String, secondary: String?, modifier: Modifier, endAligned: Boolean = false,
     secondaryColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    primaryColor: Color = MaterialTheme.colorScheme.onSurface,
 ) {
     val align = if (endAligned) TextAlign.End else TextAlign.Start
     Column(modifier, horizontalAlignment = if (endAligned) Alignment.End else Alignment.Start) {
-        Text(primary, textAlign = align,
+        Text(primary, textAlign = align, color = primaryColor,
             style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
         if (secondary != null) Text(secondary, textAlign = align, color = secondaryColor,
             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
