@@ -56,5 +56,7 @@ dependencies {
     samsungSdk?.let {
         compileOnly(files(it))
         implementation("com.google.code.gson:gson:2.13.2")
+        // Samsung's local AAR has no dependency metadata for its Parcelable classes.
+        runtimeOnly("org.jetbrains.kotlin:kotlin-parcelize-runtime:2.2.21")
     }
 }
