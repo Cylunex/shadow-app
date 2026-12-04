@@ -82,8 +82,12 @@ class LifeHealthTravelDisplayTest {
 
     @Test fun activityWeekSelectsOneDayAndKeepsZeroDistinctFromMissingReadings() = serve({ uri ->
         val queried = uri.lastPathSegment!!
-        val values = if (queried == day.toString()) JSONObject().put("steps", 6842).put("active_minutes", 42).put("calories_kcal", 183)
-            else if (queried == day.minusDays(1).toString()) JSONObject().put("steps", 0) else JSONObject().put("steps", 5100)
+        val values = when (queried) {
+            day.toString() -> JSONObject().put("steps", 6842).put("active_minutes", 42).put("calories_kcal", 183)
+            day.minusDays(1).toString() -> JSONObject().put("steps", 0)
+            day.minusDays(2).toString() -> JSONObject().put("steps", JSONObject.NULL)
+            else -> JSONObject().put("steps", 5100)
+        }
         val result = JSONObject().put("activity", values)
         if (queried == day.toString()) {
             val workout = JSONObject().put("id", "workout_home").put("session_type","strength_training")
@@ -93,8 +97,10 @@ class LifeHealthTravelDisplayTest {
         JSONObject().put("occurred_on", queried).put("result", result)
     }) { owner ->
         ActivityScenario.launch<LifeHealthInsightsActivity>(LifeHealthInsightsActivity.intent(app,owner,"activity",day)).use { scenario ->
-            await("11/29")
+            await("近七天 · 步数")
             val body = ui.onNode(hasScrollToIndexAction() and hasScrollAction() and hasAnyDescendant(hasText("近七天 · 步数")))
+            body.performScrollToNode(hasText("未记录的日期留白"))
+            ui.onNodeWithText("6 天有记录").assertIsDisplayed()
             body.performScrollToNode(hasText("6842 步"))
             ui.onNodeWithText("6842 步").assertIsDisplayed()
             shot(scenario, "life-activity-week.png")
@@ -103,20 +109,20 @@ class LifeHealthTravelDisplayTest {
             ui.onNode(hasText("距离") and hasText("1.2 km")).assertExists()
             ui.onNode(hasText("用时") and hasText("32 分钟")).assertExists()
             shot(scenario, "life-workout-day-metrics.png")
-            body.performScrollToNode(hasText("11/29"))
-            ui.onNodeWithText("11/29").performClick()
+            ui.onNodeWithContentDescription("前一天").performClick()
             await("0 步")
             ui.onAllNodesWithText("183 kcal").assertCountEquals(0)
             val displayDate = java.time.format.DateTimeFormatter.ofPattern(
                 if (day.year == LocalDate.now().year) "M月d日 E" else "yyyy年M月d日 E", java.util.Locale.CHINA)
             ui.onNodeWithContentDescription("前一天").performClick()
-            await(day.minusDays(1).format(displayDate))
-            ui.onNodeWithContentDescription("后一天").performClick()
-            await(day.format(displayDate))
-            await("6842 步")
+            await(day.minusDays(2).format(displayDate))
+            await("没有活动汇总")
             val refreshed = ui.onNode(hasScrollToIndexAction() and hasScrollAction() and hasAnyDescendant(hasText("近七天 · 步数")))
-            refreshed.performScrollToNode(hasText("11/29"))
-            ui.onNodeWithText("11/29").performClick()
+            refreshed.performScrollToNode(hasText("没有活动汇总"))
+            ui.onNodeWithText("没有活动汇总").assertIsDisplayed()
+            ui.onNodeWithText("0 步").assertDoesNotExist()
+            ui.onNodeWithContentDescription("后一天").performClick()
+            await(day.minusDays(1).format(displayDate))
             await("0 步")
             refreshed.performScrollToNode(hasText("训练计划与组次"))
             ui.onNodeWithText("训练计划与组次").performClick()

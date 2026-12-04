@@ -10,15 +10,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import java.math.MathContext
 
 @Composable internal fun investmentChangeColor(value: BigDecimal?): Color {
     val colors = MaterialTheme.colorScheme
+    val dark = colors.surface.luminance() < .4f
     return when (value?.signum()) {
-        1 -> colors.error
-        -1 -> Mark.Health.ink
+        1 -> Color(if (dark) 0xFFEE8B7A else 0xFFC2412D)
+        -1 -> Color(if (dark) 0xFF7CC4A0 else 0xFF286F50)
         else -> colors.onSurfaceVariant
     }
 }

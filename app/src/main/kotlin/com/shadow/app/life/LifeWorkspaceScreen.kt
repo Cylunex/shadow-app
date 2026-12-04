@@ -76,6 +76,7 @@ internal fun LifeWorkspaceScreen(
     onOpenHome: ((HomeSection,DayRecordTarget?) -> Unit)? = null,
     onFeatures: (() -> Unit)? = null,
     datedWeightTrend: Boolean = false,
+    editHomeLayout: Boolean = false,
     model: LifeJournalViewModel = viewModel(),
 ) {
     val state by model.state.collectAsStateWithLifecycle()
@@ -88,7 +89,7 @@ internal fun LifeWorkspaceScreen(
         onDispose { lifecycle.removeObserver(observer) }
     }
     LifeWorkspaceContent(initialPage, state, onExit, onLogin, onLogout, model::selectDate,
-        model::refresh, model::saveMeal, model::saveWeight, { model.retrySync(it) }, onDiscuss, onDevices, initialDate, initialMealId, initialAccountId, onTimeline, onInbox, onCollections, initialSubjectId, onSearch, onQuick, onOpenSubmission, onWeightSample, onOpenHome, onFeatures, datedWeightTrend)
+        model::refresh, model::saveMeal, model::saveWeight, { model.retrySync(it) }, onDiscuss, onDevices, initialDate, initialMealId, initialAccountId, onTimeline, onInbox, onCollections, initialSubjectId, onSearch, onQuick, onOpenSubmission, onWeightSample, onOpenHome, onFeatures, datedWeightTrend, editHomeLayout)
 }
 
 @Composable
@@ -119,6 +120,7 @@ internal fun LifeWorkspaceContent(
     onOpenHome: ((HomeSection,DayRecordTarget?) -> Unit)? = null,
     onFeatures: (() -> Unit)? = null,
     datedWeightTrend: Boolean = false,
+    editHomeLayout: Boolean = false,
 ) {
     // An incoming record belongs to the first account that opens it. Signing in to another
     // account later must never replay that link against the new account's records.
@@ -136,7 +138,7 @@ internal fun LifeWorkspaceContent(
         val wrongOwner = sourceOwner != null && state.accountId != null && sourceOwner != state.accountId ||
             initialSubjectId != null && state.subjectId != null && initialSubjectId != state.subjectId
         var accountMenu by remember { mutableStateOf(false) }
-        var editingHome by rememberSaveable { mutableStateOf(false) }
+        var editingHome by rememberSaveable { mutableStateOf(editHomeLayout) }
         val layout = remember(state.accountId,state.subjectId) { LifeHomeLayout(context,state.accountId.orEmpty(),state.subjectId.orEmpty()) }
         var tiles by remember(layout) { mutableStateOf(layout.read()) }
         val homeApp=context.applicationContext as? com.shadow.life.ShadowApp
@@ -171,7 +173,10 @@ internal fun LifeWorkspaceContent(
             }
         }
         LaunchedEffect(layout,state.verifyingOwner){if(!state.verifyingOwner)tiles=layout.read()}
-        if (editingHome && !wrongOwner && state.accountId != null) HomeLayoutEditor(tiles, { tiles = it; layout.save(it) }) { editingHome = false }
+        if (editingHome && onHome && (!hasTarget || targetHandled)) HomeLayoutEditor(tiles, { tiles = it; layout.save(it) }) {
+            editingHome = false
+            if (editHomeLayout) onExit()
+        }
 
         LaunchedEffect(state.accountId, state.verifyingOwner) {
             if (hasTarget && !state.verifyingOwner && !targetHandled && !wrongOwner && state.accountId != null) {
@@ -237,9 +242,6 @@ internal fun LifeWorkspaceContent(
                                 })
                                 if(onFeatures!=null) DropdownMenuItem(text={Text("查找生活功能")},onClick={accountMenu=false;onFeatures()})
                                 if(onSearch!=null) DropdownMenuItem(text={Text("搜索原始记录")},onClick={accountMenu=false;onSearch()})
-                                if (page == LifeWorkspacePage.Today) DropdownMenuItem(text = { Text("自定义生活首页") }, onClick = {
-                                    accountMenu = false; editingHome = true
-                                })
                                 if (onInbox != null) DropdownMenuItem(text = { Text("提醒收件箱") }, onClick = {
                                     accountMenu = false
                                     onInbox()
@@ -369,17 +371,10 @@ internal fun LifeWorkspaceContent(
                                         }
                                     }
                                     item("home-date") { JournalDateSelector(state.date, onDate) }
-                                    if (onHome) item("home-heading") {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            LifeSectionTitle("我的卡片", Modifier.weight(1f))
-                                            TextButton(onClick = { editingHome = true }) { Text("编辑卡片") }
-                                        }
-                                    }
-                                    if (homeApp != null && scaleOwner != null) item(key = "weigh") { InlineScaleCard(homeApp, scaleOwner) }
                                     tiles.filter(HomeTile::visible).forEach { tile ->
                                         when (tile.section) {
                                             HomeSection.Summary -> item(key="summary") { JournalDaySummary(state,onMeals = { page = LifeWorkspacePage.Meals },
-                                                onWeight = { page = LifeWorkspacePage.Weight })
+                                                onWeight = { page = LifeWorkspacePage.Weight }, onRefresh = onRefresh)
                                                 if(onOpenHome!=null)HomeDomainCard(tile,homeCards[tile.section],{target->onOpenHome(tile.section,target)},{homeRevision++})
                                             }
                                             HomeSection.Entries -> {
@@ -423,7 +418,7 @@ internal fun LifeWorkspaceContent(
                                 LifeWorkspacePage.Meals -> {
                                     item { JournalDateSelector(state.date, onDate) }
                                     item { MealDayOverview(state, { form = JournalForm.Meal }, onQuick) }
-                                    mealList(state, onRefresh, onMeal = { mealId = it })
+                                    mealList(state, onRefresh, onMeal = { mealId = it }, showCoverage = false)
                                 }
                                 LifeWorkspacePage.Weight -> {
                                     if (homeApp != null && scaleOwner != null) item(key = "weigh") { InlineScaleCard(homeApp, scaleOwner) }

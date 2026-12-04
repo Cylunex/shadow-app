@@ -1,6 +1,5 @@
 package com.shadow.app
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -162,7 +161,6 @@ import com.shadow.bot.BotState
         items(detail.artifacts, key = { it.id }) { artifact ->
             val canPreview = artifact.textPreview && "artifactText" in state.bot.capabilities
             Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth().clickable(enabled = canPreview) { vm.previewArtifact(artifact.id) }) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon(Icons.AutoMirrored.Outlined.List, null)

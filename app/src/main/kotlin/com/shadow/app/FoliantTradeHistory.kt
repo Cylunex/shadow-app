@@ -297,8 +297,8 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
             } else Column(Modifier.fillMaxSize()) {
                 val stamp = TradeTime.parse(row.folioText("trade_time"))
                 LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    item { FolioBanner(row.folioText("name") ?: "成交记录", row.folioNumber("amount")?.let { it.moneyText() + " 元" } ?: "金额未提供",
-                        listOf(listOfNotNull(row.folioText("code"), row.folioText("trade_type")).joinToString(" · "))) }
+                    item { FolioBanner(row.folioText("name") ?: "成交记录", row.folioNumber("amount")?.let { it.moneyText() + " 元" },
+                        listOf(listOfNotNull(row.folioText("code"), row.folioText("trade_type")).joinToString(" · ")), emptyLabel = "金额未提供") }
                 item { InvestmentFact("成交时间（北京时间）", "${stamp.day}  ${stamp.time}") }
                 item { FolioMetrics("成交价（元）" to row.folioNumber("price").investmentText(),
                     "成交数量" to row.folioNumber("quantity").investmentText()) }

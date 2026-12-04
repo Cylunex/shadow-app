@@ -33,59 +33,50 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 private val light = lightColorScheme(
-    background = Color(0xFFF5F6F8), onBackground = Color(0xFF111319),
-    surface = Color.White, onSurface = Color(0xFF111319),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF4F5F8),
-    surfaceContainer = Color.White, surfaceContainerHigh = Color(0xFFF0F2F5),
-    surfaceContainerHighest = Color(0xFFE7EAF0), surfaceVariant = Color(0xFFF0F2F5),
-    onSurfaceVariant = Color(0xFF515967), outline = Color(0xFF717A88),
-    outlineVariant = Color(0xFFD8DDE5), surfaceDim = Color(0xFFDFE2E8),
+    background = Color(0xFFF6F5F1), onBackground = Color(0xFF1C1B18),
+    surface = Color.White, onSurface = Color(0xFF1C1B18),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF6F5F1),
+    surfaceContainer = Color(0xFFF2F0EB), surfaceContainerHigh = Color(0xFFEEECE7),
+    surfaceContainerHighest = Color(0xFFE7E4DE), surfaceVariant = Color(0xFFEEECE7),
+    onSurfaceVariant = Color(0xFF6E6A63), outline = Color(0xFF777269),
+    outlineVariant = Color(0xFFE7E4DE), surfaceDim = Color(0xFFDFDCD5),
     surfaceBright = Color.White, surfaceTint = Color.Transparent,
-    primary = Color(0xFF16191F), onPrimary = Color.White,
-    primaryContainer = Color(0xFFEDEFF3), onPrimaryContainer = Color(0xFF191C22),
-    secondary = Color(0xFF2458B0), onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE5EFFF), onSecondaryContainer = Color(0xFF184986),
-    tertiary = Color(0xFF6935C7), onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFF0E9FF), onTertiaryContainer = Color(0xFF51269B),
-    error = Color(0xFFAC2444), onError = Color.White,
-    errorContainer = Color(0xFFFFE8ED), onErrorContainer = Color(0xFF8F1937),
-    inverseSurface = Color(0xFF272B34), inverseOnSurface = Color(0xFFF7F8FB),
-    inversePrimary = Color(0xFFE6E8EF),
+    primary = Color(0xFF2E5E58), onPrimary = Color.White,
+    primaryContainer = Color(0xFFE3EEEB), onPrimaryContainer = Color(0xFF244F4A),
+    secondary = Color(0xFF2E5E58), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE3EEEB), onSecondaryContainer = Color(0xFF244F4A),
+    tertiary = Color(0xFF2E5E58), onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFE3EEEB), onTertiaryContainer = Color(0xFF244F4A),
+    error = Color(0xFFB4232F), onError = Color.White,
+    errorContainer = Color(0xFFFFE9E8), onErrorContainer = Color(0xFF8E2029),
+    inverseSurface = Color(0xFF2C2B27), inverseOnSurface = Color(0xFFF6F5F1),
+    inversePrimary = Color(0xFF8CC2B8),
 )
 
 private val dark = darkColorScheme(
-    background = Color(0xFF0A0C11), onBackground = Color(0xFFF5F6FA),
-    surface = Color(0xFF161920), onSurface = Color(0xFFF5F6FA),
-    surfaceContainerLowest = Color(0xFF0A0C11), surfaceContainerLow = Color(0xFF1D212B),
-    surfaceContainer = Color(0xFF161920), surfaceContainerHigh = Color(0xFF242934),
-    surfaceContainerHighest = Color(0xFF2D3340), surfaceVariant = Color(0xFF242934),
-    onSurfaceVariant = Color(0xFFBCC3D0), outline = Color(0xFF8993A3),
-    outlineVariant = Color(0xFF343A47), surfaceDim = Color(0xFF101319),
-    surfaceBright = Color(0xFF343A46), surfaceTint = Color.Transparent,
-    primary = Color(0xFFF2F4F8), onPrimary = Color(0xFF12151B),
-    primaryContainer = Color(0xFF292E39), onPrimaryContainer = Color(0xFFF1F3F9),
-    secondary = Color(0xFF91BCFF), onSecondary = Color(0xFF102441),
-    secondaryContainer = Color(0xFF182D4A), onSecondaryContainer = Color(0xFFAFD0FF),
-    tertiary = Color(0xFFCAA9FF), onTertiary = Color(0xFF291248),
-    tertiaryContainer = Color(0xFF352449), onTertiaryContainer = Color(0xFFE9D8FF),
-    error = Color(0xFFFF98AE), onError = Color(0xFF4A0C20),
-    errorContainer = Color(0xFF431D2B), onErrorContainer = Color(0xFFFFCFDC),
-    inverseSurface = Color(0xFFE7EAF1), inverseOnSurface = Color(0xFF1A1D24),
-    inversePrimary = Color(0xFF262B34),
+    background = Color(0xFF121211), onBackground = Color(0xFFECEAE5),
+    surface = Color(0xFF1B1B19), onSurface = Color(0xFFECEAE5),
+    surfaceContainerLowest = Color(0xFF121211), surfaceContainerLow = Color(0xFF1B1B19),
+    surfaceContainer = Color(0xFF21201E), surfaceContainerHigh = Color(0xFF262523),
+    surfaceContainerHighest = Color(0xFF302E2A), surfaceVariant = Color(0xFF262523),
+    onSurfaceVariant = Color(0xFFA39F97), outline = Color(0xFF928D84),
+    outlineVariant = Color(0xFF2F2E2B), surfaceDim = Color(0xFF121211),
+    surfaceBright = Color(0xFF373530), surfaceTint = Color.Transparent,
+    primary = Color(0xFF8CC2B8), onPrimary = Color(0xFF152D29),
+    primaryContainer = Color(0xFF22332F), onPrimaryContainer = Color(0xFFB0D6CE),
+    secondary = Color(0xFF8CC2B8), onSecondary = Color(0xFF152D29),
+    secondaryContainer = Color(0xFF22332F), onSecondaryContainer = Color(0xFFB0D6CE),
+    tertiary = Color(0xFF8CC2B8), onTertiary = Color(0xFF152D29),
+    tertiaryContainer = Color(0xFF22332F), onTertiaryContainer = Color(0xFFB0D6CE),
+    error = Color(0xFFF28B8F), onError = Color(0xFF4D1118),
+    errorContainer = Color(0xFF482528), onErrorContainer = Color(0xFFFFC5C6),
+    inverseSurface = Color(0xFFECEAE5), inverseOnSurface = Color(0xFF1C1B18),
+    inversePrimary = Color(0xFF2E5E58),
 )
 
-// Keep the same surfaces, status and error roles as the rest of the workspace.
-@Composable internal fun LosnaTheme(active: Boolean = true, content: @Composable () -> Unit) {
-    val base = MaterialTheme.colorScheme
-    // Keep workspace state in the same composition slot when a route changes its accent.
-    val scheme = remember(base, active) {
-        if (!active) base else base.copy(primary = base.tertiary, onPrimary = base.onTertiary,
-            primaryContainer = base.tertiaryContainer, onPrimaryContainer = base.onTertiaryContainer)
-    }
-    MaterialTheme(colorScheme = scheme, content = content)
-}
-
 private val typography=Typography(
+  displaySmall=TextStyle(fontSize=38.sp,lineHeight=44.sp,fontWeight=FontWeight.SemiBold,
+      letterSpacing=(-.6).sp,fontFeatureSettings="tnum"),
   headlineLarge=TextStyle(fontSize=30.sp,lineHeight=38.sp,fontWeight=FontWeight.SemiBold),
   headlineMedium=TextStyle(fontSize=24.sp,lineHeight=32.sp,fontWeight=FontWeight.SemiBold),
   titleLarge=TextStyle(fontSize=18.sp,lineHeight=26.sp,fontWeight=FontWeight.SemiBold),

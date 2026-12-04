@@ -6,6 +6,7 @@ import com.shadow.app.MarkTile
 import com.shadow.app.ShadowCard
 
 import com.shadow.app.ShadowFilterChip
+import com.shadow.app.ShadowTabs
 
 import android.content.Context
 import android.content.Intent
@@ -72,11 +73,12 @@ class LifeHealthInsightsActivity:ComponentActivity() {
                     owner=s
                 }catch(c:CancellationException){throw c}catch(e:Exception){failure=e.message ?: "无法读取生活账号。"}
             }
-            Surface(Modifier.fillMaxSize()){Column(Modifier.safeDrawingPadding().fillMaxSize()){
+            val background = MaterialTheme.colorScheme.background
+            Surface(Modifier.fillMaxSize(), color = background) { Column(Modifier.safeDrawingPadding().fillMaxSize()){
                 val meal = intent.getStringExtra("meal")
                 TopAppBar(title = { Text(if (meal == null) "健康与饮食" else "单餐营养复盘") },
                     navigationIcon = { IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
-                    windowInsets = WindowInsets(0))
+                    windowInsets = WindowInsets(0), colors = TopAppBarDefaults.topAppBarColors(containerColor = background))
                 val s=owner
                 if(s==null){if(failure==null)LinearProgressIndicator(Modifier.fillMaxWidth()) else Text(failure.orEmpty())}
                 else retained.SaveableStateProvider(libraryOwnerKey(s,"insights")){
@@ -86,7 +88,7 @@ class LifeHealthInsightsActivity:ComponentActivity() {
                     var date by rememberSaveable{mutableStateOf(intent.getStringExtra("date") ?: LocalDate.now().toString())}
                     val day=LocalDate.parse(date)
                     if(meal==null){
-                        InsightChoices(insightTabs,tab){tab=it}
+                        ShadowTabs(insightTabs, tab, { tab = it }, Modifier.padding(horizontal = 20.dp))
                         if (tab != "labs") Box(Modifier.padding(horizontal = 20.dp)) {
                             JournalDateSelector(day, { date = it.toString() })
                         }
@@ -142,10 +144,11 @@ class LifeHealthInsightsActivity:ComponentActivity() {
 }
 internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value).trimEnd('0').trimEnd('.')
 @Composable internal fun InsightChart(values: List<Pair<LocalDate, Double>>, daily: Boolean = false,
-    ink: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary, selected: LocalDate? = null) {
+    ink: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary, selected: LocalDate? = null,
+    dateRange: ClosedRange<LocalDate>? = null) {
     if (values.isEmpty()) return
-    val first = values.minOf { it.first }
-    val last = values.maxOf { it.first }
+    val first = dateRange?.start ?: values.minOf { it.first }
+    val last = dateRange?.endInclusive ?: values.maxOf { it.first }
     val low = values.minOf { it.second }
     val high = values.maxOf { it.second }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant

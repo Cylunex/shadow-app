@@ -45,13 +45,13 @@ class FoliantMarketBriefingTest {
         for (label in listOf("上涨 1", "下跌 1", "持平 1")) ui.onNodeWithText(label).assertIsDisplayed()
         capture("晨报指数分布")
         list.performScrollToNode(hasText("上证指数"))
-        ui.onNodeWithText("涨跌幅 +1.2% 上涨").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("涨跌幅 +1.2%").performScrollTo().assertIsDisplayed()
         list.performScrollToNode(hasText("板块"))
         ui.onNodeWithText("板块").performClick()
         ui.onNodeWithText("银行").assertIsDisplayed()
         capture("foliant-market-large")
-        list.performScrollToNode(hasText("涨跌幅 -1.2% 下跌"))
-        ui.onNodeWithText("涨跌幅 -1.2% 下跌").assertIsDisplayed()
+        list.performScrollToNode(hasText("涨跌幅 -1.2%"))
+        ui.onNodeWithText("涨跌幅 -1.2%").assertIsDisplayed()
         list.performScrollToNode(hasText("候选股"))
         ui.onNodeWithText("候选股").performClick()
         ui.onNodeWithText("第1名").assertIsDisplayed()
@@ -82,14 +82,14 @@ class FoliantMarketBriefingTest {
         ui.onNodeWithText("板块").performClick()
         for (mode in listOf(com.shadow.life.Appearance.Light, com.shadow.life.Appearance.Dark)) {
             ui.runOnIdle { appearancePreferences(ui.activity).edit().putString("theme", mode.name).apply() }
-            ui.onNodeWithText("涨跌幅 +2.31% 上涨").assertIsDisplayed()
-            ui.onNodeWithText("涨跌幅 -1.2% 下跌").assertIsDisplayed()
+            ui.onNodeWithText("涨跌幅 +2.31%").assertIsDisplayed()
+            ui.onNodeWithText("涨跌幅 -1.2%").assertIsDisplayed()
             val image = bitmap()
             val pixels = IntArray(image.width * image.height)
             image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
             image.recycle()
-            val gain = if (mode == com.shadow.life.Appearance.Light) 0xFFAC2444 else 0xFFFF98AE
-            val loss = if (mode == com.shadow.life.Appearance.Light) 0xFF00714C else 0xFF56E3A9
+            val gain = if (mode == com.shadow.life.Appearance.Light) 0xFFC2412D else 0xFFEE8B7A
+            val loss = if (mode == com.shadow.life.Appearance.Light) 0xFF286F50 else 0xFF7CC4A0
             assertTrue("上涨区应显示红色", pixels.contains(gain.toInt()))
             assertTrue("下跌区应显示绿色", pixels.contains(loss.toInt()))
             capture("market-" + mode.name.lowercase())

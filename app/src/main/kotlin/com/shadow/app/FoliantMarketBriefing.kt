@@ -36,9 +36,9 @@ private fun JSONObject.quotePercent(): String {
     val number = folioNumber("change_pct") ?: return "—"
     val value = number.investmentText()
     return when (number.signum()) {
-        1 -> "+$value% 上涨"
-        -1 -> "$value% 下跌"
-        else -> "0% 持平"
+        1 -> "+$value%"
+        -1 -> "$value%"
+        else -> "0%"
     }
 }
 
@@ -60,8 +60,9 @@ private fun JSONObject.quotePercent(): String {
                 if (stamp != null) {
                     item {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("保存时间 · 北京时间", color = Mark.Investment.ink, style = MaterialTheme.typography.labelLarge)
-                            Text(stamp, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                            val muted = MaterialTheme.colorScheme.onSurfaceVariant
+                            Text("保存时间 · 北京时间", color = muted, style = MaterialTheme.typography.labelMedium)
+                            Text(stamp, color = muted, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
                         }
                     }
                     item {

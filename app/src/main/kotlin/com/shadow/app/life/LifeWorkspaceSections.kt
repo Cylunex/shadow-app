@@ -20,7 +20,6 @@ import com.shadow.app.MarkIcon
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowRow
 import com.shadow.app.ShadowRowDivider
-import com.shadow.app.cardEdge
 
 internal data class LifeShortcut(val mark: Mark, val title: String, val open: () -> Unit)
 
@@ -47,13 +46,19 @@ internal data class LifeShortcut(val mark: Mark, val title: String, val open: ()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val fontScale = LocalDensity.current.fontScale
         val available = (maxWidth.value / (78 * fontScale)).toInt().coerceAtLeast(1)
-        val count = minOf(columns, available, entries.size).let { if (entries.size == 4 && it == 3) 2 else it }
+        val count = minOf(columns, available, entries.size).let {
+            when {
+                entries.size == 4 && it == 3 -> 2
+                entries.size == 3 && it == 2 -> 1
+                else -> it
+            }
+        }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (row in entries.chunked(count)) {
                 Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (entry in row) {
                         Surface(entry.open, Modifier.weight(1f).fillMaxHeight(), shape = MaterialTheme.shapes.large,
-                            color = MaterialTheme.colorScheme.surface, border = cardEdge()) {
+                            color = MaterialTheme.colorScheme.surface) {
                             if (count == 1) {
                                 Row(Modifier.heightIn(min = 56.dp).padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

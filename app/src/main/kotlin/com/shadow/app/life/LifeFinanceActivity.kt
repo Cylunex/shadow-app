@@ -4,7 +4,6 @@ import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 
 import com.shadow.app.ShadowSearchBar
-import com.shadow.app.cardEdge
 
 import android.content.Context
 import android.content.Intent
@@ -125,7 +124,7 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
     val s=model.section;val id=model.id;val mode=financeMode(s)
     if(s==LifeFinanceSection.Foreign){ForeignRecords(model,p,{open(s,it,null)},source);return}
     if(id==null && s !in listOf(LifeFinanceSection.Cards,LifeFinanceSection.Prices)){
-        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, border = cardEdge()) {
+        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { model.month(model.period.minusMonths(1)) }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "上月") }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {

@@ -4,6 +4,7 @@ import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 
 import com.shadow.app.ShadowFilterChip
+import com.shadow.app.ShadowTabs
 
 import com.shadow.app.ShadowSearchBar
 
@@ -156,7 +157,8 @@ class LifeTravelActivity:ComponentActivity(){
                     discussion()
                 }
             }
-            TravelTabs(choices,tab){tab=it} }
+            ShadowTabs(choices, tab, { tab = it })
+        }
         when(tab){
             "trips"->{
                 if(TravelEdit.Trip.cap in caps)item{TravelButton("创建旅程"){form(TravelEdit.Trip)}}

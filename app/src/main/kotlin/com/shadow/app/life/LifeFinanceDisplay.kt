@@ -18,6 +18,7 @@ import com.shadow.app.Mark
 import com.shadow.app.MarkTile
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowFilterChip
+import com.shadow.app.warningInk
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -40,9 +41,9 @@ internal fun valueFraction(value: BigDecimal?, total: BigDecimal?): Float? {
 
 @Composable internal fun ValueBar(fraction: Float?, mark: Mark = Mark.Money, warning: Boolean = false) {
     if (fraction == null) return
-    val ink = if (warning) MaterialTheme.colorScheme.error else mark.ink
+    val ink = if (warning) warningInk else mark.ink
     LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        color = ink, trackColor = if (warning) MaterialTheme.colorScheme.errorContainer else mark.wash, strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
+        color = ink, trackColor = if (warning) Mark.Money.wash else mark.wash, strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
         drawStopIndicator = {})
 }
 
@@ -71,7 +72,7 @@ internal fun valueFraction(value: BigDecimal?, total: BigDecimal?): Float? {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(value, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
-                color = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                color = if (warning) warningInk else MaterialTheme.colorScheme.onSurface)
             ValueBar(fraction, mark, warning)
             com.shadow.app.MetricGrid(measurements, MaterialTheme.typography.titleMedium)
             if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall,
@@ -189,29 +190,29 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
                             val entry = byDate[day]
                             val amount = entry?.getString("net_spending")?.toBigDecimal()
                             val isSelected = day == date
-                            val mark = if (amount != null && amount.signum() < 0) Mark.Health else Mark.Money
-                            val ink = mark.ink
+                            val ink = if (amount != null && amount.signum() < 0) MaterialTheme.colorScheme.onSurfaceVariant else Mark.Money.ink
                             val shape = MaterialTheme.shapes.small
                             val modifier = if (entry == null) Modifier else Modifier.selectable(isSelected, role = Role.Button) { selected = day.toString() }
                                 .semantics { contentDescription = "$day · 净支出 ${entry.getString("net_spending").decimalText()} $currency" }
                             Column(Modifier.weight(1f).clip(shape).then(when {
-                                isSelected -> Modifier.background(ink)
-                                entry != null -> Modifier.background(mark.wash)
+                                isSelected -> Modifier.background(MaterialTheme.colorScheme.primaryContainer)
+                                entry != null -> Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                 else -> Modifier
                             }).then(modifier).heightIn(min = 44.dp).padding(3.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                 Text(number.toString(), style = MaterialTheme.typography.titleSmall, color = when {
-                                    isSelected -> mark.wash
+                                    isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
                                     entry != null -> MaterialTheme.colorScheme.onSurface
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 })
                                 val fraction = valueFraction(amount?.abs(), peak)
                                 if (fraction != null && fraction > 0f) Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
-                                    Box(Modifier.fillMaxWidth(fraction).height(3.dp).clip(shape).background(if (isSelected) MaterialTheme.colorScheme.surface else ink))
+                                    Box(Modifier.fillMaxWidth(fraction).height(3.dp).clip(shape).background(ink))
                                 }
                             }
                         }
                     }
                 }
+                DataCaption("底部短线表示净支出或净退款的相对金额")
             }
         }
         HorizontalDivider()
@@ -219,7 +220,7 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
         DataCaption(listOfNotNull(date.toString(), row.reviewText("entries")?.let { "$it 笔" }).joinToString(" · "))
         Text(ledgerAmount(net,currency), style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"))
         TextButton(onClick = { open(date) }) { Text("查看当日收支明细") }
-        if (net.toBigDecimal().signum() < 0) Text("退款超过支出", color = Mark.Health.ink)
+        if (net.toBigDecimal().signum() < 0) DataCaption("退款超过支出")
     }
 }
 
@@ -248,7 +249,7 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
                 }
                 DataCaption(caption)
                 Text(budgetRemainingLabel(remaining, currency), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
-                    color = if (warning) MaterialTheme.colorScheme.error else mark.ink)
+                    color = if (warning) warningInk else mark.ink)
                 ValueBar(fraction, mark, warning)
             }
         }

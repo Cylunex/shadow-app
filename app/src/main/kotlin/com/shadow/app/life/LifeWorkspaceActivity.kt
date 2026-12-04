@@ -90,6 +90,7 @@ class LifeWorkspaceActivity : ComponentActivity() {
                 if (timeline) key(loginRevision) { LifeTimelineScreen(onExit = ::finish, onLogin = ::login, initialDate = date, open = launchChild) }
                 else LifeWorkspaceScreen(
                     initialPage = page, onExit = ::finish, onLogin = ::login, onLogout = ::logout, model = journal,
+                    editHomeLayout = intent.getBooleanExtra(EDIT_LAYOUT, false),
                     onFeatures = {
                         val owner=life.sessions.active()
                         if(owner!=null && homeOwner==Triple(owner.accountId,owner.subjectId,owner.generation))
@@ -279,6 +280,7 @@ class LifeWorkspaceActivity : ComponentActivity() {
         private const val OWNER = "com.shadow.app.life.OWNER"
         private const val SUBJECT = "com.shadow.app.life.SUBJECT"
         private const val MEAL = "com.shadow.app.life.MEAL"
+        private const val EDIT_LAYOUT = "com.shadow.app.life.EDIT_LAYOUT"
         internal const val TIMELINE = "com.shadow.app.life.TIMELINE"
         internal const val GATEWAY_SESSION = "com.shadow.app.life.GATEWAY_SESSION"
         internal const val CARD_FEATURES = "com.shadow.app.life.CARD_FEATURES"
@@ -290,6 +292,10 @@ class LifeWorkspaceActivity : ComponentActivity() {
 
         internal fun intent(context: Context, page: LifeWorkspacePage) =
             Intent(context, LifeWorkspaceActivity::class.java).putExtra(PAGE, page.name)
+
+        internal fun homeLayoutIntent(context: Context, owner: ProductSession) =
+            intent(context, LifeWorkspacePage.Today).putExtra(OWNER, owner.accountId).putExtra(SUBJECT, owner.subjectId)
+                .putExtra(EDIT_LAYOUT, true)
 
         internal fun weightIntent(context: Context, owner: ProductSession, through: LocalDate? = null): Intent =
             intent(context, LifeWorkspacePage.Weight).putExtra(OWNER, owner.accountId).putExtra(SUBJECT, owner.subjectId).apply { through?.let { putExtra(DATE,it.toString()) } }

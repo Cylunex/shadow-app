@@ -8,8 +8,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -29,13 +31,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -207,7 +208,8 @@ import kotlinx.coroutines.launch
     Column(Modifier.fillMaxSize()) {
         if (bot.offline) Text("离线副本 · 连接后核对最新内容", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val ongoing = bot.works.count { it.isOngoing() }
-        if (ongoing > 0 && (!state.directGateway || "work" in bot.capabilities)) Surface(onClick = { vm.navigate(Destination.Progress) }, color = Mark.Assistant.wash, contentColor = Mark.Assistant.ink,
+        if (ongoing > 0 && (!state.directGateway || "work" in bot.capabilities)) Surface(onClick = { vm.navigate(Destination.Progress) },
+            color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
             Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -251,8 +253,10 @@ import kotlinx.coroutines.launch
                         if (older == null || dayLabel(older.at) != dayLabel(message.at)) Text(dayLabel(message.at),
                             Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 20.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-                        MessageBubble(message.text, message.role == "user",
-                            listOf(if (message.role == "user") "" else message.personaName, messageTime(message.at)).filter(String::isNotBlank).joinToString(" · "), message.attachments, vm, message.id, state.deviceManaged && "companionVoice" in state.bot.capabilities,
+                        val sameMinute = older != null && older.at > 0 && message.at > 0 && older.at / 60_000 == message.at / 60_000
+                        val author = message.personaName.takeUnless { message.role == "user" || sameMinute && older?.role == message.role && older?.personaName == it }
+                        val caption = listOfNotNull(author, messageTime(message.at).takeUnless { sameMinute }).filter(String::isNotBlank).joinToString(" · ")
+                        MessageBubble(message.text, message.role == "user", caption, message.attachments, vm, message.id, state.deviceManaged && "companionVoice" in state.bot.capabilities,
                             message.resourceRef, message.resourceTitle)
                     }
                 }
@@ -336,7 +340,7 @@ import kotlinx.coroutines.launch
 
 @Composable internal fun ChatResourceCard(ref: ResourceRef, title: String, open: (ResourceRef) -> Unit) {
     Surface(onClick = { open(ref) }, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface, border = BorderStroke(.5.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        color = MaterialTheme.colorScheme.surface) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MarkTile(when (ref.projectId) { "life" -> Mark.Life; "foliant" -> Mark.Investment; else -> Mark.Library })
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -353,6 +357,7 @@ import kotlinx.coroutines.launch
     resourceRef: ResourceRef? = null, resourceTitle: String = "") {
     val clipboard = LocalClipboardManager.current
     var actions by remember { mutableStateOf(false) }
+    var selecting by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         Column(Modifier.align(if (own) Alignment.TopEnd else Alignment.TopStart).widthIn(max = maxWidth * if (own) .86f else 1f),
             horizontalAlignment = if (own) Alignment.End else Alignment.Start) {
@@ -362,16 +367,17 @@ import kotlinx.coroutines.launch
                 Spacer(Modifier.height(6.dp))
             }
             if (text.isNotBlank()) {
-                if (own) OutgoingMessageText(text) else SelectionContainer {
-                    Text(text, Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 27.sp))
-                }
+                val press = Modifier.pointerInput(text) { detectTapGestures(onLongPress = { actions = true }) }
+                    .semantics { onLongClick("消息操作") { actions = true; true } }
+                if (own) OutgoingMessageText(text, press)
+                else Text(text, press.padding(horizontal = 4.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 27.sp))
             }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 36.dp)) {
-                Text(caption, Modifier.weight(1f, fill = false).padding(horizontal = 6.dp), style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (caption.isNotBlank()) Text(caption, Modifier.weight(1f, fill = false).padding(horizontal = 6.dp, vertical = 3.dp),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Box {
-                    IconButton(onClick = { actions = true }, modifier = Modifier.size(48.dp)) {
+                    if (text.isBlank()) IconButton(onClick = { actions = true }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Outlined.MoreVert, "消息操作", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     DropdownMenu(actions, { actions = false }) {
@@ -379,6 +385,7 @@ import kotlinx.coroutines.launch
                         if (!own && companionVoice) DropdownMenuItem(text = { Text("停止各设备伙伴语音") }, onClick = { actions = false; vm.interruptCompanionVoice() })
                         if (!own && text.isNotBlank()) DropdownMenuItem(text = { Text("手机朗读") }, onClick = { actions = false; vm.speak(text) })
                         if (messageId != null && text.isNotBlank()) DropdownMenuItem(text = { Text("存入我的资料") }, onClick = { actions = false; vm.collectMessage(messageId, own) })
+                        if (text.isNotBlank()) DropdownMenuItem(text = { Text("选择文字") }, onClick = { actions = false; selecting = true })
                         DropdownMenuItem(text = { Text("复制全文") }, onClick = {
                             val content = listOf(text, resourceRef?.let { resourceTitle.ifBlank { it.label } }.orEmpty(),
                                 attachments.joinToString("\n") { it.name }).filter(String::isNotBlank).joinToString("\n")
@@ -389,24 +396,21 @@ import kotlinx.coroutines.launch
             }
         }
     }
+    if (selecting) AlertDialog(onDismissRequest = { selecting = false }, title = { Text("选择文字") },
+        text = { SelectionContainer { Text(text, Modifier.verticalScroll(rememberScrollState())) } },
+        confirmButton = { TextButton(onClick = { selecting = false }) { Text("完成") } })
 }
 
-@Composable private fun OutgoingMessageText(text: String) {
+@Composable private fun OutgoingMessageText(text: String, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    val dark = colors.surface.luminance() < .4f
-    val edge = if (dark) BorderStroke(.7.dp, Brush.verticalGradient(listOf(
-        colors.tertiary.copy(alpha = .32f), colors.tertiary.copy(alpha = .06f)
-    ))) else null
     Surface(
+        modifier = modifier,
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp),
-        color = if (dark) Color(0xFF262038) else Color(0xFF181B22),
-        contentColor = if (dark) colors.onSurface else Color.White,
-        border = edge,
+        color = colors.primaryContainer,
+        contentColor = colors.onPrimaryContainer,
     ) {
-        SelectionContainer {
-            Text(text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp))
-        }
+        Text(text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp))
     }
 }
 

@@ -2,7 +2,6 @@ package com.shadow.app
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -45,9 +44,7 @@ import com.shadow.bot.*
         items(draft.cards, key = { it.id }) { choice ->
             val selected = draft.active == choice.id
             Surface(shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(if (selected) 1.5.dp else .5.dp,
-                    if (selected) Mark.Assistant.ink else MaterialTheme.colorScheme.outlineVariant)) {
+                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface) {
                 Row(Modifier.fillMaxWidth().selectable(selected, enabled = !busy, role = Role.RadioButton,
                     onClick = { onChange(draft.copy(active = choice.id)) }).heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -56,8 +53,8 @@ import com.shadow.bot.*
                         if (choice.displayName.isNotBlank() && choice.displayName != choice.name)
                             Text(choice.displayName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (selected) Box(Modifier.size(24.dp).background(Mark.Assistant.ink, CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onTertiary)
+                    if (selected) Box(Modifier.size(24.dp).background(MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimary)
                     }
                 }
             }

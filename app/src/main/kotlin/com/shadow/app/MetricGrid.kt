@@ -18,7 +18,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 
 /** A value and its unit occupy a full row when either cell would wrap at the current font scale. */
-@Composable internal fun MetricGrid(values: List<Pair<String, String>>, valueStyle: TextStyle, valueColors: Map<String, Color> = emptyMap()) {
+@Composable internal fun MetricGrid(values: List<Pair<String, String>>, valueStyle: TextStyle, valueColors: Map<String, Color> = emptyMap(),
+    preferThreeColumns: Boolean = false) {
     if (values.isEmpty()) return
     val measure = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -29,7 +30,10 @@ import androidx.compose.ui.unit.dp
         val halfWidth = with(density) { (maxWidth / 2 - 24.dp).roundToPx().coerceAtLeast(0) }
         fun fits(text: String, style: TextStyle, width: Int) =
             !measure.measure(text, style, maxLines = 1, constraints = Constraints(maxWidth = width)).hasVisualOverflow
-        val groups = values.chunked(2).flatMap { pair ->
+        val thirdWidth = with(density) { (maxWidth / 3 - 24.dp).roundToPx().coerceAtLeast(0) }
+        val groups = if (preferThreeColumns && values.size == 3 && values.all { (label, value) ->
+            fits(label, labelStyle, thirdWidth) && fits(value, valueStyle, thirdWidth)
+        }) listOf(values) else values.chunked(2).flatMap { pair ->
             val fits = pair.all { (label, value) ->
                 fits(label, labelStyle, halfWidth) && fits(value, valueStyle, halfWidth)
             }
@@ -39,9 +43,9 @@ import androidx.compose.ui.unit.dp
             groups.forEachIndexed { index, group ->
                 if (index > 0) HorizontalDivider(thickness = .5.dp, color = edge)
                 Row(Modifier.fillMaxWidth().drawBehind {
-                    if (group.size == 2) {
-                        val middle = size.width / 2f
-                        drawLine(edge, Offset(middle, 0f), Offset(middle, size.height), strokeWidth = .5.dp.toPx())
+                    for (index in 1 until group.size) {
+                        val x = size.width * index / group.size
+                        drawLine(edge, Offset(x, 0f), Offset(x, size.height), strokeWidth = .5.dp.toPx())
                     }
                 }) {
                     for ((label, value) in group) {

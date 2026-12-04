@@ -16,14 +16,15 @@ internal fun AssistantAction(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     destructive: Boolean = false,
+    primary: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     FilledTonalButton(
         onClick = onClick, enabled = enabled, modifier = modifier,
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
         colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = if (destructive) colors.errorContainer else colors.surfaceContainerHigh,
-            contentColor = if (destructive) colors.onErrorContainer else colors.onSurface,
+            containerColor = when { destructive -> colors.errorContainer; primary -> colors.primary; else -> colors.surfaceContainerHigh },
+            contentColor = when { destructive -> colors.onErrorContainer; primary -> colors.onPrimary; else -> colors.onSurface },
         ),
     ) { Text(label) }
 }

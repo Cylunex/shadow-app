@@ -110,7 +110,8 @@ class EcosystemScreenTest {
         compose.onNodeWithText("返回项目目录").performClick()
         compose.runOnIdle { state.value = initial.copy(bot = initial.bot.copy(offline = true)) }
         compose.onNodeWithText("查看近期成交").assertDoesNotExist()
-        list.performScrollToNode(hasText("我的卡片"))
+        list.performScrollToNode(hasText("常用"))
+        compose.onNodeWithText("我的卡片").assertDoesNotExist()
         compose.onNodeWithText("Losna").assertDoesNotExist()
         compose.onNodeWithText("Media").assertDoesNotExist()
         list.performScrollToNode(hasText("全部"))
@@ -249,7 +250,8 @@ class EcosystemScreenTest {
         val directory = ProjectDirectory("host", 1, listOf(garden), projectActivity = true)
         compose.setContent { BotTheme { EcosystemScreen(ScreenState(bot = BotState(connected = true, projectDirectory = directory)), vm) } }
         val list = compose.onNode(hasScrollToIndexAction())
-        list.performScrollToNode(hasText("我的卡片"))
+        list.performScrollToNode(hasText("常用"))
+        compose.onNodeWithText("我的卡片").assertDoesNotExist()
         compose.onNodeWithText("Losna").assertDoesNotExist()
         compose.onNodeWithText("Garden · 私人创作").assertDoesNotExist()
         compose.onNodeWithText("进行中的事项").assertDoesNotExist()

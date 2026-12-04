@@ -115,8 +115,8 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("2026-11-18").assertIsDisplayed()
         scroll("查看历史披露与流水")
         ui.onNodeWithText("查看历史披露与流水").performClick()
-        scroll("低 1.312")
-        ui.onNodeWithText("仅有离散记录").performScrollTo().assertIsDisplayed()
+        scroll("单位净值 · 3 条记录")
+        ui.onNodeWithText("1.312").assertExists()
         capture("基金历史净值")
         scroll("单位净值 1.3456")
         scroll("基金流水")
@@ -183,7 +183,8 @@ class FoliantWorkspaceTest {
         scroll("历史披露")
         ui.onAllNodesWithText("七日年化收益率")[0].performClick()
         scroll("七日年化收益率走势")
-        scroll("低 0%")
+        scroll("七日年化收益率 · 2 条记录")
+        scroll("0%")
     }
 
     @Test fun missingUnitCostShowsOnlyTheKnownPortionAndSuppressesWeights() {

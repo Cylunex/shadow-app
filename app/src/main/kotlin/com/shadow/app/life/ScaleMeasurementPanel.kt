@@ -75,8 +75,7 @@ internal fun ScaleMeasurementPanel(
                 Text(buildAnnotatedString {
                     append(weight.decimalText())
                     withStyle(SpanStyle(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(" kg") }
-                }, style = MaterialTheme.typography.headlineLarge.copy(fontSize = 36.sp, lineHeight = 42.sp,
-                    letterSpacing = (-.6).sp, fontFeatureSettings = "tnum"))
+                }, style = MaterialTheme.typography.displaySmall)
                 if (liveWeight == null && latest != null) {
                     val device = when (latest.scaleLastModel) {
                         "XMTZC05HM" -> "小米体脂秤 2"
@@ -115,7 +114,7 @@ internal fun ScaleMeasurementPanel(
                         starting && progress == null -> LinearProgressIndicator(Modifier.fillMaxWidth(), color = Mark.Scale.ink, trackColor = MaterialTheme.colorScheme.surface)
                         progress != null -> Text(progress.message)
                         notice != null -> Text(notice)
-                        savedSync != null -> DataCaption("本次读数 · $savedSync")
+                        savedSync != null -> DataCaption(savedSync)
                         latest == null && status.scaleState in setOf("queued", "committed") -> Unit
                         status.scaleActive -> Text("上次测量已中断，可重新开始。")
                         else -> Text(status.scaleMessage)

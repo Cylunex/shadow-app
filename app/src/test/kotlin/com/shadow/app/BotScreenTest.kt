@@ -144,6 +144,14 @@ class BotScreenTest {
             val ledger = org.robolectric.Shadows.shadowOf(compose.activity).nextStartedActivity
             assertEquals(com.shadow.app.life.LifeCollectionsActivity::class.java.name, ledger.component?.className)
             assertEquals(day.toString(), ledger.getStringExtra("ledgerDay"))
+            list.performScrollToNode(hasText("编辑"))
+            compose.onNodeWithText("编辑").performClick()
+            compose.onNodeWithText("生活首页布局").performClick()
+            val layout = org.robolectric.Shadows.shadowOf(compose.activity).nextStartedActivity
+            assertEquals(com.shadow.app.life.LifeWorkspaceActivity::class.java.name, layout.component?.className)
+            assertEquals(session.accountId, layout.getStringExtra("com.shadow.app.life.OWNER"))
+            assertEquals(session.subjectId, layout.getStringExtra("com.shadow.app.life.SUBJECT"))
+            assertTrue(layout.getBooleanExtra("com.shadow.app.life.EDIT_LAYOUT", false))
         } finally {
             server.close()
             worker.join(2000)
@@ -160,7 +168,8 @@ class BotScreenTest {
             compose.runOnIdle { assertEquals(mode, appearance(compose.activity)) }
             compose.onNodeWithText("概览").performClick()
             compose.onNodeWithText("今日概览").assertIsDisplayed()
-            compose.onNodeWithText("今日步数").assertIsDisplayed()
+            compose.onNodeWithText("连接生活账号").assertIsDisplayed()
+            compose.onNodeWithText("今日步数").assertDoesNotExist()
             compose.onNodeWithText("消费").assertIsDisplayed()
             screenshot("overview-" + mode.name.lowercase())
         }
@@ -212,8 +221,9 @@ class BotScreenTest {
         val vm = model()
         compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
         compose.onNodeWithText("今日概览").assertIsDisplayed()
-        compose.onNodeWithText("小米体脂秤").assertIsDisplayed()
-        compose.onNodeWithText("连接生活账号后称重").performClick()
+        compose.onNodeWithText("小米体脂秤").assertDoesNotExist()
+        compose.onAllNodesWithText("连接生活账号").assertCountEquals(1)
+        compose.onNodeWithText("连接生活账号").performClick()
         val life = org.robolectric.Shadows.shadowOf(compose.activity).nextStartedActivity
         assertEquals(com.shadow.app.life.LifeWorkspaceActivity::class.java.name, life.component?.className)
         screenshot("ecosystem-offline-320")
@@ -308,6 +318,10 @@ class BotScreenTest {
         }
         compose.onNodeWithContentDescription("发送消息").assertIsEnabled()
         screenshot("chat-dark-320")
+        compose.onNodeWithText("好，先从阅读开始。").performTouchInput { longClick() }
+        compose.onNodeWithText("复制全文").assertIsDisplayed()
+        compose.onNodeWithText("选择文字").performClick()
+        compose.onNodeWithText("完成").performClick()
         compose.onNodeWithContentDescription("聊天选项").performClick()
         compose.onNodeWithText("角色与人设").assertIsDisplayed()
         compose.onNodeWithText("共享记忆").assertIsDisplayed()
@@ -604,9 +618,9 @@ class BotScreenTest {
             listOf(PersonaCard("default", "默认", "小影", "自然交流", true)))
         val draft = mutableStateOf(original)
         var saved: PersonaSettings? = null
-        compose.setContent { BotTheme { LosnaTheme { androidx.compose.material3.Surface {
+        compose.setContent { BotTheme { androidx.compose.material3.Surface {
             PersonaForm(draft.value, false, { draft.value = it }, { saved = it }, {}, {}, {})
-        } } } }
+        } } }
         compose.onNodeWithText("导入人设").assertIsDisplayed()
         compose.onNodeWithText("移除").assertIsNotEnabled()
         compose.onNodeWithText("复制当前卡").performClick()

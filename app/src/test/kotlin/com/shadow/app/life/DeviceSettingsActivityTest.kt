@@ -221,17 +221,17 @@ class DeviceSettingsActivityTest {
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun homeWeighsInPlaceAndTheDevicePageShowsThePreviousReading() {
+    fun weightPageWeighsInPlaceAndTheDevicePageShowsThePreviousReading() {
         RuntimeEnvironment.setFontScale(1.45f)
         val owner = testLifeSession(app, "measure_home").copy(apiBase = "http://127.0.0.1:1")
         app.sessions.save(owner)
         app.sessions.activate(owner.accountId)
         val appShadow = shadowOf(app)
         appShadow.grantPermissions(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-        val home = LifeWorkspaceActivity.intent(app, LifeWorkspacePage.Today)
-        ActivityScenario.launch<LifeWorkspaceActivity>(home).use { scenario ->
+        val weightPage = LifeWorkspaceActivity.intent(app, LifeWorkspacePage.Weight)
+        ActivityScenario.launch<LifeWorkspaceActivity>(weightPage).use { scenario ->
             compose.waitUntil(8_000) { compose.onAllNodesWithText("称重").fetchSemanticsNodes().isNotEmpty() }
-            scaleScreenshot(scenario, "life-home-scale-shortcut")
+            scaleScreenshot(scenario, "life-weight-scale-shortcut")
             assertNull(appShadow.nextStartedService)
             compose.onNodeWithText("称重").performClick()
             val service = requireNotNull(appShadow.nextStartedService)
@@ -295,8 +295,8 @@ class DeviceSettingsActivityTest {
             assertNull(shadowOf(app).nextStartedService)
             scaleScreenshot(screen, "scale-body-composition")
             runBlocking { app.database.commands().setCommandState(commandId, "committed") }
-            compose.waitUntil(5000) { compose.onAllNodesWithText("本次读数 · 已同步").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("本次读数 · 已同步").performScrollTo().assertIsDisplayed()
+            compose.waitUntil(5000) { compose.onAllNodesWithText("已同步").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("已同步").performScrollTo().assertIsDisplayed()
             app.deviceSync.recordScale(owner.id, "60.0", "XMTZC05HM", time + 1, subjectId = owner.subject)
             compose.waitUntil(5000) { compose.onAllNodesWithText("本机没有保留这次测量的指标明细。").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("22.1 %").assertDoesNotExist()

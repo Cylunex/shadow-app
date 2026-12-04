@@ -15,6 +15,9 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,7 +27,21 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.VisualTransformation
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun ShadowTabs(tabs: Map<String, String>, selected: String?, onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier) {
+    if (tabs.isEmpty()) return
+    val colors = MaterialTheme.colorScheme
+    PrimaryScrollableTabRow(tabs.keys.indexOf(selected).coerceAtLeast(0), modifier = modifier, edgePadding = 0.dp,
+        containerColor = colors.background, contentColor = colors.primary) {
+        for ((key, label) in tabs) Tab(selected = key == selected, onClick = { onSelect(key) },
+            selectedContentColor = colors.primary, unselectedContentColor = colors.onSurfaceVariant,
+            text = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+    }
+}
 
 @Composable internal fun ShadowFilterChip(
     selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit,
@@ -32,11 +49,13 @@ import androidx.compose.ui.text.input.VisualTransformation
 ) {
     val colors = MaterialTheme.colorScheme
     FilterChip(selected, onClick, label, modifier = modifier, enabled = enabled, leadingIcon = leadingIcon,
-        shape = CircleShape, border = null,
+        shape = CircleShape,
+        border = FilterChipDefaults.filterChipBorder(enabled, selected,
+            borderColor = colors.outlineVariant, selectedBorderColor = colors.primaryContainer),
         colors = FilterChipDefaults.filterChipColors(
-            containerColor = colors.surfaceContainerHigh, labelColor = colors.onSurfaceVariant,
-            selectedContainerColor = colors.primary, selectedLabelColor = colors.onPrimary,
-            selectedLeadingIconColor = colors.onPrimary,
+            containerColor = androidx.compose.ui.graphics.Color.Transparent, labelColor = colors.onSurfaceVariant,
+            selectedContainerColor = colors.primaryContainer, selectedLabelColor = colors.onPrimaryContainer,
+            selectedLeadingIconColor = colors.onPrimaryContainer,
         ))
 }
 

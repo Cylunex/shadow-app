@@ -18,7 +18,8 @@ internal fun ShadowEmptyState(mark: Mark, title: String, action: (@Composable ()
         if (action == null) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 MarkTile(mark, 36.dp)
-                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,

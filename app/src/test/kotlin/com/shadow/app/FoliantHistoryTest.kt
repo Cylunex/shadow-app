@@ -143,20 +143,15 @@ class FoliantHistoryTest {
         ui.onNodeWithText("估值记录 · 2 份").assertIsDisplayed()
         list.performScrollToNode(hasText("全部"))
         capture("foliant-valuations-large")
-        val chart = ui.onNode(hasContentDescription("市值趋势", substring = true))
-        chart.performScrollTo().performTouchInput { click(centerRight) }
-        chart.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "2026-12-01 · 市值 1,450 元"))
-        ui.onNodeWithText("期间无记录").assertIsDisplayed()
+        list.performScrollToNode(hasText("市值 · 2 条记录"))
+        ui.onNodeWithText("1,450 元").assertExists()
+        ui.onNodeWithText("1,290 元").assertExists()
+        ui.onNode(hasContentDescription("市值趋势", substring = true)).assertDoesNotExist()
         capture("foliant-chart-reading")
-        val previous = chart.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
-            .single { it.label == "上一个数据点" }
-        ui.runOnIdle { assertTrue(previous.action()) }
-        chart.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "2026-11-15 · 市值 1,290 元"))
-        ui.onNodeWithText("11月15日").assertExists()
         list.performScrollToNode(hasContentDescription("选择趋势指标"))
         ui.onNodeWithContentDescription("选择趋势指标").performClick()
         ui.onNodeWithText("持仓成本").performClick()
-        ui.onNode(hasContentDescription("持仓成本趋势", substring = true)).performScrollTo().performTouchInput { click(centerRight) }
+        list.performScrollToNode(hasText("持仓成本 · 2 条记录"))
         ui.onNodeWithText("1,180 元").assertExists()
         capture("估值成本趋势")
         list.performScrollToNode(hasText("全部"))
@@ -185,7 +180,7 @@ class FoliantHistoryTest {
         chart.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
             "2026-11-25 · 市值 1,360 元"))
         ui.onNodeWithText("1,360 元").assertIsDisplayed()
-        ui.onNodeWithText("期间无记录").assertDoesNotExist()
+        ui.onNodeWithText("虚线表示两笔记录之间缺少数据").assertDoesNotExist()
         capture("估值连续面积")
         ui.onNodeWithContentDescription("选择趋势指标").performScrollTo().performClick()
         ui.onNodeWithText("持仓成本").performClick()

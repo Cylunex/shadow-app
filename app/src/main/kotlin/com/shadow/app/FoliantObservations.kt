@@ -43,7 +43,7 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
                 TextButton(onClick = back) { Text("返回") }
             }
             selected != null -> {
-                item { FolioBanner(selected.folioText("name") ?: selected.getString("code"), selected.folioValue("amount", " 元"),
+                item { FolioBanner(selected.folioText("name") ?: selected.getString("code"), selected.folioValue("amount", " 元").takeUnless { it == "暂无" },
                     listOf(selected.getString("code"), selected.scheduleLabel(), if (selected.planEnabled()) "执行中" else "已停用")) }
                 item {
                     val calendar = when (selected.folioText("schedule_status")) {
@@ -150,13 +150,20 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<S
             val status = when (data.folioText("status")) {
                 "complete" -> "已生成"; "degraded","partial" -> "数据不全"; "missing" -> "暂无快照"; else -> "快照暂不可用"
             }
-            FolioBanner("最近一次盘中快照", data.folioText("trade_date") ?: status,
-                listOfNotNull(if (data.folioText("trade_date") != null) status else null,
-                    data.folioText("generated_at")?.let { "生成于 " + TradeTime.parse(it).overviewTime(fallback = it) }))
+            ShadowCard {
+                Text("最近一次盘中快照", style = MaterialTheme.typography.titleMedium)
+                val date = data.folioText("trade_date")
+                if (date != null) Text(date, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
+                Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                data.folioText("generated_at")?.let { stamp ->
+                    Text("生成于 " + TradeTime.parse(stamp).overviewTime(fallback = stamp),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                groups.forEach { (key, label) -> ShadowFilterChip(group == key, { group = key }, label = { Text(label) }) }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                ShadowTabs(groups, group, { group = it })
                 if (unpriced.isNotEmpty()) ShadowFilterChip(unpricedOnly, { unpricedOnly = !unpricedOnly },
                     label = { Text("报价条件未满足 · ${unpriced.size}") })
             }
@@ -258,7 +265,10 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
     var values by rememberSaveable { mutableStateOf(true) }
     val rows = remember(result, values) { result.folioRows(if (values) "navs" else "transactions") }
     LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        item { FolioHeading("基金历史 · $code", refresh) }
+        item {
+            FolioHeading("基金历史", refresh)
+            DataCaption(code)
+        }
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ShadowFilterChip(values, { values = true }, label = { Text("历史披露") })

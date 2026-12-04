@@ -6,13 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.background
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -160,26 +153,14 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
     BackHandler(stack.size > 1) { back() }
     Column(Modifier.fillMaxSize()) {
         if (kind in investmentPages && (start in investmentPages || stack.size > 1)) {
-            val primary = listOf("overview" to "组合", "stocks" to "持仓", "trades" to "成交")
+            val primary = linkedMapOf("overview" to "组合", "stocks" to "持仓", "trades" to "成交")
             val selected = when (section) {
                 "stocks", "funds" -> "stocks"
                 "trades" -> "trades"
                 "plans" -> if ("funds" in stack) "stocks" else "overview"
                 else -> "overview"
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)
-                .background(MaterialTheme.colorScheme.surfaceContainer, CircleShape).selectableGroup().padding(3.dp)) {
-                primary.forEach { (key, label) ->
-                    val active = key == selected
-                    val color = if (active) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent
-                    Box(Modifier.weight(1f).clip(CircleShape).background(color)
-                        .selectable(active, role = Role.Tab) { if (section != key) selectPage(key) }
-                        .heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                        Text(label, style = MaterialTheme.typography.labelLarge,
-                            color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
+            ShadowTabs(primary, selected, { if (section != it) selectPage(it) }, Modifier.padding(horizontal = 20.dp))
             if (section == "stocks" || section == "funds") {
                 FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if ("funds" in available) {

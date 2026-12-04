@@ -7,6 +7,7 @@ import com.shadow.app.Mark
 
 import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowSearchBar
+import com.shadow.app.ShadowTabs
 
 import android.content.Context
 import android.content.Intent
@@ -17,10 +18,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -127,8 +130,7 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
     var pendingShopping by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable(model.search) { mutableStateOf(model.search) }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) { for ((name,label) in tabs)
-            ShadowFilterChip(selected = tab == name,onClick = { model.selectTab(name) },label = { Text(label) }) } }
+        item { ShadowTabs(tabs, tab, model::selectTab) }
         when {
             tab == null -> item { Text("当前生活账号没有厨房读取权限。") }
             tab == "recipes" -> item {
@@ -179,9 +181,10 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
             if (kind == KitchenKind.Lot && records.isNotEmpty()) item {
                 Text("有效期 · ${model.day}", style = MaterialTheme.typography.titleMedium)
                 val urgent = groups["已到期"].orEmpty().size + groups["七天内到期"].orEmpty().size
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ShadowFilterChip(!urgentLots, { urgentLots = false }, { Text("全部批次") })
-                    ShadowFilterChip(urgentLots, { urgentLots = true }, { Text("已到期和临期 · $urgent") })
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ShadowFilterChip(!urgentLots, { urgentLots = false }, { Text("全部批次", style = MaterialTheme.typography.labelMedium) })
+                    ShadowFilterChip(urgentLots, { urgentLots = true },
+                        { Text("已到期和临期 · $urgent", style = MaterialTheme.typography.labelMedium) })
                 }
                 if (urgentLots && urgent == 0) Text("当前批次中没有已到期或七天内到期的食材。")
             }
@@ -231,7 +234,7 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                             else -> null
                         }
                         ValueEntry(row.getString("name"), row.qty(), listOfNotNull(whenDue, expiry?.let { "$it 到期" }).joinToString(" · "),
-                            warning = group != "已用完" && days != null && days < 0, open = inspect)
+                            warning = group != "已用完" && days != null && days <= 7, open = inspect)
                     }
                     KitchenKind.Recipe -> {
                         val ingredients = row.optJSONArray("items")?.mealRows()

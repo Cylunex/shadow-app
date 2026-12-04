@@ -145,14 +145,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun BotScreen(state: ScreenState, vm: BotViewModel) {
-    val assistant = when (state.destination) {
-        Destination.Conversations, Destination.Chat, Destination.Search, Destination.MessageContext,
-        Destination.CreateRole, Destination.Progress, Destination.WorkDetail, Destination.ArtifactPreview,
-        Destination.AttachmentPreview, Destination.Persona, Destination.Memories, Destination.Browser,
-        Destination.Commitments, Destination.Growth -> true
-        else -> false
-    }
-    LosnaTheme(assistant) { WorkspaceScreen(state, vm) }
+    WorkspaceScreen(state, vm)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -333,12 +326,11 @@ class MainActivity : ComponentActivity() {
             ).forEach { (tab, name, mark) ->
                 NavigationBarItem(selected = selected == tab, onClick = { if (selected != tab) navigate(tab) },
                     colors = NavigationBarItemDefaults.colors(
-                        indicatorColor = if (tab == Destination.Conversations) Mark.Assistant.wash else colors.primary,
+                        indicatorColor = colors.primaryContainer,
                         selectedTextColor = colors.onSurface, unselectedTextColor = colors.onSurfaceVariant),
                     icon = {
                         MarkIcon(mark, tint = when {
-                            selected == tab && tab == Destination.Conversations -> Mark.Assistant.ink
-                            selected == tab -> colors.onPrimary
+                            selected == tab -> colors.onPrimaryContainer
                             else -> colors.onSurfaceVariant
                         })
                     }, label = { Text(name) })
@@ -447,10 +439,14 @@ class MainActivity : ComponentActivity() {
                     Text("断开会清除这个助手连接的本机草稿和待上传附件。个人资料库将保留。")
                     Row {
                         TextButton(onClick = vm::cancelDisconnect) { Text("保留连接") }
-                        TextButton(onClick = { vm.disconnect(discardDrafts = true) }) { Text("清除草稿并断开") }
+                        AssistantAction("清除草稿并断开", { vm.disconnect(discardDrafts = true) }, destructive = true)
                     }
                 }
-            } else TextButton(onClick = { vm.disconnect() }, enabled = !state.connecting && !state.bot.busy) { Text("断开本机连接") }
+            } else {
+                HorizontalDivider()
+                TextButton(onClick = { vm.disconnect() }, enabled = !state.connecting && !state.bot.busy,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("断开本机连接") }
+            }
         }
         if (state.bot.pending.isNotEmpty()) item { Text("待确认消息", style = MaterialTheme.typography.titleMedium) }
         items(state.bot.pending, key = { it.id }) { pending ->

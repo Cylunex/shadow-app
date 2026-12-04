@@ -30,8 +30,7 @@ import kotlinx.coroutines.withContext
 internal fun attachmentSize(bytes: Long) = if (bytes < 1024 * 1024) "${(bytes + 1023) / 1024} KB" else String.format(java.util.Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024))
 
 @Composable internal fun AttachmentCard(attachment: Attachment, onClick: () -> Unit) {
-    Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp),
-        border = cardEdge(), modifier = Modifier.fillMaxWidth()) {
+    Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Surface(shape = MaterialTheme.shapes.small, color = Mark.Library.wash, contentColor = Mark.Library.ink) {
                 Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
@@ -106,7 +105,7 @@ internal fun attachmentSize(bytes: Long) = if (bytes < 1024 * 1024) "${(bytes + 
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Surface(Modifier.weight(1f).fillMaxWidth(), shape = MaterialTheme.shapes.large, border = cardEdge()) {
+        Surface(Modifier.weight(1f).fillMaxWidth(), shape = MaterialTheme.shapes.large) {
             val image = bitmap
             if (image != null) Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
                 Image(image, preview.attachment.name, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)

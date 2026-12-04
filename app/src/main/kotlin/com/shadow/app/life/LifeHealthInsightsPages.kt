@@ -6,7 +6,6 @@ import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowFilterChip
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -24,7 +23,6 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
 }.orEmpty()
 
 @Composable internal fun InsightDaily(store:LifeInsightStore,day:LocalDate,sleep:Boolean,record:(String,String)->Unit,training:(LocalDate)->Unit,recovery:(LocalDate)->Unit){
-    var selected by rememberSaveable(day) { mutableStateOf(day.toString()) }
     var metric by rememberSaveable{mutableStateOf("steps")}
     var days by rememberSaveable{mutableIntStateOf(30)}
     var retry by remember{mutableIntStateOf(0)}
@@ -45,7 +43,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
         item{InsightRead(day to retry,{store.week(day)}){week->
             val points=week.mapNotNull{r->
                 val v=if(sleep)r.data?.optJSONObject("sleep")?.let(::asleepMinutes)?.toString() else r.data?.optJSONObject("activity")?.reviewText(metric)
-                v?.toDoubleOrNull()?.let{r.date to it}
+                v?.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { r.date to it }
             }
             ShadowCard(Modifier.padding(horizontal = 20.dp), padding = 16.dp) {
                 LifeSectionTitle("近七天 · ${if (sleep) "主睡眠分钟" else stats[metric]}")
@@ -58,17 +56,12 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
                 if (points.isEmpty()) DataCaption("近七天暂无该指标的可显示数据。")
                 else {
                     DataCaption("${points.size} 天有记录")
-                    InsightChart(points, daily = true, ink = ink, selected = LocalDate.parse(selected))
-                }
-            }
-            LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                items(week.asReversed(), key = { it.date.toString() }) { date ->
-                    ShadowFilterChip(selected == date.date.toString(), { selected = date.date.toString() },
-                        label = { Text("${date.date.monthValue}/${date.date.dayOfMonth}") })
+                    InsightChart(points, daily = true, ink = ink, selected = day, dateRange = day.minusDays(6)..day)
+                    if (points.size < week.size) DataCaption("未记录的日期留白")
                 }
             }
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-                for(r in week.filter { it.date.toString() == selected }) {
+                for(r in week.filter { it.date == day }) {
                     HorizontalDivider(Modifier.padding(vertical=8.dp))
                     Text(r.date.toString(),style=MaterialTheme.typography.titleMedium)
                     if(r.error!=null){Text(r.error);TextButton(onClick={retry++}){Text("重读当周")};continue}
@@ -123,7 +116,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
             }
         }}
         item {
-            TextButton(modifier = Modifier.padding(start = 12.dp), onClick = { (if (sleep) recovery else training)(LocalDate.parse(selected)) }) {
+            TextButton(modifier = Modifier.padding(start = 12.dp), onClick = { (if (sleep) recovery else training)(day) }) {
                 Text(if (sleep) "晨起恢复记录" else "训练计划与组次")
             }
         }

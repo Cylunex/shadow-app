@@ -282,9 +282,8 @@ private fun assistantResourceName(k:String)=mapOf("meal" to "餐食","purchase" 
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (fromUser) Alignment.End else Alignment.Start) {
         Text(if (fromUser) "我" else "生活助手", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Surface(Modifier.widthIn(max = 560.dp), shape = MaterialTheme.shapes.medium,
-            color = if (fromUser) Mark.Assistant.wash else MaterialTheme.colorScheme.surface,
-            contentColor = if (fromUser) Mark.Assistant.ink else MaterialTheme.colorScheme.onSurface,
-            border = if (fromUser) null else androidx.compose.foundation.BorderStroke(.5.dp, MaterialTheme.colorScheme.outlineVariant)) {
+            color = if (fromUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+            contentColor = if (fromUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface) {
             SelectionContainer { Text(message,Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) }
         }
         discussion()

@@ -204,7 +204,7 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
                             Surface(onClick = { expanded = if (isOpen) "" else group },
                                 modifier = Modifier.fillMaxWidth().semantics { stateDescription = if (isOpen) "已展开" else "已收起" },
                                 shape = MaterialTheme.shapes.medium,
-                                color = colors.surface, border = androidx.compose.foundation.BorderStroke(.5.dp, if (isOpen) mark.ink else colors.outlineVariant)) {
+                                color = if (isOpen) colors.primaryContainer else colors.surface) {
                                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     MarkTile(mark, 34.dp)

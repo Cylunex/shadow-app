@@ -89,7 +89,7 @@ import java.time.ZoneId
                                 item.allowedActions.filter { it in commitmentActions }.forEach { action ->
                                     AssistantAction(commitmentActionLabel(action), { vm.submitCommitment(item, action) },
                                         enabled = enabled && pending.none { it.commitmentId == item.id } && (!commitmentNeedsText(action) || text.isNotBlank() && text.length <= 4000),
-                                        destructive = action == "commitment.cancel", modifier = Modifier.fillMaxWidth())
+                                        destructive = action == "commitment.cancel", primary = action == "commitment.resume", modifier = Modifier.fillMaxWidth())
                                 }
                                 if ("commitment.cancel" in item.allowedActions) Text("停止后不再跟进，已有结果和外部操作会保留。", style = MaterialTheme.typography.bodySmall)
                                 item.workId?.takeIf { "workDetails" in state.bot.capabilities }?.let { workId ->

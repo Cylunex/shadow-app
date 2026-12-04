@@ -2,7 +2,6 @@ package com.shadow.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -160,6 +159,19 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
         ShadowEmptyState(Mark.Investment, "所选区间没有可绘制的${label}。")
         return
     }
+    if (samples.size <= 3) {
+        ShadowCard(padding = 14.dp) {
+            Text("$label · ${samples.size} 条记录", style = MaterialTheme.typography.titleMedium)
+            for ((date, value) in samples.asReversed()) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(shortDay(date.toString()).orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text(value.investmentText() + unit, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+                }
+            }
+        }
+        return
+    }
     val low = samples.minOf { it.second }
     val high = samples.maxOf { it.second }
     val span = high - low
@@ -173,7 +185,13 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
             value != null && previousValue != null && day == previousDay.plusDays(1)
         }
     }
-    val hasGaps = samples.size != points.size || segments.size < samples.lastIndex
+    val hasBridges = segments.size < samples.lastIndex
+    val hasBlankEdges = first != samples.first().first || last != samples.last().first
+    val gapNote = when {
+        hasBridges -> "虚线表示两笔记录之间缺少数据"
+        hasBlankEdges -> "未记录的日期留白"
+        else -> null
+    }
     val color = Mark.Investment.ink
     val grid = MaterialTheme.colorScheme.outlineVariant
     val surface = MaterialTheme.colorScheme.surface
@@ -190,7 +208,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
         return true
     }
     val description = "${label}趋势，$first 至 $last，最低 ${low.investmentText()}$unit，最高 ${high.investmentText()}$unit。" +
-        if (hasGaps) "未记录的日期留白。" else ""
+        gapNote?.let { "$it。" }.orEmpty()
     ShadowCard(padding = 14.dp) {
         FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -253,6 +271,16 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                 }
                 drawPath(area, Brush.verticalGradient(listOf(color.copy(alpha = .20f), color.copy(alpha = .018f)), top, bottom))
                 drawPath(line, color, style = Stroke(width = 2.25.dp.toPx(), cap = StrokeCap.Round))
+                if (hasBridges) {
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
+                    val observed = positions.indices.filter { positions[it] != null }
+                    for ((a, b) in observed.zipWithNext()) {
+                        if (points[b].first != points[a].first.plusDays(1)) {
+                            drawLine(color.copy(alpha = .65f), requireNotNull(positions[a]), requireNotNull(positions[b]),
+                                1.5.dp.toPx(), pathEffect = dash)
+                        }
+                    }
+                }
                 positions.forEachIndexed { index, position ->
                     if (position != null) {
                         drawCircle(color, if (points.size <= 30) 2.8.dp.toPx() else 1.3.dp.toPx(), position)
@@ -269,10 +297,6 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                 Text("高 ${high.investmentText()}$unit", Modifier.align(Alignment.TopStart), style = axisText, color = muted)
                 Text("低 ${low.investmentText()}$unit", Modifier.align(Alignment.BottomStart), style = axisText, color = muted)
             }
-            if (samples.size > 1 && segments.isEmpty()) {
-                Text(if (samples.size == 2) "期间无记录" else "仅有离散记录", Modifier.align(Alignment.Center).background(surface).padding(horizontal = 7.dp),
-                    color = muted, style = axisText)
-            }
         }
         if (first != last) {
             val sameYear = first.year == last.year
@@ -281,5 +305,6 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                 Text(if (sameYear) "${last.monthValue}/${last.dayOfMonth}" else last.toString(), color = muted, style = axisText)
             }
         }
+        if (gapNote != null) Text(gapNote, style = axisText, color = muted)
     }
 }

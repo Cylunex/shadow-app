@@ -19,7 +19,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -51,14 +50,15 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
     }
 }
 
-@Composable internal fun FolioBanner(label: String, value: String, details: List<String>) {
+@Composable internal fun FolioBanner(label: String, value: String?, details: List<String>, emptyLabel: String = "暂无") {
     ShadowCard {
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MarkTile(Mark.Investment, 30.dp)
                 Text(label, style = MaterialTheme.typography.labelLarge, color = Mark.Investment.ink)
             }
-            Text(value, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.SemiBold)
+            if (value != null) Text(value, style = MaterialTheme.typography.displaySmall)
+            else Text(emptyLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             details.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
@@ -78,8 +78,8 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
             }
         }
     }
-    FolioBanner("股票组合市值", valuation?.folioNumber("total_mv")?.let { "¥" + it.moneyText() } ?: "暂无估值", listOfNotNull(
-        valuation?.folioText("snap_date")?.let { "估值截至 ${shortDay(it)}" }, costLabel))
+    FolioBanner("股票组合市值", valuation?.folioNumber("total_mv")?.let { "¥" + it.moneyText() }, listOfNotNull(
+        valuation?.folioText("snap_date")?.let { "估值截至 ${shortDay(it)}" }, costLabel), emptyLabel = "暂无估值")
 }
 
 @Composable internal fun PortfolioOverview(data: JSONObject, available: Set<String>, go: (String) -> Unit, openStock: (String) -> Unit,
@@ -206,9 +206,9 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { FolioHeading(if (funds) "基金持仓" else "股票持仓", refresh) }
         if (funds) item {
-            FolioBanner("已估值基金市值 · CNY", data.folioNumber("total_mv")?.let { "¥" + it.moneyText() } ?: "暂无估值", listOfNotNull(
+            FolioBanner("已估值基金市值 · CNY", data.folioNumber("total_mv")?.let { "¥" + it.moneyText() }, listOfNotNull(
                 shortDay(data.folioText("as_of"))?.let { "核算日期 · $it" },
-                "有估值 ${data.folioValue("valuation_count")} / ${data.folioValue("total_count")} 只"))
+                "有估值 ${data.folioValue("valuation_count")} / ${data.folioValue("total_count")} 只"), emptyLabel = "暂无估值")
             Spacer(Modifier.height(8.dp))
             FolioMetrics("已披露当日盈亏" to data.fundPnl("confirmed_daily_pnl"),
                 "盈亏披露覆盖" to "${data.folioValue("fresh_count")} / ${data.folioValue("total_count")} 只",
@@ -256,7 +256,7 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { FolioHeading(row.folioText("name") ?: row.getString("code"), refresh) }
         item { FolioBanner(if (funds) "最近估值 · CNY" else "持仓成本 · CNY",
-            (if (funds) row.folioNumber("mv") else row.costAmount())?.let { "¥" + it.moneyText() } ?: "暂无", listOfNotNull(
+            (if (funds) row.folioNumber("mv") else row.costAmount())?.let { "¥" + it.moneyText() }, listOfNotNull(
                 row.getString("code"), if (funds) shortDay(data.folioText("as_of"))?.let { "核算日期 · $it" } else null,
                 if (funds) navStatus[row.folioText("state")] else null)) }
         item { OutlinedButton(onClick = history) { Text(if (funds) "查看历史披露与流水" else "查看这只证券的成交") } }

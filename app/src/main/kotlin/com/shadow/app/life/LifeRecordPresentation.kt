@@ -59,7 +59,7 @@ internal fun recordKindTitle(kind: String) = when (kind) {
 }
 
 @Composable internal fun LifeMetricGrid(metrics: List<Pair<String, String>>) =
-    MetricGrid(metrics, MaterialTheme.typography.titleLarge)
+    MetricGrid(metrics, MaterialTheme.typography.titleLarge, preferThreeColumns = true)
 
 @Composable internal fun LifePageHeading(title: String, back: () -> Unit, backLabel: String = "返回") {
     Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -71,7 +71,7 @@ internal fun lifeReading(kind: Indicator, card: HomeCard): Reading {
     val investment by key(identity, resumed, retry) {
         produceState<Reading?>(null) {
             if (!resumed) return@produceState
-            value = if (!FoliantClient.configured) Reading(note = "点击查看账本") else try {
+            value = if (!FoliantClient.configured) Reading() else try {
                 val grant = withContext(Dispatchers.IO) { FoliantClient.activeGrant(SecureStateStore(context)) }
                 if (grant == null) Reading(note = "待授权账本") else {
                     val valuation = FoliantClient.read(context, "portfolio", grant.generation).optJSONObject("valuation")
@@ -84,12 +84,7 @@ internal fun lifeReading(kind: Indicator, card: HomeCard): Reading {
         }
     }
     return buildMap {
-        if (owner == null && ownerResult != null) {
-            val missing = if (ownerResult.isFailure) Reading(note = "暂时无法读取生活账号", failed = true)
-                else Reading(note = "连接生活账号后可查看")
-            put(Indicator.Steps, missing)
-            put(Indicator.Spending, missing)
-        } else putAll(life)
+        putAll(life)
         investment?.let { put(Indicator.Portfolio, it) }
     }
 }

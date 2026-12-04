@@ -7,7 +7,6 @@ import com.shadow.app.ShadowRow
 import com.shadow.app.ShadowRowDivider
 import com.shadow.app.Mark
 import com.shadow.app.MarkTile
-import com.shadow.app.cardEdge
 
 import android.app.DatePickerDialog
 import androidx.compose.foundation.layout.*
@@ -63,7 +62,7 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
     }
     if (step) {
         val format = if (date.year == LocalDate.now().year) DateTimeFormatter.ofPattern("M月d日 E", Locale.CHINA) else calendarDate
-        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, border = cardEdge()) {
+        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { onDate(date.minusDays(1)) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "前一天") }
                 TextButton(onClick = { choosing = true }, modifier = Modifier.weight(1f),
@@ -87,43 +86,49 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
     }
 }
 
-@Composable internal fun JournalDaySummary(state: LifeJournalState, onMeals: () -> Unit, onWeight: () -> Unit) {
-    val mealCount = when {
-        state.mealError != null -> "读取失败"
-        state.loading && state.meals.isEmpty() -> "读取中"
-        else -> "${state.meals.size} 餐"
+@Composable internal fun JournalDaySummary(state: LifeJournalState, onMeals: () -> Unit, onWeight: () -> Unit, onRefresh: () -> Unit) {
+    @Composable fun meals(modifier: Modifier) {
+        val value = state.meals.size.takeIf { it > 0 && state.mealError == null }?.let { "$it 餐" }
+        val status = when {
+            state.mealError != null -> "餐食暂未读到"
+            state.loading -> "正在读取餐食"
+            else -> "当天还没有记录"
+        }
+        SummaryLink(Mark.Meal, "当日饮食", value, status, onMeals, modifier, onRefresh.takeIf { state.mealError != null })
     }
-    val weight = state.weights.lastOrNull()
-    val lastWeight = when {
-        state.weightError != null -> "读取失败"
-        weight != null -> "${weight.kilograms.weightText()} kg"
-        state.loading -> "读取中"
-        state.weightOtherUnits > 0 -> "其他单位"
-        else -> "暂无数据"
+    @Composable fun weight(modifier: Modifier) {
+        val value = state.weights.lastOrNull()?.takeIf { state.weightError == null }?.let { "${it.kilograms.weightText()} kg" }
+        val status = when {
+            state.weightError != null -> "体重暂未读到"
+            state.loading -> "正在读取体重"
+            state.weightOtherUnits > 0 -> "有其他单位的测量"
+            else -> "暂无体重测量"
+        }
+        SummaryLink(Mark.Scale, "近 30 天体重", value, status, onWeight, modifier, onRefresh.takeIf { state.weightError != null })
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         if (maxWidth < 310.dp || LocalDensity.current.fontScale > 1.4f) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SummaryLink(Mark.Meal, "当日饮食", mealCount, onMeals, Modifier.fillMaxWidth())
-                SummaryLink(Mark.Scale, "近 30 天体重", lastWeight, onWeight, Modifier.fillMaxWidth())
+                meals(Modifier.fillMaxWidth())
+                weight(Modifier.fillMaxWidth())
             }
         } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SummaryLink(Mark.Meal, "当日饮食", mealCount, onMeals, Modifier.weight(1f))
-            SummaryLink(Mark.Scale, "近 30 天体重", lastWeight, onWeight, Modifier.weight(1f))
+            meals(Modifier.weight(1f))
+            weight(Modifier.weight(1f))
         }
     }
 }
 
-@Composable private fun SummaryLink(mark: Mark, label: String, value: String, onOpen: () -> Unit, modifier: Modifier) {
-    Surface(onClick = onOpen, modifier = modifier, shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surface, border = cardEdge()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MarkTile(mark, 28.dp)
-                Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Text(value, style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Medium)
+@Composable private fun SummaryLink(mark: Mark, label: String, value: String?, status: String, onOpen: () -> Unit,
+    modifier: Modifier, retry: (() -> Unit)?) {
+    ShadowCard(modifier, onClick = onOpen, padding = 14.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MarkTile(mark, 28.dp)
+            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        if (value != null) Text(value, style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Medium)
+        else Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (retry != null) TextButton(onClick = retry) { Text("重试") }
     }
 }
 
@@ -144,14 +149,21 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = record) { Text("记一餐") }
             if (onQuick != null) {
-                OutlinedButton(onClick = { onQuick(LifeQuickAction.Kitchen) }) { Text("厨房") }
-                TextButton(onClick = { onQuick(LifeQuickAction.Dining) }) { Text("食堂与饮食偏好") }
+                var expanded by remember { mutableStateOf(false) }
+                Box {
+                    TextButton(onClick = { expanded = true }) { Text("更多饮食功能") }
+                    DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                        for (action in listOf(LifeQuickAction.Kitchen, LifeQuickAction.Dining)) {
+                            DropdownMenuItem(text = { Text(action.title) }, onClick = { expanded = false; onQuick(action) })
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-internal fun LazyListScope.mealList(state: LifeJournalState, onRefresh: () -> Unit, onMeal: (String) -> Unit) {
+internal fun LazyListScope.mealList(state: LifeJournalState, onRefresh: () -> Unit, onMeal: (String) -> Unit, showCoverage: Boolean = true) {
     item {
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             LifeSectionTitle("当日餐食", Modifier.weight(1f))
@@ -175,7 +187,7 @@ internal fun LazyListScope.mealList(state: LifeJournalState, onRefresh: () -> Un
                         meal.note?.takeIf(String::isNotBlank) ?: "查看餐食详情"
                     }
                     val info = listOfNotNull(meal.snapshot?.recordedTime(), "${meal.foods.size} 项食物".takeIf { meal.foods.isNotEmpty() },
-                        mealEnergy(meal.foods)?.let { (value, coverage) -> "已知 $value · $coverage" }).joinToString(" · ")
+                        mealEnergy(meal.foods)?.let { (value, coverage) -> if (showCoverage) "已知 $value · $coverage" else "已知 $value" }).joinToString(" · ")
                     ShadowCard(padding = 12.dp) {
                         ShadowRow(Mark.Meal, title, note = info, titleMaxLines = 3, open = { onMeal(meal.id) })
                     }

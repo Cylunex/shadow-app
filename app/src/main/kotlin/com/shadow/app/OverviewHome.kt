@@ -33,7 +33,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
@@ -79,7 +78,8 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
     val prefs = remember(context) { context.getSharedPreferences("shadow_overview_layout", Context.MODE_PRIVATE) }
     var order by remember(prefs) { mutableStateOf(indicatorOrder(prefs.getString("order", null))) }
-    val hero = order.firstOrNull { readings[it]?.value?.isNotEmpty() == true } ?: order.first()
+    val availableIndicators = if (owner == null) order.filter { it == Indicator.Portfolio } else order
+    val hero = availableIndicators.firstOrNull { readings[it]?.value?.isNotEmpty() == true } ?: availableIndicators.first()
     fun openLife(route: (ProductSession) -> Intent) {
         if (owner == null) workspace(LifeWorkspacePage.Today) else launch(route(owner))
     }
@@ -104,7 +104,9 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
         Shortcut("体重趋势", Mark.Health) { workspace(LifeWorkspacePage.Weight) },
         Shortcut("生活功能目录", Mark.More) { openLife { LifeFeatureDirectoryActivity.intent(context, it, day) } })
     val largeType = LocalDensity.current.fontScale > 1.3f
-    val secondary = order.filterNot { it == hero }
+    val secondary = availableIndicators.filterNot { it == hero }
+    val showLifeRecords = owner != null || life?.preview != null
+    val showInvestmentRecords = FoliantClient.configured || foliant?.preview != null
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item(key = "header") {
@@ -125,6 +127,12 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                 }
             }
         }
+        if (ownerResult != null && owner == null) item(key = "life-connection") {
+            if (ownerResult?.isFailure == true) JournalError("暂时无法读取生活账号。") { retry++ }
+            else ShadowCard(padding = 14.dp) {
+                ShadowRow(Mark.Life, "连接生活账号", "查看饮食、健康和日常收支", open = { workspace(LifeWorkspacePage.Today) })
+            }
+        }
         item(key = "lead") { IndicatorCard(hero, readings[hero], true, { retry++ }) { openCard(hero) } }
         item(key = "services") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -132,10 +140,10 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                 ShortcutGrid(listOf(money, health, portfolio, Shortcut("全部", Mark.More) { sheet = "services" }))
             }
         }
-        item(key = "scale") {
-            OverviewScaleCard(app, ownerResult, retry = { retry++ }, connect = { workspace(LifeWorkspacePage.Today) })
+        if (app != null && owner != null) item(key = "scale") {
+            InlineScaleCard(app, DeviceOwner(owner.accountId, owner.generation, owner.subjectId))
         }
-        item(key = "cards") { SectionTitle("我的卡片", "编辑") { sheet = "cards" } }
+        if (owner != null) item(key = "cards") { SectionTitle("我的卡片", "编辑") { sheet = "cards" } }
         secondary.chunked(2).forEach { pair ->
             item(key = pair.joinToString { it.name }) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -151,29 +159,30 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                 }
             }
         }
-        item(key = "recent") {
+        if (showLifeRecords || showInvestmentRecords) item(key = "recent") {
             ShadowCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("最近记录", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     IconButton(onClick = { vm.invalidateRecentRecords(); recentRefresh++ }) { Icon(Icons.Outlined.Refresh, "刷新最近记录") }
                 }
                 key(recentRefresh) {
-                    DataCaption("生活")
-                    LocalLifeOverview("", vm, state, day, refresh = false) {
-                        if (life?.preview != null) RecentProjectRecord(directory, life, vm)
-                        else DataCaption("连接生活账号后可查看记录")
+                    if (showLifeRecords) {
+                        DataCaption("生活")
+                        LocalLifeOverview("", vm, state, day, refresh = false) {
+                            if (life?.preview != null) RecentProjectRecord(directory, life, vm)
+                        }
                     }
-                    if (FoliantClient.configured) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    if (showInvestmentRecords) {
+                        if (showLifeRecords) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         DataCaption("投资")
-                        InvestmentOverview("", vm, refresh = false)
+                        if (FoliantClient.configured) InvestmentOverview("", vm, refresh = false)
+                        else if (foliant?.preview != null) {
+                            ShadowRow(Mark.Investment, foliant.preview.orEmpty(), "来自助手连接", open = ::investments)
+                            RecentProjectRecord(directory, foliant, vm, recentRefresh)
+                        }
                     }
                 }
             }
-        }
-        if (!FoliantClient.configured && foliant?.preview != null) item(key = "gateway-trades") {
-            ShadowCard { ShadowRow(Mark.Investment, foliant.preview.orEmpty(), "来自助手连接", open = ::investments)
-                RecentProjectRecord(directory, foliant, vm, recentRefresh) }
         }
     }
     if (sheet != null) ModalBottomSheet(sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), onDismissRequest = { sheet = null }, containerColor = MaterialTheme.colorScheme.surface) {
@@ -202,20 +211,15 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                         }
                     }
                 }
+                if (owner != null) {
+                    HorizontalDivider()
+                    ShadowRow(Mark.Life, "生活首页布局", "管理生活页面的内容与顺序", open = {
+                        sheet = null
+                        launch(LifeWorkspaceActivity.homeLayoutIntent(context, owner))
+                    })
+                }
             }
         }
-    }
-}
-
-@Composable private fun OverviewScaleCard(
-    app: ShadowApp?, account: Result<ProductSession?>?, retry: () -> Unit, connect: () -> Unit,
-) {
-    val owner = account?.getOrNull()
-    when {
-        account == null -> ScaleCardRow("正在读取生活账号…")
-        account.isFailure -> ScaleCardRow("生活账号暂时无法读取", "重试", retry)
-        owner == null || app == null -> ScaleCardRow("连接生活账号后称重", "连接", connect)
-        else -> InlineScaleCard(app, DeviceOwner(owner.accountId, owner.generation, owner.subjectId))
     }
 }
 
@@ -261,7 +265,7 @@ private fun Reading.displayValue() = when {
                 Text(kind.label, style = MaterialTheme.typography.labelLarge)
             }
             if (reading == null) ReadingSkeleton() else {
-                Text(reading.displayValue().ifBlank { "—" }, color = if (reading.value.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                if (reading.value.isNotBlank()) Text(reading.displayValue(), color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum", letterSpacing = (-.6).sp),
                     autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(15.sp, 24.sp), maxLines = 1)
                 if (reading.note.isNotBlank()) DataCaption(reading.note)
@@ -284,8 +288,7 @@ private fun Reading.displayValue() = when {
         }
         return
     }
-    Surface(onClick = open, shape = MaterialTheme.shapes.extraLarge, color = colors.surface,
-        border = cardEdge()) {
+    Surface(onClick = open, shape = MaterialTheme.shapes.extraLarge, color = colors.surface) {
         Row(Modifier.fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -301,8 +304,7 @@ private fun Reading.displayValue() = when {
                         if (' ' in display) withStyle(SpanStyle(fontSize = 14.sp, color = colors.onSurfaceVariant)) {
                             append(" " + display.substringAfter(' '))
                         }
-                    }, color = colors.onSurface, style = MaterialTheme.typography.headlineLarge.copy(fontSize = 38.sp,
-                        lineHeight = 44.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.6).sp, fontFeatureSettings = "tnum"))
+                    }, color = colors.onSurface, style = MaterialTheme.typography.displaySmall)
                 }
                 if (!reading?.note.isNullOrBlank()) DataCaption(reading!!.note)
                 if (reading != null && reading.value.isEmpty() && !reading.failed) Text(when (kind) {
