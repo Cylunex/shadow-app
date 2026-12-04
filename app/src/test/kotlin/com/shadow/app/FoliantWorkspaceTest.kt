@@ -72,6 +72,8 @@ class FoliantWorkspaceTest {
         scroll("全部持仓")
         ui.onNodeWithText("全部持仓").performClick()
         ui.onNodeWithContentDescription("搜索名称或代码").performTextInput("证券乙")
+        scroll("成本")
+        ui.onNodeWithText("成本").assertIsDisplayed()
         scroll("证券乙")
         capture("股票持仓大字号")
         ui.onNode(hasText("证券乙") and !hasSetTextAction()).performClick()
@@ -92,22 +94,40 @@ class FoliantWorkspaceTest {
     fun stockListDisplaysNamePnlQuantityAndCostInOrder() {
         val data = JSONObject(portfolio).apply {
             getJSONArray("holdings").getJSONObject(0).put("pnl", "-5.64").put("pnl_pct", "-0.282")
+                .put("price", "1.436").put("mv", "14.36").put("today_pnl", "-0.64")
             getJSONArray("holdings").getJSONObject(1).put("pnl", "20").put("pnl_pct", "0.5")
+                .put("price", "7.5").put("mv", "60").put("today_pnl", "2")
+            for (index in 0..1) getJSONArray("holdings").getJSONObject(index)
+                .put("valuation_basis", "quote").put("quote_as_of", "2026-12-03T07:00:00Z")
         }
         ui.setContent { BotTheme { HoldingPages("stocks", "", data, {}, {}, {}) } }
         ui.onNodeWithText("组合市值（元）").assertIsDisplayed()
         ui.onNodeWithText("74.36").assertIsDisplayed()
-        ui.onNodeWithText("盈亏按快照估算", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("报价日盈亏（元）").assertIsDisplayed()
+        ui.onNodeWithText("+1.36").assertIsDisplayed()
+        ui.onNodeWithText("15:00", substring = true).assertIsDisplayed()
         val headers = listOf("名称", "盈亏", "数量", "成本").map { label ->
             ui.onNodeWithText(label).assertIsDisplayed().getUnclippedBoundsInRoot().left
         }
         assertTrue(headers.zipWithNext().all { (left, right) -> left < right })
-        ui.onNode(hasText("证券乙") and hasText("+20") and hasText("+50%") and hasText("8") and hasText("合计 40")).assertIsDisplayed()
+        ui.onNode(hasText("证券乙") and hasText("+20") and hasText("+50%") and hasText("8") and hasText("现 7.5")
+            and hasText("222222 · ¥60")).assertIsDisplayed()
         ui.onNode(hasText("证券甲") and hasText("-5.64") and hasText("-28.2%")).assertIsDisplayed()
         capture("股票持仓表")
         ui.runOnIdle { appearancePreferences(ui.activity).edit().putString("theme", "Dark").apply() }
         capture("股票持仓表-dark")
         ui.runOnIdle { appearancePreferences(ui.activity).edit().putString("theme", "Light").apply() }
+    }
+
+    @Test fun quoteFallbackKeepsSavedPriceAndDoesNotClaimDailyProfit() {
+        val data = JSONObject(portfolio).apply {
+            getJSONArray("holdings").getJSONObject(1).put("pnl", "8").put("price", "6").put("mv", "48")
+                .put("valuation_basis", "snapshot").put("valuation_date", "2026-11-20")
+        }
+        ui.setContent { BotTheme { HoldingPages("stocks", "", data, {}, {}, {}) } }
+        ui.onNodeWithText("盈亏按快照估算", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("报价日盈亏（元）").assertDoesNotExist()
+        ui.onNode(hasText("证券乙") and hasText("估 6")).assertIsDisplayed()
     }
 
     @Test fun delayedFundNavAndInstallmentUseDifferentEvidenceAndSupportBack() {

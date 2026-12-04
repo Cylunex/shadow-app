@@ -201,17 +201,25 @@ private fun JSONObject.matchesHolding(query: String) = listOf("code", "name").an
     folioText(field)?.contains(query, ignoreCase = true) == true
 }
 
+private enum class StockSort(val label: String) {
+    COST("按成本金额"), PNL("按盈亏"), CODE("按代码")
+}
+
 @Composable private fun StockHoldingList(data: JSONObject, holdings: List<JSONObject>, refresh: () -> Unit, navigate: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
-    var byCode by rememberSaveable { mutableStateOf(false) }
-    val visible = remember(holdings, query, byCode) {
+    var sort by rememberSaveable { mutableStateOf(StockSort.COST) }
+    val visible = remember(holdings, query, sort) {
         val matching = holdings.filter { it.matchesHolding(query.trim()) }
-        if (byCode) matching.sortedBy { it.folioText("code") }
-        else matching.sortedWith(compareByDescending<JSONObject> { it.costAmount() }.thenBy { it.folioText("code") })
+        val order = when (sort) {
+            StockSort.COST -> compareByDescending<JSONObject> { it.costAmount() }
+            StockSort.PNL -> compareByDescending<JSONObject> { it.folioNumber("pnl") }
+            StockSort.CODE -> compareBy<JSONObject> { it.folioText("code") }
+        }
+        matching.sortedWith(order.thenBy { it.folioText("code") })
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val horizontalScroll = rememberScrollState()
-        val tableWidth = maxOf(maxWidth - 32.dp, 280.dp * LocalDensity.current.fontScale)
+        val tableWidth = maxOf(maxWidth - 32.dp, 180.dp * LocalDensity.current.fontScale)
         val table = Modifier.horizontalScroll(horizontalScroll).width(tableWidth)
         LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
             item {
@@ -219,16 +227,19 @@ private fun JSONObject.matchesHolding(query: String) = listOf("code", "name").an
                 StockHoldingTotals(data, holdings)
                 Spacer(Modifier.height(10.dp))
                 ShadowSearchBar(query, { query = it.take(120) }, "搜索名称或代码")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ShadowFilterChip(!byCode, { byCode = false }, label = { Text("按成本金额") })
-                    ShadowFilterChip(byCode, { byCode = true }, label = { Text("按代码") })
+                ShadowChipRow {
+                    StockSort.entries.forEach { option ->
+                        ShadowFilterChip(sort == option, { sort = option }, label = { Text(option.label) })
+                    }
                 }
             }
             if (visible.isEmpty()) item {
                 ShadowEmptyState(Mark.Investment, if (query.isBlank()) "暂无持仓。" else "没有匹配的持仓。")
-            } else item {
-                Column(table) {
-                    FolioTableHeader("名称" to 1.2f, "盈亏" to 1f, "数量" to .75f, "成本" to 1.05f)
+            } else stickyHeader {
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    Column(table) {
+                        FolioTableHeader("名称" to 1.2f, "盈亏" to 1f, "数量" to .75f, "成本" to 1.05f)
+                    }
                 }
             }
             items(visible, key = { it.getString("code") }) { row ->
@@ -250,14 +261,42 @@ private fun JSONObject.matchesHolding(query: String) = listOf("code", "name").an
         else knownCosts.takeIf { it.isNotEmpty() }?.sumOf { it }
     val costLabel = if (complete) "持仓成本（元）" else "已知持仓成本（元）"
     val valuationDate = shortDay(valuation?.folioText("snap_date"))
-    val marketValue = valuation?.folioNumber("total_mv")
-    val hasPnl = remember(holdings) { holdings.any { it.folioNumber("pnl") != null } }
-    val caption = listOfNotNull(valuationDate?.let { "估值截至 $it" },
-        if (hasPnl) "盈亏按快照估算" else null,
+
+    val quoted = remember(holdings) { holdings.filter { it.folioText("valuation_basis") == "quote" } }
+    val quoteTimes = quoted.mapNotNull { row ->
+        row.folioText("quote_as_of")?.let(TradeTime::parse)?.takeUnless { it.day == "日期未提供" }
+    }
+    val quoteDays = quoteTimes.map { it.day }.distinct()
+    val quoteCoverage = if (quoted.size in 1 until holdings.size) "报价 ${quoted.size}/${holdings.size} 只" else null
+    val hasSavedPrices = remember(holdings) { holdings.any {
+        it.folioText("valuation_basis") == "snapshot" ||
+            it.folioText("valuation_basis") == null && it.folioNumber("pnl") != null
+    } }
+    val quoteValue = quoted.mapNotNull { it.folioNumber("mv") }.takeIf { it.isNotEmpty() }?.sumOf { it }
+    val marketValue = quoteValue ?: valuation?.folioNumber("total_mv")
+    val marketLabel = if (quoteValue != null && quoteCoverage != null) "已报价市值（元）" else "组合市值（元）"
+    val dailyValues = quoted.mapNotNull { it.folioNumber("today_pnl") }
+    val dailyPnl = dailyValues.takeIf { it.isNotEmpty() && quoteDays.size == 1 && quoteTimes.size == quoted.size }?.sumOf { it }
+    val dailyLabel = if (dailyValues.size == holdings.size) "报价日盈亏（元）" else "已报价日盈亏（元）"
+    val timeCaption = when {
+        quoted.isEmpty() -> valuationDate?.let { "估值截至 $it" }
+        quoteDays.size > 1 -> "报价日期不一"
+        else -> quoteTimes.maxByOrNull { it.time }?.let { "最新报价 ${shortDay(it.day)} ${it.time.take(5)}" }
+    }
+    val fallbackCaption = when {
+        !hasSavedPrices -> null
+        quoted.isEmpty() -> "盈亏按快照估算"
+        else -> "部分持仓沿用快照"
+    }
+    val caption = listOfNotNull(timeCaption, quoteCoverage, fallbackCaption,
+        if (dailyPnl != null) cost?.let { "${costLabel.substringBefore('（')} ${it.moneyText()} 元" } else null,
         if (complete) null else "成本已知 ${knownCosts.size} / ${holdings.size} 只")
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.medium) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            FolioMetrics("组合市值（元）" to (marketValue?.moneyText() ?: "暂无估值"), costLabel to (cost?.moneyText() ?: "暂无"))
+            val market = marketLabel to (marketValue?.moneyText() ?: "暂无估值")
+            if (dailyPnl == null) FolioMetrics(market, costLabel to (cost?.moneyText() ?: "暂无"))
+            else MetricGrid(listOf(market, dailyLabel to dailyPnl.signedHoldingValue()), MaterialTheme.typography.titleMedium,
+                valueColors = mapOf(dailyLabel to ledgerDirectionColor(dailyPnl.signum())))
             if (caption.isNotEmpty()) Text(caption.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -271,16 +310,22 @@ private fun BigDecimal.signedHoldingValue() = (if (signum() > 0) "+" else "") + 
     val pnlPercent = row.folioNumber("pnl_pct")?.movePointRight(2)?.setScale(2, RoundingMode.HALF_UP)
     val pnlColor = ledgerDirectionColor(pnl?.signum()?.takeUnless { it == 0 } ?: pnlPercent?.signum())
     val quantity = row.folioNumber("quantity")?.display(6) ?: "—"
-    val price = row.folioNumber("cost_price")?.display(6) ?: "—"
-    val total = row.costAmount()?.let { "合计 " + it.moneyText() }
+    val cost = row.folioNumber("cost_price")?.display(6) ?: "—"
+    val quote = row.folioNumber("price")?.display(6)
+    val secondaryCost = if (quote != null) {
+        val label = if (row.folioText("valuation_basis") == "snapshot") "估" else "现"
+        "$label $quote"
+    } else row.costAmount()?.let { "合计 " + it.moneyText() }
     val name = row.folioText("name")
+    val stockSubtitle = listOfNotNull(name?.let { symbol }, row.folioNumber("mv")?.let { "¥" + it.moneyText() })
+        .joinToString(" · ").takeIf { it.isNotEmpty() }
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).heightIn(min = 50.dp).padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        FolioTableCell(name ?: symbol, name?.let { symbol }, Modifier.weight(1.2f))
+        FolioTableCell(name ?: symbol, stockSubtitle, Modifier.weight(1.2f))
         FolioTableCell(pnl?.signedHoldingValue() ?: "—", pnlPercent?.let { it.signedHoldingValue() + "%" },
             Modifier.weight(1f), endAligned = true, secondaryColor = pnlColor, primaryColor = pnlColor)
         FolioTableCell(quantity, null, Modifier.weight(.75f), endAligned = true)
-        FolioTableCell(price, total, Modifier.weight(1.05f), endAligned = true)
+        FolioTableCell(cost, secondaryCost, Modifier.weight(1.05f), endAligned = true)
     }
 }
 
@@ -362,6 +407,7 @@ private fun BigDecimal.signedHoldingValue() = (if (signum() > 0) "+" else "") + 
             Text(if (funds) "份额与成本" else "持仓构成", style = MaterialTheme.typography.titleMedium)
             FolioMetrics(*fields.take(if (funds) 3 else 2).toTypedArray())
         }
+        if (!funds && row.folioNumber("price") != null) item { StockQuoteDetails(row) }
         if (funds) {
             item {
                 Text("最新披露", style = MaterialTheme.typography.titleMedium)
@@ -376,4 +422,28 @@ private fun BigDecimal.signedHoldingValue() = (if (signum() > 0) "+" else "") + 
         }
         if (funds && row.optBoolean("unknown_cost_history")) item { Text("期初成本历史不全。", style = MaterialTheme.typography.bodySmall) }
     }
+}
+
+@Composable private fun StockQuoteDetails(row: JSONObject) {
+    val saved = row.folioText("valuation_basis") == "snapshot"
+    val stamp = row.folioText("quote_as_of")?.let(TradeTime::parse)
+    val caption = if (saved) shortDay(row.folioText("valuation_date"))
+        else stamp?.takeUnless { it.day == "日期未提供" }?.let { "${shortDay(it.day)} ${it.time.take(5)}" }
+    val pnl = row.folioNumber("pnl")?.setScale(2, RoundingMode.HALF_UP)
+    val daily = row.folioNumber("today_pnl")?.setScale(2, RoundingMode.HALF_UP)
+    val rate = row.folioNumber("pnl_pct")?.movePointRight(2)?.setScale(2, RoundingMode.HALF_UP)
+    Text(if (saved) "快照估值" else "行情估值", style = MaterialTheme.typography.titleMedium)
+    if (caption != null) Text(caption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val figures = listOfNotNull(
+        (if (saved) "快照价格（元）" else "现价（元）") to row.folioValue("price", places = 6),
+        "证券市值（元）" to row.folioValue("mv"),
+        pnl?.let { "持仓盈亏（元）" to it.signedHoldingValue() },
+        rate?.let { "持仓盈亏率" to it.signedHoldingValue() + "%" },
+        daily?.let { "报价日盈亏（元）" to it.signedHoldingValue() },
+    )
+    MetricGrid(figures, MaterialTheme.typography.titleMedium, valueColors = mapOf(
+        "持仓盈亏（元）" to ledgerDirectionColor(pnl?.signum()),
+        "持仓盈亏率" to ledgerDirectionColor(rate?.signum()),
+        "报价日盈亏（元）" to ledgerDirectionColor(daily?.signum()),
+    ))
 }
