@@ -2,8 +2,11 @@ package com.shadow.app.life
 
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
-
+import com.shadow.app.MarkTile
+import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowFilterChip
+import com.shadow.app.ShadowRow
+import com.shadow.app.ShadowRowDivider
 
 import android.net.Uri
 import androidx.compose.foundation.layout.*
@@ -12,10 +15,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -116,7 +121,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     return page.copy(cachedAt = listOfNotNull(cachedAt, page.cachedAt).minOrNull(), items = (items + page.items).distinctBy { it.key })
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable internal fun LifeTimelineScreen(onExit: () -> Unit, onLogin: () -> Unit, initialDate: LocalDate? = null, open: ((android.content.Intent) -> Unit)? = null) {
     val context = LocalContext.current
     val app = context.applicationContext as ShadowApp
@@ -129,6 +134,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     var dateText by rememberSaveable { mutableStateOf((initialDate ?: LocalDate.now()).toString()) }
     val date = LocalDate.parse(dateText)
     var facts by rememberSaveable { mutableStateOf(false) }
+    var showMemories by rememberSaveable { mutableStateOf(false) }
     val zone = ZoneId.systemDefault()
     val history = key(date, zone, facts) { rememberSaveableStateHolder() }
     val scope = rememberCoroutineScope()
@@ -173,11 +179,12 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                         intent?.let { if (open != null) open(it) else context.startActivity(it) }
                     }
                     DayEventList(date,{ dateText=it.toString() },openEvent,refreshEpoch = epoch,extras={
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             ShadowFilterChip(selected=!facts,onClick={facts=false},label={Text("生活事件")})
                             ShadowFilterChip(selected=facts,onClick={facts=true},label={Text("全部数据")})
+                            ShadowFilterChip(showMemories, { showMemories = !showMemories }, { Text(if (showMemories) "收起往年今日" else "往年今日") })
                         }
-                        key(epoch) { LifeMemories(date,zone,openEvent) { path -> readLifeBrowseJson(app,session,path) } }
+                        if (showMemories) key(epoch) { LifeMemories(date,zone,openEvent) { path -> readLifeBrowseJson(app,session,path) } }
                     }) { cursor ->
                         val result = readLifeBrowseJson(app, session, dayPath(date, zone, cursor, facts))
                         readDaySlice(result.value, date, zone).copy(cachedAt = result.cachedAt)
@@ -188,7 +195,9 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     }
 }
 
-@Composable internal fun DayEventList(date: LocalDate, selectDate: (LocalDate) -> Unit, onOpen: (DayEvent) -> Unit, extras: (@Composable ()->Unit)? = null, refreshEpoch: Int = 0, load: suspend (String?) -> DaySlice) {
+@OptIn(ExperimentalLayoutApi::class)
+@Composable internal fun DayEventList(date: LocalDate, selectDate: (LocalDate) -> Unit, onOpen: (DayEvent) -> Unit,
+    extras: (@Composable () -> Unit)? = null, refreshEpoch: Int = 0, load: suspend (String?) -> DaySlice) {
     var content by remember(refreshEpoch) { mutableStateOf<DaySlice?>(null) }
     var targetDepth by rememberSaveable { mutableIntStateOf(1) }
     var loadedDepth by remember(refreshEpoch) { mutableIntStateOf(0) }
@@ -243,19 +252,23 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
         item {
             JournalDateSelector(date, selectDate)
             extras?.invoke()
-            TextButton(onClick = { restart(); read() }, enabled = !loading) { Text("刷新") }
+        }
+        item("day-heading") {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                LifeSectionTitle(content?.let { "当日记录 · ${it.total}" } ?: "当日记录", Modifier.weight(1f))
+                TextButton(onClick = { restart(); read() }, enabled = !loading) { Text("刷新") }
+            }
+            LifeOfflineLabel(content?.cachedAt)
+            content?.let { page ->
+                val domains = page.domains.joinToString("、") { domainNames[it] ?: it }
+                DataCaption(if (domains.isEmpty()) "当前账号没有已授权的领域。" else "可查看 $domains")
+            }
         }
         content?.let { page ->
-            item {
-                LifeOfflineLabel(page.cachedAt)
-                Text("当日记录 · ${page.total}", style = MaterialTheme.typography.titleLarge)
-                val labels = page.domains.map { domainNames[it] ?: it }.joinToString("、")
-                Text(if (labels.isEmpty()) "当前账号没有已授权的领域。" else "可查看 $labels", style = MaterialTheme.typography.bodySmall)
-            }
             if (page.items.isEmpty() && page.domains.isNotEmpty()) item { ShadowEmptyState(Mark.Life, "这一天没有记录。") }
             val groups = page.items.groupBy { it.domain }
             if (groups.size > 1) item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ShadowFilterChip(byType, onClick = { byType = true }, label = { Text("按类型") })
                     ShadowFilterChip(!byType, onClick = { byType = false }, label = { Text("按时间") })
                 }
@@ -263,7 +276,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
             val sections = if (byType && groups.size > 1) groups.entries.map { it.key to it.value }
                 else listOf(null to page.items)
             for ((heading, entries) in sections) {
-                if (heading != null) item(key = "domain/$heading") { Text(heading, style = MaterialTheme.typography.titleLarge) }
+                if (heading != null) item(key = "domain/$heading") { Text(heading, style = MaterialTheme.typography.titleMedium) }
                 items(entries, key = { it.key }) { row ->
                     val target = row.detail != null || row.libraryId != null
                     val open = if (target) ({
@@ -272,13 +285,13 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                         onOpen(row)
                     }) else null
                     val mark = lifeDomainMark(row.key.substringBefore('/'))
-                    com.shadow.app.ShadowCard(onClick = open, padding = 12.dp) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            com.shadow.app.MarkTile(mark, 36.dp)
+                    ShadowCard(onClick = open, padding = 12.dp) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            MarkTile(mark, 36.dp)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                DataCaption(listOfNotNull(row.time, row.detail?.kind?.let(::recordKindTitle) ?: row.domain).joinToString(" · "))
                                 Text(row.title, style = MaterialTheme.typography.titleMedium)
-                                row.amount?.let { Text(it, style = MaterialTheme.typography.titleLarge, color = mark.ink) }
+                                DataCaption(listOfNotNull(row.time, row.detail?.kind?.let(::recordKindTitle) ?: row.domain).joinToString(" · "))
+                                row.amount?.let { Text(it, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"), color = mark.ink) }
                                 if (row.related.isNotEmpty()) DataCaption("关联记录 · " + row.related.joinToString("、"))
                                 if (open != null) Text(when {
                                     row.detail?.domain == "meals" -> "查看这餐"
@@ -286,6 +299,8 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                                     else -> "查看详情"
                                 }, style = MaterialTheme.typography.labelMedium, color = mark.ink)
                             }
+                            if (open != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.outline)
                         }
                     }
                 }
@@ -335,13 +350,18 @@ internal fun readLifeMemories(json:JSONObject,date:LocalDate,zone:ZoneId):List<P
         catch(e:CancellationException) { throw e }
         catch(e:Exception) { memories=null; failure=e.message ?: "往年记录读取失败。" }
     }
-    failure?.let { JournalError(it) { attempt++ } }
-    if(!memories.isNullOrEmpty()) {
-        LifeOfflineLabel(cachedAt)
-        Text("往年今日",style=MaterialTheme.typography.titleMedium)
-        for((years,row) in memories.orEmpty()) {
-            val label="${years}年前 · ${row.domain} · ${row.title}"
-            if(row.detail==null) Text(label) else TextButton(onClick={open(row)}) { Text(label) }
+    when {
+        failure != null -> JournalError(requireNotNull(failure)) { attempt++ }
+        memories == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        else -> ShadowCard(padding = 12.dp) {
+            LifeOfflineLabel(cachedAt)
+            val rows = memories.orEmpty()
+            if (rows.isEmpty()) DataCaption("往年同日没有可查看的记录。")
+            rows.forEachIndexed { index, (years, row) ->
+                if (index > 0) ShadowRowDivider()
+                ShadowRow(lifeDomainMark(row.key.substringBefore('/')), row.title, note = "${years}年前 · ${row.domain}",
+                    titleMaxLines = 2, open = if (row.detail == null) null else ({ open(row) }))
+            }
         }
     }
 }

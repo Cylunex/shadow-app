@@ -265,9 +265,19 @@ internal fun homeScaleCard(devices: com.shadow.life.DeviceSyncStatus, subject: S
     val colors = MaterialTheme.colorScheme
     ShadowCard(onClick = { open(null) }, padding = 0.dp) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                com.shadow.app.MarkTile(when (tile.section) {
+                    HomeSection.Meals -> Mark.Meal
+                    HomeSection.Money, HomeSection.Agenda -> Mark.Money
+                    HomeSection.Body, HomeSection.Health, HomeSection.Sleep, HomeSection.Activity, HomeSection.Training -> Mark.Health
+                    HomeSection.Scale, HomeSection.Devices -> Mark.Scale
+                    HomeSection.Travel, HomeSection.TravelMap -> Mark.Travel
+                    HomeSection.Library, HomeSection.Capture -> Mark.Library
+                    HomeSection.Items, HomeSection.Plans -> Mark.More
+                    else -> Mark.Life
+                }, 32.dp)
                 Text(tile.section.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null)
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = colors.outline)
             }
             when {
                 data == null -> LinearProgressIndicator(Modifier.fillMaxWidth())

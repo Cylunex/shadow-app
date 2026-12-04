@@ -4,6 +4,7 @@ import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 
 import com.shadow.app.ShadowSearchBar
+import com.shadow.app.cardEdge
 
 import android.content.Context
 import android.content.Intent
@@ -124,12 +125,14 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
     val s=model.section;val id=model.id;val mode=financeMode(s)
     if(s==LifeFinanceSection.Foreign){ForeignRecords(model,p,{open(s,it,null)},source);return}
     if(id==null && s !in listOf(LifeFinanceSection.Cards,LifeFinanceSection.Prices)){
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            IconButton(onClick={model.month(model.period.minusMonths(1))}){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"上月")}
-            Box(Modifier.weight(1f),contentAlignment=Alignment.Center) {
-                JournalDateSelector(model.period.atDay(1),{model.month(YearMonth.from(it))},step=false,monthOnly=true)
+        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, border = cardEdge()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { model.month(model.period.minusMonths(1)) }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "上月") }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    JournalDateSelector(model.period.atDay(1), { model.month(YearMonth.from(it)) }, step = false, monthOnly = true)
+                }
+                IconButton(onClick = { model.month(model.period.plusMonths(1)) }) { Icon(Icons.AutoMirrored.Outlined.ArrowForward, "下月") }
             }
-            IconButton(onClick={model.month(model.period.plusMonths(1))}){Icon(Icons.AutoMirrored.Outlined.ArrowForward,"下月")}
         }
     }
     if(s==LifeFinanceSection.Overview){
@@ -170,7 +173,13 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
             }
             Button(onClick = { model.start(edit) }) { Text(label) }
         } }
-        if (p.rows.isNotEmpty()) add?.invoke()
+        if (s == LifeFinanceSection.Budgets) {
+            if (p.rows.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LifeSectionTitle("月度预算", Modifier.weight(1f))
+                add?.invoke()
+            }
+            DataCaption("按支出原额计算已用预算，退款不冲减。")
+        } else if (p.rows.isNotEmpty()) add?.invoke()
         if(s==LifeFinanceSection.Recurring)OutlinedButton(onClick={open(LifeFinanceSection.Occurrences,null,null)}){Text("查看本月期次")}
         if(s==LifeFinanceSection.Prices)p.body.optJSONObject("coverage")?.let{Text("可比 ${it.getInt("comparable")} / ${it.getInt("total")} 行，仅比较同币种、同基准单位的单价。")}
         if (s == LifeFinanceSection.Prices) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

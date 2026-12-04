@@ -5,11 +5,11 @@ import com.shadow.app.Mark
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -38,9 +38,19 @@ internal enum class LifeQuickAction(val title: String) {
     Trip("新建旅程"), Visit("记录到访"), Measurement("记健康指标"), Library("收存资料"), Item("新建物品"), Project("新建项目")
 }
 
-private val workspaceTools = listOf(LifeQuickAction.Training, LifeQuickAction.AfterSale, LifeQuickAction.Kitchen,
-    LifeQuickAction.Import, LifeQuickAction.Travel, LifeQuickAction.Review, LifeQuickAction.Personal,
-    LifeQuickAction.Finance, LifeQuickAction.Assistant, LifeQuickAction.Capture, LifeQuickAction.Dining, LifeQuickAction.Directory)
+private val workspaceTools = linkedMapOf(
+    LifeQuickAction.Training to Mark.Health, LifeQuickAction.AfterSale to Mark.Money, LifeQuickAction.Kitchen to Mark.Meal,
+    LifeQuickAction.Import to Mark.Money, LifeQuickAction.Travel to Mark.Travel, LifeQuickAction.Review to Mark.Health,
+    LifeQuickAction.Personal to Mark.Life, LifeQuickAction.Finance to Mark.Money, LifeQuickAction.Assistant to Mark.Assistant,
+    LifeQuickAction.Capture to Mark.Library, LifeQuickAction.Dining to Mark.Meal, LifeQuickAction.Directory to Mark.More,
+)
+
+private val quickRecordTools = linkedMapOf(
+    LifeQuickAction.Money to Mark.Money, LifeQuickAction.Purchase to Mark.Money, LifeQuickAction.Refund to Mark.Money,
+    LifeQuickAction.Workout to Mark.Health, LifeQuickAction.Trip to Mark.Travel, LifeQuickAction.Visit to Mark.Travel,
+    LifeQuickAction.Measurement to Mark.Health, LifeQuickAction.Library to Mark.Library,
+    LifeQuickAction.Item to Mark.More, LifeQuickAction.Project to Mark.Life,
+)
 
 internal enum class JournalForm(val title: String) { Meal("记一餐"), Weight("记体重") }
 
@@ -209,6 +219,9 @@ internal fun LifeWorkspaceContent(
                             Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
                         }
                         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                        if (onHome && onSearch != null) IconButton(onClick = onSearch) {
+                            Icon(Icons.Outlined.Search, "搜索生活记录")
+                        }
                         if (state.accountId != null && !wrongOwner && form == null) Box {
                             IconButton(onClick = { accountMenu = true }) {
                                 Icon(Icons.Outlined.MoreVert, contentDescription = "生活账号")
@@ -344,14 +357,25 @@ internal fun LifeWorkspaceContent(
                             }
                             when (page) {
                                 LifeWorkspacePage.Today -> {
-                                    if (homeApp != null && scaleOwner != null) item(key = "weigh") { InlineScaleCard(homeApp, scaleOwner) }
-                                    item { JournalDateSelector(state.date, onDate) }
-                                    if(onFeatures!=null || onSearch!=null)item{
-                                        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                            onFeatures?.let{OutlinedButton(onClick=it){Text("查找功能")}}
-                                            onSearch?.let{OutlinedButton(onClick=it){Text("查找记录")}}
+                                    if (onOpenHome != null) item("common-services") {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            LifeSectionTitle("常用服务")
+                                            LifeShortcutGrid(listOfNotNull(
+                                                LifeShortcut(Mark.Money, "账本") { onOpenHome(HomeSection.Money, null) },
+                                                LifeShortcut(Mark.Health, "健康") { onOpenHome(HomeSection.Health, null) },
+                                                LifeShortcut(Mark.Meal, "饮食") { page = LifeWorkspacePage.Meals },
+                                                onFeatures?.let { LifeShortcut(Mark.More, "全部功能", it) },
+                                            ), columns = 4)
                                         }
                                     }
+                                    item("home-date") { JournalDateSelector(state.date, onDate) }
+                                    if (onHome) item("home-heading") {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            LifeSectionTitle("我的卡片", Modifier.weight(1f))
+                                            TextButton(onClick = { editingHome = true }) { Text("编辑卡片") }
+                                        }
+                                    }
+                                    if (homeApp != null && scaleOwner != null) item(key = "weigh") { InlineScaleCard(homeApp, scaleOwner) }
                                     tiles.filter(HomeTile::visible).forEach { tile ->
                                         when (tile.section) {
                                             HomeSection.Summary -> item(key="summary") { JournalDaySummary(state,onMeals = { page = LifeWorkspacePage.Meals },
@@ -359,17 +383,26 @@ internal fun LifeWorkspaceContent(
                                                 if(onOpenHome!=null)HomeDomainCard(tile,homeCards[tile.section],{target->onOpenHome(tile.section,target)},{homeRevision++})
                                             }
                                             HomeSection.Entries -> {
-                                                item { RecordActions { form = it } }
-                                                if (onQuick != null) item { TextButton(onClick = { page = LifeWorkspacePage.QuickRecord }) { Text("更多记录方式") } }
+                                                item("record-actions") {
+                                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        LifeSectionTitle("快速记录")
+                                                        RecordActions({ form = it }, onQuick?.let { { page = LifeWorkspacePage.QuickRecord } })
+                                                    }
+                                                }
                                             }
                                             HomeSection.Browse -> {
-                                                if (onTimeline != null) item { OutlinedButton(onClick = { onTimeline(state.date) }) { Text("全天记录") } }
-                                                if (onSearch != null) item { TextButton(onClick = onSearch) { Text("搜索生活记录") } }
-                                                if (onCollections != null) item { OutlinedButton(onClick = onCollections) { Text("浏览全部记录") } }
+                                                item("browse-actions") {
+                                                    LifeShortcutGroup("查阅记录", listOfNotNull(
+                                                        onTimeline?.let { LifeShortcut(Mark.Life, "全天记录") { it(state.date) } },
+                                                        onSearch?.let { LifeShortcut(Mark.Library, "搜索生活记录", it) },
+                                                        onCollections?.let { LifeShortcut(Mark.More, "浏览全部记录", it) },
+                                                    ))
+                                                }
                                             }
-                                            HomeSection.Tools -> if (onQuick != null) item {
-                                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    workspaceTools.forEach { tool -> FilledTonalButton(onClick = { onQuick(tool) }) { Text(tool.title) } }
+                                            HomeSection.Tools -> if (onQuick != null) item("workspace-tools") {
+                                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    LifeSectionTitle("生活功能")
+                                                    LifeShortcutGrid(workspaceTools.map { (tool, mark) -> LifeShortcut(mark, tool.title) { onQuick(tool) } })
                                                 }
                                             } else Unit
                                             HomeSection.Meals -> {
@@ -389,10 +422,7 @@ internal fun LifeWorkspaceContent(
                                 }
                                 LifeWorkspacePage.Meals -> {
                                     item { JournalDateSelector(state.date, onDate) }
-                                    item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        FilledTonalButton(onClick = { form = JournalForm.Meal }) { Text("记一餐") }
-                                        if (onQuick != null) OutlinedButton(onClick = { onQuick(LifeQuickAction.Kitchen) }) { Text("厨房") }
-                                    } }
+                                    item { MealDayOverview(state, { form = JournalForm.Meal }, onQuick) }
                                     mealList(state, onRefresh, onMeal = { mealId = it })
                                 }
                                 LifeWorkspacePage.Weight -> {
@@ -402,9 +432,9 @@ internal fun LifeWorkspaceContent(
                                 }
                                 LifeWorkspacePage.QuickRecord -> {
                                     item { JournalDateSelector(state.date, onDate) }
-                                    item { RecordActions { form = it } }
-                                    if (onQuick != null) items(LifeQuickAction.entries.filterNot(workspaceTools::contains)) { action ->
-                                        OutlinedButton(onClick = { onQuick(action) }, modifier = Modifier.fillMaxWidth()) { Text(action.title) }
+                                    item { RecordActions({ form = it }) }
+                                    if (onQuick != null) item {
+                                        LifeShortcutGroup("更多记录方式", quickRecordTools.map { (tool, mark) -> LifeShortcut(mark, tool.title) { onQuick(tool) } })
                                     }
                                 }
                             }
@@ -439,10 +469,10 @@ internal fun LifeWorkspaceContent(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable private fun RecordActions(onRecord: (JournalForm) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { onRecord(JournalForm.Meal) }) { Text("记一餐") }
-        OutlinedButton(onClick = { onRecord(JournalForm.Weight) }) { Text("记体重") }
-    }
+@Composable private fun RecordActions(onRecord: (JournalForm) -> Unit, more: (() -> Unit)? = null) {
+    LifeShortcutGrid(listOfNotNull(
+        LifeShortcut(Mark.Meal, JournalForm.Meal.title) { onRecord(JournalForm.Meal) },
+        LifeShortcut(Mark.Scale, JournalForm.Weight.title) { onRecord(JournalForm.Weight) },
+        more?.let { LifeShortcut(Mark.Quick, "更多记录方式", it) },
+    ), columns = if (more == null) 2 else 3)
 }

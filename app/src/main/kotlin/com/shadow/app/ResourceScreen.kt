@@ -269,7 +269,7 @@ private fun ResourcePoint.weightText(): String = NumberFormat.getNumberInstance(
     isGroupingUsed = false
 }.format(value)
 
-@Composable internal fun WeightTrendChart(points: List<ResourcePoint>) {
+@Composable internal fun WeightTrendChart(points: List<ResourcePoint>, heading: @Composable ColumnScope.() -> Unit = {}) {
     val first = points.first()
     val last = points.last()
     val minPoint = points.minBy { it.value }
@@ -280,6 +280,7 @@ private fun ResourcePoint.weightText(): String = NumberFormat.getNumberInstance(
     val grid = MaterialTheme.colorScheme.outlineVariant
     val description = "体重趋势，${points.size} 天有测量，最低 ${minPoint.weightText()} kg，最高 ${maxPoint.weightText()} kg"
     ShadowCard {
+        heading()
         Text("体重（kg）", style = MaterialTheme.typography.labelLarge)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(Modifier.height(144.dp), verticalArrangement = if (minPoint.value != maxPoint.value) Arrangement.SpaceBetween else Arrangement.Center) {

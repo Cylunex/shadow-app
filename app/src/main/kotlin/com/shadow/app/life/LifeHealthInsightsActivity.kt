@@ -2,6 +2,8 @@ package com.shadow.app.life
 
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
+import com.shadow.app.MarkTile
+import com.shadow.app.ShadowCard
 
 import com.shadow.app.ShadowFilterChip
 
@@ -23,6 +25,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.contentDescription
@@ -84,7 +87,9 @@ class LifeHealthInsightsActivity:ComponentActivity() {
                     val day=LocalDate.parse(date)
                     if(meal==null){
                         InsightChoices(insightTabs,tab){tab=it}
-                        if(tab!="labs")JournalDateSelector(day,{date=it.toString()})
+                        if (tab != "labs") Box(Modifier.padding(horizontal = 20.dp)) {
+                            JournalDateSelector(day, { date = it.toString() })
+                        }
                     }
                     val record:(String,String)->Unit={kind,id->open(LifeDayDetailActivity.intent(this@LifeHealthInsightsActivity,s,DayRecordTarget("health",kind,id,null)))}
                     key(tab) { when(tab){
@@ -198,14 +203,22 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
             for(series in strips){
                 val p=series.points
                 item {
-                    Text("${series.label} · ${series.unit}",style=MaterialTheme.typography.titleLarge)
-                    Text("${p.first().day} 至 ${p.last().day} · ${p.size} 次")
-                    InsightChart(p.map{it.day to it.value})
-                    LifeMetricGrid(listOf("最近" to "${p.last().text} ${series.unit}", "平均" to "${insightNumber(p.map{it.value}.average())} ${series.unit}",
-                        "最低" to "${insightNumber(p.minOf{it.value})} ${series.unit}", "最高" to "${insightNumber(p.maxOf{it.value})} ${series.unit}"))
-                    prefs.annotation(series.key,p.last().value,series.unit)?.let{Text("最近一次 $it")}
-                    TextButton(onClick={configure(series.key,series.unit)}){Text("调整此项参考范围")}
+                    val latest = p.last()
+                    ShadowCard(padding = 16.dp) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            MarkTile(Mark.Health, 34.dp)
+                            LifeSectionTitle(series.label)
+                        }
+                        Text("${latest.text} ${series.unit}", style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"))
+                        DataCaption("最近一次 · ${latest.day} · 本期 ${p.size} 次测量")
+                        prefs.annotation(series.key, latest.value, series.unit)?.let { DataCaption(it) }
+                        InsightChart(p.map { it.day to it.value }, ink = Mark.Health.ink)
+                        LifeMetricGrid(listOf("平均" to "${insightNumber(p.map { it.value }.average())} ${series.unit}",
+                            "最低" to "${insightNumber(p.minOf { it.value })} ${series.unit}", "最高" to "${insightNumber(p.maxOf { it.value })} ${series.unit}"))
+                        TextButton(onClick = { configure(series.key, series.unit) }) { Text("调整此项参考范围") }
+                    }
                 }
+                item { Text("测量明细", style = MaterialTheme.typography.titleMedium) }
                 val dailyCounts = p.groupingBy { it.day }.eachCount()
                 items(p.asReversed()){point->
                     val caption = listOfNotNull(measurementTime(point.day, point.time, ZoneId.systemDefault()), lifeRecordLabel(point.source),

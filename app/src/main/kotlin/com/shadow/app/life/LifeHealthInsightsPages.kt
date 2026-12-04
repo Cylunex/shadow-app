@@ -32,27 +32,34 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
     if(!sleep)InsightChoices(stats,metric){metric=it} else InsightWindow(days,listOf(7,30,90)){days=it}
     LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=20.dp)){
         if(sleep)item { Column(Modifier.padding(horizontal = 20.dp)) { InsightRead(day to days,{store.sleep(day,days)}){v->
-            Text("${v.getString("from")} 至 ${v.getString("to")} · 共 ${v.getInt("nights")} 晚",style=MaterialTheme.typography.titleMedium)
             val summary=v.readings(Triple("average_minutes","平均主睡眠","分钟"),Triple("at_least_seven_hours","满七小时","晚"),
                 Triple("average_efficiency_percent","平均睡眠效率","%"),Triple("efficiency_nights","有效效率记录","晚"),
                 Triple("deep_percent","深睡占比","%"),Triple("rem_percent","快速眼动占比","%"),Triple("average_bedtime","平均入睡",""),
                 Triple("bedtime_variation_minutes","入睡时间波动","分钟"))
-            LifeMetricGrid(summary)
+            ShadowCard(padding = 16.dp) {
+                LifeSectionTitle("睡眠概览")
+                DataCaption("${v.getString("from")} 至 ${v.getString("to")} · 共 ${v.getInt("nights")} 晚")
+                LifeMetricGrid(summary)
+            }
         }}}
         item{InsightRead(day to retry,{store.week(day)}){week->
             val points=week.mapNotNull{r->
                 val v=if(sleep)r.data?.optJSONObject("sleep")?.let(::asleepMinutes)?.toString() else r.data?.optJSONObject("activity")?.reviewText(metric)
                 v?.toDoubleOrNull()?.let{r.date to it}
             }
-            Column(Modifier.padding(horizontal = 20.dp)) {
-                Text("近七天 · ${if(sleep)"主睡眠分钟" else stats[metric]}",style=MaterialTheme.typography.titleMedium)
+            ShadowCard(Modifier.padding(horizontal = 20.dp), padding = 16.dp) {
+                LifeSectionTitle("近七天 · ${if (sleep) "主睡眠分钟" else stats[metric]}")
                 val ink = when {
                     sleep -> Mark.Life.ink
                     metric == "calories_kcal" -> Mark.Meal.ink
                     metric == "active_minutes" -> Mark.Scale.ink
                     else -> Mark.Health.ink
                 }
-                InsightChart(points, daily = true, ink = ink, selected = LocalDate.parse(selected))
+                if (points.isEmpty()) DataCaption("近七天暂无该指标的可显示数据。")
+                else {
+                    DataCaption("${points.size} 天有记录")
+                    InsightChart(points, daily = true, ink = ink, selected = LocalDate.parse(selected))
+                }
             }
             LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 items(week.asReversed(), key = { it.date.toString() }) { date ->

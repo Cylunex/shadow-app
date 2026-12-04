@@ -18,6 +18,7 @@ import com.shadow.bot.ResourceRef
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,6 +45,8 @@ class LifeWorkspaceScreenTest {
         onRetry: (String) -> Unit = {},
         onDiscuss: ((ResourceRef, String) -> Unit)? = null,
         onQuick: ((LifeQuickAction) -> Unit)? = null,
+        onOpenHome: ((HomeSection, DayRecordTarget?) -> Unit)? = null,
+        onFeatures: (() -> Unit)? = null,
         targetDate: LocalDate? = null,
         targetId: String? = null,
         targetOwner: String? = null,
@@ -52,13 +55,50 @@ class LifeWorkspaceScreenTest {
         BotTheme {
             LifeWorkspaceContent(page, state.value, {}, onLogin, {}, { date ->
                 if (date != state.value.date) state.value = state.value.copy(date = date, meals = emptyList(), weights = emptyList())
-            }, onRefresh, onSaveMeal, onSaveWeight, onRetry, onDiscuss, initialDate = targetDate, initialMealId = targetId, initialAccountId = targetOwner, onQuick = onQuick, datedWeightTrend = datedTrend)
+            }, onRefresh, onSaveMeal, onSaveWeight, onRetry, onDiscuss, initialDate = targetDate, initialMealId = targetId,
+                initialAccountId = targetOwner, onQuick = onQuick, onOpenHome = onOpenHome, onFeatures = onFeatures, datedWeightTrend = datedTrend)
         }
     }
 
     private fun scrollTo(label: String): SemanticsNodeInteraction {
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
         return compose.onNodeWithText(label)
+    }
+
+    private fun screenshot(name: String) {
+        System.getProperty("botScreenshots")?.let { directory ->
+            val bitmap = compose.runOnIdle {
+                val view = compose.activity.window.decorView
+                Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
+            }
+            File(directory).mkdirs()
+            File(directory, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+        }
+    }
+
+    @Test @Config(qualifiers = "w393dp-h852dp-mdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun commonServicesOpenTheCorrectAreaAndMealsShowMeasuredCoverage() {
+        val foods = listOf(JournalFood("面包", null, null, listOf(nutrientFields.getValue("energy_kcal") to "390",
+            nutrientFields.getValue("consumed_fraction") to "0.5")), JournalFood("青菜", null, null))
+        val state = mutableStateOf(signedIn().copy(meals = listOf(JournalMeal("meal_breakfast", "breakfast", foods, null))))
+        val opened = mutableListOf<HomeSection>()
+        var directory = false
+        compose.setContent {
+            Screen(state, onQuick = {}, onOpenHome = { section, _ -> opened.add(section) }, onFeatures = { directory = true })
+        }
+        compose.onNodeWithText("账本").assertIsDisplayed().performClick()
+        compose.onNodeWithText("健康").assertIsDisplayed().performClick()
+        assertEquals(listOf(HomeSection.Money, HomeSection.Health), opened)
+        compose.onNodeWithText("全部功能").assertIsDisplayed().performClick()
+        assertTrue(directory)
+        compose.onNodeWithText("饮食").assertIsDisplayed().performClick()
+        compose.onNodeWithText("195 千卡").assertIsDisplayed()
+        compose.onNodeWithText("按食用比例 · 1/2 项有能量记录").assertIsDisplayed()
+        screenshot("life-meals.png")
+        scrollTo("面包、青菜").performClick()
+        scrollTo("菜品 · 2 项").assertIsDisplayed()
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
@@ -73,15 +113,7 @@ class LifeWorkspaceScreenTest {
                 Screen(state, onDiscuss = { target, _ -> ref = target })
             }
         }
-        System.getProperty("botScreenshots")?.let { directory ->
-            val bitmap = compose.runOnIdle {
-                val view = compose.activity.window.decorView
-                Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
-            }
-            File(directory).mkdirs()
-            File(directory, "life-workspace-large-text.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            bitmap.recycle()
-        }
+        screenshot("life-workspace-large-text.png")
         scrollTo("当日饮食").performClick()
         scrollTo("乌冬面").performClick()
         scrollTo("1 碗").assertIsDisplayed()

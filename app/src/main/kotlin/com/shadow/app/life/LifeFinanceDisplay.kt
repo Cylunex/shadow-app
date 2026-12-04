@@ -4,6 +4,8 @@ import com.shadow.app.ShadowEmptyState
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
@@ -13,6 +15,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 import com.shadow.app.Mark
+import com.shadow.app.MarkTile
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowFilterChip
 
@@ -227,11 +230,27 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
             val spent = row.getString("spent")
             val amount = row.getString("amount")
             val currency = row.getString("currency")
-            val remaining = amount.toBigDecimal() - spent.toBigDecimal()
-            val fraction = valueFraction(spent.toBigDecimal(), amount.toBigDecimal())
-            ValueEntry(title, budgetRemainingLabel(remaining, currency), caption,
-                fraction, warning = remaining.signum() < 0, mark = if (fraction != null && fraction >= .8f) Mark.Money else Mark.Health,
-                open = open)
+            val limit = amount.toBigDecimal()
+            val used = spent.toBigDecimal()
+            val remaining = limit - used
+            val warning = remaining.signum() < 0
+            val fraction = if (warning && limit.signum() == 0) 1f else valueFraction(used, limit)
+            val mark = if (fraction != null && fraction >= .8f) Mark.Money else Mark.Health
+            ShadowCard(onClick = open, padding = 14.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MarkTile(Mark.Money, 34.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.titleMedium)
+                        DataCaption(currency)
+                    }
+                    if (open != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.outline)
+                }
+                DataCaption(caption)
+                Text(budgetRemainingLabel(remaining, currency), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                    color = if (warning) MaterialTheme.colorScheme.error else mark.ink)
+                ValueBar(fraction, mark, warning)
+            }
         }
         LifeFinanceSection.Cards -> ValueEntry(title, "剩余 ${row.getInt("remaining_units")} ${row.getString("unit_label")}",
             listOfNotNull("共 ${row.getInt("total_units")} ${row.getString("unit_label")}", financeLabel(row.reviewText("balance_status")),

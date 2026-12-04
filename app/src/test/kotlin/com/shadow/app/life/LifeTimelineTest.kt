@@ -167,6 +167,7 @@ class LifeTimelineReturnTest {
         val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         val paths = CopyOnWriteArrayList<String>()
         val failNext = AtomicBoolean(true)
+        val memoriesRequested = AtomicBoolean(false)
         val worker = thread(isDaemon = true) {
             try {
                 while (!server.isClosed) server.accept().use { socket ->
@@ -187,6 +188,10 @@ class LifeTimelineReturnTest {
                                 .put("id", "money_item_${start + it}").put("title", "Record ${start + it}").put("related", JSONArray()))
                         }
                         body.put("next_cursor", if (after == null) "page2" else JSONObject.NULL)
+                    } else if (path.path == "/api/life/memories") {
+                        memoriesRequested.set(true)
+                        rows.put(JSONObject().put("domain", "money").put("kind", "money_entry")
+                            .put("id", "money_memory").put("title", "去年买的书").put("years_ago", 1))
                     }
                     val bytes = body.put("items", rows).toString().toByteArray()
                     val output = socket.getOutputStream()
@@ -206,6 +211,13 @@ class LifeTimelineReturnTest {
                 ui.waitForIdle()
                 ui.onAllNodesWithText("当日记录 · 60").fetchSemanticsNodes().isNotEmpty()
             }
+            assertTrue(!memoriesRequested.get())
+            ui.onNodeWithText("往年今日").performClick()
+            ui.waitUntil(10_000) { ui.onAllNodesWithText("去年买的书").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("去年买的书").performClick()
+            assertEquals("money_memory", opened)
+            ui.onNodeWithText("收起往年今日").performClick()
+            ui.onNodeWithText("去年买的书").assertDoesNotExist()
             val list = ui.onNode(hasScrollToIndexAction())
             list.performScrollToNode(hasText("Record 0"))
             ui.onNodeWithText("Record 0").assertIsDisplayed()
