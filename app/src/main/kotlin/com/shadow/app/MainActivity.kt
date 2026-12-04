@@ -402,37 +402,43 @@ class MainActivity : ComponentActivity() {
     var address by remember(state.baseUrl, direct) { mutableStateOf(if (direct == state.directGateway) state.baseUrl else "") }
     var token by remember(direct) { mutableStateOf("") }
     LazyColumn(contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item { Text("连接我的助手", style = MaterialTheme.typography.headlineSmall) }
-        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ShadowFilterChip(selected = !direct, onClick = { direct = false }, label = { Text("Losna / DSH") }, enabled = !state.connecting)
-            ShadowFilterChip(selected = direct, onClick = { direct = true }, label = { Text("助手网关") }, enabled = !state.connecting)
-        } }
-        item { Text(if (direct) "填写兼容 Shadow Product API v1 的网关地址和网关签发的访问令牌。"
-            else "填写服务地址，通过浏览器登录你的统一账号。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        item { ShadowTextField(address, { address = it }, label = { Text(if (direct) "Product API 根地址" else "服务地址") },
-            placeholder = { Text(if (direct) "https://example.com/shadow/api/" else "https://example.com/dsh/") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
-        if (!direct) {
-        state.loginName?.let { name -> item { Text("统一登录 · $name", style = MaterialTheme.typography.bodyMedium) } }
-        item { Button(onClick = {
-            vm.beginUnifiedLogin(address)?.let { base ->
-                try { login.launch(Intent(context, OidcLoginActivity::class.java).putExtra("base", base)) }
-                catch (_: Exception) { vm.finishUnifiedLogin(false) }
-            }
-        }, enabled = !state.connecting && !state.storageError && !state.bot.busy && address.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
-            Text(if (state.connecting) "正在登录…" else if (state.loginName != null) "重新登录" else "使用统一账号登录")
-        } }
-        item { TextButton(onClick = { legacy = !legacy }, enabled = !state.connecting) { Text(if (legacy) "收起口令连接" else "使用启动口令连接") } }
-        }
-        if (legacy || direct) {
-            item { ShadowTextField(token, { token = it }, label = { Text(if (direct) "网关访问令牌" else "当前启动口令") },
-                visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth()) }
-            item { Button(onClick = { vm.connect(address, token, direct); token = "" }, enabled = !state.connecting && !state.storageError && !state.bot.busy && address.isNotBlank() && token.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
-                Text(if (state.connecting) "正在连接…" else "连接")
+        if (state.shadowAssistant) {
+            item { Text("助手服务", style = MaterialTheme.typography.headlineSmall) }
+            item { Text(if (state.bot.needsLogin) "当前设备的助手连接已失效。" else "已通过 Shadow 账号连接 Losna。") }
+            item { TextButton(onClick = { vm.navigate(Destination.Profile) }) { Text("管理 Shadow 账号") } }
+        } else {
+            item { Text("连接我的助手", style = MaterialTheme.typography.headlineSmall) }
+            item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ShadowFilterChip(selected = !direct, onClick = { direct = false }, label = { Text("Losna / DSH") }, enabled = !state.connecting)
+                ShadowFilterChip(selected = direct, onClick = { direct = true }, label = { Text("助手网关") }, enabled = !state.connecting)
             } }
+            item { Text(if (direct) "填写兼容 Shadow Product API v1 的网关地址和网关签发的访问令牌。"
+                else "填写服务地址，通过浏览器登录你的统一账号。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { ShadowTextField(address, { address = it }, label = { Text(if (direct) "Product API 根地址" else "服务地址") },
+                placeholder = { Text(if (direct) "https://example.com/shadow/api/" else "https://example.com/dsh/") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
+            if (!direct) {
+            state.loginName?.let { name -> item { Text("统一登录 · $name", style = MaterialTheme.typography.bodyMedium) } }
+            item { Button(onClick = {
+                vm.beginUnifiedLogin(address)?.let { base ->
+                    try { login.launch(Intent(context, OidcLoginActivity::class.java).putExtra("base", base)) }
+                    catch (_: Exception) { vm.finishUnifiedLogin(false) }
+                }
+            }, enabled = !state.connecting && !state.storageError && !state.bot.busy && address.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                Text(if (state.connecting) "正在登录…" else if (state.loginName != null) "重新登录" else "使用统一账号登录")
+            } }
+            item { TextButton(onClick = { legacy = !legacy }, enabled = !state.connecting) { Text(if (legacy) "收起口令连接" else "使用启动口令连接") } }
+            }
+            if (legacy || direct) {
+                item { ShadowTextField(token, { token = it }, label = { Text(if (direct) "网关访问令牌" else "当前启动口令") },
+                    visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth()) }
+                item { Button(onClick = { vm.connect(address, token, direct); token = "" }, enabled = !state.connecting && !state.storageError && !state.bot.busy && address.isNotBlank() && token.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                    Text(if (state.connecting) "正在连接…" else "连接")
+                } }
+            }
         }
         item { Text("聊天记录由助手服务保存。个人笔记和站点保存在这台设备上。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if ("deviceSessions" in state.bot.capabilities) item { MobileSettings(state, vm) }
-        if (state.baseUrl.isNotBlank()) item {
+        if (state.baseUrl.isNotBlank() && !state.shadowAssistant) item {
             if (state.confirmingDraftRemoval) {
                 Column {
                     Text("断开会清除这个助手连接的本机草稿和待上传附件。个人资料库将保留。")

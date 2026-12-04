@@ -6,6 +6,7 @@ import com.shadow.auth.OidcConnections
 import com.shadow.bot.ApiFailure
 import com.shadow.bot.NativeLoginConfig
 import com.shadow.life.BuildConfig
+import com.shadow.life.ProductSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,27 +26,58 @@ internal object FoliantClient {
     const val scope = "openid profile offline_access portfolio.read"
     private const val file = "foliant-session"
     private val mutex = Mutex()
+    private var sharedGrant: Pair<Triple<String, String, Long>, FoliantGrant>? = null
+    private var observedAccount: Triple<String, String, Long>? = null
     val base get() = BuildConfig.FOLIANT_API_BASE.trimEnd('/')
-    val configured get() = base.isNotBlank() && BuildConfig.SHADOW_OIDC_ISSUER.isNotBlank() &&
+    val useSharedAccount get() = base.isNotBlank() && shadowAccountConfigured
+    val configured get() = useSharedAccount || legacyConfigured
+    private val legacyConfigured get() = base.isNotBlank() && BuildConfig.SHADOW_OIDC_ISSUER.isNotBlank() &&
         BuildConfig.FOLIANT_OIDC_RESOURCE.isNotBlank() && BuildConfig.FOLIANT_OIDC_CLIENT_ID.isNotBlank()
     private val binding get() = listOf(base, BuildConfig.SHADOW_OIDC_ISSUER, BuildConfig.FOLIANT_OIDC_RESOURCE,
         BuildConfig.FOLIANT_OIDC_CLIENT_ID).joinToString("\n")
 
     private fun grant(store: SecureStateStore) = store.readPrivate(file)?.let(::JSONObject)
-        ?.takeIf { configured && it.optString("binding") == binding && it.has("auth") }
+        ?.takeIf { legacyConfigured && it.optString("binding") == binding && it.has("auth") }
 
     fun identity(store: SecureStateStore): String? = grant(store)?.getString("sub")
 
-    fun ledgerScope(store: SecureStateStore): String? = grant(store)?.optString("ledger")?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+    suspend fun activeGrant(context: Context): FoliantGrant? = withContext(Dispatchers.IO) {
+        if (!useSharedAccount) return@withContext grant(SecureStateStore(context))?.let {
+            FoliantGrant(it.getString("generation"), it.getString("ledger"))
+        }
+        val owner = context.shadowAccount() ?: return@withContext null
+        val account = Triple(owner.accountId, owner.subjectId, owner.generation)
+        mutex.withLock {
+            owner.requireCurrent(context)
+            sharedGrant?.takeIf { it.first == account }?.second ?: run {
+                val me = get("me", owner.shadowAccessToken(context), root = sharedRoot(owner))
+                owner.requireCurrent(context)
+                check(me.getString("issuer") == owner.issuer && me.getString("sub") == owner.oidcSub &&
+                    me.getString("client_id") == BuildConfig.SHADOW_OIDC_CLIENT_ID && me.getString("ledger") == "primary")
+                val ledger = me.getString("source_scope")
+                require(ledger.matches(Regex("[a-f0-9]{64}")))
+                FoliantGrant(UUID.randomUUID().toString(), ledger).also { sharedGrant = account to it }
+            }
+        }
+    }
 
-    fun activeGrant(store: SecureStateStore) = grant(store)?.let { FoliantGrant(it.getString("generation"), it.getString("ledger")) }
+    private fun sharedRoot(owner: ProductSession) = owner.shadowApiOrigin() + "/api/life/foliant/v1"
+
+    fun observeShadowAccount(owner: ProductSession?) {
+        if (!useSharedAccount) return
+        val observed = owner?.let { Triple(it.accountId, it.subjectId, it.generation) }
+        if (observed != observedAccount) {
+            observedAccount = observed
+            changes.value++
+        }
+    }
 
     suspend fun logout(store: SecureStateStore) = withContext(Dispatchers.IO) {
-        mutex.withLock { store.writePrivate(file, "{}"); changes.value++; store.writePrivate("foliant-login", "{}") }
+        mutex.withLock { sharedGrant = null; store.writePrivate(file, "{}"); changes.value++; store.writePrivate("foliant-login", "{}") }
     }
 
     suspend fun config(): NativeLoginConfig {
-        check(configured) { "此版本尚未配置投资服务。" }
+        check(legacyConfigured) { "此版本尚未配置投资服务。" }
         return validateConfig(get("config"), base, BuildConfig.SHADOW_OIDC_ISSUER,
             BuildConfig.FOLIANT_OIDC_CLIENT_ID, BuildConfig.FOLIANT_OIDC_RESOURCE)
     }
@@ -74,6 +106,21 @@ internal object FoliantClient {
     }
 
     suspend fun read(context: Context, path: String, generation: String, query: String = ""): JSONObject = withContext(Dispatchers.IO) {
+        if (useSharedAccount) {
+            val owner = context.shadowAccount() ?: throw ApiFailure(401, "请登录 Shadow 后查看投资账本。")
+            val current = activeGrant(context)?.takeIf { it.generation == generation }
+                ?: throw ApiFailure(401, "Shadow 登录已切换，请重新打开投资账本。")
+            try {
+                return@withContext get(path, owner.shadowAccessToken(context), query, current.ledger, sharedRoot(owner)).also {
+                    owner.requireCurrent(context)
+                }
+            } catch (error: ApiFailure) {
+                if (error.status in setOf(401, 403)) mutex.withLock {
+                    if (sharedGrant?.second == current) sharedGrant = null
+                }
+                throw error
+            }
+        }
         val store = SecureStateStore(context)
         try {
             val (bearer, ledger) = mutex.withLock {
@@ -96,22 +143,21 @@ internal object FoliantClient {
         }
     }
 
-    fun generation(store: SecureStateStore) = grant(store)?.getString("generation")
-
-    private suspend fun get(path: String, bearer: String? = null, query: String = "", ledger: String? = null): JSONObject = withContext(Dispatchers.IO) {
-        val root = URI(base)
-        require(root.scheme == "https" && root.host != null && root.rawUserInfo == null && root.query == null && root.fragment == null)
+    private suspend fun get(path: String, bearer: String? = null, query: String = "", ledger: String? = null,
+        root: String = "$base/api/mobile/v1"): JSONObject = withContext(Dispatchers.IO) {
+        val uri = URI(root)
+        require(uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null && uri.query == null && uri.fragment == null)
         require(path in setOf("config", "me", "portfolio", "trades", "snapshots", "funds", "fund-plans", "intraday", "market-briefing") ||
             path.matches(Regex("funds/[0-9]{6}/history|trades/[1-9][0-9]{0,18}|trades[?]cursor=v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")))
         require(query.length <= 120 && (query.isEmpty() || path.substringBefore('?') == "trades"))
-        val address = "$base/api/mobile/v1/$path".toUri().buildUpon().apply { if (query.isNotBlank()) appendQueryParameter("q", query.trim()) }.build()
+        val address = "$root/$path".toUri().buildUpon().apply { if (query.isNotBlank()) appendQueryParameter("q", query.trim()) }.build()
         val connection = OidcConnections.openConnection(address)
         try {
             connection.setRequestProperty("Accept", "application/json")
             if (bearer != null) connection.setRequestProperty("Authorization", "Bearer $bearer")
             val status = connection.responseCode
             if (status != 200) throw ApiFailure(status, when (status) {
-                401 -> "投资授权已过期，请重新登录。"
+                401 -> if (useSharedAccount) "Shadow 登录未通过验证，请从账号页重新登录。" else "投资授权已过期，请重新登录。"
                 403 -> "此身份未获本人账本读取权限。"
                 404 -> if (path.startsWith("trades/")) "找不到这笔投资记录。" else "当前投资服务尚未提供这一页。"
                 else -> "暂时无法读取投资服务。"

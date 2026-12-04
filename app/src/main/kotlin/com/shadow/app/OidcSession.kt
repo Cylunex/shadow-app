@@ -10,8 +10,17 @@ import net.openid.appauth.AuthorizationService
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-internal fun authenticatedApi(context: Context, store: StateStore, session: Session) =
-    HttpProductApi.from(session, session.oidc?.takeIf { session.device == null }?.let { RefreshingBearerTokens(store, session) { raw -> freshTokens(context, raw) } })
+internal fun authenticatedApi(context: Context, store: StateStore, session: Session): HttpProductApi {
+    val bearer = when {
+        session.usesShadowAccount() -> BearerTokens {
+            if (!session.belongsTo(context.shadowAccount())) throw ApiFailure(401, "请登录当前 Shadow 账号。")
+            requireNotNull(session.device).token
+        }
+        session.oidc != null && session.device == null -> RefreshingBearerTokens(store, session) { raw -> freshTokens(context, raw) }
+        else -> null
+    }
+    return HttpProductApi.from(session, bearer)
+}
 
 internal suspend fun freshTokens(context: Context, raw: String): FreshBearer {
     val state = runCatching { AuthState.jsonDeserialize(raw) }.getOrElse { throw ApiFailure(401, "请重新登录统一账号。") }

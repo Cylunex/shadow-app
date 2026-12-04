@@ -53,6 +53,7 @@ internal val Destination.isHomeTab: Boolean
 typealias AttachmentDraft = com.shadow.bot.AttachmentDraft
 data class ScreenState(val bot: BotState = BotState(), val destination: Destination = Destination.Ecosystem,
     val baseUrl: String = "", val loginName: String? = null, val directGateway: Boolean = false, val connecting: Boolean = false, val notice: String? = null,
+    val shadowAssistant: Boolean = false,
     val drafts: Map<String, String> = emptyMap(), val workDrafts: Map<String, String> = emptyMap(), val sharedText: String? = null, val viewedWorkId: String? = null, val viewedArtifactId: String? = null,
     val commitmentDrafts: Map<String, String> = emptyMap(), val workOrigin: Destination = Destination.Progress,
     val persona: PersonaSettings? = null, val personaDraft: PersonaSettings? = null, val storageError: Boolean = false,
@@ -78,6 +79,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     private var collector: Job? = null
     private var polling: Job? = null
     private var foreground = false
+    private var shadowConnection: Job? = null
     private val connectivity = application.getSystemService(android.net.ConnectivityManager::class.java)
     private var monitoringNetwork = false
     private val networkCallback = object : android.net.ConnectivityManager.NetworkCallback() {
@@ -414,7 +416,8 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     private fun restoreConnection(coldStart: Boolean = false, cleanupIncomplete: Boolean = false) {
         try {
             val saved = store.read()
-            if (saved.session == null) {
+            val session = saved.session
+            if (session == null || session.usesShadowAccount() && !session.belongsTo(getApplication<Application>().shadowAccount())) {
                 clearAttachedConnection()
                 mutable.value = ScreenState()
             } else attach(saved, coldStart)
@@ -446,7 +449,8 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         summaries.clear()
         val repo = BotRepository(api, store); repository = repo
         mutable.value = ScreenState(deviceManaged = session.device != null, baseUrl = session.baseUrl, loginName = session.oidc?.name,
-            directGateway = session.gateway != null, destination = if (coldStart) Destination.Ecosystem else Destination.Conversations,
+            directGateway = session.gateway != null, shadowAssistant = session.usesShadowAccount(),
+            destination = if (coldStart) Destination.Ecosystem else Destination.Conversations,
             sharedText = mutable.value.sharedText.takeIf { keepShare }, sharedUris = if (keepShare) mutable.value.sharedUris else emptyList(),
             sharedResource = mutable.value.sharedResource.takeIf { keepShare }, resourceDrafts = saved.resourceDrafts,
             systemShare = keepShare && mutable.value.systemShare,
@@ -463,6 +467,44 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         } }
         viewModelScope.launch { repo.refresh() }
         startPolling()
+    }
+
+    internal fun connectShadowAssistant() {
+        if (!shadowAccountConfigured || shadowConnection?.isActive == true || mutable.value.connecting ||
+            mutable.value.storageError || mutable.value.bot.busy || mutation?.isActive == true) return
+        val app = getApplication<Application>()
+        val owner = app.shadowAccount() ?: return
+        val previous = runCatching { store.read() }.getOrElse { return }.session
+        if (previous?.gateway != null || previous?.usesShadowAccount() == true && previous.belongsTo(owner) &&
+            requireNotNull(previous.device).expiresAt > System.currentTimeMillis()) return
+        shadowConnection = viewModelScope.launch {
+            mutable.value = mutable.value.copy(connecting = true, notice = null)
+            polling?.cancel()
+            try {
+                attachedSession?.let { check(flushText(it)) }
+                val cleaned = withContext(Dispatchers.IO) {
+                    val next = connectShadowLosna(app, store, owner, previous)
+                    check(previous == null || previous.baseUrl == next.baseUrl) { "原助手连接使用了其他服务地址。" }
+                    store.update { current ->
+                        owner.requireCurrent(app)
+                        check(current.session == previous) { "助手连接已切换。" }
+                        current.withConnection(next)
+                    }
+                    val keepData = previous?.canKeepData(next) == true
+                    runCatching { store.cleanConnectionFiles(app.cacheDir, changedAccount = !keepData) }.getOrDefault(false)
+                }
+                val current = mutable.value
+                restoreConnection(coldStart = true, cleanupIncomplete = !cleaned)
+                mutable.value = mutable.value.copy(destination = current.destination, investmentOrigin = current.investmentOrigin,
+                    chatOrigin = current.chatOrigin, settingsOrigin = current.settingsOrigin)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (error: Exception) {
+                mutable.value = mutable.value.copy(notice = error.message ?: "暂时无法用 Shadow 登录连接助手。")
+            } finally {
+                mutable.value = mutable.value.copy(connecting = false)
+                startPolling()
+            }
+        }
     }
     fun beginUnifiedLogin(address: String): String? {
         if (mutable.value.connecting || mutable.value.storageError || mutable.value.bot.busy || mutation?.isActive == true) return null
@@ -533,6 +575,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                     store.update(SavedState::parkForLogout)
                     com.shadow.auth.BrowserLogin.invalidate(app)
                     store.writePrivate("oidc-login", "{}")
+                    store.writePrivate(shadowDeviceAttempt, "{}")
                     FoliantClient.logout(store)
                     (app as? com.shadow.life.ShadowApp)?.let { life ->
                         val owner = life.sessions.active()
@@ -590,6 +633,11 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         foreground = active
         BackgroundChecks.foreground = active
         if (active && !mutable.value.connecting) {
+            val owner = getApplication<Application>().shadowAccount()
+            FoliantClient.observeShadowAccount(owner)
+            if (attachedSession?.let { it.usesShadowAccount() && !it.belongsTo(owner) } == true)
+                restoreConnection(coldStart = true)
+            connectShadowAssistant()
             runCatching { RealtimePush.reconnect(getApplication()) }
             viewModelScope.launch { repository?.refresh(silent = true) }
             if (mutable.value.destination == Destination.Memories) {
@@ -646,6 +694,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     fun searchMessages(query: String, more: Boolean = false) { viewModelScope.launch { repository?.searchMessages(query.trim(), more) } }
     fun refresh() {
         if (mutable.value.connecting) return
+        if (repository == null) connectShadowAssistant()
         if (mutable.value.storageError) restoreConnection() else viewModelScope.launch { repository?.refresh() }
     }
     fun openNotification(entry: String, sessionId: String?) {
@@ -669,6 +718,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         if (prompt != null) discussInAssistant(prompt)
         if (single != null && current.bot.connected && !current.bot.needsLogin) open(single, current.destination)
         else if (prompt == null) navigate(Destination.Conversations)
+        connectShadowAssistant()
     }
 
     fun open(role: BotRole) = open(role, Destination.Conversations)

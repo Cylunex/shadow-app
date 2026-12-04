@@ -155,10 +155,8 @@ internal data class OverviewRow(
             row.fields.last().second, open = row.open)
         else OverviewReading(row)
     }) {
-        val generation = withContext(Dispatchers.IO) { FoliantClient.generation(store) }
-            ?: throw OverviewAuthorization("授权后可查看投资账本。")
-        val scope = withContext(Dispatchers.IO) { FoliantClient.ledgerScope(store) }
-            ?: throw OverviewAuthorization("请重新授权投资读取。")
+        val (generation, scope) = FoliantClient.activeGrant(context)
+            ?: throw OverviewAuthorization("登录 Shadow 后可查看投资账本。")
         val origin = if (query.isEmpty()) Destination.Ecosystem else Destination.OverviewSearch
         val summary = if (query.isEmpty()) emptyList() else {
             val data = FoliantClient.read(context, "portfolio", generation)

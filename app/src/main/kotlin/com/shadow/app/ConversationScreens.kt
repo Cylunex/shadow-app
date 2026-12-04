@@ -54,6 +54,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 @Composable internal fun Contacts(state: ScreenState, vm: BotViewModel) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val life = com.shadow.app.life.rememberLifeLauncher(vm, state)
     var query by rememberSaveable { mutableStateOf("") }
     var activeOnly by rememberSaveable { mutableStateOf(false) }
     var archived by rememberSaveable { mutableStateOf(false) }
@@ -86,8 +88,18 @@ import kotlinx.coroutines.launch
         if (state.bot.roles.isEmpty() && !state.bot.connected && state.baseUrl.isBlank()) {
             Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("连接你的助手", style = MaterialTheme.typography.headlineSmall)
-                Text("登录后即可选择伙伴，继续已有对话。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(onClick = { vm.navigate(Destination.Settings) }) { Text("设置连接") }
+                when {
+                    state.connecting -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    shadowAccountConfigured && context.shadowAccount() == null -> {
+                        Text("登录 Shadow 后即可打开助手。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(onClick = { life(com.shadow.app.life.LifeWorkspacePage.Today) }) { Text("登录 Shadow") }
+                    }
+                    shadowAccountConfigured -> {
+                        Text(state.notice ?: "正在准备助手连接。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(onClick = vm::connectShadowAssistant) { Text("重试连接") }
+                    }
+                    else -> Button(onClick = { vm.navigate(Destination.Settings) }) { Text("设置连接") }
+                }
             }
             return@Column
         }

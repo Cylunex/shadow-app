@@ -18,14 +18,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.shadow.app.life.LifeWorkspacePage
+import com.shadow.app.life.rememberLifeLauncher
 import com.shadow.bot.ApiFailure
 import com.shadow.bot.ResourceRef
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal typealias FoliantRead = suspend (String, String) -> JSONObject
@@ -64,6 +64,7 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
 @Composable internal fun FoliantScreen(vm: BotViewModel, initialTrade: String? = null,
     initialHolding: Destination.InvestmentHolding? = null) {
     val context = LocalContext.current
+    val life = rememberLifeLauncher(vm, vm.state.collectAsState().value)
     val store = remember(context) { SecureStateStore(context) }
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val identityChange by FoliantClient.identityChanges.collectAsState()
@@ -76,9 +77,10 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
         var ready by remember { mutableStateOf(false) }
         var issue by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(Unit) {
-            try { grant = withContext(Dispatchers.IO) { FoliantClient.activeGrant(store) } }
+            try { grant = FoliantClient.activeGrant(context) }
             catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { issue = "暂时无法读取本机投资授权。" }
+            catch (error: ApiFailure) { issue = error.message }
+            catch (_: Exception) { issue = "暂时无法读取投资账本。" }
             ready = true
         }
         val current = grant
@@ -100,8 +102,10 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
             when {
                 !ready -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 issue != null || current == null -> Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(issue ?: if (FoliantClient.configured) "授权后可查看本人投资账本。" else "此版本尚未配置投资服务。")
-                    if (FoliantClient.configured) Button(onClick = {
+                    Text(issue ?: if (FoliantClient.configured) "登录后可查看本人投资账本。" else "此版本尚未配置投资服务。")
+                    if (FoliantClient.useSharedAccount && current == null && (issue == null || context.shadowAccount() == null)) {
+                        Button(onClick = { life(LifeWorkspacePage.Today) }) { Text("登录 Shadow") }
+                    } else if (FoliantClient.configured && !FoliantClient.useSharedAccount) Button(onClick = {
                         launcher.launch(Intent(context, OidcLoginActivity::class.java).putExtra("foliant", true))
                     }) { Text("使用统一账号授权") }
                     if (issue != null) TextButton(onClick = { retry++ }) { Text("重新读取") }
@@ -117,7 +121,7 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
                     history.SaveableStateProvider(current.generation + "/" + start) {
                         FoliantWorkspace(start, read = { path, query -> FoliantClient.read(context, path, current.generation, query) },
                             onDenied = { issue = it.message; grant = null },
-                            onDisconnect = { scope.launch { FoliantClient.logout(store) } },
+                            onDisconnect = if (FoliantClient.useSharedAccount) null else ({ scope.launch { FoliantClient.logout(store) } }),
                             onExit = onExit,
                             onAsk = { row ->
                                 val ref = runCatching { ResourceRef("foliant.trade", "${row.getLong("id")}_${current.ledger}") }.getOrNull()
@@ -130,7 +134,7 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
                                         check(fresh.getLong("id") == row.getLong("id"))
                                         val page = vm.readResource(directory, ref)
                                         check(page.ref == ref && vm.state.value.bot.projectDirectory == directory &&
-                                            withContext(Dispatchers.IO) { FoliantClient.activeGrant(store) } == current)
+                                            FoliantClient.activeGrant(context) == current)
                                         vm.shareResource(ref, listOf("name","code","trade_type").mapNotNull(fresh::folioText).joinToString(" · "))
                                     } catch (cancel: CancellationException) { throw cancel }
                                     catch (_: Exception) { vm.shareError("当前助手连接无法核对这笔成交的账本。") }
@@ -150,7 +154,7 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
 }
 
 @Composable internal fun FoliantWorkspace(start: String, read: FoliantRead, onDenied: (ApiFailure) -> Unit,
-    onDisconnect: () -> Unit, onExit: () -> Unit, onAsk: suspend (JSONObject) -> Unit) {
+    onDisconnect: (() -> Unit)?, onExit: () -> Unit, onAsk: suspend (JSONObject) -> Unit) {
     var stack by rememberSaveable(start) { mutableStateOf(listOf(start)) }
     val history = rememberSaveableStateHolder()
     val tradePages = remember { object : LinkedHashMap<Pair<String, String>, JSONObject>(16, .75f, true) {

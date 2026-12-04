@@ -451,7 +451,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
                 require(bearer == null)
                 return HttpProductApi(base, emptyList(), BearerTokens { access.token }, access)
             }
-            val effective = session.device?.let { device -> BearerTokens { device.token } } ?: bearer
+            val effective = bearer ?: session.device?.let { device -> BearerTokens { device.token } }
             require(session.oidc == null || effective != null) { "统一登录需要有效的令牌提供方。" }
             return HttpProductApi(base, if (effective != null) emptyList() else session.cookies, effective)
         }

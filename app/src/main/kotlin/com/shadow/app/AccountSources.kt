@@ -9,6 +9,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import com.shadow.app.life.LifeWorkspacePage
 import com.shadow.app.life.rememberLifeLauncher
+import kotlinx.coroutines.CancellationException
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,12 +22,17 @@ import kotlinx.coroutines.withContext
     var foliantStatus by remember { mutableStateOf("正在读取") }
     LaunchedEffect(lifecycle) {
         if (!lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
-        withContext(Dispatchers.IO) {
-            val account = runCatching { (context.applicationContext as? ShadowApp)?.sessions?.active() }
-            val investment = runCatching { FoliantClient.identity(SecureStateStore(context)) }
-            Pair(account.fold({ if (it != null) "已连接" else if (com.shadow.life.BuildConfig.SHADOW_OIDC_ISSUER.isBlank()) "服务未配置" else "待授权" }, { "暂不可用" }),
-                investment.fold({ if (it != null) "已保存授权" else if (FoliantClient.configured) "待授权" else "服务未配置" }, { "暂不可用" }))
-        }.also { lifeStatus = it.first; foliantStatus = it.second }
+        val account = withContext(Dispatchers.IO) { runCatching { (context.applicationContext as? ShadowApp)?.sessions?.active() } }
+        lifeStatus = account.fold({ if (it != null) "已连接" else if (shadowAccountConfigured) "待登录" else "服务未配置" }, { "暂不可用" })
+        foliantStatus = try {
+            when {
+                !FoliantClient.configured -> "服务未配置"
+                FoliantClient.activeGrant(context) != null -> "已连接"
+                else -> "待登录"
+            }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (error: com.shadow.bot.ApiFailure) { if (error.status == 403) "未开通" else "暂不可用" }
+        catch (_: Exception) { "暂不可用" }
     }
     val bot = state.bot
     val directory = bot.projectDirectory?.takeIf { bot.connected && !state.connecting && !bot.offline && !bot.needsLogin && bot.syncIssue == null }
@@ -47,7 +53,7 @@ import kotlinx.coroutines.withContext
             state.bot.connected -> "已连接"
             state.baseUrl.isBlank() -> "服务未配置"
             else -> "待连接"
-        }, open = { vm.navigate(Destination.Settings) })
+        }, open = { if (shadowAccountConfigured) vm.enterAssistant() else vm.navigate(Destination.Settings) })
         if (state.baseUrl.isNotEmpty() || lifeStatus == "已连接" || foliantStatus == "已保存授权") {
             if (confirming) {
                 Text("退出此手机上的三个来源？原账号的待发记录将在重新登录后恢复。")
