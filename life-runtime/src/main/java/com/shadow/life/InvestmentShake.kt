@@ -88,6 +88,37 @@ private fun fundName(text:String)=namePattern.matches(text) && text !in Investme
 
 private fun center(box: OrderTextBox) = box.y + box.height / 2.0
 
+private val hexinDatedTime = Regex("([0-9]{8})\\s+(${clock.pattern})")
+
+private fun compactHexinHistory(boxes: List<OrderTextBox>, headings: List<OrderTextBox>): InvestmentSnapshot? {
+    val headerBottom = headings.maxOf { it.bottom }
+    val body = boxes.filter { center(it) > headerBottom }
+    val columns = body.groupBy { box ->
+        headings.indices.minBy { abs(headings[it].x + headings[it].width / 2.0 - box.x - box.width / 2.0) }
+    }
+    val rows = columns[0].orEmpty().sortedBy(::center).mapNotNull { time ->
+        val (compactDate, clock) = hexinDatedTime.matchEntire(time.text.trim())?.destructured ?: return@mapNotNull null
+        val date = runCatching { LocalDate.parse(compactDate, java.time.format.DateTimeFormatter.BASIC_ISO_DATE) }
+            .getOrNull() ?: return@mapNotNull null
+        val tolerance = time.height * 0.4
+        fun value(column: Int, field: String, sameRow: (OrderTextBox) -> Boolean): OrderTextBox? =
+            columns[column].orEmpty().singleOrNull { sameRow(it) && acceptable(field, it.text.trim()) }
+        val name = value(0, "名称") {
+            center(it) < center(time) && abs(it.bottom - time.y) <= tolerance
+        } ?: return@mapNotNull null
+        val direction = value(3, "方向") { abs(center(it) - center(name)) <= tolerance } ?: return@mapNotNull null
+        val amount = value(3, "成交金额") { abs(center(it) - center(time)) <= tolerance } ?: return@mapNotNull null
+        val price = value(1, "成交价") { center(it) in center(name)..center(time) } ?: return@mapNotNull null
+        val quantity = value(2, "成交数量") { abs(center(it) - center(price)) <= tolerance } ?: return@mapNotNull null
+        listOf(name.text.trim(), clock, price.text.trim(), quantity.text.trim(), direction.text.trim(),
+            amount.text.trim(), date.toString())
+    }
+    return rows.takeIf { it.isNotEmpty() }?.let {
+        InvestmentSnapshot(InvestmentScene.Trades,
+            listOf("证券名称", "成交时间", "成交价", "成交量", "买卖方向", "成交额", "成交日期"), it)
+    }
+}
+
 private fun compactHexinTrades(boxes: List<OrderTextBox>, headerBottom: Int): InvestmentSnapshot? {
     // The stock and time share the left column; direction and amount share the right column.
     val fields = linkedMapOf("stock_name" to "证券名称", "deal_time" to "成交时间", "price" to "成交价",
@@ -119,7 +150,10 @@ internal fun investmentSnapshot(pkg:String,boxes:List<OrderTextBox>):InvestmentS
     if(candidates.isEmpty())return null
     val todayTabs = boxes.filter { it.text.trim() in setOf("当日成交", "今日成交") }
     val historyTabs = boxes.filter { it.text.trim() == "历史成交" }
-    val todayTrades = todayTabs.isNotEmpty() && (historyTabs.isEmpty() ||
+    val historyPage = (historyTabs.isNotEmpty() && todayTabs.isEmpty()) || historyTabs.any { it.selected } || boxes.any {
+        it.viewId == "${InvestmentScene.Trades.pkg}:id/qc_start_time"
+    }
+    val todayTrades = !historyPage && todayTabs.isNotEmpty() && (historyTabs.isEmpty() ||
         (todayTabs.any { it.selected } && historyTabs.none { it.selected }))
     val lines=mutableListOf<MutableList<OrderTextBox>>()
     for(box in boxes.sortedBy(::center)){
@@ -131,8 +165,15 @@ internal fun investmentSnapshot(pkg:String,boxes:List<OrderTextBox>):InvestmentS
         val compactHeader = lines.firstOrNull { line ->
             line.sortedBy { it.x }.map { header(it.text) } == listOf("成交时间", "成交价", "成交数量", "成交金额")
         }
-        if (compactHeader != null) compactHexinTrades(boxes, compactHeader.maxOf { it.bottom })
-            ?.let { return it.copy(todayTrades = todayTrades) }
+        if (compactHeader != null) {
+            if (historyPage) {
+                compactHexinHistory(boxes, compactHeader.sortedBy { it.x })?.let { return it }
+            } else {
+                // This native list exposes six current-day cells by ID and has no date filter.
+                compactHexinTrades(boxes, compactHeader.maxOf { it.bottom })
+                    ?.let { return it.copy(todayTrades = todayTabs.isNotEmpty()) }
+            }
+        }
     }
     fun parse(table:List<Heading>, row:List<OrderTextBox>, level:Int):List<String>? {
         val columns=table.filter { level<it.keys.size }

@@ -69,13 +69,41 @@ class InvestmentShakeTest {
             listOf("样本科技", "09:38:42", "12.340", "200", "买入", "2468.000"),
             listOf("样本科技", "14:01:05", "12.340", "200", "卖出", "2468.000"),
         ), InvestmentEvidence.from(snapshot.json().toString(), "2026-12-04").rows)
-        assertFalse(snapshot.todayTrades)
+        assertTrue(snapshot.todayTrades)
         assertTrue(requireNotNull(investmentSnapshot(scene.pkg, page.map {
             if (it.text == "当日成交") it.copy(selected = true) else it
         })).todayTrades)
         assertNull(investmentSnapshot(scene.pkg, page.map { it.copy(viewId = null) }))
         assertNull(investmentSnapshot(scene.pkg, headings + first))
         assertNull(investmentSnapshot("com.tencent.mm", page))
+    }
+
+    @Test fun hexinHistoryUsesEachRowsPackedDateAndTime() {
+        val scene = InvestmentScene.Trades
+        val tabs = row(221, "当日成交", "历史成交")
+        val filter = OrderTextBox(47, 445, 242, 128, "2026-11-27", "${scene.pkg}:id/qc_start_time")
+        val headings = listOf(
+            OrderTextBox(46, 574, 155, 105, "成交时间"),
+            OrderTextBox(437, 596, 117, 60, "成交价"),
+            OrderTextBox(602, 574, 179, 105, "成交量"),
+            OrderTextBox(829, 574, 180, 105, "成交额"),
+        )
+        fun fill(offset: Int, timestamp: String) = listOf(
+            OrderTextBox(46, 701 + offset, 317, 67, "样本科技"),
+            OrderTextBox(92, 768 + offset, 271, 50, timestamp),
+            OrderTextBox(375, 680 + offset, 227, 160, "12.340"),
+            OrderTextBox(602, 680 + offset, 227, 160, "200"),
+            OrderTextBox(829, 701 + offset, 205, 67, "卖出"),
+            OrderTextBox(829, 768 + offset, 205, 50, "2468.000"),
+        )
+        val page = tabs + filter + headings + fill(0, "20261203 14:51:18") +
+            fill(160, "20261201 09:38:42") + fill(320, "20261131 09:38:42")
+        val snapshot = requireNotNull(investmentSnapshot(scene.pkg, page))
+        assertFalse(snapshot.todayTrades)
+        assertEquals("成交日期", snapshot.columns.last())
+        assertEquals(listOf("2026-12-03", "2026-12-01"), snapshot.rows.map { it.last() })
+        assertEquals(listOf("14:51:18", "09:38:42"), snapshot.rows.map { it[1] })
+        assertEquals(snapshot.rows, InvestmentEvidence.from(snapshot.json().toString(), "2026-12-04").rows)
     }
 
     @Test fun repeatedFundCardsKeepTheirOwnHoldingAmountsAndIgnoreFooter(){

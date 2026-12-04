@@ -44,4 +44,16 @@ class CapturedTradeImportTest {
             InvestmentEvidence.from(missingSeconds.toString(), "2026-12-04").capturedTradeImport()
         }
     }
+
+    @Test fun datedHistoryKeepsEachTradeDayWhenCapturedLater() {
+        val history = JSONObject(compact)
+        history.getJSONArray("columns").put("成交日期")
+        val first = history.getJSONArray("rows").getJSONArray(0).put("2026-12-03")
+        history.getJSONArray("rows").put(org.json.JSONArray(first.toString()).put(6, "2026-12-01"))
+        val evidence = InvestmentEvidence.from(history.toString(), "2026-12-04")
+        assertFalse(evidence.needsTradeDate())
+        val payload = evidence.capturedTradeImport().body.getJSONArray("rows")
+        assertEquals("2026-12-03T10:08:02+08:00", payload.getJSONObject(0).getString("trade_time"))
+        assertEquals("2026-12-01T10:08:02+08:00", payload.getJSONObject(1).getString("trade_time"))
+    }
 }
