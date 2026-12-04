@@ -178,9 +178,15 @@ class LifeProjectDirectoryActivity:ComponentActivity() {
                         if(directory?.isEmpty()==true)item{ShadowEmptyState(Mark.Life, "生活服务尚未配置关联项目。")}
                         items(directory.orEmpty(),key={it.id}){ row->
                             val current=currentPage?.owner
-                            Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                                Text(row.title,style=MaterialTheme.typography.titleMedium);Text(row.subtitle)
-                                Text(when(row.state){"disabled"->"已停用";"not_configured"->"未配置";else->"已配置"},style=MaterialTheme.typography.labelMedium)
+                            com.shadow.app.ShadowCard(padding = 14.dp) {
+                                val mark = when (row.id) {
+                                    "shadow-foliant" -> Mark.Investment
+                                    "shadow-garden", "shadow-novel" -> Mark.Library
+                                    else -> Mark.Life
+                                }
+                                val status = when (row.state) { "disabled" -> "已停用"; "not_configured" -> "未配置"; else -> null }
+                                com.shadow.app.ShadowRow(mark, row.title, row.subtitle, titleMaxLines = 3)
+                                status?.let { DataCaption(it) }
                                 if(row.id=="shadow-garden" && row.url!=null)OutlinedButton(onClick={
                                     origin=GardenPublic.fromDirectory(row.url).origin;garden=row.id
                                 }){Text("阅读公开文章")}

@@ -53,6 +53,29 @@ class LifeRecordPresentationTest {
         assertEquals(photos.size, collectionBands(photos, false).size)
     }
 
+    @Test fun itemDeadlineFiltersFollowLifeAttentionAndOpenTheExactItem() {
+        val response = JSONObject("""{"items":[
+            {"id":"owned_item_camera","name":"相机","ownership_state":"owned","return_by":"2026-12-10"},
+            {"id":"owned_item_watch","name":"手表","ownership_state":"owned","warranty_ends_on":"2026-12-04"},
+            {"id":"owned_item_lens","name":"镜头","ownership_state":"owned","return_by":"2026-12-09"}],
+            "attention":{"items":[
+                {"item_id":"owned_item_camera","return_window":{"state":"soon"}},
+                {"item_id":"owned_item_watch","warranty":{"state":"today"}},
+                {"item_id":"owned_item_lens","return_window":{"state":"unknown"}}]}}""")
+        var opened: CollectionRow? = null
+        ui.setContent { BotTheme { CollectionList(LifeCollection.Items, load = { q, _ -> LifeCollection.Items.page(response, q) }) { opened = it } } }
+        ui.onNodeWithText("退货临期").performClick()
+        ui.onNodeWithText("相机").assertIsDisplayed().performClick()
+        assertEquals("owned_item_camera", opened?.target?.id)
+        ui.onNodeWithText("镜头").assertDoesNotExist()
+        ui.onNodeWithText("保修临期").performClick()
+        ui.onNodeWithText("手表").assertIsDisplayed()
+        ui.onNodeWithText("相机").assertDoesNotExist()
+        screenshot("life-item-deadlines")
+        ui.onNodeWithText("全部").performClick()
+        ui.onNodeWithText("镜头").assertExists()
+    }
+
     @Test fun reflowFromTwoPhotoColumnsReturnsToTheOpenedImage() {
         val restorer = StateRestorationTester(ui)
         val scale = mutableFloatStateOf(1f)

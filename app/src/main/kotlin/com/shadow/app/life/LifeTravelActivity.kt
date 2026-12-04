@@ -3,9 +3,6 @@ package com.shadow.app.life
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-
 import com.shadow.app.ShadowFilterChip
 
 import com.shadow.app.ShadowSearchBar
@@ -21,10 +18,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
@@ -71,6 +70,7 @@ class LifeTravelActivity:ComponentActivity(){
         super.onCreate(savedInstanceState);window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);enableEdgeToEdge()
         setContent { BotTheme {
             val owner=model.owner;val data=model.data;val launch=rememberLifeChildLauncher(this)
+            val workspaces = rememberSaveableStateHolder()
             val back={ if(model.edit!=null && model.command==null && !model.busy)model.clear() else finish() }
             BackHandler(onBack=back)
             val overview = data?.target?.kind == null && model.edit == null && model.receipt == null && model.command == null
@@ -111,10 +111,14 @@ class LifeTravelActivity:ComponentActivity(){
                             },{ name->launch(LifeDailyEntryActivity.intent(this@LifeTravelActivity,owner,DailyEntry.Visit,t.tripId,zone=data.zone.id,visitPlaceTitle=name)) },
                                 { trip,place->launch(intent(this@LifeTravelActivity,owner,trip,plannedPlace=place)) }){k,id,parent->
                                 if(!model.offline)DayRecordTarget("travel",k,id,parent).cardRef()?.let{LifeRecordDiscussion(this@LifeTravelActivity,owner,it)}
-                            } else TravelOverview(model,data,intent.getBooleanExtra("mapTab",false),open,fact,library, { booking->launch(LifeReservationActivity.intent(this@LifeTravelActivity,owner,requireNotNull(t.tripId),booking)) },
-                                { launch(LifeDailyEntryActivity.intent(this@LifeTravelActivity,owner,DailyEntry.Visit,t.tripId,zone=data.zone.id)) },
-                                { launch(LifeTripExportActivity.intent(this@LifeTravelActivity,owner,requireNotNull(t.tripId))) }){
-                                if(!model.offline && t.tripId!=null)DayRecordTarget("travel","trip",t.tripId,null).cardRef()?.let{LifeRecordDiscussion(this@LifeTravelActivity,owner,it)}
+                            } else workspaces.SaveableStateProvider(libraryOwnerKey(owner, "travel/${t.tripId.orEmpty()}")) {
+                                TravelOverview(model, data, intent.getBooleanExtra("mapTab", false), open, fact, library,
+                                    { booking -> launch(LifeReservationActivity.intent(this@LifeTravelActivity, owner, requireNotNull(t.tripId), booking)) },
+                                    { day -> launch(LifeDailyEntryActivity.intent(this@LifeTravelActivity, owner, DailyEntry.Visit, t.tripId, zone = data.zone.id, date = day)) },
+                                    { launch(LifeTripExportActivity.intent(this@LifeTravelActivity, owner, requireNotNull(t.tripId))) }) {
+                                    if (!model.offline && t.tripId != null) DayRecordTarget("travel", "trip", t.tripId, null).cardRef()
+                                        ?.let { LifeRecordDiscussion(this@LifeTravelActivity, owner, it) }
+                                }
                             }
                         }
                     }
@@ -130,7 +134,7 @@ class LifeTravelActivity:ComponentActivity(){
     FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)){for((key,label)in choices)ShadowFilterChip(selected==key,{select(key)},label={Text(label)})}
 }
 @Composable private fun TravelOverview(model:LifeTravelModel,data:TravelData,mapTab:Boolean,open:(TravelTarget)->Unit,
-    fact:(String,String,String?)->Unit,library:(String)->Unit,book:(String?)->Unit,visit:()->Unit,export:()->Unit,discussion:@Composable ()->Unit){
+    fact:(String,String,String?)->Unit,library:(String)->Unit,book:(String?)->Unit,visit:(LocalDate?)->Unit,export:()->Unit,discussion:@Composable ()->Unit){
     val trip=data.trip;val id=data.target.tripId
     var tab by rememberSaveable { mutableStateOf(if(mapTab)"map" else if(trip==null)"trips" else "plan") }
     val edit= data.role(model.owner!!.subjectId) in setOf("owner","editor") && !model.offline
@@ -146,8 +150,11 @@ class LifeTravelActivity:ComponentActivity(){
         item{
             trip?.let {
                 val dates = "${it.getString("starts_on")} 至 ${it.getString("ends_on")}"
-                DataCaption(if (data.zone == java.time.ZoneId.systemDefault()) dates else "$dates · ${data.zone.id}")
-                discussion()
+                com.shadow.app.ShadowCard(padding = 14.dp) {
+                    Text(dates, style = MaterialTheme.typography.titleMedium)
+                    if (data.zone != java.time.ZoneId.systemDefault()) DataCaption(data.zone.id)
+                    discussion()
+                }
             }
             TravelTabs(choices,tab){tab=it} }
         when(tab){
@@ -219,29 +226,65 @@ class LifeTravelActivity:ComponentActivity(){
                 }
             }
             "plan"->{
-                if(edit && TravelEdit.CorrectTrip.cap in caps && trip!=null)item{TravelButton("调整旅程名称或日期"){
-                    form(TravelEdit.CorrectTrip,JSONObject().put("date",trip.getString("starts_on")).put("end",trip.getString("ends_on")).put("revision",trip.getInt("revision"))
-                        .put("zone",trip.getString("time_zone")).put("title",trip.getString("title")).put("note",trip.travelText("note")))
-                }}
-                if(edit && TravelEdit.Day.cap in caps)item{TravelButton("安排停留"){form(TravelEdit.Day)}}
-                if(edit && "travel.add_reservation" in caps)item{TravelButton("添加预订"){book(null)}}
-                if(edit && TravelEdit.Segment.cap in caps)item{TravelButton("添加交通路段"){form(TravelEdit.Segment)}}
-                if(edit && TravelEdit.Destination.cap in caps)item{TravelButton("设置当日目的地"){form(TravelEdit.Destination)}}
-                if(edit && "travel.record_visit" in caps)item{TravelButton("记录到访",visit)}
-                for (section in listOf("connections","destinations")) data.errors[section]?.let { item { Text(it) } }
                 val events = travelItinerary(data)
                 val byDay = events.groupBy { it.day }
-                val selectedDay = dayKey.takeIf { key -> key.isNotEmpty() && byDay.keys.any { (it?.toString() ?: "undated") == key } }
-                if (byDay.size > 1) item {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ShadowFilterChip(selectedDay == null, { dayKey = "" }, { Text("全程") })
-                        for (date in byDay.keys) {
-                            val key = date?.toString() ?: "undated"
-                            ShadowFilterChip(key == selectedDay, { dayKey = key }, { Text(date?.let { "${it.monthValue}/${it.dayOfMonth}" } ?: "未定日期") })
+                val start = trip?.travelText("starts_on")?.let(LocalDate::parse)
+                val end = trip?.travelText("ends_on")?.let(LocalDate::parse)
+                val scheduledDays = if (start != null && end != null) (end.toEpochDay() - start.toEpochDay() + 1).toInt() else 0
+                val outsideTrip = byDay.keys.filterNotNull().filter { start == null || end == null || it !in start..end }
+                val chosen = dayKey.takeIf(String::isNotEmpty)?.let { runCatching { data.tripDate(it) }.getOrNull() }
+                val selectedDay = dayKey.takeIf { key -> key.isNotEmpty() &&
+                    (chosen != null || byDay.keys.any { (it?.toString() ?: "undated") == key }) }
+                if (scheduledDays > 0 || byDay.size > 1) item("itinerary-dates") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item("all") {
+                            ShadowFilterChip(selectedDay == null, { dayKey = "" }, { Text("全程") })
+                        }
+                        items(scheduledDays.coerceAtLeast(0), key = { index -> "trip-day-$index" }) { index ->
+                            val date = requireNotNull(start).plusDays(index.toLong())
+                            ShadowFilterChip(date.toString() == selectedDay, { dayKey = date.toString() }, { Text("${date.monthValue}/${date.dayOfMonth}") })
+                        }
+                        items(outsideTrip, key = { it.toString() }) { date ->
+                            ShadowFilterChip(date.toString() == selectedDay, { dayKey = date.toString() }, { Text("${date.monthValue}/${date.dayOfMonth}") })
+                        }
+                        if (null in byDay) item("undated") {
+                            ShadowFilterChip(selectedDay == "undated", { dayKey = "undated" }, { Text("未定日期") })
                         }
                     }
                 }
-                if (events.isEmpty()) item { ShadowEmptyState(Mark.Travel, "尚未安排行程或记录到访。") }
+                val formDay = chosen ?: travelFormDate(data)
+                val editableDay = selectedDay == null || chosen != null
+                val actions = if (edit) buildList {
+                    if (editableDay && TravelEdit.Day.cap in caps) add(LifeShortcut(Mark.Travel, "安排停留") { form(TravelEdit.Day, travelForm(data, TravelEdit.Day, formDay)) })
+                    if ("travel.add_reservation" in caps) add(LifeShortcut(Mark.Travel, "添加预订") { book(null) })
+                    if ("travel.record_visit" in caps) add(LifeShortcut(Mark.Travel, "记录到访") { visit(chosen?.let(LocalDate::parse)) })
+                } else emptyList()
+                val extras = if (edit) buildList {
+                    if (editableDay && TravelEdit.Segment.cap in caps) add(LifeShortcut(Mark.Travel, "添加交通路段") { form(TravelEdit.Segment, travelForm(data, TravelEdit.Segment, formDay)) })
+                    if (editableDay && TravelEdit.Destination.cap in caps) add(LifeShortcut(Mark.Travel, "设置当日目的地") { form(TravelEdit.Destination, travelForm(data, TravelEdit.Destination, formDay)) })
+                    if (TravelEdit.CorrectTrip.cap in caps && trip != null) add(LifeShortcut(Mark.Quick, "调整旅程名称或日期") {
+                        form(TravelEdit.CorrectTrip, JSONObject().put("date", trip.getString("starts_on")).put("end", trip.getString("ends_on"))
+                            .put("revision", trip.getInt("revision")).put("zone", trip.getString("time_zone"))
+                            .put("title", trip.getString("title")).put("note", trip.travelText("note")))
+                    })
+                } else emptyList()
+                if (actions.isNotEmpty()) item { LifeActionPanel(actions.first(), actions.drop(1)) }
+                if (extras.isNotEmpty()) item {
+                    var expanded by rememberSaveable { mutableStateOf(false) }
+                    Box {
+                        TextButton(onClick = { expanded = true }) { Text("更多行程操作") }
+                        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                            for (action in extras) DropdownMenuItem(text = { Text(action.title) }, onClick = {
+                                expanded = false
+                                action.open()
+                            })
+                        }
+                    }
+                }
+                for (section in listOf("connections","destinations")) data.errors[section]?.let { item { Text(it) } }
+                if (events.isEmpty() || chosen != null && byDay.keys.none { it.toString() == chosen }) item {
+                    ShadowEmptyState(Mark.Travel, if (chosen == null) "尚未安排行程或记录到访。" else "所选日期还没有安排行程或记录到访。")
+                }
                 for ((date, entries) in byDay) {
                     if (selectedDay != null && (date?.toString() ?: "undated") != selectedDay) continue
                     item { TravelHeading(date?.toString() ?: "日期未记录") }

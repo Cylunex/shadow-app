@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -108,13 +109,16 @@ class LifeReviewActivity : ComponentActivity() {
 
 @Composable private fun SectionHeading(title:String) { Text(title,style=MaterialTheme.typography.titleLarge) }
 @Composable internal fun ReviewRow(title:String, info:String, onClick:(()->Unit)?=null) {
-    val content: @Composable ()->Unit = {
-        Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
-            Text(title,style=MaterialTheme.typography.titleMedium)
-            if (info.isNotBlank()) Text(info,style=MaterialTheme.typography.bodyMedium)
+    ShadowCard(onClick = onClick, padding = 14.dp) {
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                if (info.isNotBlank()) DataCaption(info)
+            }
+            if (onClick != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.outline)
         }
     }
-    ShadowCard(onClick = onClick, padding = 0.dp) { content() }
 }
 
 @Composable private fun ReviewContent(model: LifeReviewModel, page: ReviewPage, store: LifeReviewStore,
@@ -139,8 +143,9 @@ class LifeReviewActivity : ComponentActivity() {
     }
     when (section) {
         LifeReviewSection.Reviews -> if (!detail) {
-            OutlinedButton(onClick={open(LifeReviewSection.Wellness,null,model.date)}) { Text("比较饮食、睡眠与训练") }
-            OutlinedButton(onClick={open(LifeReviewSection.Weekly,null,model.date)}) { Text("查看每周行动") }
+            LifeShortcutGroup("近期回顾", listOf(LifeShortcut(Mark.Health, "比较饮食、睡眠与训练") {
+                open(LifeReviewSection.Wellness, null, model.date)
+            }, LifeShortcut(Mark.Life, "查看每周行动") { open(LifeReviewSection.Weekly, null, model.date) }))
             for (r in page.rows) ReviewRow("${r.getString("from_on")} 至 ${r.getString("to_on")}",domainLabels(r)) {open(section,r.getString("id"),null)}
             if (page.rows.size==50) Text("当前显示最近 50 份复盘。")
         } else row?.let {
@@ -232,8 +237,7 @@ class LifeReviewActivity : ComponentActivity() {
         }
         LifeReviewSection.Evening -> EveningReview(model,page,project)
         LifeReviewSection.Recovery -> {
-            OutlinedButton(onClick={open(LifeReviewSection.Evening,null,model.date)}){Text("晚间训练与次晨睡眠")}
-            Text("按起床日与时区 ${model.zone.id} 归档")
+            DataCaption("按起床日与时区 ${model.zone.id} 归档")
             for (r in page.rows) {
                 val c=r.optJSONObject("checkin")
                 val info=listOfNotNull(r.optJSONObject("sleep")?.let { "睡眠 ${it.getInt("minutes")} 分钟" },
@@ -241,6 +245,11 @@ class LifeReviewActivity : ComponentActivity() {
                 ReviewRow(r.getString("wake_date"),info.joinToString(" · ").ifEmpty{"填写晨起感受"}) { model.begin(ReviewEdit.Morning,r) }
                 r.optJSONObject("sleep")?.let{night->TextButton(onClick={project(DayRecordTarget("health","sleep_session",night.getString("id"),null))}){Text("查看当晚睡眠阶段")}}
             }
+            LifeShortcutGroup("健康档案", listOf(
+                LifeShortcut(Mark.Health, "晚间训练与次晨睡眠") { open(LifeReviewSection.Evening, null, model.date) },
+                LifeShortcut(Mark.Library, "体检指标") { open(LifeReviewSection.Labs, null, model.date) },
+                LifeShortcut(Mark.Health, "不适记录") { open(LifeReviewSection.Episodes, null, model.date) },
+            ))
         }
         LifeReviewSection.Private -> PrivateHistoryCalendar(page,model.date,LocalDate.now(model.zone),model::selectDay,project)
     }

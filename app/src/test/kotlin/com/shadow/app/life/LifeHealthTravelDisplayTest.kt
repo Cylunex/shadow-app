@@ -154,9 +154,11 @@ class LifeHealthTravelDisplayTest {
         val workspace = JSONObject().put("selected_trip_id",trip).put("trips",JSONArray()).put("places",JSONArray()).put("maps",JSONArray())
         for(key in listOf("visits","tracks","day_plans","segments")) workspace.put(key,JSONArray())
         for(key in listOf("visits","reservations","segments","day_plans","plan_versions","my_runs","members")) detail.put(key,JSONArray())
+        detail.getJSONArray("members").put(JSONObject().put("member_id", "fixture-display").put("role", "owner"))
         detail.getJSONArray("day_plans").put(plan); detail.getJSONArray("reservations").put(booking); detail.getJSONArray("segments").put(unknown)
         serve({ uri -> when(uri.path) {
-            "/api/capabilities" -> JSONObject().put("subject_id","fixture-display").put("capabilities", JSONArray().put(JSONObject().put("name","travel.workspace")))
+            "/api/capabilities" -> JSONObject().put("subject_id","fixture-display").put("capabilities", JSONArray().put(JSONObject().put("name","travel.workspace"))
+                .put(JSONObject().put("name", "travel.set_day_plan")))
             "/api/travel/workspace" -> workspace
             else -> detail
         } }) { owner ->
@@ -165,13 +167,21 @@ class LifeHealthTravelDisplayTest {
                 ui.onNodeWithText("海岸列车").assertIsDisplayed()
                 ui.onNodeWithText("港口步道").assertIsDisplayed()
                 shot(scenario,"life-trip-itinerary.png")
-                ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("日期未记录"))
+                val itinerary = ui.onNode(hasScrollToIndexAction() and
+                    SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange))
+                itinerary.performScrollToNode(hasText("日期未记录"))
                 ui.onNodeWithText("日期未记录").assertIsDisplayed()
-                val itinerary = ui.onNode(hasScrollToIndexAction())
                 itinerary.performScrollToNode(hasText("未定日期"))
                 ui.onNodeWithText("未定日期").performClick()
                 itinerary.performScrollToNode(hasText("日期未记录"))
                 ui.onNodeWithText("海岸列车").assertDoesNotExist()
+                itinerary.performScrollToNode(hasText("12/1"))
+                ui.onNodeWithText("12/1").performClick()
+                ui.onNodeWithText("所选日期还没有安排行程或记录到访。").assertIsDisplayed()
+                ui.onNodeWithText("安排停留").performClick()
+                ui.onNodeWithText("2026年12月1日", substring = true).assertIsDisplayed()
+                ui.onNodeWithContentDescription("返回").performClick()
+                ui.onNodeWithText("12/1").assertIsSelected()
                 itinerary.performScrollToNode(hasText("11/30"))
                 ui.onNodeWithText("11/30").performClick()
                 itinerary.performScrollToNode(hasText("海岸列车"))

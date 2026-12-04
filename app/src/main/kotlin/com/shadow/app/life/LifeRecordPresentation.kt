@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -30,7 +31,8 @@ internal fun JSONObject.lifeProgress(key: String): LifeProgress? {
 internal sealed interface CollectionPreview {
     data class Money(val amount: String?, val type: String?) : CollectionPreview
     data class Project(val goal: String?, val actions: LifeProgress?, val milestones: LifeProgress?) : CollectionPreview
-    data class Item(val location: String?, val returnBy: String?, val warranty: String?) : CollectionPreview
+    data class Item(val location: String?, val returnBy: String?, val warranty: String?,
+        val returnStatus: String? = null, val warrantyStatus: String? = null) : CollectionPreview
     data class Library(val type: String, val source: String?, val excerpt: String?) : CollectionPreview
     data class Event(val domain: String) : CollectionPreview
 }
@@ -110,6 +112,11 @@ internal fun recordKindTitle(kind: String) = when (kind) {
                     if (location.isNotEmpty()) DataCaption(location)
                     data.returnBy?.let { Text("可退至 $it", style = MaterialTheme.typography.bodyMedium) }
                     data.warranty?.let { DataCaption("保修至 $it") }
+                    val due = listOfNotNull(
+                        deadlineLabel(data.returnStatus, "退货期限"), deadlineLabel(data.warrantyStatus, "保修期限"),
+                    )
+                    if (due.isNotEmpty()) Text(due.joinToString(" · "), style = MaterialTheme.typography.labelMedium,
+                        color = Mark.Money.ink)
                 }
                 is CollectionPreview.Library -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (preview != null) preview() else com.shadow.app.MarkTile(Mark.Library, 36.dp)
@@ -140,6 +147,12 @@ internal fun recordKindTitle(kind: String) = when (kind) {
             }
         }
     }
+}
+
+private fun deadlineLabel(status: String?, period: String) = when (status) {
+    "today" -> "${period}今天截止"
+    "soon" -> "${period}即将截止"
+    else -> null
 }
 
 private val androidPackage = Regex("""[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+""")
@@ -196,7 +209,7 @@ internal fun collectionBands(rows: List<CollectionRow>, pairImages: Boolean): Li
 }
 
 @Composable internal fun LibraryImageTile(row: CollectionRow, thumbnail: (@Composable (String, Modifier) -> Unit)?, open: (() -> Unit)?) {
-    val tap = open?.let { Modifier.clickable(onClick = it) } ?: Modifier
+    val tap = open?.let { Modifier.clickable(role = Role.Button, onClick = it) } ?: Modifier
     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(tap.fillMaxWidth()) {
             Box(Modifier.fillMaxWidth().aspectRatio(1.45f), contentAlignment = Alignment.Center) {

@@ -2,6 +2,7 @@ package com.shadow.app.life
 
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
+import com.shadow.app.ShadowCard
 
 import com.shadow.app.ShadowTextField
 
@@ -128,17 +129,23 @@ class LifeImportActivity : ComponentActivity() {
                             m.fileId != null || m.batchId != null -> Unit
                             creating -> item { ImportSourcePage(m) { picker.launch(arrayOf("*/*")) } }
                             else -> {
-                                item { Button(onClick={ creating=true },enabled=!m.busy) { Text("选择账单并导入") } }
-                                item { OutlinedButton(onClick = { monthly = true }) { Text("按月核对账单") } }
-                                item { Text("导入历史",style=MaterialTheme.typography.titleLarge) }
+                                item {
+                                    ShadowCard(padding = 14.dp) {
+                                        LifeSectionTitle("账单处理")
+                                        Button(onClick = { creating = true }, enabled = !m.busy) { Text("选择账单并导入") }
+                                        OutlinedButton(onClick = { monthly = true }) { Text("按月核对账单") }
+                                    }
+                                }
+                                item { LifeSectionTitle("导入历史") }
                                 if (!m.busy && m.error==null && m.history.isEmpty()) item { ShadowEmptyState(Mark.Money, "当前生活账号还没有导入批次。") }
                                 items(m.history,key={ it.getString("id") }) { h ->
                                     OutlinedCard(onClick={ target(batch=h.getString("id")) },modifier=Modifier.fillMaxWidth()) {
                                         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                                             Text(h.getString("source_name"),style=MaterialTheme.typography.titleMedium)
-                                            Text(listOfNotNull(importAt(h.getString("created_at")),importPlatforms[h.importText("platform")],h.importText("source_account")?.takeUnless { it=="default" }).joinToString(" · "))
-                                            Text(importCounts(h))
-                                            if(h.optInt("duplicates")>0) Text("重复提示 ${h.getInt("duplicates")} 笔")
+                                            DataCaption(listOfNotNull(importAt(h.getString("created_at")),importPlatforms[h.importText("platform")],h.importText("source_account")?.takeUnless { it=="default" }).joinToString(" · "))
+                                            if (h.getInt("pending") > 0) Text("待核对 ${h.getInt("pending")} 笔", style = MaterialTheme.typography.titleMedium, color = Mark.Money.ink)
+                                            DataCaption(importCounts(h, includePending = false))
+                                            if(h.optInt("duplicates")>0) DataCaption("重复提示 ${h.getInt("duplicates")} 笔")
                                         }
                                     }
                                 }
@@ -161,8 +168,9 @@ class LifeImportActivity : ComponentActivity() {
     }
 }
 private fun importAt(s: String) = runCatching { Instant.parse(s).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) }.getOrDefault(s)
-internal fun importCounts(j: JSONObject) = buildList {
-    add("共 ${j.getInt("total")} 笔"); add("待核对 ${j.getInt("pending")}")
+internal fun importCounts(j: JSONObject, includePending: Boolean = true) = buildList {
+    add("共 ${j.getInt("total")} 笔")
+    if (includePending) add("待核对 ${j.getInt("pending")}")
     if(j.optInt("invalid")>0) add("需补全 ${j.getInt("invalid")}")
     add("已记账 ${j.getInt("confirmed")}"); if(j.optInt("ignored")>0) add("已忽略 ${j.getInt("ignored")}")
 }.joinToString(" · ")

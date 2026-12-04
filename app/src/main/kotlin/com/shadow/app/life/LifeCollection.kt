@@ -52,6 +52,7 @@ internal data class CollectionRow(
     val previewData: CollectionPreview? = null, val date: String? = null, val state: String? = null,
     val kindLabel: String? = null, val supporting: String? = null,
     val key: String = (target?.domain ?: "library") + "/" + (target?.kind ?: "library_item") + "/" + id,
+    val rawState: String? = null,
 )
 internal data class CollectionPage(val rows: List<CollectionRow>, val next: String?, val limited: Boolean, val cachedAt: Long? = null)
 
@@ -68,6 +69,9 @@ private fun JSONObject.stringOrNull(key: String) = if (isNull(key)) null else ge
 
 internal fun LifeCollection.page(data: JSONObject, query: String): CollectionPage {
     val items = data.getJSONArray("items")
+    val itemAttention = if (this == LifeCollection.Items) {
+        data.optJSONObject("attention")?.reviewRows("items").orEmpty().associateBy { it.getString("item_id") }
+    } else emptyMap()
     val rows = (0 until items.length()).mapNotNull { i ->
         val item = items.getJSONObject(i)
         val sourceTitle = item.getString(if (this == LifeCollection.Items) "name" else "title")
@@ -105,7 +109,9 @@ internal fun LifeCollection.page(data: JSONObject, query: String): CollectionPag
             this == LifeCollection.Plans -> CollectionPreview.Project(item.stringOrNull("goal"), item.lifeProgress("actions"), item.lifeProgress("milestones"))
             this == LifeCollection.Items -> CollectionPreview.Item(item.optJSONArray("location_path")?.let { path ->
                 (0 until path.length()).map { path.getString(it) }.joinToString(" › ").ifBlank { null }
-            } ?: item.stringOrNull("location"), item.stringOrNull("return_by"), item.stringOrNull("warranty_ends_on"))
+            } ?: item.stringOrNull("location"), item.stringOrNull("return_by"), item.stringOrNull("warranty_ends_on"),
+                itemAttention[id]?.optJSONObject("return_window")?.stringOrNull("state"),
+                itemAttention[id]?.optJSONObject("warranty")?.stringOrNull("state"))
             kind == "library_item" -> {
                 val type = preview?.stringOrNull("item_type")
                 val typeName = libraryTypes.values.find { type in it.second.split(',') }?.first ?: type ?: "资料"
@@ -116,9 +122,21 @@ internal fun LifeCollection.page(data: JSONObject, query: String): CollectionPag
         CollectionRow(id, title, details, target.takeIf { it.path != null },
             sourceDomain == "library" && kind == "library_item" && id.matches(Regex("library_[a-zA-Z0-9_-]{1,120}")), item.stringOrNull("batch_id"),
             preview?.stringOrNull("image_version_id")?.takeIf { it.matches(Regex("[a-z][a-z0-9_]{7,127}")) },
-            previewData, date, lifeRecordLabel(rawState), kindLabel, supporting, "$sourceDomain/$kind/$id")
+            previewData, date, lifeRecordLabel(rawState), kindLabel, supporting, "$sourceDomain/$kind/$id", rawState)
     }
     val next = data.stringOrNull("next_cursor")
     require(next == null || next.length <= 1000)
     return CollectionPage(rows, next, data.optBoolean("truncated") || this == LifeCollection.Plans && items.length() == 50)
+}
+
+internal enum class CollectionFocus(val title: String) {
+    All("全部"), Active("进行中"), Owned("持有中"), Return("退货临期"), Warranty("保修临期");
+
+    fun includes(row: CollectionRow) = when (this) {
+        All -> true
+        Active -> row.rawState == "active"
+        Owned -> row.rawState == "owned"
+        Return -> (row.previewData as? CollectionPreview.Item)?.returnStatus in setOf("today", "soon")
+        Warranty -> (row.previewData as? CollectionPreview.Item)?.warrantyStatus in setOf("today", "soon")
+    }
 }

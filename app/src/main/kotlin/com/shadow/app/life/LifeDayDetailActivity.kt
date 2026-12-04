@@ -9,7 +9,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
@@ -226,9 +225,13 @@ class LifeDayDetailActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        if (session != null) {
-                            items(record.links) { (label, next) ->
-                                TextButton(onClick = { launchChild(LifeDayDetailActivity.intent(this@LifeDayDetailActivity, session, next)) }) { Text(label) }
+                        if (session != null && record.links.isNotEmpty()) {
+                            item {
+                                LifeShortcutGroup("关联记录", record.links.map { (label, next) ->
+                                    LifeShortcut(lifeDomainMark(next.domain), label) {
+                                        launchChild(LifeDayDetailActivity.intent(this@LifeDayDetailActivity, session, next))
+                                    }
+                                })
                             }
                         }
 

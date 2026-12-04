@@ -14,7 +14,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -27,6 +26,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowRow
 import java.time.ZoneId
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
@@ -116,14 +116,18 @@ class LifePersonalActivity : ComponentActivity() {
                                 }
                             }
                             group == null -> itemsIndexed(model.groups) { index,item ->
-                                ListItem(headlineContent = { Text(item.title) },
-                                    supportingContent = { Text(item.actions.take(3).joinToString(" · ") { it.title }) },
-                                    modifier = Modifier.clickable { model.openGroup(index) })
+                                ShadowCard(padding = 12.dp) {
+                                    ShadowRow(lifeFeatureMark(item.title), item.title, item.actions.take(3).joinToString(" · ") { it.title },
+                                        titleMaxLines = 3, open = { model.openGroup(index) })
+                                }
                             }
                             step == null -> {
                                 if (model.pickedTitle.isNotEmpty()) item { Text("已选 · ${model.pickedTitle}") }
                                 itemsIndexed(group.actions) { index,item ->
-                                    ListItem(headlineContent = { Text(item.title) },modifier = Modifier.clickable { model.openAction(index) })
+                                    ShadowCard(padding = 12.dp) {
+                                        ShadowRow(lifeFeatureMark(group.title), item.title, titleMaxLines = 3,
+                                            open = { model.openAction(index) })
+                                    }
                                 }
                             }
                             else -> {

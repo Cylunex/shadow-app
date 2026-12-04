@@ -182,10 +182,18 @@ internal fun LazyListScope.managedItem(row: JSONObject, begin: (ManagedEdit, JSO
 
 internal fun LazyListScope.managedProject(row: JSONObject, begin: (ManagedEdit, JSONObject?) -> Unit, busy: Boolean) {
     item {
-        Text(row.getString("goal"))
-        Text(listOf(projectStates[row.getString("state")],row.managedText("starts_on"),row.managedText("ends_on"))
-            .filterNotNull().filter(String::isNotBlank).joinToString(" · "),color = MaterialTheme.colorScheme.onSurfaceVariant)
-        TextButton(onClick = { begin(ManagedEdit.Project,null) },enabled = !busy) { Text("编辑项目资料") }
+        ShadowCard(padding = 16.dp) {
+            val status = projectStates[row.getString("state")]
+            val starts = row.managedText("starts_on").ifBlank { null }
+            val ends = row.managedText("ends_on").ifBlank { null }
+            DataCaption(listOfNotNull(status, starts?.let { "开始 $it" }, ends?.let { "截止 $it" }).joinToString(" · "))
+            val goal = row.getString("goal")
+            if (goal.isNotBlank()) {
+                Text("项目目标", style = MaterialTheme.typography.titleMedium)
+                Text(goal)
+            }
+            TextButton(onClick = { begin(ManagedEdit.Project, null) }, enabled = !busy) { Text("编辑项目资料") }
+        }
     }
     for ((group, edit, states) in listOf(Triple("milestones",ManagedEdit.Milestone,milestoneStates),Triple("actions",ManagedEdit.Action,actionStates))) {
         val children = row.children(group)

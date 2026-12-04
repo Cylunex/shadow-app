@@ -1,6 +1,9 @@
 package com.shadow.app.life
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -13,12 +16,27 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.shadow.app.Mark
 import com.shadow.app.MarkTile
+import com.shadow.app.MarkIcon
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowRow
 import com.shadow.app.ShadowRowDivider
 import com.shadow.app.cardEdge
 
 internal data class LifeShortcut(val mark: Mark, val title: String, val open: () -> Unit)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable internal fun LifeActionPanel(primary: LifeShortcut, secondary: List<LifeShortcut>, modifier: Modifier = Modifier) {
+    ShadowCard(modifier, padding = 12.dp) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = primary.open) {
+                MarkIcon(primary.mark, Modifier.size(17.dp), LocalContentColor.current)
+                Spacer(Modifier.width(6.dp))
+                Text(primary.title)
+            }
+            for (action in secondary) FilledTonalButton(onClick = action.open) { Text(action.title) }
+        }
+    }
+}
 
 @Composable internal fun LifeSectionTitle(title: String, modifier: Modifier = Modifier) {
     Text(title, modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)

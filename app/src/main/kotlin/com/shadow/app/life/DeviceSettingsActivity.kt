@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.Mark
+
 import com.shadow.app.ShadowCard
 
 import com.shadow.app.ShadowTextField
@@ -427,9 +429,13 @@ class DeviceSettingsActivity : ComponentActivity() {
         LazyColumn(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item { FilledTonalButton(onClick = onSyncDetails) { Text("同步状态与离线队列") } }
             item {
-                DeviceSection("蓝牙体脂秤") {
+                ShadowCard(padding = 12.dp) {
+                    com.shadow.app.ShadowRow(Mark.Library, "同步状态与离线队列", titleMaxLines = 2, open = onSyncDetails)
+                }
+            }
+            item {
+                DeviceSection("蓝牙体脂秤", Mark.Scale) {
                     Text(scale?.message ?: if (devices.scaleActive) "上次测量已中断，可重新开始。" else devices.scaleMessage)
                     if (devices.scaleMeasurementSubject == owner.subject) devices.scaleLastWeight?.let { Text("上次读数  ${it.decimalText()} kg") }
                     if (scale != null) OutlinedButton(onClick = { onControl(DeviceCapture.Scale, true) }, enabled = scale.stage != "reading") { Text("停止扫描") }
@@ -445,7 +451,7 @@ class DeviceSettingsActivity : ComponentActivity() {
                 }
             }
             item {
-                DeviceSection("录音") {
+                DeviceSection("录音", Mark.Library) {
                     if (recording && LifeRecordingState.message.isNotBlank()) Text(LifeRecordingState.message)
                     if (recordState == "recording" || recordState == "paused") {
                         Button(onClick = { onRecordingPause(recordState == "recording") }) {
@@ -460,7 +466,7 @@ class DeviceSettingsActivity : ComponentActivity() {
                 }
             }
             item {
-                DeviceSection("停留地点") {
+                DeviceSection("停留地点", Mark.Travel) {
                     if (locationOwner && LifeLocationState.message.isNotBlank()) Text(LifeLocationState.message)
                     if (locationRunning) OutlinedButton(onClick = { onControl(DeviceCapture.Location, true) }) { Text("结束地点记录") }
                     else {
@@ -473,12 +479,12 @@ class DeviceSettingsActivity : ComponentActivity() {
             }
             item { DeviceSection("应用与付款采集") { captureSettings() } }
             if (healthAvailable) item {
-                DeviceSection("Health Connect") {
+                DeviceSection("Health Connect", Mark.Health) {
                     OutlinedButton(onClick = onHealth) { Text("授权并同步") }
                 }
             }
             if (samsungAvailable) item {
-                DeviceSection("Samsung Health") {
+                DeviceSection("Samsung Health", Mark.Health) {
                     Text(devices.samsungMessage)
                     OutlinedButton(onClick = { onSamsung(false) }, enabled = !devices.samsungReading) { Text("连接 Samsung Health") }
                     TextButton(onClick = { onSamsung(true) }, enabled = !devices.samsungReading) { Text("恢复已授权的同步") }
@@ -570,10 +576,13 @@ private fun scaleBirthdayIso(input: String): String {
     }
 }
 
-@Composable internal fun DeviceSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+@Composable internal fun DeviceSection(title: String, mark: Mark? = null, content: @Composable ColumnScope.() -> Unit) {
     ShadowCard(padding = 0.dp) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                mark?.let { com.shadow.app.MarkTile(it, 32.dp) }
+                Text(title, style = MaterialTheme.typography.titleMedium)
+            }
             content()
         }
     }

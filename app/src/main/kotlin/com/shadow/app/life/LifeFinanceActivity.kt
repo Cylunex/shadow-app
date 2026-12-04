@@ -137,16 +137,15 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
     }
     if(s==LifeFinanceSection.Overview){
         LedgerOverview(p.body, { currency, category, day -> ledger(LedgerFilter(model.period, currency, category, day)) }) {
-            var expanded by remember { mutableStateOf(false) }
-            FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                val primary = listOf(LifeFinanceSection.Budgets, LifeFinanceSection.Stats)
-                for (tool in primary) OutlinedButton(onClick = { open(tool,null,null) }) { Text(tool.title) }
-                Box {
-                    TextButton(onClick = { expanded = true }) { Text("更多") }
-                    DropdownMenu(expanded,onDismissRequest = { expanded = false }) {
-                        for (tool in LifeFinanceSection.entries.filter { it != s && it !in primary })
-                            DropdownMenuItem(text = { Text(tool.title) },onClick = { expanded = false; open(tool,null,null) })
-                    }
+            var expanded by rememberSaveable { mutableStateOf(false) }
+            val main = listOf(LifeFinanceSection.Budgets to Mark.Money, LifeFinanceSection.Stats to Mark.Investment,
+                LifeFinanceSection.Foreign to Mark.Travel)
+            LifeShortcutGrid(main.map { (tool, mark) -> LifeShortcut(mark, tool.title) { open(tool, null, null) } })
+            Box {
+                OutlinedButton(onClick = { expanded = true }) { Text("更多消费规划") }
+                DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                    for (tool in LifeFinanceSection.entries.filter { it != s && main.none { (page, _) -> page == it } })
+                        DropdownMenuItem(text = { Text(tool.title) }, onClick = { expanded = false; open(tool, null, null) })
                 }
             }
         }

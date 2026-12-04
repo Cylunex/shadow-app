@@ -4,6 +4,8 @@ import com.shadow.app.ShadowEmptyState
 
 import com.shadow.app.Mark
 import com.shadow.app.MarkTile
+import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowRow
 import com.shadow.app.ShadowSearchBar
 
 import android.content.Context
@@ -13,10 +15,8 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Search
@@ -91,6 +91,12 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
     var expanded by rememberSaveable {mutableStateOf("")}
     val query=input.trim()
     val matching=remember(services,query){services.filter{it.matches(query)}}
+    val featured = remember(matching, query) {
+        query.takeIf(String::isNotEmpty)?.let { term ->
+            matching.firstOrNull { it.title.equals(term, ignoreCase = true) }
+                ?: matching.firstOrNull { it.title.startsWith(term, ignoreCase = true) }
+        }
+    }
     var rows by remember(session,query){mutableStateOf(emptyList<CollectionRow>())}
     var after by remember(session,query){mutableStateOf<String?>(null)}
     var next by remember(session,query){mutableStateOf<String?>(null)}
@@ -143,7 +149,7 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
         }
     }
     val colors = MaterialTheme.colorScheme
-    val groups = remember(matching) { matching.groupBy { it.group } }
+    val groups = remember(matching, featured) { matching.filterNot { it.key == featured?.key }.groupBy { it.group } }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回生活") }
@@ -154,6 +160,12 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (query.isNotEmpty()) {
                     val noResults = !busy && error == null && next == null && rows.isEmpty() && matching.isEmpty()
+                    if (featured != null) item(key = "featured/${featured.key}") {
+                        ShadowCard(padding = 12.dp) {
+                            ShadowRow(lifeFeatureMark(featured.group), featured.title, note = featured.group, titleMaxLines = 3,
+                                open = { open(featured.route(context, session, date)) })
+                        }
+                    }
                     if (!noResults) item { Text("业务记录", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium) }
                     if (cachedAt != null) item {
                         LifeOfflineLabel(cachedAt)
@@ -176,7 +188,9 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
                         }
                     }
                     if (!noResults) {
-                        item { Text("功能入口", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium) }
+                        if (groups.isNotEmpty() || matching.isEmpty()) {
+                            item { Text("功能入口", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium) }
+                        }
                         if (matching.isEmpty()) item { ShadowEmptyState(Mark.Life, "没有匹配的功能。") }
                     }
                 }
@@ -186,17 +200,7 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
                             style = MaterialTheme.typography.labelLarge, color = colors.primary)
                         else {
                             val isOpen = expanded == group
-                            val mark = when (group) {
-                                "饮食", "厨房" -> Mark.Meal
-                                "健康", "健康与复盘", "健康与饮食" -> Mark.Health
-                                "财务", "通知" -> Mark.Money
-                                "设备" -> Mark.Scale
-                                "旅行" -> Mark.Travel
-                                "快速记录" -> Mark.Quick
-                                "生活助手" -> Mark.Assistant
-                                "采集", "浏览" -> Mark.Library
-                                else -> Mark.Life
-                            }
+                            val mark = lifeFeatureMark(group)
                             Surface(onClick = { expanded = if (isOpen) "" else group },
                                 modifier = Modifier.fillMaxWidth().semantics { stateDescription = if (isOpen) "已展开" else "已收起" },
                                 shape = MaterialTheme.shapes.medium,
@@ -217,12 +221,25 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
                         }
                     }
                     if (query.isNotEmpty() || expanded == group) items(entries, key = { it.key }) { feature ->
-                        ListItem(headlineContent = { Text(feature.title) },
-                            trailingContent = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null) },
-                            modifier = Modifier.clickable { open(feature.route(context, session, date)) })
+                        ShadowCard(padding = 12.dp) {
+                            ShadowRow(lifeFeatureMark(group), feature.title, titleMaxLines = 3,
+                                open = { open(feature.route(context, session, date)) })
+                        }
                     }
                 }
             }
         }
     }
+}
+
+internal fun lifeFeatureMark(group: String): Mark = when (group) {
+    "饮食", "厨房", "门店食品库" -> Mark.Meal
+    "健康", "健康与复盘", "健康与饮食", "体检项目对照", "不适发作", "路线与训练复盘" -> Mark.Health
+    "财务", "通知", "售后与消费来源" -> Mark.Money
+    "设备" -> Mark.Scale
+    "旅行", "旅行小记与票据" -> Mark.Travel
+    "快速记录" -> Mark.Quick
+    "生活助手" -> Mark.Assistant
+    "采集", "浏览", "资料筛选", "精选录音" -> Mark.Library
+    else -> Mark.Life
 }

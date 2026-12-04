@@ -132,6 +132,42 @@ class LifeValueDisplayTest {
         }
     }
 
+    @Test fun trainingHistoryRestoresItsLoadedPageAndPositionAfterSwitchingTabs() {
+        withLife({ uri ->
+            if (uri.path != "/api/health") null else {
+                val kind = uri.getQueryParameter("q") ?: error("训练类型缺失")
+                val later = uri.getQueryParameter("cursor") == "history-page-2"
+                val start = if (later) 20 else 1
+                val end = if (later) 35 else 19
+                val rows = (start..end).map { index ->
+                    JSONObject().put("id", "health_${kind}_$index").put("kind", kind)
+                        .put("title", if (kind == "workout_plan") "计划 $index" else "训练 $index")
+                        .put("state", "active").put("happened_on", day.toString())
+                }
+                JSONObject().put("items", JSONArray(rows)).put("next_cursor",
+                    if (kind == "workout_session" && !later) "history-page-2" else JSONObject.NULL)
+            }
+        }) { owner ->
+            ActivityScenario.launch<LifeTrainingActivity>(LifeTrainingActivity.intent(app, owner)).use { scene ->
+                waitForText("计划 1")
+                ui.onNodeWithText("训练历史").performClick()
+                waitForText("训练 1")
+                val list = ui.onNode(hasScrollToIndexAction())
+                list.performScrollToNode(hasText("更多记录"))
+                ui.onNodeWithText("更多记录").performClick()
+                ui.waitUntil(8_000) { ui.onAllNodesWithText("训练 20").fetchSemanticsNodes().isNotEmpty() }
+                list.performScrollToNode(hasText("训练 30"))
+                ui.onNodeWithText("训练 30").assertIsDisplayed()
+                ui.onNodeWithText("我的计划").performClick()
+                waitForText("计划 1")
+                ui.onNodeWithText("训练历史").performClick()
+                waitForText("训练 30")
+                ui.onNodeWithText("训练 30").assertIsDisplayed()
+                screenshot(scene, "life-training-history-restored.png")
+            }
+        }
+    }
+
     @Test fun comparablePriceFilterFindsOlderRecordsAndKeepsTheUnfilteredListAvailable() {
         withLife({ uri -> if (uri.path != "/api/life/purchase-prices") null else {
             val older = uri.getQueryParameter("before_id") == "item_recent"

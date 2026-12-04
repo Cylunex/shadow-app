@@ -201,7 +201,11 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             "archive"->item{archive();CaptureQueuePanel(model,owner,w)}
             "search"->item{Text("当前服务未提供来源搜索。")}
             "recordings"->{
-                item { OutlinedButton(onClick = devices) { Text("录音与设备") } }
+                item {
+                    ShadowCard(padding = 12.dp) {
+                        ShadowRow(Mark.Library, "录音与设备", open = devices)
+                    }
+                }
                 if(w.travelRows("recordings").isEmpty())item{ShadowEmptyState(Mark.Library, "当天没有录音片段。")}
                 items(w.travelRows("recordings"), key = { "recording/" + it.getString("id") }) { r ->
                     CaptureIntervalCard(r, model.zone, captureState[r.getString("state")]) { open("recording",r.getString("id")) }
@@ -226,7 +230,13 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     }}
                 model.partial["activities"]?.let{item{JournalError(it,model::resume)}}
                 model.activity?.let{a->
-                    item{Text("应用使用 ${a.getLong("usage_seconds")/60} 分钟 · 共 ${a.getInt("total")} 条已采集活动")}
+                    item {
+                        ShadowCard(padding = 14.dp) {
+                            LifeSectionTitle("当天的采集活动")
+                            ValueFacts(listOf("应用使用" to "${a.getLong("usage_seconds") / 60} 分钟",
+                                "已采集活动" to "${a.getInt("total")} 条"))
+                        }
+                    }
                     if (a.travelRows("items").isEmpty()) item { ShadowEmptyState(Mark.Library, "当天没有已采集的活动。") }
                     items(a.travelRows("items"), key = { "activity/" + it.getString("id") }) { r ->
                         CaptureIntervalCard(r, model.zone, activityKinds[r.getString("kind")]) { open("activity_capture",r.getString("id")) }
@@ -242,7 +252,10 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     "已关联账目" -> row.travelText("record_id") != null
                     else -> true
                 } }
-                item { TravelTabs(listOf("全部订单","待核对","已关联账目").associateWith { it }, orderFilter) { orderFilter = it } }
+                item {
+                    if (orders.isNotEmpty()) DataCaption("当天已加载 ${orders.size} 份订单材料")
+                    TravelTabs(listOf("全部订单","待核对","已关联账目").associateWith { it }, orderFilter) { orderFilter = it }
+                }
                 if (shown.isEmpty()) item {
                     ShadowEmptyState(Mark.Money, if (orders.isEmpty()) "当天没有订单材料。" else "当天没有符合筛选条件的订单。")
                 }

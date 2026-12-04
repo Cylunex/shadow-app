@@ -274,6 +274,7 @@ class LifeInboxActivity : ComponentActivity() {
     val subjectId = account?.subjectId ?: lastSubjectId
     var showSettings by rememberSaveable(accountId, subjectId) { mutableStateOf(false) }
     var unreadOnly by rememberSaveable(accountId, subjectId) { mutableStateOf(false) }
+    var syncOnly by rememberSaveable(accountId, subjectId) { mutableStateOf(false) }
     if (account != null) {
         SideEffect { lastAccountId = account.accountId; lastSubjectId = account.subjectId }
         state.preferencePending?.takeIf { it.receipt == ReadReceipt.Waiting }?.let { pending ->
@@ -306,19 +307,29 @@ class LifeInboxActivity : ComponentActivity() {
             if (showSettings && preferences != null) {
                 item { InboxSettings(preferences, state.preferencePending, state.busy, deviceEnabled, onPermission, inbox::savePreferences) }
             } else {
-                if (state.items.isNotEmpty()) item {
+                if (state.items.isNotEmpty() || unreadOnly || syncOnly) item {
                     val unread = state.items.count { !it.isRead }
+                    val syncing = state.items.count { it.receipt != null }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ShadowFilterChip(!unreadOnly, { unreadOnly = false }, { Text("全部提醒") })
-                        ShadowFilterChip(unreadOnly, { unreadOnly = true }, { Text("未读 · $unread") })
+                        ShadowFilterChip(!unreadOnly && !syncOnly, { unreadOnly = false; syncOnly = false }, { Text("全部提醒") })
+                        ShadowFilterChip(unreadOnly, { unreadOnly = true; syncOnly = false }, { Text("未读 · $unread") })
+                        if (syncing > 0 || syncOnly) ShadowFilterChip(syncOnly, { syncOnly = true; unreadOnly = false }, { Text("待同步 · $syncing") })
                     }
                 }
-                val noticesToShow = if (unreadOnly) state.items.filterNot { it.isRead } else state.items
+                val noticesToShow = when {
+                    syncOnly -> state.items.filter { it.receipt != null }
+                    unreadOnly -> state.items.filterNot { it.isRead }
+                    else -> state.items
+                }
                 if (state.session != null && !state.busy && state.error == null && noticesToShow.isEmpty()) item {
-                    ShadowEmptyState(Mark.Life, if (unreadOnly) "已载入的提醒都已读。" else "还没有生活提醒。")
+                    ShadowEmptyState(Mark.Life, when {
+                        syncOnly -> "已载入的提醒没有待同步操作。"
+                        unreadOnly -> "已载入的提醒都已读。"
+                        else -> "还没有生活提醒。"
+                    })
                 }
                 for ((day, notices) in noticesToShow.groupBy { it.day }) {
-                    if (day != null) item(key = "day-$day") { Text(day.toString(), style = MaterialTheme.typography.titleMedium) }
+                    if (day != null) item(key = "day-$day") { LifeSectionTitle(day.toString()) }
                     items(notices, key = { it.id }) { item ->
                         ShadowCard(padding = 0.dp) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -338,13 +349,13 @@ class LifeInboxActivity : ComponentActivity() {
                                 Text(item.title, style = MaterialTheme.typography.titleMedium)
                                 if (item.body.isNotBlank()) Text(item.body)
                                 item.target?.let { target ->
-                                    TextButton(onClick = { inbox.openTarget(item, onTarget) }) { Text(target.label) }
+                                    OutlinedButton(onClick = { inbox.openTarget(item, onTarget) }) { Text(target.label) }
                                 }
                                 if (item.receipt == ReadReceipt.Failed) {
                                     TextButton(onClick = { inbox.update(item.id, item.action) }, enabled = !state.busy) { Text("重新同步") }
                                 } else if (item.receipt == null) {
                                     val readAction = if (item.isRead) NoticeAction.Unread else NoticeAction.Read
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         TextButton(onClick = { inbox.update(item.id, readAction) }, enabled = !state.busy) { Text(readAction.label) }
                                         var menu by rememberSaveable(item.id) { mutableStateOf(false) }
                                         Box {

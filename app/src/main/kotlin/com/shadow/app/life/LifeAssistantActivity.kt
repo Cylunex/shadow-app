@@ -113,10 +113,17 @@ class LifeAssistantActivity:ComponentActivity() {
                                             }
                                         }
                                     }
-                                    item{ShadowTextField(title,{title=it.take(500)},Modifier.fillMaxWidth(),label={Text("新会话标题（选填）")},singleLine=true)
-                                        Button(enabled=!m.busy && !m.uncertain,onClick={m.create(title){id->title="";go("threads",id)}}){Text("创建会话")}}
+                                    item {
+                                        ShadowCard(padding = 14.dp) {
+                                            ShadowTextField(title, { title = it.take(500) }, Modifier.fillMaxWidth(),
+                                                label = { Text("新会话标题（选填）") }, singleLine = true)
+                                            Button(enabled = !m.busy && !m.uncertain, onClick = { m.create(title) { id -> title = ""; go("threads", id) } }) {
+                                                Text("创建会话")
+                                            }
+                                        }
+                                    }
                                     if(m.uncertain)item{AssistantUnknown(m,true)}
-                                    item{Text("历史会话",style=MaterialTheme.typography.titleLarge)}
+                                    item { LifeSectionTitle("历史会话") }
                                     if(m.threads.isEmpty() && !m.busy && m.error==null)item{ShadowEmptyState(Mark.Assistant, "当前账号还没有可读取的会话。")}
                                     items(m.threads,key={it.getString("id")}){t->
                                         ShadowCard(onClick = { go("threads", t.getString("id")) }, padding = 14.dp) {

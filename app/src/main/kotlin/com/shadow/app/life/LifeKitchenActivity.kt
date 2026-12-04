@@ -124,6 +124,7 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
     val kind = when (tab) { "recipes" -> KitchenKind.Recipe; "lots" -> KitchenKind.Lot; "lists" -> KitchenKind.List; else -> KitchenKind.Plan }
     val records = model.rows[kind].orEmpty()
     var urgentLots by rememberSaveable { mutableStateOf(false) }
+    var pendingShopping by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable(model.search) { mutableStateOf(model.search) }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) { for ((name,label) in tabs)
@@ -184,11 +185,24 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                 }
                 if (urgentLots && urgent == 0) Text("当前批次中没有已到期或七天内到期的食材。")
             }
+            if (kind == KitchenKind.List && records.isNotEmpty()) item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ShadowFilterChip(!pendingShopping, { pendingShopping = false }, { Text("全部清单") })
+                    ShadowFilterChip(pendingShopping, { pendingShopping = true }, { Text("有待买食材") })
+                }
+                if (pendingShopping && records.none { list -> list.kRows("items").any { it.kText("state") == "needed" } }) {
+                    ShadowEmptyState(Mark.Meal, "已加载的购物清单中没有待买食材。")
+                }
+            }
             for (group in order) {
               if (kind == KitchenKind.Lot && urgentLots && group !in setOf("已到期","七天内到期")) continue
               val matches = groups[group] ?: continue
               if (group.isNotEmpty()) item { Text("$group · ${matches.size} 项",style = MaterialTheme.typography.labelLarge) }
-              val ordered = if (kind == KitchenKind.Lot) matches.sortedBy { it.kText("expires_on") } else matches
+              val ordered = when {
+                  kind == KitchenKind.Lot -> matches.sortedBy { it.kText("expires_on") }
+                  kind == KitchenKind.List && pendingShopping -> matches.filter { list -> list.kRows("items").any { it.kText("state") == "needed" } }
+                  else -> matches
+              }
               items(ordered,key = { it.getString("id") }) { row ->
                 val inspect = { open(row.kTarget(kind)) }
                 when (kind) {
@@ -243,15 +257,12 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
     val bought = counts["bought"] ?: 0
     val skipped = counts["skipped"] ?: 0
     ValueEntry(if (open == null) "购物进度" else row.getString("title"), "待买 $needed 项", "已买 $bought 项 · 跳过 $skipped 项",
-        valueFraction(bought.toBigDecimal(), (bought + needed).toBigDecimal()),open = open)
+        valueFraction(bought.toBigDecimal(), (bought + needed).toBigDecimal()), mark = Mark.Meal, open = open)
 }
 
 @Composable private fun KitchenRecordButton(title: String, detail: String, open: () -> Unit) {
-    OutlinedCard(onClick = open,modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp)) {
-            Text(title,style = MaterialTheme.typography.titleMedium)
-            Text(detail,style = MaterialTheme.typography.bodySmall)
-        }
+    ShadowCard(padding = 12.dp) {
+        com.shadow.app.ShadowRow(Mark.Meal, title, note = detail, titleMaxLines = 3, open = open)
     }
 }
 

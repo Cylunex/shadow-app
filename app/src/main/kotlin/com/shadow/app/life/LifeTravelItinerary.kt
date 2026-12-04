@@ -18,8 +18,15 @@ internal data class ItineraryEvent(val day: LocalDate?, val time: LocalTime?, va
     val title: String, val detail: String?, val category: String)
 
 internal fun travelItinerary(data: TravelData): List<ItineraryEvent> = buildList {
+    fun localStamp(value: String?) = value?.let { runCatching { Instant.parse(it).atZone(data.zone) }.getOrNull() }
+    fun endCaption(row: JSONObject, label: String): String? {
+        val start = localStamp(row.travelText("starts_at"))
+        val end = localStamp(row.travelText("ends_at")) ?: return null
+        val time = end.format(itineraryTime)
+        return "$label ${if (start?.toLocalDate() == end.toLocalDate()) time else "${end.toLocalDate()} $time"}"
+    }
     fun addEvent(kind: String, id: String?, title: String, detail: String?, category: String, at: String?, date: String? = null) {
-        val local = at?.let { runCatching { Instant.parse(it).atZone(data.zone) }.getOrNull() }
+        val local = localStamp(at)
         val day = local?.toLocalDate() ?: date?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         add(ItineraryEvent(day, local?.toLocalTime(), kind, id, title, detail, category))
     }
@@ -34,12 +41,26 @@ internal fun travelItinerary(data: TravelData): List<ItineraryEvent> = buildList
     }
     for (r in data.rows("reservations")) {
         val state = r.travelText("state")
+        val type = r.travelText("reservation_type")
+        val hotel = type == "hotel"
         val route = listOfNotNull(r.travelText("origin"), r.travelText("destination")).joinToString(" → ")
-        val detail = listOfNotNull(state?.let { reservationStates[it] ?: it }, r.travelText("service_number"), route.ifBlank { null }).joinToString(" · ")
-        addEvent("reservation", r.getString("id"), r.getString("title"), detail, "预订", r.travelText("starts_at"))
+        val end = endCaption(r, when (type) { "hotel" -> "退房"; "rail", "flight" -> "到达"; else -> "结束" })
+        val detail = listOfNotNull(state?.let { reservationStates[it] ?: it }, r.travelText("service_number"), route.ifBlank { null }, end)
+            .joinToString(" · ")
+        val id = r.getString("id")
+        val title = r.getString("title")
+        addEvent("reservation", id, title, detail, if (hotel) "入住" else "预订", r.travelText("starts_at"))
+        val checkout = r.travelText("ends_at")?.takeIf { hotel && state in setOf("confirmed", "pending", "changed") }
+        val checkinDay = localStamp(r.travelText("starts_at"))?.toLocalDate()
+        val checkoutDay = localStamp(checkout)?.toLocalDate()
+        if (checkinDay != null && checkoutDay != null && checkinDay < checkoutDay) {
+            addEvent("reservation", id, title, reservationStates[state], "退房", checkout)
+        }
     }
-    for (r in data.rows("segments").filter { it.isNull("voided_at") })
-        addEvent("trip_segment", r.getString("id"), travelTitle("trip_segment",r), r.travelText("note"), "交通", r.travelText("starts_at"))
+    for (r in data.rows("segments").filter { it.isNull("voided_at") }) {
+        val detail = listOfNotNull(endCaption(r, "到达"), r.travelText("note")).joinToString(" · ")
+        addEvent("trip_segment", r.getString("id"), travelTitle("trip_segment", r), detail, "交通", r.travelText("starts_at"))
+    }
     for (r in data.rows("connections"))
         addEvent("connection", r.getString("id"), travelTitle("connection",r), r.travelText("travel_minutes")?.let { "预计 $it 分钟" },
             "衔接", r.travelText("departure_at"), r.travelText("plan_date"))
@@ -54,7 +75,7 @@ internal fun travelItinerary(data: TravelData): List<ItineraryEvent> = buildList
 @Composable internal fun ItineraryLine(time: String?, category: String, title: String, detail: String?, open: (() -> Unit)? = null) {
     val mark = when (category) {
         "交通", "衔接" -> Mark.Travel
-        "预订" -> Mark.Investment
+        "预订", "入住", "退房" -> Mark.Investment
         "实际到访", "目的地" -> Mark.Health
         else -> Mark.Life
     }
@@ -81,7 +102,7 @@ internal val itineraryTime: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:
     val packed = items.count { it.optString("state") == "packed" }
     val needed = items.count { it.optString("state") == "needed" }
     val skipped = items.count { it.optString("state") == "skipped" }
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    ShadowCard(padding = 14.dp) {
         Text("已备好 $packed · 待准备 $needed · 跳过 $skipped", style = MaterialTheme.typography.titleSmall)
         if (packed + needed > 0) LinearProgressIndicator(progress = { packed.toFloat() / (packed + needed) }, modifier = Modifier.fillMaxWidth(),
             color = Mark.Travel.ink, trackColor = Mark.Travel.wash, drawStopIndicator = {})

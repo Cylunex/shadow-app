@@ -61,14 +61,24 @@ import org.json.JSONObject
     ValuePanel("原币 · " + r.getString("occurred_on"), lifeMoneyText(r.getString("amount"),r.getString("currency"))) {
         r.reviewText("entry_type")?.let { Text(lifeRecordLabel(it) ?: it) }
     }
-    r.reviewText("base_amount")?.let{Text("参考换算 ${it.decimalText()} ${r.getString("base_currency")} · 汇率 ${r.getString("rate").decimalText()}")
-        r.reviewText("quoted_at")?.let{v->Text("报价时间 $v")};r.reviewText("source_ref")?.let{v->Text("报价来源 $v")}}
     val settlement=r.optJSONObject("settlement")
-    if(settlement!=null){Text("实际结算 ${moneyLine(settlement,"amount")} · ${settlement.getString("settled_on")}");settlement.reviewText("source_ref")?.let{Text("账单来源 $it")}}
-    else if(r.getString("currency")!="CNY")OutlinedButton(onClick={model.start(FinanceEdit.Settlement,r)}){Text("补银行实际结算")}
+    if (settlement != null) {
+        ValuePanel("银行实际结算", moneyLine(settlement, "amount").orEmpty()) {
+            DataCaption(listOfNotNull(settlement.getString("settled_on"), settlement.reviewText("source_ref")?.let { "账单来源 $it" }).joinToString(" · "))
+        }
+    } else if (r.getString("currency") != "CNY") OutlinedButton(onClick = { model.start(FinanceEdit.Settlement, r) }) { Text("补银行实际结算") }
+    r.reviewText("base_amount")?.let { amount ->
+        ValuePanel("报价参考换算", "${amount.decimalText()} ${r.getString("base_currency")}") {
+            DataCaption("汇率 ${r.getString("rate").decimalText()}")
+            r.reviewText("quoted_at")?.let { DataCaption("报价时间 $it") }
+            r.reviewText("source_ref")?.let { DataCaption("报价来源 $it") }
+        }
+    }
     OutlinedButton(onClick={source(DayRecordTarget("money","money_entry",r.getString("id"),null))}){Text("打开原收支记录与卡片")}
     r.reviewText("trip_id")?.let{trip->TextButton(onClick={source(DayRecordTarget("travel","trip",trip,null))}){Text("查看关联旅程")}}
-    for(a in r.reviewRows("allocations")){
+    val allocations = r.reviewRows("allocations")
+    if (allocations.isNotEmpty()) LifeSectionTitle("分摊明细")
+    for(a in allocations){
         val state=a.getString("state")
         ReviewRow(a.getString("participant_label"),a.getString("original_amount").decimalText()+" "+r.getString("currency")+" · "+when(state){"settled"->"已结清";"waived"->"已免除";else->"待结清"})
         if(state=="unsettled")TextButton(onClick={model.start(FinanceEdit.Allocation,r,a)}){Text("更新分摊状态")}

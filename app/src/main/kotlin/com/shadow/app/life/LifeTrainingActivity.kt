@@ -5,6 +5,7 @@ import com.shadow.app.Mark
 
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowFilterChip
+import com.shadow.app.ShadowRow
 
 import android.content.Context
 import android.content.Intent
@@ -18,17 +19,20 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
 import com.shadow.bot.ResourceRef
 import com.shadow.life.ProductSession
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -50,6 +54,7 @@ class LifeTrainingActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent { BotTheme {
+            val pages = rememberSaveableStateHolder()
             BackHandler { model.back(::finish) }
             val title = when (model.screen) {
                 TrainingScreen.Home -> "训练"
@@ -68,7 +73,7 @@ class LifeTrainingActivity : ComponentActivity() {
                         model.receipt != null -> TrainingReceipt(model) { model.back(::finish) }
                         else -> key(model.screen,model.id,owner.generation) {
                             when (model.screen) {
-                                TrainingScreen.Home -> TrainingHome(model)
+                                TrainingScreen.Home -> pages.SaveableStateProvider(libraryOwnerKey(owner, "training")) { TrainingHome(model) }
                                 TrainingScreen.Plan -> model.plan?.let { plan -> TrainingPlanPage(model,plan) {
                                     LifeRecordDiscussion(this@LifeTrainingActivity,owner,ResourceRef("life.workout_plan",plan.id))
                                 } }
@@ -107,30 +112,66 @@ class LifeTrainingActivity : ComponentActivity() {
 @Composable private fun TrainingHome(model: TrainingModel) {
     var history by rememberSaveable { mutableStateOf(false) }
     val kind = if (history) "workout_session" else "workout_plan"
+    val lists = rememberSaveableStateHolder()
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        key(kind) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ShadowFilterChip(!history, { history = false }, { Text("我的计划") })
+            ShadowFilterChip(history, { history = true }, { Text("训练历史") })
+        }
+        lists.SaveableStateProvider(kind) {
             var rows by remember { mutableStateOf(emptyList<JSONObject>()) }
             var next by remember { mutableStateOf<String?>(null) }
-            var cursor by remember { mutableStateOf<String?>(null) }
+            var depth by rememberSaveable { mutableIntStateOf(1) }
+            var loaded by remember { mutableIntStateOf(0) }
             var attempt by remember { mutableIntStateOf(0) }
             var loading by remember { mutableStateOf(true) }
             var failure by remember { mutableStateOf<String?>(null) }
             val seen = remember { mutableSetOf<String>() }
-            LaunchedEffect(cursor,attempt) {
+            LaunchedEffect(depth, attempt) {
                 loading = true; failure = null
                 try {
-                    val page = model.list(kind,cursor)
-                    check(page.next == null || page.next != cursor && page.next !in seen) { "训练分页未能继续。" }
-                    rows = (rows + page.records).distinctBy { it.getString("id") }
-                    cursor?.let { seen.add(it) }; next = page.next
+                    while (loaded < depth && (loaded == 0 || next != null)) {
+                        val cursor = next
+                        val page = model.list(kind, cursor)
+                        check(page.next == null || page.next != cursor && page.next !in seen) { "训练分页未能继续。" }
+                        rows = (rows + page.records).distinctBy { it.getString("id") }
+                        cursor?.let(seen::add)
+                        next = page.next
+                        loaded++
+                    }
+                    depth = loaded
                 } catch (cancel: CancellationException) { throw cancel }
-                catch (problem: Exception) { failure = problem.message ?: "无法读取训练列表。" }
+                catch (problem: Exception) {
+                    if (problem is LifeHttpFailure && problem.status in setOf(401, 403, 404)) {
+                        rows = emptyList()
+                        next = null
+                        seen.clear()
+                        loaded = 0
+                    }
+                    failure = problem.message ?: "无法读取训练列表。"
+                }
                 finally { loading = false }
             }
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item {
-                    JournalDateSelector(model.date, model::selectTrainingDate, step = false)
+            val list = rememberLazyListState()
+            var anchor by rememberSaveable { mutableIntStateOf(0) }
+            var offset by rememberSaveable { mutableIntStateOf(0) }
+            LaunchedEffect(list) {
+                snapshotFlow { !loading && failure == null }.first { it }
+                if (anchor != 0 || offset != 0) {
+                    val count = snapshotFlow { list.layoutInfo.totalItemsCount }.first { it > rows.size }
+                    list.scrollToItem(anchor.coerceAtMost(count - 1), offset)
+                }
+                snapshotFlow { list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset }.collect { (index, pixels) ->
+                    anchor = index
+                    offset = pixels
+                }
+            }
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!history) item("start-training") {
                     ShadowCard(padding = 14.dp) {
+                        LifeSectionTitle("开始训练")
+                        JournalDateSelector(model.date, model::selectTrainingDate, step = false)
                         model.recent?.let { slot ->
                             Button(onClick = { model.navigate(TrainingScreen.Session,slot.substringAfter('/').takeUnless { it == "new" }) }) { Text("继续上次训练") }
                         }
@@ -140,29 +181,23 @@ class LifeTrainingActivity : ComponentActivity() {
                         }
                     }
                 }
-                item {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ShadowFilterChip(!history,{history=false},{Text("我的计划")})
-                        ShadowFilterChip(history,{history=true},{Text("训练历史")})
-                    }
-                }
                 for ((group, groupRows) in rows.groupBy { row ->
                     if (history) row.mealText("happened_on") ?: "日期未记录"
                     else trainingStates[row.mealText("state")] ?: "训练计划"
                 }) {
-                item { Text(group, style = MaterialTheme.typography.titleMedium) }
-                items(groupRows,key = { it.getString("id") }) { row ->
-                    ShadowCard(onClick = { model.navigate(if (history) TrainingScreen.Fact else TrainingScreen.Plan,row.getString("id")) },padding = 14.dp) {
-                        Text(row.getString("title"), style = MaterialTheme.typography.titleMedium)
-                        row.mealText("summary")?.let { DataCaption(it) }
+                    item { Text(group, style = MaterialTheme.typography.titleMedium) }
+                    items(groupRows, key = { it.getString("id") }) { row ->
+                        ShadowCard(padding = 12.dp) {
+                            ShadowRow(Mark.Health, row.getString("title"), note = row.mealText("summary").orEmpty(), titleMaxLines = 3,
+                                open = { model.navigate(if (history) TrainingScreen.Fact else TrainingScreen.Plan, row.getString("id")) })
+                        }
                     }
-                }
                 }
                 item {
                     when {
                         loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
                         failure != null -> JournalError(requireNotNull(failure)) { attempt++ }
-                        next != null -> TextButton(onClick = { cursor = next }) { Text("更多记录") }
+                        next != null -> TextButton(onClick = { depth = loaded + 1 }) { Text("更多记录") }
                         rows.isEmpty() -> ShadowEmptyState(Mark.Health, if (history) "还没有训练记录。" else "还没有训练计划。")
                     }
                 }

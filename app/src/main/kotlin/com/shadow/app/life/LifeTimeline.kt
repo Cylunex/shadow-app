@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -161,6 +162,12 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     Scaffold(topBar = {
         TopAppBar(title = { Text("生活时间线") }, navigationIcon = {
             IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
+        }, actions = {
+            val current = owner
+            if (ready && !identityError && current != null) IconButton(onClick = {
+                val destination = LifeCollectionsActivity.intent(context, current.accountId, current.subjectId, LifeCollection.Search, date = date)
+                if (open != null) open(destination) else context.startActivity(destination)
+            }) { Icon(Icons.Outlined.Search, "搜索生活记录") }
         })
     }) { padding ->
         val session = owner

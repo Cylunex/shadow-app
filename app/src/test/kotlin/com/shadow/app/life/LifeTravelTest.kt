@@ -64,6 +64,23 @@ class LifeTravelTest {
         assertThrows(IllegalStateException::class.java){travelBuild(data,TravelEdit.Day,draft,"subject_traveller")}
         assertThrows(IllegalArgumentException::class.java){data.tripDate("2026-12-04")}
     }
+
+    @Test fun itineraryShowsCrossDayArrivalAndLinksCheckoutToTheSameBooking() {
+        val data = fixture()
+        val stay = data.rows("reservations").single().put("reservation_type", "hotel").put("state", "confirmed")
+            .put("starts_at", "2026-12-01T09:00:00Z").put("ends_at", "2026-12-02T00:00:00Z")
+        data.detail!!.getJSONArray("segments").put(JSONObject().put("id", "segment_coast").put("origin", "港口")
+            .put("destination", "码头").put("starts_at", "2026-12-01T10:00:00Z").put("ends_at", "2026-12-01T13:00:00Z"))
+        val events = travelItinerary(data)
+        val checkin = events.single { it.category == "入住" }
+        val checkout = events.single { it.category == "退房" }
+        assertEquals(checkin.id, checkout.id)
+        assertEquals(checkin.day?.plusDays(1), checkout.day)
+        assertTrue(checkin.detail.orEmpty().contains("退房 2026-12-02"))
+        assertEquals("到达 2026-12-02 01:00", events.single { it.kind == "trip_segment" }.detail)
+        stay.put("state", "cancelled")
+        assertFalse(travelItinerary(data).any { it.category == "退房" })
+    }
     @Test fun modifyExactStopPackItemAndConfirmedBookingWithoutChangingSiblings(){
         val initial=fixture()
         val data=initial.copy(caps=initial.caps+setOf(TravelEdit.Check.cap,TravelEdit.Connection.cap,TravelEdit.Place.cap))

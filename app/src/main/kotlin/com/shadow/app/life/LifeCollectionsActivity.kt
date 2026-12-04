@@ -1,6 +1,10 @@
 package com.shadow.app.life
 
 import com.shadow.app.ShadowEmptyState
+import com.shadow.app.Mark
+import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowRow
+import com.shadow.app.ShadowRowDivider
 
 import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowSearchBar
@@ -13,7 +17,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -88,46 +91,34 @@ class LifeCollectionsActivity : ComponentActivity() {
                     when {
                         failure != null -> JournalError(requireNotNull(failure)) { resumed++ }
                         active == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                        section == null -> LazyColumn {
-                            item { ListItem(headlineContent={Text("全部功能")},supportingContent={Text("查找服务、表单或业务记录")},
-                                modifier=Modifier.fillMaxWidth().clickable{launchChild(LifeFeatureDirectoryActivity.intent(this@LifeCollectionsActivity,active,date))}) }
-                            items(LifeCollection.entries.toList()) { item ->
-                                ListItem(headlineContent = { Text(item.title) }, supportingContent = { Text(item.description) },
-                                    modifier = Modifier.fillMaxWidth().clickable { domain = item })
+                        section == null -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            item {
+                                ShadowCard(padding = 12.dp) {
+                                    ShadowRow(Mark.More, "全部功能", "查找服务、表单或业务记录", open = {
+                                        launchChild(LifeFeatureDirectoryActivity.intent(this@LifeCollectionsActivity, active, date))
+                                    })
+                                    ShadowRowDivider()
+                                    ShadowRow(Mark.Life, LifeCollection.Search.title, LifeCollection.Search.description,
+                                        open = { domain = LifeCollection.Search })
+                                }
+                            }
+                            item {
+                                LifeSectionTitle("按领域查阅", Modifier.padding(bottom = 8.dp))
+                                ShadowCard(padding = 12.dp) {
+                                    LifeCollection.entries.filterNot { it == LifeCollection.Search }.forEachIndexed { index, entry ->
+                                        if (index > 0) ShadowRowDivider()
+                                        ShadowRow(lifeDomainMark(entry.domain), entry.title, entry.description, open = { domain = entry })
+                                    }
+                                }
                             }
                         }
                         else -> pages.SaveableStateProvider(active.accountId + "/" + active.subjectId + "/" + section.name) {
                             CollectionList(section, browse = if (section == LifeCollection.Search) { options, term, cursor ->
                                 readBrowseCollection(app, active, options.path(term,cursor)) { options.page(it,term) }
-                            } else null, actions = {
-                                when {
-                                    selectExpense || ledger != null -> Unit
-                                    section == LifeCollection.Money -> {
-                                        TextButton(onClick = { launchChild(LifeMoneyEntryActivity.intent(this@LifeCollectionsActivity, active, date)) }) { Text("记收支") }
-                                        TextButton(onClick = { launchChild(LifeFinanceActivity.intent(this@LifeCollectionsActivity, active, date = date)) }) { Text("消费规划") }
-                                        TextButton(onClick = { launchChild(LifeImportActivity.intent(this@LifeCollectionsActivity, active)) }) { Text("账单导入") }
-                                        DailyEntryButton(DailyEntry.Purchase, active, date = date, open = launchChild)
-                                        TextButton(onClick = { launchChild(LifeAfterSaleActivity.intent(this@LifeCollectionsActivity, active)) }) { Text("购买售后") }
-                                    }
-                                    section == LifeCollection.Items || section == LifeCollection.Plans -> TextButton(onClick = {
-                                        launchChild(LifeManagedActivity.intent(this@LifeCollectionsActivity, active, section))
-                                    }) { Text(if (section == LifeCollection.Items) "新建物品" else "新建项目") }
-                                    section == LifeCollection.Health -> {
-                                        TextButton(onClick = { launchChild(LifeHealthInsightsActivity.intent(this@LifeCollectionsActivity, active, day = date)) }) { Text("健康与饮食趋势") }
-                                        TextButton(onClick = { launchChild(LifeReviewActivity.intent(this@LifeCollectionsActivity, active, LifeReviewSection.Recovery, date = date)) }) { Text("健康档案") }
-                                        DailyEntryButton(DailyEntry.Measurement, active, date = date, open = launchChild)
-                                        DailyEntryButton(DailyEntry.Workout, active, date = date, open = launchChild)
-                                        TextButton(onClick = { launchChild(LifeTrainingActivity.intent(this@LifeCollectionsActivity, active, date = date)) }) { Text("训练计划") }
-                                    }
-                                    section == LifeCollection.Library -> DailyEntryButton(DailyEntry.Library, active, date = date, open = launchChild)
-                                    section == LifeCollection.Travel -> {
-                                        TextButton(onClick = { launchChild(LifeTravelActivity.intent(this@LifeCollectionsActivity, active)) }) { Text("旅行地图") }
-                                        DailyEntryButton(DailyEntry.Trip, active, date = date, open = launchChild)
-                                        DailyEntryButton(DailyEntry.Visit, active, date = date, open = launchChild)
-                                    }
-                                    else -> Unit
-                                }
-                            }, filteredLibrary = if(section==LifeCollection.Library) ({ query, cursor, type ->
+                            } else null, actions = if (selectExpense || ledger != null || section == LifeCollection.Search) null else ({
+                                CollectionActions(this@LifeCollectionsActivity, section, active, date, launchChild)
+                            }), filteredLibrary = if(section==LifeCollection.Library) ({ query, cursor, type ->
                                 readBrowseCollection(app,active,section.path(query,cursor,libraryType=type)){section.page(it,query)}
                             }) else null, thumbnail={id, size -> LibraryThumbnail(app,active,id,size)}, load = { query, cursor ->
                                 val path = section.path(query, cursor, expensesOnly = selectExpense, ledger = ledger)
@@ -147,6 +138,31 @@ class LifeCollectionsActivity : ComponentActivity() {
     }
 }
 
+@Composable private fun CollectionActions(host: Context, section: LifeCollection, owner: ProductSession,
+    date: java.time.LocalDate, open: (Intent) -> Unit) {
+    val mark = lifeDomainMark(section.domain)
+    fun shortcut(title: String, route: () -> Intent) = LifeShortcut(mark, title) { open(route()) }
+    fun entry(form: DailyEntry) = shortcut(form.label) { LifeDailyEntryActivity.intent(host, owner, form, date = date) }
+    fun review(title: String, page: LifeReviewSection) = shortcut(title) { LifeReviewActivity.intent(host, owner, page, date = date) }
+    val actions = when (section) {
+        LifeCollection.Money -> listOf(shortcut("记收支") { LifeMoneyEntryActivity.intent(host, owner, date) },
+            shortcut("消费规划") { LifeFinanceActivity.intent(host, owner, date = date) },
+            shortcut("账单导入") { LifeImportActivity.intent(host, owner) }, entry(DailyEntry.Purchase),
+            shortcut("购买售后") { LifeAfterSaleActivity.intent(host, owner) })
+        LifeCollection.Health -> listOf(shortcut("健康与饮食趋势") { LifeHealthInsightsActivity.intent(host, owner, day = date) },
+            review("健康档案", LifeReviewSection.Recovery), entry(DailyEntry.Measurement), entry(DailyEntry.Workout),
+            shortcut("训练计划") { LifeTrainingActivity.intent(host, owner, date = date) })
+        LifeCollection.Travel -> listOf(shortcut("旅行地图") { LifeTravelActivity.intent(host, owner).putExtra("mapTab", true) },
+            entry(DailyEntry.Trip), entry(DailyEntry.Visit))
+        LifeCollection.Library -> listOf(entry(DailyEntry.Library))
+        LifeCollection.Items -> listOf(shortcut("新建物品") { LifeManagedActivity.intent(host, owner, section) })
+        LifeCollection.Plans -> listOf(shortcut("新建项目") { LifeManagedActivity.intent(host, owner, section) },
+            review("每周行动", LifeReviewSection.Weekly), review("生活复盘", LifeReviewSection.Reviews))
+        LifeCollection.Search -> return
+    }
+    LifeActionPanel(actions.first(), actions.drop(1), Modifier.padding(vertical = 8.dp))
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CollectionList(section: LifeCollection, actions: (@Composable () -> Unit)? = null, browse: (suspend (LifeBrowseFilter,String,String?) -> CollectionPage)? = null, load: suspend (String, String?) -> CollectionPage,
@@ -158,6 +174,7 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
     var domain by rememberSaveable { mutableStateOf("") }
     var period by rememberSaveable { mutableStateOf(BrowsePeriod.All) }
     var facts by rememberSaveable { mutableStateOf(false) }
+    var attention by rememberSaveable(section) { mutableStateOf(CollectionFocus.All) }
     val filter = LifeBrowseFilter(facts,domain,period)
     var libraryType by rememberSaveable { mutableStateOf<String?>(null) }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
@@ -227,11 +244,23 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
         val galleryColumns = if (with(density) { width.toDp() } >= 320.dp && density.fontScale <= 1.4f) 2 else 1
         val imageOnly = section == LifeCollection.Library && libraryType == "image"
         val columns = if (imageOnly) galleryColumns else 1
-        val content = remember(rows, section, columns) { collectionLayout(section, rows, columns == 2) }
+        val visibleRows = remember(rows, attention) { rows.filter(attention::includes) }
+        val content = remember(visibleRows, section, columns) { collectionLayout(section, visibleRows, columns == 2) }
+        val filters = when (section) {
+            LifeCollection.Items -> listOf(CollectionFocus.All, CollectionFocus.Owned) +
+                listOf(CollectionFocus.Return, CollectionFocus.Warranty).filter { filter ->
+                    attention == filter || rows.any { (it.previewData as? CollectionPreview.Item)?.let { data ->
+                        if (filter == CollectionFocus.Return) data.returnStatus != null else data.warrantyStatus != null
+                    } == true }
+                }
+            LifeCollection.Plans -> listOf(CollectionFocus.All, CollectionFocus.Active)
+            else -> emptyList()
+        }
+        val showAttention = filters.isNotEmpty() && rows.isNotEmpty()
         val showTypes = section == LifeCollection.Library && filteredLibrary != null
         val showActions = actions != null && cachedAt == null && !busy && error == null
         val prefix = listOfNotNull("search", "filters".takeIf { browse != null }, "types".takeIf { showTypes },
-            "offline".takeIf { cachedAt != null }, "actions".takeIf { showActions })
+            "offline".takeIf { cachedAt != null }, "actions".takeIf { showActions }, "attention".takeIf { showAttention })
         if (restore && !busy && anchor >= 0) LaunchedEffect(content, columns) {
             val changed = width != openedWidth || density.fontScale != openedScale
             val key = if (changed) openedKey else firstKey
@@ -279,7 +308,18 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
                     TextButton(onClick = { revision++ }) { Text("重新联网读取") }
                 }
             }
-            if (showActions) item(key = "actions") { FlowRow { actions?.invoke() } }
+            if (showActions) item(key = "actions") { actions?.invoke() }
+            if (showAttention) item(key = "attention") {
+                Column {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (filter in filters) ShadowFilterChip(attention == filter, {
+                            attention = filter
+                            list.requestScrollToItem(0)
+                        }, { Text(filter.title) })
+                    }
+                    if (limited) DataCaption(if (section == LifeCollection.Items) "在本次加载的物品中筛选" else "在本次加载的项目中筛选")
+                }
+            }
             items(content, key = { it.key }) { band ->
                 if (band.heading != null) {
                     Text(band.heading, Modifier.padding(top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.titleMedium)
@@ -302,6 +342,7 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
                     busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     error != null -> JournalError(requireNotNull(error)) { retry++ }
                     next != null -> TextButton(onClick = { requestedDepth = loadedDepth + 1 }) { Text("更多记录") }
+                    visibleRows.isEmpty() && rows.isNotEmpty() -> ShadowEmptyState(lifeDomainMark(section.domain), "已加载的记录中没有符合此筛选条件的结果。")
                     limited -> Text(if (section == LifeCollection.Plans) "服务仅提供最近 50 个项目。" else "仅显示本次查询的前 100 项，可缩小搜索范围。")
                     rows.isEmpty() -> ShadowEmptyState(lifeDomainMark(section.domain), if (query.isBlank()) "还没有${section.title}记录。" else "没有找到符合条件的记录。")
                 }

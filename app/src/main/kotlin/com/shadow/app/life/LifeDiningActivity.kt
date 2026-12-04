@@ -119,8 +119,10 @@ class LifeDiningActivity : ComponentActivity() {
                             DiningBrowseForm(merchant,applied,showQuery=page!="prefs",enabled=!loading) { m,q -> merchant=m; applied=q; refresh++ }
                         }
                         if (page=="menu") item {
-                            Row { TextButton(onClick={open("prefs")}) { Text("饮食偏好") }; TextButton(onClick={open("stats")}) { Text("菜品统计") } }
-                            TextButton(onClick={open("edit",shop=body?.diningText("merchant").orEmpty().ifBlank { merchant })}) { Text("收录一道菜") }
+                            LifeActionPanel(LifeShortcut(Mark.Meal, "收录一道菜") {
+                                open("edit", shop = body?.diningText("merchant").orEmpty().ifBlank { merchant })
+                            }, listOf(LifeShortcut(Mark.Meal, "饮食偏好") { open("prefs") },
+                                LifeShortcut(Mark.Meal, "菜品统计") { open("stats") }))
                         }
                         if (page=="prefs") item { OutlinedButton(onClick={open("prefEdit")}) { Text("记一项偏好") } }
                         if (page == "menu" && merchant.isNotBlank()) item {

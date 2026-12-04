@@ -16,14 +16,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import org.junit.Rule
 import android.app.Application
+import android.os.Looper
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.LocalDate
+import java.time.Duration
 import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
@@ -205,17 +208,28 @@ class LifeTimelineReturnTest {
         try {
             val owner = testLifeSession(app, "day-reader").copy(apiBase = "http://127.0.0.1:${server.localPort}")
             app.sessions.save(owner)
-            var opened: String? = null
-            ui.setContent { BotTheme { LifeTimelineScreen({}, {}, date) { opened = it.getStringExtra("id") } } }
-            ui.waitUntil(10_000) {
-                ui.waitForIdle()
-                ui.onAllNodesWithText("当日记录 · 60").fetchSemanticsNodes().isNotEmpty()
+            var opened: android.content.Intent? = null
+            ui.setContent { BotTheme { LifeTimelineScreen({}, {}, date) { opened = it } } }
+            fun awaitText(text: String) {
+                try {
+                    ui.waitUntil(15_000) {
+                        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+                        ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+                    }
+                } catch (failure: ComposeTimeoutException) {
+                    throw AssertionError("找不到 $text，已收到请求 ${paths.toList()}\n${ui.onRoot().printToString()}", failure)
+                }
             }
+            awaitText("当日记录 · 60")
             assertTrue(!memoriesRequested.get())
+            ui.onNodeWithContentDescription("搜索生活记录").performClick()
+            assertEquals(LifeCollectionsActivity::class.java.name, opened?.component?.className)
+            assertEquals(LifeCollection.Search.name, opened?.getStringExtra("section"))
+            assertEquals(date.toString(), opened?.getStringExtra("refundDate"))
             ui.onNodeWithText("往年今日").performClick()
-            ui.waitUntil(10_000) { ui.onAllNodesWithText("去年买的书").fetchSemanticsNodes().isNotEmpty() }
+            awaitText("去年买的书")
             ui.onNodeWithText("去年买的书").performClick()
-            assertEquals("money_memory", opened)
+            assertEquals("money_memory", opened?.getStringExtra("id"))
             ui.onNodeWithText("收起往年今日").performClick()
             ui.onNodeWithText("去年买的书").assertDoesNotExist()
             val list = ui.onNode(hasScrollToIndexAction())
@@ -233,7 +247,7 @@ class LifeTimelineReturnTest {
             ui.waitForIdle()
             list.performScrollToNode(hasText("Record 41"))
             ui.onAllNodesWithText("查看详情")[1].performClick()
-            val number = requireNotNull(opened).removePrefix("money_item_").toInt()
+            val number = requireNotNull(opened?.getStringExtra("id")).removePrefix("money_item_").toInt()
             assertTrue(number >= 30)
             ui.onNodeWithText("Record $number").assertIsDisplayed()
 
