@@ -167,7 +167,7 @@ class MainActivity : ComponentActivity() {
             Destination.ResourcePicker -> Destination.Chat
             is Destination.InvestmentTrade -> destination.origin
             is Destination.InvestmentHolding -> destination.origin
-            Destination.Library -> Destination.Profile
+            Destination.Library -> state.libraryOrigin
             Destination.Chat -> state.chatOrigin
             Destination.Investments -> state.investmentOrigin
             Destination.OverviewSearch, Destination.Profile, Destination.Conversations -> Destination.Ecosystem
@@ -264,9 +264,12 @@ class MainActivity : ComponentActivity() {
                     Destination.Memories -> if ("memoryBrowse" in state.bot.capabilities && state.bot.memoryBrowser.detail == null) {
                         ShadowRefreshButton("刷新记忆", canRead && !state.bot.memoryBrowser.loading, vm::reloadMemories)
                     }
-                    Destination.Browser -> if ("browserHandoff" in state.bot.capabilities &&
-                        state.bot.browser.view?.takeIf { it.entryId == state.bot.selected } == null) {
-                        ShadowRefreshButton("刷新接手列表", canRead && !state.bot.browser.loading, vm::reloadBrowser)
+                    Destination.Browser -> {
+                        val page = state.bot.currentBrowserPage
+                        if (page != null) BrowserPageTextAction(page)
+                        else if ("browserHandoff" in state.bot.capabilities) {
+                            ShadowRefreshButton("刷新接手列表", canRead && !state.bot.browser.loading, vm::reloadBrowser)
+                        }
                     }
                     else -> Unit
                 }

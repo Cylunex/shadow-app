@@ -92,6 +92,7 @@ internal enum class Mark(private val tone: DomainTone, val path: String) {
     Investment(DomainTone.Investment, "M3 4V20H21 M6 14L11 9L15 12L21 5 M17 5H21V9"),
     Assistant(DomainTone.Assistant, "M10 3Q11 10 17 12Q11 13 10 21Q9 14 3 12Q9 10 10 3Z M19 2L20 5L23 6L20 7L19 10L18 7L15 6L18 5Z"),
     Profile(DomainTone.Neutral, "M16 7A4 4 0 1 1 8 7A4 4 0 1 1 16 7Z M4 21V19Q4 14 12 14Q20 14 20 19V21"),
+    Accessibility(DomainTone.Neutral, "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12Z M12 7H12.1 M7.5 10L12 11L16.5 10 M12 11V13.5L9.5 17 M12 13.5L14.5 17"),
     Library(DomainTone.Neutral, "M3 4H7V20H3Z M10 4H14V20H10Z M16 6L19 5L23 19L20 20Z"),
     Document(DomainTone.Neutral, "M6 3H14L19 8V21H5V4Q5 3 6 3Z M14 3V8H19 M8 12H16 M8 16H16"),
     Photo(DomainTone.Neutral, "M5 4H19Q21 4 21 6V18Q21 20 19 20H5Q3 20 3 18V6Q3 4 5 4Z M3 17L9 11L13 15L16 12L21 17 M17 8H17.1"),

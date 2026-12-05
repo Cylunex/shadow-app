@@ -298,7 +298,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
     }
     ShadowCard(padding = 16.dp) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("实付金额（选填）", style = MaterialTheme.typography.labelLarge, color = Mark.Money.ink)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically) {

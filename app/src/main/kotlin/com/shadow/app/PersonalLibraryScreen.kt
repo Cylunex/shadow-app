@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -16,8 +17,12 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -46,6 +51,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     var menu by remember { mutableStateOf(false) }
     var remove by remember { mutableStateOf<PersonalNote?>(null) }
     var excerpt by remember { mutableStateOf<String?>(null) }
+    var editorMenu by remember(draft?.note?.id) { mutableStateOf(false) }
 
     var sites by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var readingId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
@@ -89,14 +95,35 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            ShadowTopAppBar(title = { Text(when { showSites -> "我的站点"; showReader -> "笔记"; else -> "我的资料" }) },
+            ShadowTopAppBar(title = { Text(when {
+                draft != null -> if (draft.original == null) "新建笔记" else "编辑笔记"
+                showSites -> "我的站点"
+                showReader -> "笔记"
+                else -> "我的资料"
+            }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
-                    if (goBack != null) IconButton(onClick = goBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
+                    if (goBack != null) IconButton(onClick = goBack, enabled = draft == null || !vm.busy) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回")
+                    }
+                }, actions = {
+                    if (draft != null) {
+                        Box {
+                            IconButton(onClick = { editorMenu = true }, enabled = !vm.busy) { Icon(Icons.Outlined.MoreVert, "笔记操作") }
+                            DropdownMenu(editorMenu, { editorMenu = false }) {
+                                DropdownMenuItem(text = { Text("放弃编辑") }, enabled = !vm.busy, onClick = {
+                                    editorMenu = false
+                                    vm.discard()
+                                })
+                            }
+                        }
+                        TextButton(onClick = { vm.save(draft) },
+                            enabled = vm.ready && !vm.busy && draft.note.title.isNotBlank() && draft.note.body.isNotBlank()) { Text("保存") }
+                    }
                 })
         },
         snackbarHost = { SnackbarHost(snackbars) },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
             if (showSites) PersonalSites(vm.store, vm::showNotice)
             else if (!vm.ready) {
                 if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -105,7 +132,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
                 if (incomingText != null && (draft.original != null || draft.note.body != incomingText)) {
                     Text("还有一段待收录的文字，完成当前编辑后即可继续。", Modifier.padding(horizontal = 20.dp))
                 }
-                PersonalNoteEditor(draft, vm.busy, vm::edit, vm::save, vm::discard)
+                PersonalNoteEditor(draft, vm.busy, vm::edit)
             } else if (showReader) {
                 PersonalNoteReader(reading, vm.busy, { vm.edit(LibraryEditor(reading, reading)) },
                     { discuss(reading) }, vm::showNotice)
@@ -202,17 +229,30 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     }
 }
 
-@Composable private fun PersonalNoteEditor(draft: LibraryEditor, busy: Boolean, onChange: (LibraryEditor) -> Unit,
-    onSave: (LibraryEditor) -> Unit, onDiscard: () -> Unit) {
+@Composable private fun PersonalNoteEditor(draft: LibraryEditor, busy: Boolean, onChange: (LibraryEditor) -> Unit) {
     val note = draft.note
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(if (draft.original == null) "新建笔记" else "编辑笔记", style = MaterialTheme.typography.headlineSmall)
-        ShadowTextField(note.title, { if (it.length <= PersonalLibraryFile.maxTitle) onChange(draft.copy(note = note.copy(title = it))) },
-            enabled = !busy, label = { Text("标题") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        ShadowTextField(note.body, { if (it.length <= PersonalLibraryFile.maxBody) onChange(draft.copy(note = note.copy(body = it))) },
-            enabled = !busy, label = { Text("正文") }, minLines = 6, maxLines = 12, modifier = Modifier.fillMaxWidth(),
-            supportingText = { Text("${note.body.length} / ${PersonalLibraryFile.maxBody}") })
-        Button(onClick = { onSave(draft) }, enabled = !busy && note.title.isNotBlank() && note.body.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("保存笔记") }
-        TextButton(onClick = onDiscard, enabled = !busy) { Text("放弃编辑") }
+    val colors = MaterialTheme.colorScheme
+    val titleStyle = MaterialTheme.typography.headlineMedium.copy(color = colors.onBackground, fontWeight = FontWeight.SemiBold)
+    val bodyStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onBackground)
+    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        BasicTextField(note.title, { if (it.length <= PersonalLibraryFile.maxTitle) onChange(draft.copy(note = note.copy(title = it))) },
+            enabled = !busy, singleLine = true, textStyle = titleStyle, cursorBrush = SolidColor(colors.primary),
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "标题" }, decorationBox = { input ->
+                Box {
+                    if (note.title.isEmpty()) Text("标题", style = titleStyle, color = colors.onSurfaceVariant)
+                    input()
+                }
+            })
+        HorizontalDivider(thickness = .5.dp, color = colors.outlineVariant)
+        BasicTextField(note.body, { if (it.length <= PersonalLibraryFile.maxBody) onChange(draft.copy(note = note.copy(body = it))) },
+            enabled = !busy, textStyle = bodyStyle, cursorBrush = SolidColor(colors.primary),
+            modifier = Modifier.fillMaxWidth().weight(1f).semantics { contentDescription = "正文" }, decorationBox = { input ->
+                Box(Modifier.fillMaxSize()) {
+                    if (note.body.isEmpty()) Text("正文", style = bodyStyle, color = colors.onSurfaceVariant)
+                    input()
+                }
+            })
+        Text("${note.body.length} / ${PersonalLibraryFile.maxBody}", Modifier.align(Alignment.End),
+            style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
     }
 }

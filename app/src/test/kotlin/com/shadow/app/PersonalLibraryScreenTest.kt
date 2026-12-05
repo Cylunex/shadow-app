@@ -6,6 +6,7 @@ import java.io.File
 import java.util.UUID
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import org.junit.Assert.*
@@ -37,19 +38,23 @@ class PersonalLibraryScreenTest {
         val active = mutableStateOf(model)
         val share = mutableStateOf<String?>("分享进来的原文")
         var handoff: String? = null
+        var backs = 0
         compose.setContent { BotTheme {
-            PersonalLibraryContent(active.value, { handoff = it }, share.value, onIncomingHandled = { share.value = null }, onBack = {})
+            PersonalLibraryContent(active.value, { handoff = it }, share.value, onIncomingHandled = { share.value = null }, onBack = { backs++ })
         } }
         awaitState { share.value == null && draft?.contains("分享进来的原文") == true }
-        compose.onNodeWithText("正文").assertExists()
-        compose.onNodeWithText("标题").performTextInput("摘录")
+        compose.onNodeWithContentDescription("正文").assert(hasSetTextAction())
+        compose.onNodeWithText("保存").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("标题").performTextInput("摘录")
         awaitState { draft?.contains("摘录") == true }
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.runOnIdle { assertEquals(1, backs); assertNotNull(model.editor) }
         compose.runOnIdle { model = model(); active.value = model }
         awaitState { model.ready || model.notice != null }
         assertTrue(model.notice, model.ready)
         compose.onNodeWithText("摘录").assertExists()
         compose.captureUiPage("personal-note-editor-320")
-        compose.onNodeWithText("保存笔记").performClick()
+        compose.onNodeWithText("保存").assertIsDisplayed().performClick()
         awaitState { model.editor == null && model.notes.size == 1 && draft.isNullOrEmpty() }
         compose.onNodeWithText("笔记已保存到本机。").assertExists()
         compose.captureUiPage("personal-library-320")
@@ -64,6 +69,16 @@ class PersonalLibraryScreenTest {
         compose.onNodeWithContentDescription("摘录的操作").performClick()
         compose.onNodeWithText("加入助手草稿").performClick()
         assertEquals("摘录\n\n分享进来的原文", handoff)
+        compose.onNodeWithText("新建笔记").performClick()
+        compose.onNodeWithContentDescription("标题").performTextInput("不保存的草稿")
+        compose.onNodeWithContentDescription("正文")
+            .performTouchInput { click(Offset(width / 2f, height * .75f)) }
+            .assertIsFocused().performTextInput("写在空白处")
+        awaitState { draft?.contains("写在空白处") == true }
+        compose.onNodeWithContentDescription("笔记操作").performClick()
+        compose.onNodeWithText("放弃编辑").performClick()
+        awaitState { model.editor == null && draft.isNullOrEmpty() }
+        assertEquals(1, model.notes.size)
         compose.onNodeWithContentDescription("摘录的操作").performClick()
         compose.onNodeWithText("移除笔记").performClick()
         compose.onNodeWithText("取消").performClick()

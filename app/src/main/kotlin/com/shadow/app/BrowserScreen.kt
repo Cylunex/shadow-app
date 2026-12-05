@@ -8,7 +8,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material3.*
@@ -16,16 +19,34 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.*
 
+internal val BotState.currentBrowserPage: BrowserView?
+    get() = browser.view?.takeIf { "browserHandoff" in capabilities && it.entryId == selected }
+
+@Composable internal fun BrowserPageTextAction(page: BrowserView) {
+    if (page.text.isBlank()) return
+    var open by remember(page.sessionId, page.version) { mutableStateOf(false) }
+    IconButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "查看页面文字" }) {
+        MarkIcon(Mark.List, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text("页面文字") }, text = {
+        SelectionContainer {
+            Text(page.text, Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodyMedium)
+        }
+    }, confirmButton = { TextButton(onClick = { open = false }) { Text("完成") } })
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun BrowserScreen(state: ScreenState, vm: BotViewModel) {
     val data = state.bot.browser
     val supported = "browserHandoff" in state.bot.capabilities
-    val view = data.view?.takeIf { supported && it.entryId == state.bot.selected }
+    val view = state.bot.currentBrowserPage
     val enabled = !state.bot.busy && !state.bot.needsLogin && !state.connecting && !data.loading
     val list = rememberLazyListState()
     LaunchedEffect(view?.sessionId, view?.version) { list.scrollToItem(0) }
@@ -73,13 +94,6 @@ import com.shadow.bot.*
                     }
                     if (bitmap != null) Image(bitmap, "读取时的浏览器页面", Modifier.fillMaxWidth())
                     else Text("截图未能显示，可重新查看页面。")
-                }
-                item {
-                    var showText by remember(view.sessionId, view.version) { mutableStateOf(false) }
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AssistantAction(if (showText) "收起页面文字" else "查看页面文字", { showText = !showText })
-                        if (showText) EvidenceExcerpt("", view.text)
-                    }
                 }
                 item { ShadowCard(padding = 16.dp) { BrowserControls(view, enabled, vm) } }
                 item {
@@ -136,8 +150,11 @@ import com.shadow.bot.*
                 label = { Text("填写内容（不保存）") }, visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (control.fillable) Button(onClick = { val text = value; value = ""; vm.actBrowser(view, "fill", control.ref, text) }, enabled = enabled) { Text("填写选中控件") }
-                OutlinedButton(onClick = { value = ""; vm.actBrowser(view, "click", control.ref) }, enabled = enabled) { Text("点击选中控件") }
+                val actionPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                OutlinedButton(onClick = { value = ""; vm.actBrowser(view, "click", control.ref) }, enabled = enabled,
+                    contentPadding = actionPadding) { Text("点击选中控件") }
+                if (control.fillable) Button(onClick = { val text = value; value = ""; vm.actBrowser(view, "fill", control.ref, text) },
+                    enabled = enabled, contentPadding = actionPadding) { Text("填写选中控件") }
             }
         }
         if (view.controls.isEmpty()) Text("当前可见区域没有可操作控件。")

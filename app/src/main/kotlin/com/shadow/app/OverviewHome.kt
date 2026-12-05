@@ -142,6 +142,13 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                 ShortcutGrid(listOf(money, health, portfolio, Shortcut("全部", Mark.More) { sheet = "services" }))
             }
         }
+        if (!state.connecting && (state.bot.offline || ownerResult != null && owner == null)) item(key = "local-tools") {
+            ShadowCard(padding = 14.dp) {
+                DataCaption("本机可用")
+                ShadowRow(Mark.Library, "本地笔记与资料库", "断网也能查看和编辑", titleMaxLines = 2,
+                    open = { vm.navigate(Destination.Library) })
+            }
+        }
         if (app != null && owner != null) item(key = "scale") {
             InlineScaleCard(app, DeviceOwner(owner.accountId, owner.generation, owner.subjectId))
         }

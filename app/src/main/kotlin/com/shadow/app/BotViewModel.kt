@@ -61,7 +61,7 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
     val attachmentPreview: AttachmentPreviewData? = null, val attachmentLoading: Boolean = false, val speaking: Boolean = false, val devices: List<BotDevice> = emptyList(), val deviceManaged: Boolean = false, val deviceBusy: Boolean = false, val deviceLoading: Boolean = false,
     val investmentOrigin: Destination = Destination.Ecosystem, val chatOrigin: Destination = Destination.Conversations, val settingsOrigin: Destination = Destination.Ecosystem, val libraryIncomingText: String? = null, val systemShare: Boolean = false,
     val confirmingDraftRemoval: Boolean = false, val resourceDrafts: Map<String, ResourceDraft> = emptyMap(),
-    val sharedResource: ResourceDraft? = null)
+    val sharedResource: ResourceDraft? = null, val libraryOrigin: Destination = Destination.Profile)
 
 class BotViewModel(application: Application, private val savedNavigation: SavedStateHandle = SavedStateHandle()) : AndroidViewModel(application) {
     private val lifeResultKey = "life.workspace.return"
@@ -504,7 +504,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 val current = mutable.value
                 restoreConnection(coldStart = true, cleanupIncomplete = !cleaned)
                 mutable.value = mutable.value.copy(destination = current.destination, investmentOrigin = current.investmentOrigin,
-                    chatOrigin = current.chatOrigin, settingsOrigin = current.settingsOrigin)
+                    chatOrigin = current.chatOrigin, settingsOrigin = current.settingsOrigin, libraryOrigin = current.libraryOrigin)
             } catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) {
                 mutable.value = mutable.value.copy(notice = error.message ?: "暂时无法用 Shadow 登录连接助手。")
@@ -852,6 +852,10 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             mutable.value = mutable.value.copy(investmentOrigin = mutable.value.destination)
         if (destination == Destination.Settings && mutable.value.destination.isHomeTab)
             mutable.value = mutable.value.copy(settingsOrigin = mutable.value.destination)
+        if (destination == Destination.Library && mutable.value.destination != Destination.Library) {
+            val origin = if (mutable.value.destination == Destination.Ecosystem) Destination.Ecosystem else Destination.Profile
+            mutable.value = mutable.value.copy(libraryOrigin = origin)
+        }
         if (!mutable.value.systemShare && (destination == Destination.Library || destination == Destination.Ecosystem)) dismissShare()
         detailLoad?.cancel()
         personaEditorEpoch++

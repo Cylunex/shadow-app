@@ -66,36 +66,40 @@ import java.time.LocalDate
     ShadowCard(padding = 14.dp) {
         Text("摇一摇收存投资列表",style=MaterialTheme.typography.titleMedium)
         Text("在已开启的列表摇动手机，可收存当前屏，也可继续向下采集。",style=MaterialTheme.typography.bodySmall)
-        for(scene in InvestmentScene.entries) {
-            val on=remember(owner,revision,scene) { InvestmentShake.enabled(app,owner,scene) }
-            Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
-                    value = on,
-                    role = Role.Switch,
-                    onValueChange = { value ->
-                        try {
-                            InvestmentShake.set(app, owner, scene, value)
-                            revision++
-                            error = null
-                        } catch (e: Exception) {
-                            error = e.message ?: "未能修改此设置。"
-                        }
-                    },
-                ),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(scene.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = on, onCheckedChange = null,
-                    colors = SwitchDefaults.colors(checkedTrackColor = Mark.Health.ink, checkedThumbColor = Mark.Health.wash))
-            }
-            if (on) drafts[scene]?.let { label ->
-                TextButton(onClick = { context.startActivity(InvestmentCaptureActivity.forDraft(context, owner, scene)) }) {
-                    Text(label)
+        Column(Modifier.fillMaxWidth()) {
+            InvestmentScene.entries.forEachIndexed { index, scene ->
+                if (index > 0) HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                val on = remember(owner, revision, scene) { InvestmentShake.enabled(app, owner, scene) }
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).toggleable(
+                        value = on,
+                        role = Role.Switch,
+                        onValueChange = { value ->
+                            try {
+                                InvestmentShake.set(app, owner, scene, value)
+                                revision++
+                                error = null
+                            } catch (e: Exception) {
+                                error = e.message ?: "未能修改此设置。"
+                            }
+                        },
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(scene.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = on, onCheckedChange = null,
+                        colors = SwitchDefaults.colors(checkedTrackColor = Mark.Health.ink, checkedThumbColor = Mark.Health.wash))
+                }
+                if (on) drafts[scene]?.let { label ->
+                    TextButton(onClick = { context.startActivity(InvestmentCaptureActivity.forDraft(context, owner, scene)) }) {
+                        Text(label)
+                    }
                 }
             }
         }
         if(LifeScreenCaptureService.active==null) {
-            ShadowRow(Mark.Profile, "打开系统无障碍设置", titleMaxLines = 2, open = {
+            ShadowRow(Mark.Accessibility, "打开系统无障碍设置", titleMaxLines = 2, open = {
                 try { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 catch (_: Exception) { error = "系统设置未能打开。" }
             })
