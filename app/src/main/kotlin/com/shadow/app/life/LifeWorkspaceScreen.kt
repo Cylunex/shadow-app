@@ -439,7 +439,7 @@ internal fun LifeWorkspaceContent(
                                 LifeWorkspacePage.Meals -> {
                                     item { JournalDateSelector(state.date, onDate) }
                                     item { MealDayOverview(state, { form = JournalForm.Meal }, onQuick) }
-                                    mealList(state, onRefresh, onMeal = { mealId = it }, showCoverage = false)
+                                    mealList(state, onRefresh, onMeal = { mealId = it }, showCoverage = false, photoPreview = photoPreview)
                                 }
                                 LifeWorkspacePage.Weight -> {
                                     if (homeApp != null && scaleOwner != null) item(key = "weigh") { InlineScaleCard(homeApp, scaleOwner) }

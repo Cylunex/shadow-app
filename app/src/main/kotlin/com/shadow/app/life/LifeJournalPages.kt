@@ -169,7 +169,8 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
 }
 
 internal fun LazyListScope.mealList(state: LifeJournalState, onRefresh: () -> Unit, onMeal: (String) -> Unit,
-    showCoverage: Boolean = true, showHeading: Boolean = true, showEnergy: Boolean = true) {
+    showCoverage: Boolean = true, showHeading: Boolean = true, showEnergy: Boolean = true,
+    photoPreview: (suspend (String, String, Int) -> android.graphics.Bitmap)? = null) {
     if (showHeading) item { LifeSectionTitle("当日餐食") }
     when {
         state.mealError != null -> item { JournalError(state.mealError, onRefresh) }
@@ -183,9 +184,9 @@ internal fun LazyListScope.mealList(state: LifeJournalState, onRefresh: () -> Un
                 item("meal-type:$type") {
                     Text(label + if (servings.size > 1) " · ${servings.size} 餐" else "", style = MaterialTheme.typography.labelLarge, color = Mark.Meal.ink)
                 }
-                items(servings,key = { it.id }) { meal ->
+                items(servings, key = { "meal:${state.sessionGeneration}:${it.id}" }) { meal ->
                     val title = meal.foods.joinToString("、", limit = 3, truncated = "…") { it.name }.ifBlank {
-                        meal.note?.takeIf(String::isNotBlank) ?: "查看餐食详情"
+                        meal.note?.takeIf(String::isNotBlank) ?: if (meal.photos.isNotEmpty()) "仅保存了图片" else "查看餐食详情"
                     }
                     val info = listOfNotNull(meal.snapshot?.recordedTime(), "${meal.foods.size} 项食物".takeIf { meal.foods.isNotEmpty() },
                         "${meal.photos.size} 张图片".takeIf { meal.photos.isNotEmpty() },
@@ -193,7 +194,11 @@ internal fun LazyListScope.mealList(state: LifeJournalState, onRefresh: () -> Un
                             if (showCoverage) "已知 $value · $coverage" else "已知 $value"
                         }).joinToString(" · ")
                     ShadowCard(padding = 12.dp) {
-                        ShadowRow(Mark.Meal, title, note = info, titleMaxLines = 3, open = { onMeal(meal.id) })
+                        val cover = meal.photos.firstOrNull()
+                        val leading: (@Composable () -> Unit)? = if (cover != null && state.mealsCachedAt == null && photoPreview != null) {
+                            { MealListPhoto(cover) { id, size -> photoPreview(meal.id, id, size) } }
+                        } else null
+                        ShadowRow(Mark.Meal, title, note = info, titleMaxLines = 3, leading = leading, open = { onMeal(meal.id) })
                     }
                 }
             }

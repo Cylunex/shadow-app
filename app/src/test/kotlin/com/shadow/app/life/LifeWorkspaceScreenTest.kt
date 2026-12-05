@@ -144,9 +144,9 @@ class LifeWorkspaceScreenTest {
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun mealDetailShowsLinkedPhotosAndWithdrawsThePreviewOffline() {
+    fun mealListAndDetailShowLinkedPhotosAndWithdrawPreviewsOffline() {
         val meal = JournalMeal("meal_with_photos", "lunch", listOf(JournalFood("番茄炒蛋", null, null)), null,
-            photos = listOf(MealSource("餐照", "assetv_food"), MealSource("订单截图", "assetv_receipt")))
+            photos = listOf(MealSource("餐照", "assetv_food", isMealPhoto = true), MealSource("订单截图", "assetv_receipt")))
         val state = mutableStateOf(signedIn().copy(meals = listOf(meal), sessionGeneration = 1L))
         val reads = mutableListOf<Pair<String, Int>>()
         compose.setContent {
@@ -160,7 +160,18 @@ class LifeWorkspaceScreenTest {
         }
         scrollTo("番茄炒蛋").assertIsDisplayed()
         compose.onNodeWithText("2 张图片", substring = true).assertIsDisplayed()
-        compose.runOnIdle { assertTrue(reads.isEmpty()) }
+        compose.onNodeWithContentDescription("查看餐照").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf("assetv_food" to 320), reads) }
+        screenshot("meal-list-thumbnail-320.png")
+        compose.onNodeWithContentDescription("查看餐照").performClick()
+        compose.onNodeWithContentDescription("餐照预览").assertIsDisplayed()
+        compose.runOnIdle {
+            assertTrue("assetv_food" to 2048 in reads)
+            state.value = state.value.copy(mealsCachedAt = 1L)
+        }
+        compose.onNodeWithContentDescription("餐照预览").assertDoesNotExist()
+        compose.onNodeWithContentDescription("查看餐照").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(mealsCachedAt = null) }
         scrollTo("番茄炒蛋").performClick()
         compose.onNodeWithText("关联图片 · 2 张").assertIsDisplayed()
         compose.onNodeWithContentDescription("餐照缩略图").assertIsDisplayed()

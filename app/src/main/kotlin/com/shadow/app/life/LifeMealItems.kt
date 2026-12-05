@@ -18,18 +18,20 @@ private val idPattern = Regex("[a-z][a-z0-9_]{7,127}")
 internal fun mealIdValue(id: String) = id.also { require(idPattern.matches(it)) { "餐食来源编号无效。" } }
 
 internal data class MealItemData(val id: String, val revision: Int, val input: String)
-internal data class MealSource(val label: String, val imageId: String?)
+internal data class MealSource(val label: String, val imageId: String?, val isMealPhoto: Boolean = false)
 internal fun JSONObject.mealSources(): List<MealSource> = optJSONArray("sources")?.let { rows ->
     (0 until rows.length()).mapNotNull { index ->
         val source = rows.optJSONObject(index) ?: return@mapNotNull null
         val kind = source.mealText("kind")
-        val label = when (source.mealText("role")) {
+        val role = source.mealText("role")
+        val label = when (role) {
             "meal_photo", "replacement" -> "餐照"
             "order_screenshot" -> "订单截图"
             else -> if (kind == "image") "关联图片" else "关联凭据"
         }
         val image = source.mealText("asset_version_id")?.takeIf { kind == "image" && idPattern.matches(it) }
-        MealSource(listOfNotNull(label, source.mealText("captured_on"), source.mealText("original_text")).joinToString(" · "), image)
+        MealSource(listOfNotNull(label, source.mealText("captured_on"), source.mealText("original_text")).joinToString(" · "), image,
+            isMealPhoto = role == "meal_photo" || role == "replacement")
     }
 }.orEmpty()
 

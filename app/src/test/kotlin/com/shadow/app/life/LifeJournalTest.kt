@@ -91,9 +91,9 @@ class LifeJournalTest {
         val page = JSONObject("""{
             "items": [
                 {"id":"meal_breakfast","occurred_on":"$day","meal_type":"breakfast","items":[],"sources":[
-                    {"kind":"image","role":"meal_photo","asset_version_id":"assetv_breakfast"},
                     {"kind":"image","role":"order_screenshot","asset_version_id":"assetv_order"},
                     {"kind":"image","role":"evidence","asset_version_id":"assetv_breakfast"},
+                    {"kind":"image","role":"meal_photo","asset_version_id":"assetv_breakfast"},
                     {"kind":"text","role":"evidence","asset_version_id":"assetv_text"},
                     {"kind":"image","role":"evidence","asset_version_id":"../../other"},
                     {"kind":"image","role":"meal_photo","asset_version_id":null}
@@ -102,7 +102,7 @@ class LifeJournalTest {
             ]
         }""")
         val meals = readJournalMeals(day) { page }
-        assertEquals(listOf(MealSource("餐照", "assetv_breakfast"), MealSource("订单截图", "assetv_order")), meals.first().photos)
+        assertEquals(listOf(MealSource("餐照", "assetv_breakfast", isMealPhoto = true), MealSource("订单截图", "assetv_order")), meals.first().photos)
         assertTrue(meals.last().photos.isEmpty())
     }
 
