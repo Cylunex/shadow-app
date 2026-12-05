@@ -29,6 +29,38 @@ class UiPresentationTest {
 
     private fun at(value: String) = Instant.parse(value).toEpochMilli()
 
+    @Test fun markdownPreservesCodeAndOnlyLinksToValidatedWebAddresses() {
+        val rendered = markdownText("""
+            ## 标题
+
+            **粗体** 与 `行内代码`
+
+            3. 第一项
+            4. 第二项
+
+            > 引用
+
+            ```kotlin
+            val marks = "**原文**"
+            ```
+
+            [正常](https://example.com/file) [异常](javascript:alert%281%29)
+        """.trimIndent())
+        assertTrue(rendered.text.contains("标题\n\n粗体 与 行内代码"))
+        assertTrue(rendered.text.contains("3. 第一项\n4. 第二项"))
+        assertTrue(rendered.text.contains("│ 引用"))
+        assertTrue(rendered.text.contains("val marks = \"**原文**\""))
+        val links = rendered.getLinkAnnotations(0, rendered.length)
+        assertEquals(listOf("https://example.com/file"), links.map { (it.item as androidx.compose.ui.text.LinkAnnotation.Url).url })
+    }
+
+    @Test fun compactMarketValuesKeepSignAndSwitchUnitsAtTheRoundedBoundary() {
+        assertEquals("9,999.99", "9999.99".toBigDecimal().compactInvestmentAmount())
+        assertEquals("+1.00万", "9999.999".toBigDecimal().compactInvestmentAmount(signed = true))
+        assertEquals("-1.00亿", "-99999999.00".toBigDecimal().compactInvestmentAmount(signed = true))
+        assertEquals("0.00", "-0.004".toBigDecimal().compactInvestmentAmount(signed = true))
+    }
+
     @Test fun timestampsAndDurationsHaveReadablePrecision() {
         val stamp = "2025-12-31T16:00:59.123Z"
         assertEquals("2026-01-01 00:00", localTimestampLabel(stamp, zone))

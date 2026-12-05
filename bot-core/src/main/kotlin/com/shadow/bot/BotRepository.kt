@@ -117,11 +117,11 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         operation(silent = true) {
             val old = mutable.value.browser
             if (!old.active || request != browserRequest || old.view != view || view.entryId != mutable.value.selected || mutable.value.needsLogin) return@operation
-            require(action in setOf("fill", "click", "resume"))
-            if (action != "resume") {
+            require(action in setOf("fill", "click", "resume", "close"))
+            if (action == "fill" || action == "click") {
                 val control = view.controls.single { it.ref == ref }
                 require(!control.disabled && (action != "fill" || control.fillable && text != null && text.length <= 10000))
-            }
+            } else require(ref == null && text == null)
             // One dispatch only; no persisted payload, automatic retry or replacement id.
             mutable.value = mutable.value.copy(browser = old.copy(view = null, loading = true, error = null, notice = null))
             try {
@@ -132,6 +132,8 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
                 mutable.value = mutable.value.copy(browser = mutable.value.browser.copy(sessions = emptyList(), loaded = false, followupWorkId = view.workId,
                     notice = when {
                         result.state == "unknown" -> "操作结果未知。请重新查看页面核对，不要重复点击。"
+                        action == "close" && result.state == "closed" -> "浏览器页面已关闭。"
+                        action == "close" -> "关闭结果待核对，请刷新接手列表。"
                         action == "resume" -> "已交回浏览器。需要继续执行时，请打开原事项接着做。"
                         else -> "操作已提交，请重新查看页面核对结果。"
                     }))

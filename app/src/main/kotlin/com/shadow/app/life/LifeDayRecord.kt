@@ -3,6 +3,7 @@ package com.shadow.app.life
 import org.json.JSONArray
 import org.json.JSONObject
 import com.shadow.app.localTimestampLabel
+import com.shadow.app.recordAmountText
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -314,7 +315,7 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
                 val event = item.requireRow("events", id)
                 add("物品", item.getString("name"))
                 append(event, "日期" to "occurred_on", "说明" to "note", "关联资料" to "document_title")
-                add("费用", event.numberWithUnit("cost_amount", "cost_currency"))
+                add("费用", event.field("cost_amount")?.let { recordAmountText(it, event.field("cost_currency")) })
                 lifeRecordLabel(event.getString("event_kind")) ?: "物品记录"
             }
         }

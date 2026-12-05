@@ -164,6 +164,18 @@ class BotRepositoryTest {
         api.browserResult = browserView().copy(state = "active", version = 3); repo.actBrowser(browserView(), "resume")
         assertTrue(repo.state.value.browser.notice!!.contains("原事项")); assertTrue(api.commands.isEmpty())
     }
+    @Test fun closingHandoffDispatchesOnceAndKeepsTheWorkLink() = runBlocking {
+        val api = Api()
+        val repo = prepareBrowser(api)
+        api.browserResult = browserView().copy(state = "closed", version = 3)
+        repo.actBrowser(browserView(), "close")
+        repo.actBrowser(browserView(), "close")
+        assertEquals("close", api.browserCommands.single().first)
+        assertEquals("浏览器页面已关闭。", repo.state.value.browser.notice)
+        assertEquals("work-one", repo.state.value.browser.followupWorkId)
+        assertNull(repo.state.value.browser.view)
+        assertTrue(api.commands.isEmpty())
+    }
     @Test fun browserRejectsLateReadsFailuresAndCrossEntryPayloads() = runBlocking {
         val api = Api(); val repo = prepareBrowser(api)
         api.beforeBrowser = { repo.clearBrowser(close = true) }; repo.inspectBrowser(repo.state.value.browser.sessions.single())

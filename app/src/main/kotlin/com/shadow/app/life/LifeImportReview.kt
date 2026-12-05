@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.recordAmountText
 import com.shadow.app.localTimestampLabel
 
 import com.shadow.app.ShadowCard
@@ -40,7 +41,8 @@ private val importIssues = mapOf(
 )
 internal fun importIssue(s: String) = importIssues[s] ?: s
 private fun rowTitle(r: ImportCandidate): String = listOfNotNull(importKinds[r.proposed.importText("entry_type")],
-    r.proposed.importText("amount")?.let { "${r.proposed.importText("currency") ?: ""} $it".trim() },r.proposed.importText("counterparty")).joinToString(" · ").ifBlank { "待补全账目" }
+    r.proposed.importText("amount")?.let { recordAmountText(it, r.proposed.importText("currency")) },
+    r.proposed.importText("counterparty")).joinToString(" · ").ifBlank { "待补全账目" }
 private fun rowLabel(r: ImportCandidate) = "第 ${r.position + 1} 行 · ${importStatuses[r.status]}"
 private val ImportCandidate.duplicate get() = duplicateCandidate != null || duplicateRecord != null || warnings.any { it.contains("duplicate") || it.contains("changed_external") }
 @Composable
@@ -137,7 +139,10 @@ internal fun ImportCandidatePage(m: LifeImportModel,b: ImportBatch,r: ImportCand
         TextButton(onClick={ showRaw=!showRaw }) { Text(if(showRaw) "收起来源内容" else "查看平台原始行") }
         if(showRaw) {
             val raw = r.raw.getJSONObject("raw")
-            raw.keys().forEach { k -> Text("$k  ${raw.opt(k)}",style=MaterialTheme.typography.bodySmall) }
+            raw.keys().forEach { key ->
+                val label = comparisonFields[key] ?: rawImportLabels[key] ?: key
+                if (!raw.isNull(key)) LabelValue(label, raw.get(key).toString())
+            }
         }
         if(!r.editable) return@Column
         TextButton(onClick={ editing=!editing }) { Text(if(editing) "收起更正" else "更正候选字段") }
@@ -195,6 +200,9 @@ internal fun ImportCandidatePage(m: LifeImportModel,b: ImportBatch,r: ImportCand
 private val comparisonFields = linkedMapOf("amount" to "金额", "currency" to "币种", "entry_type" to "收支类型",
     "occurred_on" to "交易日期", "occurred_at" to "交易时刻", "time_zone" to "交易时区", "counterparty" to "交易对方",
     "category" to "分类", "payment_method" to "支付方式", "note" to "备注")
+private val rawImportLabels = mapOf("external_id" to "平台交易号", "order_id" to "平台订单号", "merchant" to "商户",
+    "status" to "交易状态", "product" to "商品", "description" to "描述", "direction" to "收支方向",
+    "paid_amount" to "实付金额", "refund_amount" to "退款金额")
 
 @Composable internal fun ImportDifferenceView(candidate: JSONObject, matched: JSONObject, source: String = "已有流水") {
     val fields = comparisonFields.keys.filter { candidate.importText(it) != null || matched.importText(it) != null }

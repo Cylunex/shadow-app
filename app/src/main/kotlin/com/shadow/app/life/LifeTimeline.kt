@@ -181,14 +181,40 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                 identityError -> JournalError("无法读取 Life 的本机账号。") { attempt++ }
                 session == null -> Button(onClick = onLogin, modifier = Modifier.padding(20.dp)) { Text("登录 Life") }
                 else -> history.SaveableStateProvider(libraryOwnerKey(session, "day/$date/$zone/$facts")) {
-                    val openEvent:(DayEvent)->Unit = { event ->
-                        val intent = when {
-                            event.detail != null -> LifeDayDetailActivity.intent(context, session, event.detail)
-                            event.libraryId != null -> LifeReferenceActivity.forAccount(context, event.libraryId, session.accountId, session.subjectId)
-                            else -> null
-                        }
-                        intent?.let { if (open != null) open(it) else context.startActivity(it) }
+                    val openingScope = rememberCoroutineScope()
+                    var openingMeal by remember { mutableStateOf(false) }
+                    var openError by remember { mutableStateOf<String?>(null) }
+                    fun launch(intent: android.content.Intent) {
+                        if (open != null) open(intent) else context.startActivity(intent)
                     }
+                    val openEvent: (DayEvent) -> Unit = openEvent@{ event ->
+                        if (openingMeal) return@openEvent
+                        openError = null
+                        val target = event.detail
+                        if (target?.domain == "meals" && target.kind == "meal") {
+                            openingMeal = true
+                            openingScope.launch {
+                                try {
+                                    val snapshot = readLifeBrowseJson(app, session, requireNotNull(target.path))
+                                    val mealDate = requireNotNull(target.readDetail(snapshot.value).mealDate)
+                                    withContext(Dispatchers.IO) { app.checkLifeAccount(session) }
+                                    launch(if (snapshot.cachedAt == null) LifeWorkspaceActivity.mealIntent(context, mealDate, target.id, session)
+                                        else LifeDayDetailActivity.intent(context, session, target))
+                                } catch (cancel: CancellationException) { throw cancel }
+                                catch (_: Exception) { openError = "暂时无法打开这餐，请重新点按餐食记录。" }
+                                finally { openingMeal = false }
+                            }
+                        } else {
+                            val intent = when {
+                                target != null -> LifeDayDetailActivity.intent(context, session, target)
+                                event.libraryId != null -> LifeReferenceActivity.forAccount(context, event.libraryId, session.accountId, session.subjectId)
+                                else -> null
+                            }
+                            intent?.let(::launch)
+                        }
+                    }
+                    if (openingMeal) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    openError?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.error) }
                     DayEventList(date,{ dateText=it.toString() },openEvent,refreshEpoch = epoch,extras={
                         FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             ShadowFilterChip(selected=!facts,onClick={facts=false},label={Text("生活事件")})

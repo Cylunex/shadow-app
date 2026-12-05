@@ -1,6 +1,7 @@
 package com.shadow.app.life
 
 import com.shadow.app.ShadowTopAppBar
+import com.shadow.app.ShadowRefresh
 
 import android.content.Context
 import android.content.Intent
@@ -90,7 +91,15 @@ class LifeDayDetailActivity : ComponentActivity() {
             var selectedTarget by remember { mutableStateOf(target) }
             var owner by remember { mutableStateOf<ProductSession?>(null) }
             var error by remember { mutableStateOf<String?>(null) }
+            var loading by remember { mutableStateOf(true) }
+            fun refresh() {
+                if (!loading) {
+                    loading = true
+                    attempt++
+                }
+            }
             LaunchedEffect(visibility, attempt) {
+                loading = true
                 try {
                     error = null
                     val path = checkNotNull(target.path) { "记录链接无效。" }
@@ -159,6 +168,8 @@ class LifeDayDetailActivity : ComponentActivity() {
                         sleepFact = null; purchaseRecordId = null
                     }
                     error = (failed as? IllegalStateException)?.message ?: "暂时无法读取这条记录。"
+                } finally {
+                    loading = false
                 }
             }
             Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = {
@@ -174,74 +185,77 @@ class LifeDayDetailActivity : ComponentActivity() {
                         }
                     }
             }) { padding ->
-                LazyColumn(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentPadding = PaddingValues(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    error?.let { message -> item { JournalError(message) { attempt++ } } }
-                    if (error == null && detail == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                    detail?.let { record ->
-                        if (cachedAt != null) item {
-                            LifeOfflineLabel(cachedAt)
-                            TextButton(onClick = { attempt++ }) { Text("重新联网读取") }
-                        }
-                        dayDetailFacts(selectedTarget, record) { related ->
-                            owner?.let { launchChild(intent(this@LifeDayDetailActivity, it, related)) }
-                        }
-                        sleepFact?.let { fact -> item { LifeHealthSleepFacts(fact) } }
-                        val session = owner
-                        if (session != null && cachedAt == null) {
-                            if (target.kind in setOf("money_entry","purchase")) purchaseRecordId?.let { source -> item {
-                                TextButton(onClick={launchChild(LifeAmountEvidenceActivity.intent(this@LifeDayDetailActivity,session,source))}) { Text("核对金额依据") }
-                            } }
-                            if(target.kind=="library_annotation") item {
-                                OutlinedButton(onClick={ launchChild(LifeReferenceActivity.forAccount(this@LifeDayDetailActivity,
-                                    requireNotNull(target.parentId),session.accountId,session.subjectId).putExtra("focusAnnotation",target.id)) }) { Text("在原资料中定位批注") }
+                ShadowRefresh(loading && detail != null, ::refresh, "刷新记录详情",
+                    Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), enabled = !loading) {
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        error?.let { message -> item { JournalError(message, ::refresh) } }
+                        if (error == null && detail == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                        detail?.let { record ->
+                            if (cachedAt != null) item {
+                                LifeOfflineLabel(cachedAt)
+                                TextButton(onClick = ::refresh, enabled = !loading) { Text("重新联网读取") }
                             }
-                            if (target.kind == "owned_item" || target.kind == "project") item {
-                                val section = if (target.domain == "items") LifeCollection.Items else LifeCollection.Plans
-                                OutlinedButton(onClick = {
-                                    launchChild(LifeManagedActivity.intent(this@LifeDayDetailActivity, session, section, target.id))
-                                }) { Text(if (section == LifeCollection.Items) "管理物品" else "管理项目") }
+                            dayDetailFacts(selectedTarget, record) { related ->
+                                owner?.let { launchChild(intent(this@LifeDayDetailActivity, it, related)) }
                             }
-                            purchaseRecordId?.takeIf { target.kind=="purchase" }?.let { recordId -> item {
-                                OutlinedButton(onClick = { launchChild(LifeAfterSaleActivity.intent(this@LifeDayDetailActivity, session, recordId = recordId)) }) {
-                                    Text("查看商品与售后")
+                            sleepFact?.let { fact -> item { LifeHealthSleepFacts(fact) } }
+                            val session = owner
+                            if (session != null && cachedAt == null) {
+                                if (target.kind in setOf("money_entry","purchase")) purchaseRecordId?.let { source -> item {
+                                    TextButton(onClick={launchChild(LifeAmountEvidenceActivity.intent(this@LifeDayDetailActivity,session,source))}) { Text("核对金额依据") }
+                                } }
+                                if(target.kind=="library_annotation") item {
+                                    OutlinedButton(onClick={ launchChild(LifeReferenceActivity.forAccount(this@LifeDayDetailActivity,
+                                        requireNotNull(target.parentId),session.accountId,session.subjectId).putExtra("focusAnnotation",target.id)) }) { Text("在原资料中定位批注") }
                                 }
-                            } }
-                            if (target.kind == "money_entry") item {
-                                OutlinedButton(onClick = { launchChild(LifeMoneyCorrectionActivity.intent(this@LifeDayDetailActivity, session, target.id)) }) {
-                                    Text("更正收支")
+                                if (target.kind == "owned_item" || target.kind == "project") item {
+                                    val section = if (target.domain == "items") LifeCollection.Items else LifeCollection.Plans
+                                    OutlinedButton(onClick = {
+                                        launchChild(LifeManagedActivity.intent(this@LifeDayDetailActivity, session, section, target.id))
+                                    }) { Text(if (section == LifeCollection.Items) "管理物品" else "管理项目") }
                                 }
-                            }
-                            if (canVoid) item {
-                                val type=if(target.kind=="purchase")VoidKind.Purchase else VoidKind.Money
-                                TextButton(onClick={startActivity(LifeRecordVoidActivity.intent(this@LifeDayDetailActivity,type,target.id,session.accountId,session.subjectId,session.generation))}){Text("作废这条${type.title}记录")}
-                            }
-                            if (record.refundable != null) item {
-                                DailyEntryButton(DailyEntry.Refund, session, record.refundable.id, record.refundable.currency, open = launchChild)
-                            }
-                            if (target.kind == "trip") item {
-                                Column {
-                                    DailyEntryButton(DailyEntry.Visit, session, target.id, zone = record.timeZone, open = launchChild)
-                                    TextButton(onClick = { launchChild(LifeReservationActivity.intent(this@LifeDayDetailActivity, session, target.id)) }) { Text("添加预订") }
-                                    TextButton(onClick = { startActivity(LifeTripExportActivity.intent(this@LifeDayDetailActivity, session, target.id)) }) { Text("导出行程") }
-                                }
-                            }
-                            if (target.kind == "reservation" && target.parentId != null) item {
-                                OutlinedButton(onClick = { launchChild(LifeReservationActivity.intent(this@LifeDayDetailActivity, session, target.parentId, target.id)) }) {
-                                    Text("管理这笔预订")
-                                }
-                            }
-                        }
-                        if (session != null && record.links.isNotEmpty()) {
-                            item {
-                                LifeShortcutGroup("关联记录", record.links.map { (label, next) ->
-                                    LifeShortcut(lifeDomainMark(next.domain), label) {
-                                        launchChild(LifeDayDetailActivity.intent(this@LifeDayDetailActivity, session, next))
+                                purchaseRecordId?.takeIf { target.kind=="purchase" }?.let { recordId -> item {
+                                    OutlinedButton(onClick = { launchChild(LifeAfterSaleActivity.intent(this@LifeDayDetailActivity, session, recordId = recordId)) }) {
+                                        Text("查看商品与售后")
                                     }
-                                })
+                                } }
+                                if (target.kind == "money_entry") item {
+                                    OutlinedButton(onClick = { launchChild(LifeMoneyCorrectionActivity.intent(this@LifeDayDetailActivity, session, target.id)) }) {
+                                        Text("更正收支")
+                                    }
+                                }
+                                if (canVoid) item {
+                                    val type=if(target.kind=="purchase")VoidKind.Purchase else VoidKind.Money
+                                    TextButton(onClick={startActivity(LifeRecordVoidActivity.intent(this@LifeDayDetailActivity,type,target.id,session.accountId,session.subjectId,session.generation))}){Text("作废这条${type.title}记录")}
+                                }
+                                if (record.refundable != null) item {
+                                    DailyEntryButton(DailyEntry.Refund, session, record.refundable.id, record.refundable.currency, open = launchChild)
+                                }
+                                if (target.kind == "trip") item {
+                                    Column {
+                                        DailyEntryButton(DailyEntry.Visit, session, target.id, zone = record.timeZone, open = launchChild)
+                                        TextButton(onClick = { launchChild(LifeReservationActivity.intent(this@LifeDayDetailActivity, session, target.id)) }) { Text("添加预订") }
+                                        TextButton(onClick = { startActivity(LifeTripExportActivity.intent(this@LifeDayDetailActivity, session, target.id)) }) { Text("导出行程") }
+                                    }
+                                }
+                                if (target.kind == "reservation" && target.parentId != null) item {
+                                    OutlinedButton(onClick = { launchChild(LifeReservationActivity.intent(this@LifeDayDetailActivity, session, target.parentId, target.id)) }) {
+                                        Text("管理这笔预订")
+                                    }
+                                }
                             }
-                        }
+                            if (session != null && record.links.isNotEmpty()) {
+                                item {
+                                    LifeShortcutGroup("关联记录", record.links.map { (label, next) ->
+                                        LifeShortcut(lifeDomainMark(next.domain), label) {
+                                            launchChild(LifeDayDetailActivity.intent(this@LifeDayDetailActivity, session, next))
+                                        }
+                                    })
+                                }
+                            }
 
+                        }
                     }
                 }
             }

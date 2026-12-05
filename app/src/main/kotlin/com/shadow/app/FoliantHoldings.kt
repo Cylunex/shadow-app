@@ -4,8 +4,6 @@ import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
@@ -26,8 +24,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -107,20 +103,29 @@ private fun allocationTotal(rows: List<JSONObject>, amount: (JSONObject) -> BigD
 @Composable internal fun PortfolioOverview(data: JSONObject, available: Set<String>, go: (String) -> Unit, openStock: (String) -> Unit,
     disconnect: (() -> Unit)?) {
     val rows = remember(data) { data.folioRows("holdings") }
-    val totalMarket = remember(rows) { allocationTotal(rows) { it.folioNumber("mv") } }
+    val valued = remember(rows) { rows.filter { it.folioNumber("mv")?.signum()?.let { sign -> sign >= 0 } == true } }
+    val totalMarket = remember(valued) { allocationTotal(valued) { it.folioNumber("mv") } }
     val amount: (JSONObject) -> BigDecimal? = { row ->
         if (totalMarket == null) row.costAmount() else row.folioNumber("mv")
     }
     val totalCost = remember(rows) { allocationTotal(rows, JSONObject::costAmount) }
     val total = totalMarket ?: totalCost
-    val holdings = remember(rows, totalMarket) { rows.sortedByDescending(amount) }
+    val holdings = remember(rows, totalMarket) { (if (totalMarket == null) rows else valued).sortedByDescending(amount) }
+    val partialMarket = totalMarket != null && valued.size < rows.size
+    val shortcuts = listOf("snapshots" to "估值走势", "plans" to "定投计划",
+        "intraday" to "盘中观察", "market" to "市场晨报").filter { it.first in available }
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("账本概览", style = MaterialTheme.typography.headlineSmall) }
         item { InvestmentValuation(data) }
+        if (shortcuts.isNotEmpty()) item {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((path, title) in shortcuts) ShadowFilterChip(false, { go(path) }, label = { Text(title) })
+            }
+        }
         item {
             ShadowCard(padding = 16.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val allocation = when {
+                        partialMarket -> "已估值市值构成"
                         totalMarket != null -> "市值构成"
                         total != null -> "成本构成"
                         else -> "股票持仓"
@@ -133,6 +138,8 @@ private fun allocationTotal(rows: List<JSONObject>, amount: (JSONObject) -> BigD
                 } else {
                     val leaders = holdings.take(3)
                     val remainder = total?.minus(leaders.sumOf { requireNotNull(amount(it)) })
+                    if (partialMarket) Text("覆盖 ${valued.size} / ${rows.size} 只 · 按已估值市值计算占比",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val colors = if (MaterialTheme.colorScheme.surface.luminance() < .4f) {
                         listOf(Color(0xFFB9C7DE), Color(0xFF94ACD1), Color(0xFF6986B4), Color(0xFF465E84))
                     } else listOf(Color(0xFF3F5C8C), Color(0xFF7F97BF), Color(0xFF9DB1D2), Color(0xFFB9C7DE))
@@ -169,11 +176,7 @@ private fun allocationTotal(rows: List<JSONObject>, amount: (JSONObject) -> BigD
             ShadowCard(padding = 16.dp) {
                 val links = listOf(
                     Triple("trades", "成交明细", "按代码、名称或方向查找原始成交"),
-                    Triple("snapshots", "估值走势", "查看历史市值和对应日期的持仓成本"),
                     Triple("funds", "基金持仓", "查看份额、净值披露和持有盈亏"),
-                    Triple("plans", "定投计划", "查看周期、计划金额和待确认期次"),
-                    Triple("intraday", "盘中观察", "查看已生成的持仓观察和候选名单"),
-                    Triple("market", "市场晨报", "查看市场指数、板块强弱和当期候选"),
                 ).filter { it.first == "trades" || it.first in available }
                 links.forEachIndexed { index, (key, title, note) ->
                     if (index > 0) ShadowRowDivider()
@@ -234,106 +237,82 @@ private fun JSONObject.matchesHolding(query: String) = listOf("code", "name").an
     folioText(field)?.contains(query, ignoreCase = true) == true
 }
 
-private enum class StockSort(val title: String, val sortBy: String, val weight: Float) {
-    CODE("名称／代码", "代码", 1.2f),
-    PNL("盈亏", "盈亏金额", 1f),
-    QUANTITY("数量", "持仓数量", .75f),
-    COST("成本金额", "成本金额", 1.05f);
+private enum class HoldingSort(val title: String, val field: String = "") {
+    CODE("证券代码"),
+    MARKET("市值", "mv"),
+    PNL("累计盈亏", "pnl"),
+    RETURN("累计收益率", "pnl_pct"),
+    DAILY_PNL("报价日盈亏", "today_pnl"),
+    DAILY_CHANGE("报价日涨跌幅", "today_change_pct"),
+    QUANTITY("数量", "quantity"),
+    COST("成本金额");
 
-    fun order(ascending: Boolean): Comparator<JSONObject> {
+    fun order(ascending: Boolean, funds: Boolean = false): Comparator<JSONObject> {
         val numbers = nullsLast(if (ascending) naturalOrder<BigDecimal>() else reverseOrder())
-        val order: Comparator<JSONObject> = when (this) {
-            CODE -> compareBy<JSONObject, String?>(nullsLast(if (ascending) naturalOrder<String>() else reverseOrder())) { it.folioText("code") }
-            PNL -> compareBy(numbers) { it.folioNumber("pnl") }
-            QUANTITY -> compareBy(numbers) { it.folioNumber("quantity") }
-            COST -> compareBy(numbers) { it.costAmount() }
+        val codes = nullsLast(if (ascending) naturalOrder<String>() else reverseOrder())
+        if (this == CODE) return compareBy(codes) { it.folioText("code") }
+        return compareBy<JSONObject, BigDecimal?>(numbers) { row ->
+            when (this) {
+                COST -> if (funds) row.folioNumber("cost") else row.costAmount()
+                else -> row.folioNumber(field)
+            }
+        }.thenBy { it.folioText("code") }
+    }
+}
+
+@Composable private fun HoldingSortControls(options: List<HoldingSort>, sort: HoldingSort, ascending: Boolean,
+    change: (HoldingSort, Boolean) -> Unit) {
+    var choosing by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            TextButton(onClick = { choosing = true }) {
+                Text("按" + sort.title)
+                Icon(Icons.Outlined.ArrowDropDown, "选择排序指标")
+            }
+            DropdownMenu(choosing, { choosing = false }) {
+                options.forEach { option ->
+                    DropdownMenuItem(text = { Text(option.title) }, onClick = {
+                        choosing = false
+                        if (option != sort) change(option, option == HoldingSort.CODE)
+                    })
+                }
+            }
         }
-        return order.thenBy { it.folioText("code") }
+        val direction = if (ascending) "升序" else "降序"
+        TextButton(onClick = { change(sort, !ascending) }, modifier = Modifier.semantics { stateDescription = direction }) {
+            Text(direction)
+            Icon(if (ascending) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown, null)
+        }
     }
 }
 
 @Composable private fun StockHoldingList(data: JSONObject, holdings: List<JSONObject>, navigate: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
-    var sort by rememberSaveable { mutableStateOf(StockSort.COST) }
+    var sort by rememberSaveable { mutableStateOf(HoldingSort.COST) }
     var ascending by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
     val visible = remember(holdings, query, sort, ascending) {
         holdings.filter { it.matchesHolding(query.trim()) }.sortedWith(sort.order(ascending))
     }
-    val wideValues = remember(holdings) {
-        val sixDigits = BigDecimal("100000")
-        holdings.any { row ->
-            listOfNotNull(row.folioNumber("pnl"), row.folioNumber("quantity"), row.costAmount()).any { it.abs() >= sixDigits }
-        }
-    }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val horizontalScroll = rememberScrollState()
-        val viewport = maxWidth - 32.dp
-        val minimumWidth = if (wideValues) 404.dp else 328.dp
-        val tableWidth = maxOf(viewport, minimumWidth * LocalDensity.current.fontScale.coerceAtLeast(1f))
-        val table = Modifier.horizontalScroll(horizontalScroll).width(tableWidth)
-        LazyColumn(state = list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-            item {
-                Text("股票持仓", Modifier.padding(bottom = 10.dp), style = MaterialTheme.typography.headlineSmall)
-                StockHoldingTotals(data, holdings)
-                Spacer(Modifier.height(10.dp))
-                ShadowSearchBar(query, { query = it.take(120) }, "搜索名称或代码")
-                if (tableWidth > viewport && visible.isNotEmpty()) {
-                    Text("横向滑动查看全部列", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            if (visible.isEmpty()) item {
-                ShadowEmptyState(Mark.Investment, if (query.isBlank()) "暂无持仓。" else "没有匹配的持仓。")
-            } else stickyHeader("stock-table-header") {
-                Surface(color = MaterialTheme.colorScheme.background) {
-                    Box {
-                        Column(table) {
-                            StockHoldingHeader(sort, ascending) { next ->
-                                ascending = if (next == sort) !ascending else next == StockSort.CODE
-                                sort = next
-                                if (list.firstVisibleItemIndex > 0) list.requestScrollToItem(1)
-                            }
-                        }
-                        ScrollEdges(horizontalScroll, width = 8.dp)
-                    }
-                }
-            }
-            items(visible, key = { it.getString("code") }) { row ->
-                Box {
-                    Column(table) {
-                        val symbol = row.getString("code")
-                        StockHoldingRow(row, symbol) { navigate("stock/" + Uri.encode(symbol)) }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                    ScrollEdges(horizontalScroll, width = 8.dp)
-                }
+    LazyColumn(state = list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { StockHoldingTotals(data, holdings) }
+        item {
+            ShadowSearchBar(query, { query = it.take(120) }, "搜索名称或代码")
+            HoldingSortControls(HoldingSort.entries, sort, ascending) { next, direction ->
+                sort = next
+                ascending = direction
+                if (list.firstVisibleItemIndex > 1) list.requestScrollToItem(1)
             }
         }
-    }
-}
-
-@Composable private fun StockHoldingHeader(sort: StockSort, ascending: Boolean, change: (StockSort) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        StockSort.entries.forEach { column ->
-            val active = column == sort
-            val ink = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-            val direction = if (!active) "未排序" else if (ascending) "升序" else "降序"
-            Row(Modifier.weight(column.weight).heightIn(min = 48.dp)
-                .clickable(role = Role.Button, onClickLabel = "按${column.sortBy}排序") { change(column) }
-                .semantics { stateDescription = direction }.padding(vertical = 6.dp),
-                horizontalArrangement = if (column == StockSort.CODE) Arrangement.Start else Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(column.title, style = MaterialTheme.typography.labelMedium, color = ink)
-                if (active) Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(14.dp).rotate(if (ascending) 180f else 0f), tint = ink)
-                else Column(Modifier.width(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Outlined.KeyboardArrowUp, null, Modifier.size(8.dp), tint = ink)
-                    Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(8.dp), tint = ink)
-                }
-            }
+        if (visible.isEmpty()) item {
+            ShadowEmptyState(Mark.Investment, if (query.isBlank()) "暂无持仓。" else "没有匹配的持仓。")
+        }
+        items(visible, key = { it.getString("code") }) { row ->
+            val symbol = row.getString("code")
+            StockHoldingRow(row, symbol, sort) { navigate("stock/" + Uri.encode(symbol)) }
         }
     }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 @Composable private fun StockHoldingTotals(data: JSONObject, holdings: List<JSONObject>) {
@@ -360,45 +339,67 @@ private enum class StockSort(val title: String, val sortBy: String, val weight: 
 }
 
 
-@Composable private fun StockHoldingRow(row: JSONObject, symbol: String, open: () -> Unit) {
-    val pnl = row.folioNumber("pnl")
-    val pnlPercent = row.folioNumber("pnl_pct")?.movePointRight(2)
-    val dailyPnl = row.folioNumber("today_pnl")
-    val dailyChange = row.folioNumber("today_change_pct")?.movePointRight(2)
-    val quantity = row.folioNumber("quantity")?.display(6) ?: "—"
-    val totalCost = row.costAmount()?.investmentAmount() ?: "—"
-    val unitCost = row.folioNumber("cost_price")?.display(6)
-    val quote = row.folioNumber("price")?.display(6)
-    val quoteText = quote?.let {
-        val label = if (row.folioText("valuation_basis") == "snapshot") "估" else "现"
-        "$label $it"
-    }
-    val secondaryCost = listOfNotNull(unitCost?.let { "成本价 $it" }, quoteText).joinToString("\n").takeIf(String::isNotEmpty)
-    val name = row.folioText("name")
-    val stockSubtitle = listOfNotNull(name?.let { symbol }, row.folioNumber("mv")?.let { "¥" + it.moneyText() })
-        .joinToString(" · ").takeIf { it.isNotEmpty() }
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).heightIn(min = 50.dp).padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        FolioTableCell(name ?: symbol, stockSubtitle, Modifier.weight(StockSort.CODE.weight), singleLine = true)
-        Column(Modifier.weight(StockSort.PNL.weight), horizontalAlignment = Alignment.End) {
-            FolioTableCell(pnl?.signedInvestmentAmount() ?: "—", pnlPercent?.let { it.signedInvestmentAmount() + "%" },
-                Modifier.fillMaxWidth(), endAligned = true,
-                secondaryColor = investmentChangeColor(pnlPercent), primaryColor = investmentChangeColor(pnl))
-            val daily = listOfNotNull(dailyPnl?.let { it.signedInvestmentAmount() + " 元" },
-                dailyChange?.let { it.signedInvestmentAmount() + "%" })
-            if (daily.isNotEmpty()) Text("报价日 " + daily.joinToString(" · "),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                textAlign = androidx.compose.ui.text.style.TextAlign.End)
+private fun BigDecimal.unitPrice(): String {
+    val rounded = setScale(6, RoundingMode.HALF_UP).stripTrailingZeros()
+    return rounded.setScale(maxOf(rounded.scale(), 2)).toPlainString()
+}
+
+@Composable private fun HoldingChanges(label: String, amount: BigDecimal?, ratio: BigDecimal?, badge: Boolean = false) {
+    if (amount == null && ratio == null) return
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+        if (amount != null) {
+            Text(amount.compactInvestmentAmount(signed = true) + " 元", color = investmentChangeColor(amount), style = style)
         }
-        FolioTableCell(quantity, null, Modifier.weight(StockSort.QUANTITY.weight), endAligned = true)
-        FolioTableCell(totalCost, secondaryCost, Modifier.weight(StockSort.COST.weight), endAligned = true)
+        if (ratio != null) {
+            val ink = investmentChangeColor(ratio)
+            val text = ratio.signedInvestmentAmount() + "%"
+            if (badge) Surface(shape = CircleShape, color = ink.copy(alpha = .09f)) {
+                Text(text, Modifier.padding(horizontal = 6.dp), color = ink, style = style)
+            } else Text(text, color = ink, style = style)
+        }
+    }
+}
+
+@Composable private fun StockHoldingRow(row: JSONObject, symbol: String, sort: HoldingSort, open: () -> Unit) {
+    val market = row.folioNumber("mv")
+    val name = row.folioText("name")
+    val snapshot = row.folioText("valuation_basis") == "snapshot"
+    val quotes = listOfNotNull(
+        row.folioNumber("price")?.let { (if (snapshot) "快照价 " else "现价 ") + it.unitPrice() },
+        row.folioNumber("cost_price")?.let { "成本价 " + it.unitPrice() },
+    )
+    ShadowCard(onClick = open, onClickLabel = "查看持仓详情", padding = 14.dp) {
+        ShadowSplitRow(leading = {
+            Text(name ?: symbol, style = MaterialTheme.typography.titleMedium)
+            if (quotes.isNotEmpty() || name != null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    for (detail in listOf(symbol) + quotes) Text(detail, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }, trailing = {
+            Text(if (snapshot) "快照市值" else "持仓市值", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(market?.let { "¥" + it.compactInvestmentAmount() } ?: "暂无", style =
+                MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+        })
+        HoldingChanges("累计", row.folioNumber("pnl"), row.folioNumber("pnl_pct")?.movePointRight(2))
+        HoldingChanges("报价日", row.folioNumber("today_pnl"), row.folioNumber("today_change_pct")?.movePointRight(2), badge = true)
+        when (sort) {
+            HoldingSort.COST -> Text("持仓成本 " + (row.costAmount()?.compactInvestmentAmount()?.plus(" 元") ?: "—"),
+                style = MaterialTheme.typography.bodySmall)
+            HoldingSort.QUANTITY -> Text("持仓数量 " + row.folioValue("quantity", places = 6), style = MaterialTheme.typography.bodySmall)
+            else -> Unit
+        }
     }
 }
 
 @Composable private fun FundHoldingList(data: JSONObject, holdings: List<JSONObject>, navigate: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
-    var byCode by rememberSaveable { mutableStateOf(false) }
+    var sort by rememberSaveable { mutableStateOf(HoldingSort.MARKET) }
+    var ascending by rememberSaveable { mutableStateOf(false) }
     var pendingOnly by rememberSaveable { mutableStateOf(false) }
     val pending = remember(holdings) {
         holdings.filter { it.folioText("state") in setOf("pending_disclosure", "partial", "stale", "error") }
@@ -407,14 +408,17 @@ private enum class StockSort(val title: String, val sortBy: String, val weight: 
     val comparable = remember(holdings, denominator) {
         denominator != null && denominator.signum() > 0 && holdings.all { (it.folioNumber("mv")?.signum() ?: 0) >= 0 }
     }
-    val visible = remember(holdings, query, byCode, pending, pendingOnly) {
+    val visible = remember(holdings, query, sort, ascending, pending, pendingOnly) {
         val source = if (pendingOnly && pending.isNotEmpty()) pending else holdings
-        val filtered = source.filter { it.matchesHolding(query.trim()) }
-        if (byCode) filtered.sortedBy { it.folioText("code") }
-        else filtered.sortedWith(compareByDescending<JSONObject> { it.folioNumber("mv") }.thenBy { it.folioText("code") })
+        source.filter { it.matchesHolding(query.trim()) }.sortedWith(sort.order(ascending, funds = true))
     }
+    val costs = remember(holdings) { holdings.filterNot { it.optBoolean("unknown_cost_history") }.mapNotNull { it.folioNumber("cost") } }
+    val returns = remember(holdings) { holdings.filterNot { it.optBoolean("unknown_cost_history") }.mapNotNull { it.folioNumber("pnl") } }
+    val totalCost = costs.takeIf { it.isNotEmpty() }?.sumOf { it }
+    val totalPnl = returns.takeIf { it.isNotEmpty() }?.sumOf { it }
+    val totalRate = if (costs.size == holdings.size && returns.size == holdings.size && totalCost != null && totalPnl != null &&
+        totalCost.signum() > 0) totalPnl.movePointRight(2).divide(totalCost, 2, RoundingMode.HALF_UP) else null
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("基金持仓", style = MaterialTheme.typography.headlineSmall) }
         item {
             FolioBanner("已估值基金市值", data.folioNumber("total_mv")?.let { "¥" + it.investmentAmount() }, listOfNotNull(
                 shortDay(data.folioText("as_of"))?.let { "核算日期 · $it" },
@@ -424,16 +428,22 @@ private enum class StockSort(val title: String, val sortBy: String, val weight: 
                 FolioMetrics("当日盈亏" to data.fundPnl("confirmed_daily_pnl"),
                     "披露覆盖" to "${data.folioValue("fresh_count")} / ${data.folioValue("total_count")} 只",
                     changes = mapOf("当日盈亏" to data.folioNumber("confirmed_daily_pnl")))
+                val costLabel = if (costs.size == holdings.size) "基金总成本" else "已知基金成本"
+                val pnlLabel = if (returns.size == holdings.size) "总持有盈亏" else "已知持有盈亏"
+                val totals = listOfNotNull(
+                    totalCost?.let { costLabel to (it.investmentAmount() + " 元") },
+                    totalPnl?.let { pnlLabel to (it.signedInvestmentAmount() + " 元") },
+                    totalRate?.let { "总收益率" to (it.signedInvestmentAmount() + "%") },
+                )
+                if (totals.isNotEmpty()) FolioMetrics(*totals.toTypedArray(), changes = mapOf(pnlLabel to totalPnl, "总收益率" to totalRate))
             }
         }
         item { ShadowSearchBar(query, { query = it.take(120) }, "搜索名称或代码") }
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ShadowFilterChip(!byCode, { byCode = false }, label = { Text("按市值") })
-                ShadowFilterChip(byCode, { byCode = true }, label = { Text("按代码") })
-                if (pending.isNotEmpty()) ShadowFilterChip(pendingOnly, { pendingOnly = !pendingOnly },
-                    label = { Text("披露待核对 · ${pending.size}") })
-            }
+            HoldingSortControls(listOf(HoldingSort.MARKET, HoldingSort.CODE, HoldingSort.PNL, HoldingSort.RETURN, HoldingSort.COST),
+                sort, ascending) { next, direction -> sort = next; ascending = direction }
+            if (pending.isNotEmpty()) ShadowFilterChip(pendingOnly, { pendingOnly = !pendingOnly },
+                label = { Text("披露待核对 · ${pending.size}") })
         }
         if (visible.isEmpty()) item { ShadowEmptyState(Mark.Investment, if (query.isBlank()) "暂无持仓。" else "没有匹配的持仓。") }
         items(visible, key = { it.getString("code") }) { row ->
@@ -448,7 +458,7 @@ private enum class StockSort(val title: String, val sortBy: String, val weight: 
                         Text("$symbol · " + row.folioValue("shares", " 份", 6), style = MaterialTheme.typography.bodySmall)
                         navStatus[row.folioText("state")]?.let { FolioBadge(it, row.folioText("state") == "ready") }
                     }, trailing = {
-                        Text("市值 " + (amount?.investmentAmount()?.plus(" 元") ?: "暂无"),
+                        Text("市值 " + (amount?.compactInvestmentAmount()?.plus(" 元") ?: "暂无"),
                             style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
                         row.folioNumber("pnl")?.let { pnl ->
                             Text("持有盈亏 ${pnl.signedInvestmentAmount()} 元", color = investmentChangeColor(pnl),
@@ -504,7 +514,12 @@ private enum class StockSort(val title: String, val sortBy: String, val weight: 
             val hero = if (funds) market else market ?: row.costAmount()
             FolioBanner("$label · CNY", hero?.let { "¥" + it.investmentAmount() }, listOfNotNull(
                 row.getString("code"), if (funds) shortDay(data.folioText("as_of"))?.let { "核算日期 · $it" } else null,
-                if (funds) navStatus[row.folioText("state")] else null))
+                if (funds) navStatus[row.folioText("state")] else null), emphasizedAmount = true, highlight = hero != null) {
+                if (!funds) {
+                    HoldingChanges("累计", row.folioNumber("pnl"), row.folioNumber("pnl_pct")?.movePointRight(2))
+                    HoldingChanges("报价日", row.folioNumber("today_pnl"), row.folioNumber("today_change_pct")?.movePointRight(2), badge = true)
+                }
+            }
         }
         item { OutlinedButton(onClick = history) { Text(if (funds) "查看历史披露与流水" else "查看这只证券的成交") } }
         item {
@@ -544,24 +559,10 @@ private enum class StockSort(val title: String, val sortBy: String, val weight: 
     val stamp = row.folioText("quote_as_of")?.let(TradeTime::parse)
     val caption = if (saved) shortDay(row.folioText("valuation_date"))
         else stamp?.takeUnless { it.day == "日期未提供" }?.let { "${shortDay(it.day)} ${it.time.take(5)}" }
-    val pnl = row.folioNumber("pnl")
-    val daily = row.folioNumber("today_pnl")
-    val rate = row.folioNumber("pnl_pct")?.movePointRight(2)
-    val dailyRate = row.folioNumber("today_change_pct")?.movePointRight(2)
     Text(if (saved) "快照估值" else "行情估值", style = MaterialTheme.typography.titleMedium)
     if (caption != null) Text(caption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    val figures = listOfNotNull(
+    FolioMetrics(
         (if (saved) "快照价格（元）" else "现价（元）") to row.folioValue("price", places = 6),
-        "证券市值（元）" to row.folioValue("mv"),
-        pnl?.let { "持仓盈亏（元）" to it.signedInvestmentAmount() },
-        rate?.let { "持仓盈亏率" to it.signedInvestmentAmount() + "%" },
-        daily?.let { "报价日盈亏（元）" to it.signedInvestmentAmount() },
-        dailyRate?.let { "报价日涨跌幅" to it.signedInvestmentAmount() + "%" },
+        "证券市值（元）" to row.folioValue("mv")
     )
-    MetricGrid(figures, MaterialTheme.typography.titleMedium, valueColors = mapOf(
-        "持仓盈亏（元）" to investmentChangeColor(pnl),
-        "持仓盈亏率" to investmentChangeColor(rate),
-        "报价日盈亏（元）" to investmentChangeColor(daily),
-        "报价日涨跌幅" to investmentChangeColor(dailyRate),
-    ))
 }

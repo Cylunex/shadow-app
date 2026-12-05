@@ -45,7 +45,6 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
     val selected = if (id.isBlank()) null else plans.find { it.folioText("id") == id }
     LazyColumn(state = if (id.isBlank()) position.getValue(filter) else detailPosition,
         contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        item { Text(if (id.isBlank()) "基金定投" else "定投详情", style = MaterialTheme.typography.headlineSmall) }
         when {
             id.isNotBlank() && selected == null -> item {
                 Text("这项计划已不存在。")
@@ -164,10 +163,6 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<S
     val visible = if (unpricedOnly && unpriced.isNotEmpty()) unpriced else rows
     val positions = groups.keys.associateWith { name -> key(name) { rememberLazyListState() } }
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
-            Text("盘中观察", Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.headlineSmall)
-            HorizontalDivider(thickness = .5.dp)
-        }
         LazyColumn(Modifier.weight(1f).padding(top = 8.dp), state = positions.getValue(group),
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -321,8 +316,6 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
     LazyColumn(state = if (values) navPosition else tradePosition, contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item {
             Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("基金历史", style = MaterialTheme.typography.headlineSmall)
-                DataCaption(code)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ShadowFilterChip(values, { values = true }, label = { Text("历史披露") })
                     ShadowFilterChip(!values, { values = false }, label = { Text("基金流水") })

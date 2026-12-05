@@ -65,7 +65,7 @@ import androidx.compose.ui.unit.dp
                             Text(if (view.maturity == "established") "有多份材料支持" else "初步看法",
                                 style = MaterialTheme.typography.labelMedium, color = Mark.Library.ink)
                             Text(view.topic, style = MaterialTheme.typography.titleLarge)
-                            SelectionContainer { Text(view.text) }
+                            SelectionContainer { MarkdownText(view.text, style = MaterialTheme.typography.bodyMedium) }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             TextButton(onClick = { expanded = if (index in expanded) expanded - index else expanded + index }) {
                                 Text(if (index in expanded) "收起阅读依据" else "查看阅读依据")

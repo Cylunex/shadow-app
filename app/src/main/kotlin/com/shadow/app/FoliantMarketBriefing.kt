@@ -35,13 +35,8 @@ private fun JSONObject.quoteRows(key: String): List<JSONObject> {
 private fun JSONObject.quoteLabel(key: String): String? = (opt(key) as? String)?.takeIf(String::isNotBlank)
 
 private fun JSONObject.quotePercent(): String {
-    val number = folioNumber("change_pct")?.roundedChange() ?: return "—"
-    val value = number.investmentText()
-    return when (number.signum()) {
-        1 -> "+$value%"
-        -1 -> "$value%"
-        else -> "0%"
-    }
+    val number = folioNumber("change_pct") ?: return "—"
+    return number.signedInvestmentAmount() + "%"
 }
 
 @Composable internal fun FoliantMarketBriefingView(
@@ -58,7 +53,6 @@ private fun JSONObject.quotePercent(): String {
         holder.SaveableStateProvider(section) {
             LazyColumn(state = rememberLazyListState(), modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item(key = "heading") { Text("市场晨报", style = MaterialTheme.typography.headlineSmall) }
                 if (stamp != null) {
                     item {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

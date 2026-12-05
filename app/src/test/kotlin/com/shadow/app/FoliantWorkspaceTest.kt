@@ -58,8 +58,7 @@ class FoliantWorkspaceTest {
             calls += path to query
             if (path == "portfolio") JSONObject(portfolio) else JSONObject("""{"records":[],"next_cursor":null}""")
         })
-        ui.onNodeWithText("账本概览").assertIsDisplayed()
-        ui.onNodeWithText("投资账本").assertIsDisplayed()
+        ui.onNodeWithText("投资概览").assertIsDisplayed()
         capture("投资概览")
         ui.runOnIdle { appearancePreferences(ui.activity).edit().putString("theme", "Dark").apply() }
         capture("投资概览-dark")
@@ -73,12 +72,12 @@ class FoliantWorkspaceTest {
         scroll("全部持仓")
         ui.onNodeWithText("全部持仓").performClick()
         ui.onNodeWithContentDescription("搜索名称或代码").performTextInput("证券乙")
-        scroll("成本金额")
-        ui.onNodeWithText("成本金额").performScrollTo().assertIsDisplayed()
+        scroll("按成本金额")
+        ui.onNodeWithText("按成本金额").performClick()
+        ui.onNodeWithText("证券代码").performClick()
+        ui.onNodeWithText("升序").assert(sortDirection("升序"))
         scroll("证券乙")
         capture("股票持仓大字号")
-        scroll("名称／代码")
-        ui.onNodeWithText("名称／代码").performScrollTo().performClick().assert(sortDirection("升序"))
         ui.onNode(hasText("证券乙") and !hasSetTextAction()).performClick()
         scroll("查看这只证券的成交")
         ui.onNodeWithText("查看这只证券的成交").performClick()
@@ -89,18 +88,18 @@ class FoliantWorkspaceTest {
         back()
         ui.onNodeWithText("证券甲").assertDoesNotExist()
         ui.onNode(hasSetTextAction() and hasText("证券乙")).assertExists()
-        ui.onNodeWithText("名称／代码").assert(sortDirection("升序"))
+        ui.onNodeWithText("升序").assert(sortDirection("升序"))
         assertEquals(1, calls.count { it.first == "portfolio" })
     }
 
     @Test
     @Config(qualifiers = "w392dp-h800dp-mdpi")
-    fun stockListDisplaysNamePnlQuantityAndCostInOrder() {
+    fun stockCardsShowMarketAndDailyFiguresWithoutHorizontalScrolling() {
         val data = JSONObject(portfolio).apply {
             getJSONArray("holdings").getJSONObject(0).put("pnl", "-5.64").put("pnl_pct", "-0.282")
                 .put("price", "1.436").put("mv", "14.36").put("today_pnl", "-0.64")
             getJSONArray("holdings").getJSONObject(1).put("pnl", "20").put("pnl_pct", "0.5")
-                .put("price", "7.5").put("mv", "60").put("today_pnl", "2")
+                .put("price", "7.5").put("mv", "60").put("today_pnl", "2").put("today_change_pct", ".0123")
             for (index in 0..1) getJSONArray("holdings").getJSONObject(index)
                 .put("valuation_basis", "quote").put("quote_as_of", "2026-12-03T07:00:00Z")
         }
@@ -110,29 +109,25 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("报价日盈亏（元）").assertIsDisplayed()
         ui.onNodeWithText("+1.36").assertIsDisplayed()
         ui.onNodeWithText("15:00", substring = true).assertIsDisplayed()
-        val headers = listOf("名称／代码", "盈亏", "数量", "成本金额").map { label ->
-            ui.onNodeWithText(label).assertIsDisplayed().getUnclippedBoundsInRoot().left
-        }
-        assertTrue(headers.zipWithNext().all { (left, right) -> left < right })
-        ui.onNode(hasText("证券乙") and hasText("+20.00") and hasText("+50.00%") and hasText("8") and hasText("现 7.5", substring = true)
-            and hasText("40.00")
-            and hasText("222222 · ¥60")).assertIsDisplayed()
-        ui.onNode(hasText("证券甲") and hasText("-5.64") and hasText("-28.20%")).assertIsDisplayed()
-        capture("股票持仓表")
+        scroll("证券乙")
+        ui.onNode(hasText("证券乙") and hasText("+20.00 元") and hasText("+50.00%") and hasText("+1.23%")
+            and hasText("现价 7.50", substring = true) and hasText("¥60.00")).assertIsDisplayed()
+        scroll("证券甲")
+        ui.onNode(hasText("证券甲") and hasText("-5.64 元") and hasText("-28.20%")).assertIsDisplayed()
+        ui.onNodeWithText("横向滑动查看全部列").assertDoesNotExist()
+        capture("股票持仓卡片")
         ui.runOnIdle { appearancePreferences(ui.activity).edit().putString("theme", "Dark").apply() }
-        capture("股票持仓表-dark")
+        capture("股票持仓卡片-dark")
         ui.runOnIdle { appearancePreferences(ui.activity).edit().putString("theme", "Light").apply() }
-        ui.onNodeWithText("盈亏").performClick().performClick().assert(sortDirection("升序"))
-        capture("股票持仓表头排序")
     }
 
     @Test
     @Config(qualifiers = "w392dp-h800dp-mdpi")
-    fun stockHeadersChangeFieldAndDirectionWithMissingValuesLast() {
+    fun stockSortUsesRawValuesAndKeepsMissingValuesLast() {
         val data = JSONObject(portfolio).apply {
             val positions = getJSONArray("holdings")
-            positions.getJSONObject(0).put("pnl", "-5.64")
-            positions.getJSONObject(1).put("pnl", "123456.78")
+            positions.getJSONObject(0).put("pnl", "-5.64").put("today_change_pct", "-0.015")
+            positions.getJSONObject(1).put("pnl", "123456.78").put("today_change_pct", "0.008")
             positions.put(JSONObject().put("code", "333333").put("name", "证券丙"))
         }
         ui.setContent { BotTheme { HoldingPages("stocks", "", data, {}, {}, {}) } }
@@ -140,28 +135,28 @@ class FoliantWorkspaceTest {
             val positions = names.map { ui.onNodeWithText(it).getUnclippedBoundsInRoot().top }
             assertTrue(positions.zipWithNext().all { (upper, lower) -> upper < lower })
         }
-        fun select(label: String, direction: String) {
-            ui.onNodeWithText(label).performScrollTo().performClick().assert(sortDirection(direction))
+        fun select(current: String, next: String) {
+            scroll("按" + current)
+            ui.onNodeWithText("按" + current).performClick()
+            ui.onNodeWithText(next).performClick()
         }
-        ui.onNodeWithText("成本金额").assert(sortDirection("降序"))
+        ui.onNodeWithText("降序").assert(sortDirection("降序"))
         assertOrder("证券乙", "证券甲", "证券丙")
+        select("成本金额", "累计盈亏")
         val layouts = mutableListOf<TextLayoutResult>()
-        ui.onNodeWithText("+123,456.78", useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        ui.onNodeWithText("+12.35万 元", useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertEquals(1, layouts.single().lineCount)
-        select("盈亏", "降序")
-        ui.onNodeWithText("成本金额").assert(sortDirection("未排序"))
         assertOrder("证券乙", "证券甲", "证券丙")
-        select("盈亏", "升序")
+        ui.onNodeWithText("降序").performClick()
         assertOrder("证券甲", "证券乙", "证券丙")
-        select("数量", "降序")
+        select("累计盈亏", "数量")
         assertOrder("证券甲", "证券乙", "证券丙")
-        select("数量", "升序")
+        select("数量", "报价日涨跌幅")
         assertOrder("证券乙", "证券甲", "证券丙")
-        select("成本金额", "降序")
-        select("成本金额", "升序")
+        ui.onNodeWithText("降序").performClick()
         assertOrder("证券甲", "证券乙", "证券丙")
-        select("名称／代码", "升序")
-        select("名称／代码", "降序")
+        select("报价日涨跌幅", "证券代码")
+        ui.onNodeWithText("升序").performClick()
         assertOrder("证券丙", "证券乙", "证券甲")
     }
 
@@ -175,7 +170,7 @@ class FoliantWorkspaceTest {
         ui.setContent { BotTheme { HoldingPages("stocks", "", data, {}, {}, {}) } }
         ui.onNodeWithText("组合快照市值（元）").assertIsDisplayed()
         ui.onNodeWithText("报价日盈亏（元）").assertDoesNotExist()
-        ui.onNode(hasText("证券乙") and hasText("估 6", substring = true)).assertIsDisplayed()
+        ui.onNode(hasText("证券乙") and hasText("快照价 6.00", substring = true)).assertIsDisplayed()
     }
 
     @Test fun delayedFundNavAndInstallmentUseDifferentEvidenceAndSupportBack() {
@@ -208,6 +203,7 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("2026-11-18").assertIsDisplayed()
         scroll("查看历史披露与流水")
         ui.onNodeWithText("查看历史披露与流水").performClick()
+        ui.onNodeWithText("基金乙 · 000002").assertIsDisplayed()
         scroll("记录不足，暂不绘图")
         capture("基金历史净值")
         scroll("1.3456")
@@ -235,7 +231,7 @@ class FoliantWorkspaceTest {
         capture("定投周期")
         back()
         back()
-        scroll("基金持仓")
+        ui.onNodeWithText("基金持仓").assertIsDisplayed()
         ui.onNodeWithText("持仓").assertIsSelected()
     }
 
@@ -256,6 +252,18 @@ class FoliantWorkspaceTest {
         assertEquals("组合市值", complete.marketLabel)
         assertTrue("报价日期不一" in complete.marketNotes)
         assertEquals(null, complete.dailyPnl)
+    }
+
+    @Test fun marketAllocationKeepsKnownValuesWhenOneHoldingIsMissing() {
+        render(read = { path, _ ->
+            assertEquals("portfolio", path)
+            JSONObject(portfolio).apply {
+                getJSONArray("holdings").getJSONObject(0).put("mv", "60").put("valuation_basis", "quote")
+            }
+        })
+        scroll("已估值市值构成")
+        ui.onNodeWithText("覆盖 1 / 2 只 · 按已估值市值计算占比").assertIsDisplayed()
+        ui.onNodeWithText("成本构成").assertDoesNotExist()
     }
     @Test fun pendingInstallmentWithNoMatchingPlanRetainsItsOwnCode() {
         val data = JSONObject("""{"plans":[{"id":2,"code":"000002","name":"另一只基金","enabled":1}],
@@ -311,7 +319,7 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("全部持仓").performClick()
         ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("成本已知 1 / 2 只", substring = true))
         scroll("证券甲")
-        ui.onNode(hasText("证券甲") and hasText("—")).assertIsDisplayed()
+        ui.onNode(hasText("证券甲") and hasText("持仓成本 —")).assertIsDisplayed()
     }
 
     @Test fun intradayObservationsKeepTheSavedActionAndDataQualityTogether() {
@@ -324,7 +332,7 @@ class FoliantWorkspaceTest {
             else -> error(path)
         } })
         scroll("数据不全")
-        ui.onNodeWithText("投资账本").assertIsDisplayed()
+        ui.onNodeWithText("盘中观察").assertIsDisplayed()
         scroll("观察 · 2 只")
         ui.onNodeWithText("观察 · 2 只").assertIsDisplayed()
         scroll("报价条件未满足")

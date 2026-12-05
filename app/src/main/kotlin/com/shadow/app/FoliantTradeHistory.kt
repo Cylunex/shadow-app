@@ -213,7 +213,6 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     val tradeItems: LazyListScope.() -> Unit = {
         item(key = "search") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("成交记录", style = MaterialTheme.typography.headlineSmall)
                 ShadowSearchBar(input, { input = it.take(120) }, "搜索成交")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TradeFilterMenu(period, TradePeriod.entries, TradePeriod::label) { period = it }
@@ -355,6 +354,14 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                         color = investmentTradeColor(side))
                 }
             }
+            val fees = listOf("commission" to "佣金", "tax" to "税费").mapNotNull { (field, label) ->
+                val values = rows.mapNotNull { it.row.folioNumber(field) }
+                if (values.isEmpty()) null else {
+                    val coverage = if (values.size == rows.size) "" else "（${values.size}/${rows.size} 笔）"
+                    "$label ${values.sumOf { it }.investmentAmount()} 元$coverage"
+                }
+            }
+            if (fees.isNotEmpty()) Text(fees.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
             Text(if (expanded) "收起明细" else "查看逐笔明细", style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary)
         }

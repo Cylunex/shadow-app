@@ -23,6 +23,19 @@ import java.math.RoundingMode
 
 internal fun BigDecimal.roundedChange() = setScale(2, RoundingMode.HALF_UP)
 
+private val tenThousand = BigDecimal("10000")
+
+internal fun BigDecimal.compactInvestmentAmount(signed: Boolean = false): String {
+    val value = roundedChange()
+    val magnitude = value.abs()
+    val compact = when {
+        magnitude < tenThousand -> value.investmentAmount()
+        magnitude.movePointLeft(4).roundedChange() >= tenThousand -> value.movePointLeft(8).investmentAmount() + "亿"
+        else -> value.movePointLeft(4).investmentAmount() + "万"
+    }
+    return if (signed && value.signum() > 0) "+$compact" else compact
+}
+
 @Composable internal fun investmentChangeColor(value: BigDecimal?): Color = investmentDirectionColor(value?.roundedChange()?.signum())
 
 @Composable internal fun investmentDirectionColor(sign: Int?): Color {

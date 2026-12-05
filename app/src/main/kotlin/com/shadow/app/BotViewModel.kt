@@ -51,6 +51,8 @@ sealed interface Destination {
 internal val Destination.isHomeTab: Boolean
     get() = this == Destination.Ecosystem || this == Destination.Profile || this == Destination.Conversations
 typealias AttachmentDraft = com.shadow.bot.AttachmentDraft
+data class ReplyWait(val entryId: String, val lastReplyId: String?)
+
 data class ScreenState(val bot: BotState = BotState(), val destination: Destination = Destination.Ecosystem,
     val baseUrl: String = "", val loginName: String? = null, val directGateway: Boolean = false, val connecting: Boolean = false, val notice: String? = null,
     val shadowAssistant: Boolean = false,
@@ -61,7 +63,8 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
     val attachmentPreview: AttachmentPreviewData? = null, val attachmentLoading: Boolean = false, val speaking: Boolean = false, val devices: List<BotDevice> = emptyList(), val deviceManaged: Boolean = false, val deviceBusy: Boolean = false, val deviceLoading: Boolean = false,
     val investmentOrigin: Destination = Destination.Ecosystem, val chatOrigin: Destination = Destination.Conversations, val settingsOrigin: Destination = Destination.Ecosystem, val libraryIncomingText: String? = null, val systemShare: Boolean = false,
     val confirmingDraftRemoval: Boolean = false, val resourceDrafts: Map<String, ResourceDraft> = emptyMap(),
-    val sharedResource: ResourceDraft? = null, val libraryOrigin: Destination = Destination.Profile)
+    val sharedResource: ResourceDraft? = null, val libraryOrigin: Destination = Destination.Profile,
+    val replyWait: ReplyWait? = null)
 
 class BotViewModel(application: Application, private val savedNavigation: SavedStateHandle = SavedStateHandle()) : AndroidViewModel(application) {
     private val lifeResultKey = "life.workspace.return"
@@ -95,7 +98,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     private var detailLoad: Job? = null
     private var mutation: Job? = null
     private var artifactExport: Job? = null
-    private var lastSendAt = 0L
+    private var replyTimeout: Job? = null
     private var personaEditorEpoch = 0L
     private var personaImportTarget: Triple<Long, String, String>? = null
     private var personaExportTarget: Pair<Long, PersonaCard>? = null
@@ -471,7 +474,12 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             val current = if (bot.needsLogin) mutable.value.copy(bot = bot, devices = emptyList(), persona = null, personaDraft = null)
                 else mutable.value.copy(bot = bot)
             current.attachmentPreview?.takeIf { bot.needsLogin || !visibleAttachment(current, it.attachment.id, bot.selected) }?.close()
-            mutable.value = current.copy(attachmentPreview = current.attachmentPreview?.takeIf { !bot.needsLogin && visibleAttachment(current, it.attachment.id, bot.selected) })
+            val waiting = current.replyWait?.takeUnless { request ->
+                bot.needsLogin || bot.selected == request.entryId &&
+                    (bot.liveReply != null || bot.latestAssistantReplyId()?.let { it != request.lastReplyId } == true)
+            }
+            mutable.value = current.copy(replyWait = waiting,
+                attachmentPreview = current.attachmentPreview?.takeIf { !bot.needsLogin && visibleAttachment(current, it.attachment.id, bot.selected) })
         } }
         viewModelScope.launch { repo.refresh() }
         startPolling()
@@ -669,7 +677,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             while (isActive) {
                 val ui = mutable.value
                 val streaming = ui.destination == Destination.Chat && "liveReplies" in ui.bot.capabilities &&
-                    (ui.bot.liveReply != null || lastSendAt > 0 && android.os.SystemClock.elapsedRealtime() - lastSendAt in 0..15_000)
+                    (ui.bot.liveReply != null || ui.replyWait?.entryId?.let { it == ui.bot.selected } == true)
                 val interval = when {
                     failures > 0 -> minOf(60_000L, 4_000L shl minOf(failures, 4))
                     streaming -> 1_000L
@@ -1041,14 +1049,20 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         mutation = viewModelScope.launch {
             val owner = attachedSession ?: return@launch
             if (!flushText(owner) || repository !== repo || mutable.value.bot.selected != id) return@launch
-            lastSendAt = android.os.SystemClock.elapsedRealtime()
-            if (foreground) startPolling()
+            val waiting = ReplyWait(id, repo.state.value.latestAssistantReplyId())
             val queued = repo.send(text, attachments, resource) afterQueued@{
                 if (repository !== repo) return@afterQueued
                 mutable.value = mutable.value.copy(
+                    replyWait = waiting,
                     resourceDrafts = if (mutable.value.resourceDrafts[id] == resource) mutable.value.resourceDrafts - id else mutable.value.resourceDrafts,
                     drafts = if (mutable.value.drafts[id] == text) mutable.value.drafts - id else mutable.value.drafts,
                     attachmentDrafts = mutable.value.attachmentDrafts + (id to mutable.value.attachmentDrafts[id].orEmpty().filter { current -> drafts.any { it.id == current.id }.not() }))
+                replyTimeout?.cancel()
+                replyTimeout = viewModelScope.launch {
+                    delay(45_000)
+                    if (mutable.value.replyWait === waiting) mutable.value = mutable.value.copy(replyWait = null)
+                }
+                if (foreground) startPolling()
             }
             if (queued && repository === repo) store.pruneDraftFiles()
         }
@@ -1235,3 +1249,5 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         if (repository?.state?.value?.error == null) navigate(Destination.Chat)
     } }
 }
+
+private fun BotState.latestAssistantReplyId() = messages.lastOrNull { it.role == "assistant" }?.id

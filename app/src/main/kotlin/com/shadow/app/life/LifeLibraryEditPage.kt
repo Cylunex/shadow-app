@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.attachmentSize
 import com.shadow.app.localTimestampLabel
 
 import androidx.compose.ui.text.input.ImeAction
@@ -272,7 +273,7 @@ internal fun LifeLibraryPage(
                             Text("查看报告原件第 ${reportPage} 页")
                         }
                         OutlinedButton(onClick = { openOriginal(asset.id, 1) }) {
-                            Text("查看原件 · ${fileTypeTitle(asset.mime)} · ${(asset.bytes + 1023) / 1024} KB")
+                            Text("查看原件 · ${fileTypeTitle(asset.mime)} · ${attachmentSize(asset.bytes)}")
                         }
                     }
                 }

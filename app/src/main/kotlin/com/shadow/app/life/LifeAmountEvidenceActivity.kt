@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
+import com.shadow.app.recordAmountText
 import com.shadow.bot.ResourceRef
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
@@ -140,7 +141,8 @@ class LifeAmountEvidenceActivity : ComponentActivity() {
                     val active=owner ?: return@LazyColumn
                     items(rows.orEmpty()){row->
                         ShadowCard(padding = 14.dp) {
-                            Text((mapOf("paid" to "实付","discount" to "优惠","delivery" to "配送费")[row.diningText("field")] ?: "金额")+"　"+row.getString("amount"),
+                            Text((mapOf("paid" to "实付","discount" to "优惠","delivery" to "配送费")[row.diningText("field")] ?: "金额")+"　"+
+                                recordAmountText(row.getString("amount"), row.diningText("currency")),
                                 style=MaterialTheme.typography.titleMedium)
                             row.diningText("quote").takeIf(String::isNotEmpty)?.let{Text(it)}
                             if(!row.isNull("page")) Text("原件第 ${row.getInt("page")} 页")

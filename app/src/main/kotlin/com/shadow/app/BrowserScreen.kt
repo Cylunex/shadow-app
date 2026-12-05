@@ -110,8 +110,10 @@ internal val BotState.currentBrowserPage: BrowserView?
                         val (bitmap, complete) = preview
                         val shape = MaterialTheme.shapes.medium
                         when {
-                            bitmap != null -> Image(bitmap, "读取时的浏览器页面",
-                                Modifier.fillMaxWidth().clip(shape).border(shadowCardBorder(), shape), contentScale = ContentScale.FillWidth)
+                            bitmap != null -> Box(Modifier.fillMaxWidth().clip(shape).border(shadowCardBorder(), shape)) {
+                                Image(bitmap, "读取时的浏览器页面",
+                                    Modifier.fillMaxWidth().then(rememberPreviewZoom(bitmap)), contentScale = ContentScale.FillWidth)
+                            }
                             complete -> Text("截图未能显示，可重新查看页面。")
                             else -> LinearProgressIndicator(Modifier.fillMaxWidth())
                         }
@@ -137,6 +139,12 @@ internal val BotState.currentBrowserPage: BrowserView?
         Surface(color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxWidth()) {
                 HorizontalDivider(thickness = .5.dp)
+                key(view.sessionId, view.version) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                        InlineConfirmation("关闭浏览器页面", "确认关闭页面", enabled = enabled,
+                            run = { vm.actBrowser(view, "close") })
+                    }
+                }
                 Button(onClick = { vm.actBrowser(view, "resume") }, enabled = enabled,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) { Text("交回伙伴") }
             }
@@ -155,14 +163,14 @@ internal val BotState.currentBrowserPage: BrowserView?
         Box {
             OutlinedButton(onClick = { choosing = true }, enabled = enabled && view.controls.any { !it.disabled }, modifier = Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(view.controls.find { it.ref == selected }?.label?.ifBlank { "选中的控件" } ?: "选择页面控件",
+                    Text(view.controls.find { it.ref == selected }?.displayLabel() ?: "选择页面控件",
                         Modifier.weight(1f, fill = false))
                     Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
                 }
             }
             DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
                 view.controls.forEach { control ->
-                    DropdownMenuItem(text = { Text(control.label.ifBlank { control.tag } + if (control.disabled) "（不可用）" else "") },
+                    DropdownMenuItem(text = { Text(control.displayLabel() + if (control.disabled) "（不可用）" else "") },
                         enabled = !control.disabled, onClick = { selected = control.ref; choosing = false })
                 }
             }
@@ -205,5 +213,22 @@ internal val BotState.currentBrowserPage: BrowserView?
             }
         }
         if (view.controls.isEmpty()) Text("当前可见区域没有可操作控件。")
+    }
+}
+
+private fun com.shadow.bot.BrowserControl.displayLabel() = label.ifBlank {
+    when (tag.lowercase()) {
+        "input" -> when (type.lowercase()) {
+            "checkbox" -> "复选框"
+            "radio" -> "单选项"
+            "password" -> "密码输入框"
+            "submit", "button", "reset" -> "按钮"
+            else -> "输入框"
+        }
+        "button" -> "按钮"
+        "a" -> "链接"
+        "select" -> "下拉选项"
+        "textarea" -> "多行输入框"
+        else -> "页面控件"
     }
 }

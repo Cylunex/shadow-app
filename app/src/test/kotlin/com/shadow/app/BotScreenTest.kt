@@ -741,6 +741,19 @@ class BotScreenTest {
         }
     }
 
+    @Test fun waitingReplyIndicatorYieldsToStreamingAndStaysInItsConversation() {
+        val selected = bot.copy(selected = "assistant")
+        val state = mutableStateOf(ScreenState(bot = selected, destination = Destination.Chat, replyWait = ReplyWait("assistant", null)))
+        val vm = model()
+        compose.setContent { BotTheme { BotScreen(state.value, vm) } }
+        compose.onNodeWithText("等待伙伴回复…").assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(bot = selected.copy(liveReply = LiveReply("live", "**部分结果**"))) }
+        compose.onNodeWithText("等待伙伴回复…").assertDoesNotExist()
+        compose.onNodeWithText("部分结果").assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(bot = selected.copy(selected = "another")) }
+        compose.onNodeWithText("等待伙伴回复…").assertDoesNotExist()
+    }
+
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi") fun contextLocatesAnchorAndPrependingPreservesReadingPosition() {
         val rows = (1..40).map { Message("$it", "user", "历史消息 $it：周末一起阅读。", now + it) }
         val page = mutableStateOf(MessageContextPage("host", "assistant", 0, MessageRef("20", "user"), rows, "older", "newer"))

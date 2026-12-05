@@ -262,8 +262,8 @@ class FoliantHistoryTest {
             start.plusDays(index.toLong()) to value.toBigDecimal()
         }
         ui.setContent { BotTheme { DatedInvestmentChart(points, "持仓盈亏率", "%", showZero = true) { it.toPlainString() } } }
-        ui.onNodeWithText("高 -2.00%").assertIsDisplayed()
-        ui.onNodeWithText("低 -8.00%").assertIsDisplayed()
+        ui.onNodeWithText("区间高 -2.00% · 低 -8.00%").assertIsDisplayed()
+        ui.onNodeWithText("-4.00%").assertIsDisplayed()
         ui.onNodeWithText("参考线 · 0%").assertIsDisplayed()
         ui.onNodeWithText("高 0.00%").assertDoesNotExist()
     }

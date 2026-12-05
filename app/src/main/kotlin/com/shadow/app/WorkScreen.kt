@@ -164,7 +164,7 @@ import com.shadow.bot.BotState
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionTitle("最新结果")
                 Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = shadowCardBorder()) {
-                    SelectionContainer { Text(work.result, Modifier.fillMaxWidth().padding(16.dp)) }
+                    SelectionContainer { MarkdownText(work.result, Modifier.fillMaxWidth().padding(16.dp), MaterialTheme.typography.bodyMedium) }
                 }
                 if (detail.resultTruncated) Text("结果较长，已显示前 16000 字；可在聊天中继续询问。", style = MaterialTheme.typography.labelSmall)
             }
@@ -277,7 +277,10 @@ import com.shadow.bot.BotState
             item { Text(artifact.name, style = MaterialTheme.typography.titleLarge) }
             item { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
             item { ShadowCard(padding = 16.dp) {
-                SelectionContainer { Text(artifact.text, style = MaterialTheme.typography.bodyLarge) }
+                SelectionContainer {
+                    if (artifact.name.substringAfterLast('.', "").lowercase() in setOf("md", "markdown")) MarkdownText(artifact.text)
+                    else Text(artifact.text, style = MaterialTheme.typography.bodyLarge)
+                }
             } }
             if (artifact.truncated) item { Text("仅显示前 64000 字，完整文件可从现有工作台获取。", style = MaterialTheme.typography.bodySmall) }
         }

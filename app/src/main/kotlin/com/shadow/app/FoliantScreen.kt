@@ -156,9 +156,17 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun InvestmentTopBar(onBack: (() -> Unit)?, title: String = "投资账本",
     backLabel: String = "返回", scrollBehavior: TopAppBarScrollBehavior? = null,
+    subtitle: String? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    ShadowTopAppBar(title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+    ShadowTopAppBar(title = {
+        Column {
+            val titleStyle = if (subtitle == null) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium
+            Text(title, style = titleStyle, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+    },
         navigationIcon = {
             if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, backLabel) }
         }, actions = actions, scrollBehavior = scrollBehavior)
@@ -199,8 +207,33 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
         }
     }
     SideEffect { previousStack = stack }
+    val holdingData = when (kind) {
+        "stock" -> data["portfolio"]
+        "fund", "fund-history" -> data["funds"]
+        else -> null
+    }
+    val holding = remember(holdingData, argument) { holdingData?.folioRows("holdings")?.find { it.folioText("code") == argument } }
+    val title = when (kind) {
+        "overview" -> "投资概览"
+        "stocks" -> "股票持仓"
+        "funds" -> "基金持仓"
+        "trades" -> "成交记录"
+        "stock" -> "股票详情"
+        "fund" -> "基金详情"
+        "fund-history" -> "基金历史"
+        "plans" -> "基金定投"
+        "plan" -> "定投详情"
+        "intraday" -> "盘中观察"
+        "market" -> "市场晨报"
+        else -> "投资账本"
+    }
+    val subtitle = when (kind) {
+        "stock", "fund", "fund-history" -> listOfNotNull(holding?.folioText("name"), argument).distinct().joinToString(" · ")
+        "trades" -> argument.takeIf { it.isNotBlank() }
+        else -> null
+    }
     Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
-        if (kind !in setOf("trade", "snapshots")) InvestmentTopBar(goBack, scrollBehavior = scroll)
+        if (kind !in setOf("trade", "snapshots")) InvestmentTopBar(goBack, title = title, scrollBehavior = scroll, subtitle = subtitle)
         if (primaryPage) {
             val primary = linkedMapOf("overview" to "组合", "stocks" to "持仓", "trades" to "成交")
             val selected = if (kind == "funds") "stocks" else kind

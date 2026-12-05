@@ -40,6 +40,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.ApiFailure
 import org.json.JSONObject
@@ -48,6 +50,7 @@ import java.math.MathContext
 import java.math.RoundingMode
 import java.text.NumberFormat
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
 import com.shadow.app.life.DataCaption
@@ -128,7 +131,14 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
             } else {
                 val latest = history.last().day
                 val visible = remember(history, days) {
-                    if (days == 0) history else history.dropWhile { it.day < latest.minusDays(days.toLong() - 1) }
+                    val from = when (days) {
+                        0 -> history.first().day
+                        -1 -> LocalDate.now(ZoneId.of("Asia/Shanghai")).withDayOfYear(1)
+                        180 -> latest.minusMonths(6).plusDays(1)
+                        365 -> latest.minusYears(1).plusDays(1)
+                        else -> latest.minusDays(days.toLong() - 1)
+                    }
+                    history.dropWhile { it.day < from }
                 }
                 LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -149,7 +159,8 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                             }
                         }
                         ShadowChipRow {
-                            for ((period, label) in listOf(30 to "近30天", 90 to "近90天", 0 to "全部")) {
+                            for ((period, label) in listOf(7 to "近7天", 30 to "近30天", 90 to "近90天",
+                                180 to "近半年", -1 to "今年以来", 365 to "近1年", 0 to "全部")) {
                                 ShadowFilterChip(selected = days == period, onClick = { days = period }, label = { Text(label) })
                             }
                         }
@@ -175,6 +186,11 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                                     style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
                                 Text("持仓盈亏率 ${point.percent}", style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                     color = investmentChangeColor(point.percentValue))
+                                val details = listOfNotNull(
+                                    point.count?.let { "${it.investmentText()} 只股票" },
+                                    point.valueChange?.let { "市值变动 ${it.signedInvestmentAmount()} 元" },
+                                )
+                                if (details.isNotEmpty()) DataCaption(details.joinToString(" · "))
                             }
                         }
                     }
@@ -226,8 +242,18 @@ internal const val MIN_TREND_POINTS = 4
     val surface = MaterialTheme.colorScheme.surface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val axisText = MaterialTheme.typography.labelSmall
-    val axisHeight = with(LocalDensity.current) { axisText.lineHeight.toDp() }
+    val density = LocalDensity.current
+    val axisHeight = with(density) { axisText.lineHeight.toDp() }
+    val measure = rememberTextMeasurer()
+    val axisLabels = if (span.signum() == 0) emptyList() else listOf(ceiling, (ceiling + floor).divide(BigDecimal(2)), floor)
+        .map { format(it) + unit }
+    val desiredGutter = remember(axisLabels, measure, axisText, density) {
+        with(density) {
+            (axisLabels.maxOfOrNull { measure.measure(it, axisText, maxLines = 1, softWrap = false).size.width } ?: 0).toDp()
+        }
+    }
     var selected by remember(samples, label) { mutableIntStateOf(samples.lastIndex) }
+    var dragging by remember(samples, label) { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     val zeroLine = MaterialTheme.colorScheme.outline
     val positive = investmentDirectionColor(1)
@@ -267,15 +293,24 @@ internal const val MIN_TREND_POINTS = 4
                     color = if (showZero) pointInk(value) else MaterialTheme.colorScheme.onSurface)
             }
         }
-        Box(Modifier.fillMaxWidth()) {
-            Canvas(Modifier.fillMaxWidth().height(110.dp + axisHeight * 2).pointerInput(samples, label, first, days, haptics) {
-                detectTapGestures { position -> scrub(position.x, size.width.toFloat(), 6.dp.toPx()) }
-            }.pointerInput(samples, label, first, days, haptics) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val gutter = minOf(desiredGutter, maxWidth * .38f)
+            val chartHeight = 160.dp
+            val inset = 6.dp
+            Canvas(Modifier.fillMaxWidth().height(chartHeight + axisHeight * 2).padding(start = gutter)
+                .pointerInput(samples, label, first, days, haptics, gutter) {
+                detectTapGestures { position -> scrub(position.x, size.width.toFloat(), inset.toPx()) }
+            }.pointerInput(samples, label, first, days, haptics, gutter) {
                 detectHorizontalDragGestures(
-                    onDragStart = { scrub(it.x, size.width.toFloat(), 6.dp.toPx()) },
+                    onDragStart = {
+                        dragging = true
+                        scrub(it.x, size.width.toFloat(), inset.toPx())
+                    },
+                    onDragEnd = { dragging = false },
+                    onDragCancel = { dragging = false },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
-                        scrub(change.position.x, size.width.toFloat(), 6.dp.toPx())
+                        scrub(change.position.x, size.width.toFloat(), inset.toPx())
                     },
                 )
             }.onKeyEvent { event ->
@@ -292,7 +327,8 @@ internal const val MIN_TREND_POINTS = 4
                     if (selected < samples.lastIndex) add(CustomAccessibilityAction("下一个数据点") { step(1) })
                 }
             }) {
-                val inset = 6.dp.toPx()
+                val plotLeft = inset.toPx()
+                val plotRight = size.width - plotLeft
                 val top = axisHeight.toPx()
                 val bottom = size.height - top
                 val plotHeight = bottom - top
@@ -303,11 +339,11 @@ internal const val MIN_TREND_POINTS = 4
                 val zeroY = if (showZero) yFor(BigDecimal.ZERO) else null
                 val positions = points.map { (date, amount) -> amount?.let {
                     val x = if (days == 0L) .5f else (date.toEpochDay() - first.toEpochDay()).toFloat() / days
-                    Offset(inset + x * (size.width - 2 * inset), yFor(it))
+                    Offset(plotLeft + x * (plotRight - plotLeft), yFor(it))
                 } }
                 for (fraction in listOf(.12f, .5f, .88f)) {
                     val y = top + plotHeight * fraction
-                    drawLine(grid.copy(alpha = .65f), Offset(inset, y), Offset(size.width - inset, y), .65.dp.toPx())
+                    drawLine(grid.copy(alpha = .65f), Offset(plotLeft, y), Offset(plotRight, y), .65.dp.toPx())
                 }
                 val area = Path()
                 val line = Path()
@@ -347,7 +383,7 @@ internal const val MIN_TREND_POINTS = 4
                 }
                 drawPath(line, lineInk, style = stroke)
                 if (zeroY != null) {
-                    drawLine(zeroLine.copy(alpha = .75f), Offset(inset, zeroY), Offset(size.width - inset, zeroY), 1.dp.toPx())
+                    drawLine(zeroLine.copy(alpha = .75f), Offset(plotLeft, zeroY), Offset(plotRight, zeroY), 1.dp.toPx())
                     for ((a, b) in segments) {
                         if (positions[a]?.y == zeroY && positions[b]?.y == zeroY) {
                             drawLine(neutral, requireNotNull(positions[a]), requireNotNull(positions[b]), stroke.width, cap = StrokeCap.Round)
@@ -374,9 +410,22 @@ internal const val MIN_TREND_POINTS = 4
                     }
                 }
             }
-            if (span.signum() != 0) {
-                Text("高 ${format(high)}$unit", Modifier.align(Alignment.TopStart), style = axisText, color = muted)
-                Text("低 ${format(low)}$unit", Modifier.align(Alignment.BottomStart), style = axisText, color = muted)
+            val tickOffset = axisHeight / 2 + chartHeight * .12f
+            val ticks = listOf(Alignment.TopStart to tickOffset, Alignment.CenterStart to 0.dp, Alignment.BottomStart to -tickOffset)
+            for ((value, tick) in axisLabels.zip(ticks)) {
+                Text(value, Modifier.align(tick.first).offset(y = tick.second).width(gutter), style = axisText, color = muted,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (dragging && days > 0) {
+                val width = minOf(148.dp, maxWidth)
+                val fraction = (day.toEpochDay() - first.toEpochDay()).toFloat() / days
+                val x = gutter + inset + (maxWidth - gutter - inset * 2) * fraction
+                val left = (x - width / 2).coerceIn(0.dp, maxWidth - width)
+                Surface(Modifier.offset(x = left, y = axisHeight).width(width), shape = MaterialTheme.shapes.small,
+                    tonalElevation = 4.dp, shadowElevation = 2.dp) {
+                    Text("${day.monthValue}/${day.dayOfMonth}  ${format(value)}$unit",
+                        Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = axisText)
+                }
             }
         }
         if (first != last) {
@@ -386,7 +435,12 @@ internal const val MIN_TREND_POINTS = 4
                 Text(if (sameYear) "${last.monthValue}/${last.dayOfMonth}" else last.toString(), color = muted, style = axisText)
             }
         }
-        if (showZero) Text("参考线 · 0%", style = axisText, color = muted)
+        if (showZero) {
+            Text("参考线 · 0%", style = axisText, color = muted)
+            if (low != floor || high != ceiling) {
+                Text("区间高 ${format(high)}$unit · 低 ${format(low)}$unit", style = axisText, color = muted)
+            }
+        }
         if (gapNote != null) Text(gapNote, style = axisText, color = muted)
     }
 }

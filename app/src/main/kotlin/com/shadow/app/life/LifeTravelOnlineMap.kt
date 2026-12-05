@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -79,9 +80,14 @@ private class TravelMapMemory {
     val memory = remember { TravelMapMemory() }
     val viewport = TravelViewport(day, focusSequence)
     val providers = travelProviders(online, BuildConfig.GOOGLE_MAPS_API_KEY, BuildConfig.AMAP_MAPS_API_KEY)
+    val mapPreferences = remember(context) { context.getSharedPreferences("shadow_travel", Context.MODE_PRIVATE) }
     var expanded by rememberSaveable { mutableStateOf(false) }
-    var choice by rememberSaveable { mutableStateOf(TravelProvider.Offline.name) }
-    val provider = providers.firstOrNull { it.name == choice } ?: TravelProvider.Offline
+    var choice by rememberSaveable {
+        mutableStateOf(mapPreferences.getString("preferred_map_provider", null) ?: TravelProvider.Offline.name)
+    }
+    val provider = providers.firstOrNull {
+        it.name == choice && (it != TravelProvider.Amap || mapPreferences.getBoolean("amap_consent_v1", false))
+    } ?: TravelProvider.Offline
     var satellite by rememberSaveable { mutableStateOf(false) }
     var places by rememberSaveable { mutableStateOf(true) }
     var visits by rememberSaveable { mutableStateOf(true) }
@@ -106,6 +112,11 @@ private class TravelMapMemory {
     val route = memory.roads.getOrNull(memory.roadIndex)
     var loaded by remember(provider) { mutableStateOf(false) }
     val unavailable = { issue = "${provider.label}暂时不可用，已返回离线地图。"; choice = TravelProvider.Offline.name }
+    fun chooseProvider(name: String) {
+        choice = name
+        issue = null
+        mapPreferences.edit { putString("preferred_map_provider", name) }
+    }
     val onlineView = when (provider) {
         TravelProvider.Offline -> null
         TravelProvider.Google -> rememberGoogleTravelMap(memory, viewport, focus, filtered, satellite, route, onPin, onPoint, { loaded = true }, unavailable)
@@ -155,9 +166,9 @@ private class TravelMapMemory {
         Column {
             if (providers.size > 1) TravelTabs(providers.associate { it.name to it.label }, provider.name) { selected ->
                 val needsConsent = selected == TravelProvider.Amap.name &&
-                    !context.getSharedPreferences("shadow_travel", 0).getBoolean("amap_consent_v1", false)
+                    !mapPreferences.getBoolean("amap_consent_v1", false)
                 consent = needsConsent
-                if (!needsConsent) { choice = selected; issue = null }
+                if (!needsConsent) chooseProvider(selected)
             }
             if (consent) {
                 Text("开启高德底图会启动高德地图 SDK，加载当前视野的地图。")
@@ -166,10 +177,9 @@ private class TravelMapMemory {
                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://lbs.amap.com/pages/privacy/"))) }
                     }
                     TravelButton("同意并打开") {
-                        context.getSharedPreferences("shadow_travel", 0).edit().putBoolean("amap_consent_v1", true).apply()
+                        mapPreferences.edit { putBoolean("amap_consent_v1", true) }
                         consent = false
-                        issue = null
-                        choice = TravelProvider.Amap.name
+                        chooseProvider(TravelProvider.Amap.name)
                     }
                     TravelButton("取消") { consent = false }
                 }
@@ -318,9 +328,11 @@ private fun fittingPoints(layer:TravelLayer)=layer.pins.map{it.point}+layer.trac
             m.mapType=if(satellite)GoogleMap.MAP_TYPE_SATELLITE else GoogleMap.MAP_TYPE_NORMAL
             m.uiSettings.isZoomControlsEnabled=true;m.uiSettings.isScrollGesturesEnabled=true;m.uiSettings.isZoomGesturesEnabled=true
             m.clear()
-            for (p in layer.pins) m.addMarker(MarkerOptions().position(coord(p.point)).title(p.title))?.let {
-                it.tag = p
-                if (p == focus && fitted != viewport) it.showInfoWindow()
+            for (p in layer.pins) {
+                m.addMarker(MarkerOptions().position(coord(p.point)).title(p.title))?.let { marker ->
+                    marker.tag = p
+                    if (p == focus && fitted != viewport) marker.showInfoWindow()
+                }
             }
             fun draw(lines:List<List<TravelPoint>>,color:Int,width:Float){for(line in lines)if(line.size>1)m.addPolyline(PolylineOptions().addAll(line.map(::coord)).color(color).width(width))}
             draw(layer.plans,0xff906fa1.toInt(),4f);draw(layer.tracks,0xff00777e.toInt(),6f)
@@ -386,9 +398,11 @@ private fun fittingPoints(layer:TravelLayer)=layer.pins.map{it.point}+layer.trac
             m.mapType=if(satellite)AMap.MAP_TYPE_SATELLITE else AMap.MAP_TYPE_NORMAL
             m.uiSettings.isScrollGesturesEnabled=true;m.uiSettings.isZoomGesturesEnabled=true;m.uiSettings.isZoomControlsEnabled=true
             m.clear()
-            for (p in layer.pins) m.addMarker(APin().position(coord(p.point)).title(p.title))?.let {
-                it.setObject(p)
-                if (p == focus && fitted != viewport) it.showInfoWindow()
+            for (p in layer.pins) {
+                m.addMarker(APin().position(coord(p.point)).title(p.title))?.let { marker ->
+                    marker.setObject(p)
+                    if (p == focus && fitted != viewport) marker.showInfoWindow()
+                }
             }
             fun draw(lines:List<List<TravelPoint>>,color:Int){for(line in lines)if(line.size>1)m.addPolyline(ALine().addAll(line.map(::coord)).color(color).width(6f))}
             draw(layer.plans,0xff906fa1.toInt());draw(layer.tracks,0xff00777e.toInt())
@@ -422,7 +436,9 @@ private fun fittingPoints(layer:TravelLayer)=layer.pins.map{it.point}+layer.trac
                             pending.resume(Unit)
                         }
                     }
-                    if (!view.post(move)) pending.resume(Unit)
+                    if (!view.post(move)) {
+                        pending.resume(Unit)
+                    }
                     pending.invokeOnCancellation { view.removeCallbacks(move) }
                 }
             }

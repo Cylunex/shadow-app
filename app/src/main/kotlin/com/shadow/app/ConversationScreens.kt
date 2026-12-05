@@ -217,6 +217,8 @@ import kotlinx.coroutines.launch
     val role = bot.roles.find { it.id == bot.selected }
     val text = state.drafts[bot.selected].orEmpty()
     val pending = bot.pending.filter { it.entryId == bot.selected }
+    val awaiting = state.replyWait?.entryId?.let { it == bot.selected } == true &&
+        bot.liveReply == null && pending.isEmpty() && !bot.offline && bot.syncIssue == null
     val messages = bot.messages.asReversed()
     val scope = rememberCoroutineScope()
     var followingLatest by remember(scroll) { mutableStateOf(scroll.firstVisibleItemIndex == 0 && scroll.firstVisibleItemScrollOffset < 120) }
@@ -227,8 +229,8 @@ import kotlinx.coroutines.launch
         snapshotFlow { scroll.isScrollInProgress to (scroll.firstVisibleItemIndex == 0 && scroll.firstVisibleItemScrollOffset < 120) }
             .distinctUntilChanged().collect { (scrolling, nearLatest) -> if (scrolling) followingLatest = nearLatest }
     }
-    LaunchedEffect(bot.messages.lastOrNull()?.id, pending.lastOrNull()?.id, bot.liveReply?.id, bot.liveReply?.text?.length) {
-        if (followingLatest && !scroll.isScrollInProgress && (messages.isNotEmpty() || pending.isNotEmpty() || bot.liveReply != null)) scroll.scrollToItem(0)
+    LaunchedEffect(bot.messages.lastOrNull()?.id, pending.lastOrNull()?.id, bot.liveReply?.id, bot.liveReply?.text?.length, awaiting) {
+        if (followingLatest && !scroll.isScrollInProgress && (messages.isNotEmpty() || pending.isNotEmpty() || bot.liveReply != null || awaiting)) scroll.scrollToItem(0)
     }
     Column(Modifier.fillMaxSize()) {
         if (bot.offline) Text("离线副本 · 连接后核对最新内容", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -245,7 +247,7 @@ import kotlinx.coroutines.launch
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (messages.isEmpty() && pending.isEmpty()) Column(Modifier.align(Alignment.Center).padding(32.dp),
+            if (messages.isEmpty() && pending.isEmpty() && !awaiting && bot.liveReply == null) Column(Modifier.align(Alignment.Center).padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 BotAvatar(role?.name ?: "S", role?.id.orEmpty(), 64.dp)
                 Text(if (bot.busy) "正在读取对话…" else if (state.directGateway && "chat" !in bot.capabilities) "暂无对话记录" else "和${role?.name ?: "伙伴"}聊聊", style = MaterialTheme.typography.titleLarge)
@@ -254,9 +256,15 @@ import kotlinx.coroutines.launch
             }
             LazyColumn(Modifier.fillMaxSize(), state = scroll, reverseLayout = true,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (awaiting) item(key = "waiting-for-reply") {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        BusyMark(Mark.Assistant, 16.dp)
+                        Text("等待伙伴回复…", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 bot.liveReply?.let { live -> item(key = "live:${live.id}") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (live.text.isNotBlank()) Text(live.text, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 27.sp))
+                        if (live.text.isNotBlank()) MarkdownText(live.text, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 27.sp))
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             BusyMark(Mark.Assistant, 16.dp)
                             Text("正在生成…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -420,14 +428,14 @@ import kotlinx.coroutines.launch
                 }
                     .semantics { onLongClick("消息操作") { actions = true; true } }
                 if (own) OutgoingMessageText(text, press)
-                else Text(text, press.padding(horizontal = 4.dp, vertical = 6.dp),
+                else MarkdownText(text, press.padding(horizontal = 4.dp, vertical = 6.dp),
                     style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 27.sp))
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (caption.isNotBlank()) Text(caption, Modifier.weight(1f, fill = false).padding(horizontal = 6.dp, vertical = 3.dp),
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Box {
-                    if (text.isBlank()) IconButton(onClick = { actions = true }, modifier = Modifier.size(48.dp)) {
+                    if (!own || text.isBlank()) IconButton(onClick = { actions = true }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Outlined.MoreVert, "消息操作", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     DropdownMenu(actions, { actions = false }) {

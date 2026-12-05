@@ -248,7 +248,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
             Text(address?.host ?: "本机笔记", color = Mark.Library.ink, style = MaterialTheme.typography.labelLarge)
             SelectionContainer { Text(note.title, style = MaterialTheme.typography.headlineMedium) }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            SelectionContainer { Text(note.body, style = MaterialTheme.typography.bodyLarge) }
+            SelectionContainer { MarkdownText(note.body) }
             if (address != null) Button({ openPersonalSite(context, address, notice) }) { Text("打开网站") }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
