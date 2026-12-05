@@ -26,6 +26,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
 import com.shadow.life.ProductSession
@@ -67,6 +68,7 @@ class LifeTravelActivity:ComponentActivity(){
     }
     private val model by viewModels<LifeTravelModel>()
     override fun onResume(){super.onResume();model.resume()}
+    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState);window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);enableEdgeToEdge()
         setContent { BotTheme {
@@ -75,8 +77,9 @@ class LifeTravelActivity:ComponentActivity(){
             val back={ if(model.edit!=null && model.command==null && !model.busy)model.clear() else finish() }
             BackHandler(onBack=back)
             val overview = data?.target?.kind == null && model.edit == null && model.receipt == null && model.command == null
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background){Column(Modifier.safeDrawingPadding().fillMaxSize()){
-                LifePageHeading(if (overview) data?.trip?.travelText("title") ?: "我的旅行" else "旅行", back)
+            val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background){Column(Modifier.safeDrawingPadding().fillMaxSize().nestedScroll(scroll.nestedScrollConnection)){
+                LifePageHeading(if (overview) data?.trip?.travelText("title") ?: "我的旅行" else "旅行", back, scroll = scroll)
                 if(owner==null || data==null){
                     if(model.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
                     model.error?.let { Text(it,Modifier.padding(12.dp));TextButton(onClick=model::resume){Text("重新读取")} }

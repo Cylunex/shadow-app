@@ -4,13 +4,14 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,6 +45,7 @@ import java.math.MathContext
 import java.math.RoundingMode
 import java.text.NumberFormat
 import java.time.LocalDate
+import java.time.DayOfWeek
 import java.util.Locale
 import kotlin.math.abs
 import com.shadow.app.life.DataCaption
@@ -82,95 +84,95 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
     return history
 }
 
-@Composable internal fun FoliantPerformanceView(read: suspend (String, String) -> JSONObject, onDenied: (ApiFailure) -> Unit) {
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun FoliantPerformanceView(read: suspend (String, String) -> JSONObject, onDenied: (ApiFailure) -> Unit,
+    onBack: (() -> Unit)? = null) {
     var days by rememberSaveable { mutableIntStateOf(30) }
     var series by rememberSaveable { mutableStateOf("市值") }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val list = key(days) { rememberLazyListState() }
     BackHandler(selected != null) { selected = null }
-    FoliantReadPage("snapshots", read, onDenied, pullRefreshLabel = "刷新估值") { data, refresh, canRefresh ->
-        val heading: @Composable () -> Unit = {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("估值走势", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                ShadowRefreshButton("刷新估值", canRefresh, refresh)
-            }
-        }
-        val history = remember(data) { runCatching { snapshotHistory(data) }.getOrNull() }
-        if (history == null || history.isEmpty()) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item { heading() }
-                if (history == null) item { Text("暂时无法解析这份估值记录。") }
-                else item { ShadowEmptyState(Mark.Investment, "还没有股票组合估值记录。") }
-            }
-        } else if (selected != null) {
-            val index = history.indexOfFirst { it.day.toString() == selected }
-            LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item { Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { selected = null }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回估值历史") }
-                    Text("单日估值", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                    ShadowRefreshButton("刷新估值", canRefresh, refresh)
-                } }
-                if (index < 0) item { Text("所选日期已不在当前估值历史中。") }
-                else {
-                    val point = history[index]
-                    item { SnapshotHeader(point) }
-                    item { FolioMetrics("持仓成本（元）" to point.cost.snapshotAmount(),
-                        "持仓盈亏率" to point.percent, "持仓股票数" to point.count.investmentText(), changes = mapOf("持仓盈亏率" to point.pnlRatio)) }
-                    if (index > 0 && point.valueChange != null) item {
-                        InvestmentFact("快照记录的市值变动（元）", point.valueChange.snapshotAmount(), investmentChangeColor(point.valueChange))
-                        Text("${history[index - 1].day} 至 ${point.day}", style = MaterialTheme.typography.bodySmall)
-                    }
+    val scroll = key(selected != null) { TopAppBarDefaults.pinnedScrollBehavior() }
+    Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
+        FoliantReadPage("snapshots", read, onDenied, pullRefreshLabel = "刷新估值", header = { refresh, canRefresh ->
+            val back = if (selected != null) { { selected = null } } else onBack
+            InvestmentTopBar(back, title = if (selected != null) "单日估值" else "估值走势",
+                backLabel = if (selected != null) "返回估值历史" else "返回", scrollBehavior = scroll,
+                actions = { ShadowRefreshButton("刷新估值", canRefresh, refresh) })
+        }) { data, _, _ ->
+            val history = remember(data) { runCatching { snapshotHistory(data) }.getOrNull() }
+            if (history == null || history.isEmpty()) {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (history == null) item { Text("暂时无法解析这份估值记录。") }
+                    else item { ShadowEmptyState(Mark.Investment, "还没有股票组合估值记录。") }
                 }
-            }
-        } else {
-            val latest = history.last().day
-            val visible = remember(history, days) {
-                if (days == 0) history else history.dropWhile { it.day < latest.minusDays(days.toLong() - 1) }
-            }
-            LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item(key = "heading") { heading() }
-                item(key = "latest") { SnapshotHeader(history.last()) }
-                item(key = "range") {
-                    val choices = listOf("市值", "持仓成本", "持仓盈亏率")
-                    var choosing by remember { mutableStateOf(false) }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("估值历史", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        Box {
-                            TextButton(onClick = { choosing = true }) {
-                                Text(series); Icon(Icons.Outlined.ArrowDropDown, "选择趋势指标")
-                            }
-                            DropdownMenu(choosing, { choosing = false }) {
-                                choices.forEach { choice -> DropdownMenuItem(text = { Text(choice) },
-                                    onClick = { series = choice; choosing = false }) }
-                            }
+            } else if (selected != null) {
+                val index = history.indexOfFirst { it.day.toString() == selected }
+                LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (index < 0) item { Text("所选日期已不在当前估值历史中。") }
+                    else {
+                        val point = history[index]
+                        item { SnapshotHeader(point) }
+                        item { FolioMetrics("持仓成本（元）" to point.cost.snapshotAmount(),
+                            "持仓盈亏率" to point.percent, "持仓股票数" to point.count.investmentText(), changes = mapOf("持仓盈亏率" to point.pnlRatio)) }
+                        if (index > 0 && point.valueChange != null) item {
+                            InvestmentFact("快照记录的市值变动（元）", point.valueChange.snapshotAmount(), investmentChangeColor(point.valueChange))
+                            Text("${history[index - 1].day} 至 ${point.day}", style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                    ShadowChipRow {
-                        for ((period, label) in listOf(30 to "近30天", 90 to "近90天", 0 to "全部")) {
-                            ShadowFilterChip(selected = days == period, onClick = { days = period }, label = { Text(label) })
+                }
+            } else {
+                val latest = history.last().day
+                val visible = remember(history, days) {
+                    if (days == 0) history else history.dropWhile { it.day < latest.minusDays(days.toLong() - 1) }
+                }
+                LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    item(key = "latest") { SnapshotHeader(history.last()) }
+                    item(key = "range") {
+                        val choices = listOf("市值", "持仓成本", "持仓盈亏率")
+                        var choosing by remember { mutableStateOf(false) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("估值历史", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            Box {
+                                TextButton(onClick = { choosing = true }) {
+                                    Text(series); Icon(Icons.Outlined.ArrowDropDown, "选择趋势指标")
+                                }
+                                DropdownMenu(choosing, { choosing = false }) {
+                                    choices.forEach { choice -> DropdownMenuItem(text = { Text(choice) },
+                                        onClick = { series = choice; choosing = false }) }
+                                }
+                            }
+                        }
+                        ShadowChipRow {
+                            for ((period, label) in listOf(30 to "近30天", 90 to "近90天", 0 to "全部")) {
+                                ShadowFilterChip(selected = days == period, onClick = { days = period }, label = { Text(label) })
+                            }
+                        }
+                        val points = visible.map { point -> point.day to when (series) {
+                            "持仓成本" -> point.cost
+                            "持仓盈亏率" -> point.pnlRatio?.movePointRight(2)
+                            else -> point.marketValue
+                        } }
+                        val returns = series == "持仓盈亏率"
+                        DatedInvestmentChart(points, series, if (returns) "%" else " 元",
+                            skipWeekends = true, showZero = returns) {
+                            if (returns) it.signedPercentNumber() else it.snapshotAmount()
                         }
                     }
-                    val points = visible.map { point -> point.day to when (series) {
-                        "持仓成本" -> point.cost
-                        "持仓盈亏率" -> point.pnlRatio?.movePointRight(2)
-                        else -> point.marketValue
-                    } }
-                    if (series == "持仓盈亏率") DatedInvestmentChart(points, series, "%") { it.signedPercentNumber() }
-                    else DatedInvestmentChart(points, series, " 元") { it.snapshotAmount() }
-                }
-                item(key = "header") {
-                    Text("估值记录 · ${visible.size} 份", style = MaterialTheme.typography.titleMedium)
-                }
-                items(visible.asReversed(), key = { it.day.toString() }) { point ->
-                    ShadowCard(onClick = { selected = point.day.toString() }, padding = 14.dp) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(point.day.toString(), style = MaterialTheme.typography.titleSmall)
-                            Text("市值 ${point.marketValue.snapshotAmount()} 元", style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"))
-                            if (series == "持仓成本" && point.cost != null) Text("持仓成本 ${point.cost.snapshotAmount()} 元",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
-                            Text("持仓盈亏率 ${point.percent}", style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                color = investmentChangeColor(point.pnlRatio))
+                    item(key = "header") {
+                        Text("估值记录 · ${visible.size} 份", style = MaterialTheme.typography.titleMedium)
+                    }
+                    items(visible.asReversed(), key = { it.day.toString() }) { point ->
+                        ShadowCard(onClick = { selected = point.day.toString() }, padding = 14.dp) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(point.day.toString(), style = MaterialTheme.typography.titleSmall)
+                                Text("市值 ${point.marketValue.snapshotAmount()} 元", style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"))
+                                if (series == "持仓成本" && point.cost != null) Text("持仓成本 ${point.cost.snapshotAmount()} 元",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+                                Text("持仓盈亏率 ${point.percent}", style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = investmentChangeColor(point.pnlRatio))
+                            }
                         }
                     }
                 }
@@ -185,8 +187,15 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
 
 internal const val MIN_TREND_POINTS = 4
 
+internal fun investmentDatesAreAdjacent(older: LocalDate, newer: LocalDate, skipWeekends: Boolean): Boolean {
+    var next = older.plusDays(1)
+    if (skipWeekends && next < newer && next.dayOfWeek == DayOfWeek.SATURDAY) next = next.plusDays(1)
+    if (skipWeekends && next < newer && next.dayOfWeek == DayOfWeek.SUNDAY) next = next.plusDays(1)
+    return next == newer
+}
+
 @Composable internal fun DatedInvestmentChart(points: List<Pair<LocalDate, BigDecimal?>>, label: String, unit: String,
-    format: (BigDecimal) -> String = { it.investmentText() }) {
+    skipWeekends: Boolean = false, showZero: Boolean = false, format: (BigDecimal) -> String = { it.investmentText() }) {
     val samples = remember(points) { points.mapNotNull { (day, value) -> value?.let { day to it } } }
     if (samples.isEmpty()) {
         DataCaption("所选区间暂无${label}记录")
@@ -198,21 +207,21 @@ internal const val MIN_TREND_POINTS = 4
     }
     val low = samples.minOf { it.second }
     val high = samples.maxOf { it.second }
-    val span = high - low
+    val floor = if (showZero) minOf(low, BigDecimal.ZERO) else low
+    val ceiling = if (showZero) maxOf(high, BigDecimal.ZERO) else high
+    val span = ceiling - floor
     val first = points.first().first
     val last = points.last().first
     val days = last.toEpochDay() - first.toEpochDay()
-    val segments = remember(points) {
-        (1 until points.size).filter { index ->
-            val (day, value) = points[index]
-            val (previousDay, previousValue) = points[index - 1]
-            value != null && previousValue != null && day == previousDay.plusDays(1)
+    val observed = remember(points) { points.indices.filter { points[it].second != null } }
+    val (segments, bridges) = remember(points, skipWeekends) {
+        observed.zipWithNext().partition { (left, right) ->
+            right == left + 1 && investmentDatesAreAdjacent(points[left].first, points[right].first, skipWeekends)
         }
     }
-    val hasBridges = segments.size < samples.lastIndex
     val hasBlankEdges = first != samples.first().first || last != samples.last().first
     val gapNote = when {
-        hasBridges -> "虚线表示两笔记录之间缺少数据"
+        bridges.isNotEmpty() -> "虚线表示两笔记录之间缺少数据"
         hasBlankEdges -> "未记录的日期留白"
         else -> null
     }
@@ -224,6 +233,9 @@ internal const val MIN_TREND_POINTS = 4
     val axisHeight = with(LocalDensity.current) { axisText.lineHeight.toDp() }
     var selected by remember(samples, label) { mutableIntStateOf(samples.lastIndex) }
     val haptics = LocalHapticFeedback.current
+    val zeroLine = MaterialTheme.colorScheme.outline
+    val positive = investmentDirectionColor(1)
+    val negative = investmentDirectionColor(-1)
     val (day, value) = samples[selected]
     val reading = "$day · $label ${format(value)}$unit"
     fun select(next: Int): Boolean {
@@ -233,6 +245,11 @@ internal const val MIN_TREND_POINTS = 4
         return true
     }
     fun step(direction: Int) = select(selected + direction)
+    fun scrub(x: Float, width: Float, inset: Float) {
+        val fraction = ((x - inset) / (width - 2 * inset).coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val target = first.toEpochDay() + days * fraction.toDouble()
+        select(samples.indices.minBy { abs(samples[it].first.toEpochDay() - target) })
+    }
     val description = "${label}趋势，$first 至 $last，最低 ${format(low)}$unit，最高 ${format(high)}$unit。" +
         gapNote?.let { "$it。" }.orEmpty()
     ShadowCard(padding = 14.dp) {
@@ -244,17 +261,21 @@ internal const val MIN_TREND_POINTS = 4
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(label, style = axisText, color = muted)
-                Text(format(value) + unit, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
+                Text(format(value) + unit, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                    color = if (showZero) investmentChangeColor(value) else MaterialTheme.colorScheme.onSurface)
             }
         }
         Box(Modifier.fillMaxWidth()) {
             Canvas(Modifier.fillMaxWidth().height(110.dp + axisHeight * 2).pointerInput(samples, label, first, days, haptics) {
-                detectTapGestures { position ->
-                    val inset = 6.dp.toPx()
-                    val portion = ((position.x - inset) / (size.width - 2 * inset).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    val dateAtTap = first.toEpochDay() + days * portion.toDouble()
-                    select(samples.indices.minBy { abs(samples[it].first.toEpochDay() - dateAtTap) })
-                }
+                detectTapGestures { position -> scrub(position.x, size.width.toFloat(), 6.dp.toPx()) }
+            }.pointerInput(samples, label, first, days, haptics) {
+                detectHorizontalDragGestures(
+                    onDragStart = { scrub(it.x, size.width.toFloat(), 6.dp.toPx()) },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        scrub(change.position.x, size.width.toFloat(), 6.dp.toPx())
+                    },
+                )
             }.onKeyEvent { event ->
                 event.type == KeyEventType.KeyDown && when (event.key) {
                     Key.DirectionLeft -> step(-1)
@@ -273,10 +294,14 @@ internal const val MIN_TREND_POINTS = 4
                 val top = axisHeight.toPx()
                 val bottom = size.height - top
                 val plotHeight = bottom - top
+                fun yFor(amount: BigDecimal): Float {
+                    val fraction = if (span.signum() == 0) .5f else (ceiling - amount).divide(span, MathContext.DECIMAL64).toFloat()
+                    return top + (.12f + .76f * fraction) * plotHeight
+                }
+                val zeroY = if (showZero) yFor(BigDecimal.ZERO) else null
                 val positions = points.map { (date, amount) -> amount?.let {
-                    val fraction = if (span.signum() == 0) .5f else (high - it).divide(span, MathContext.DECIMAL64).toFloat()
                     val x = if (days == 0L) .5f else (date.toEpochDay() - first.toEpochDay()).toFloat() / days
-                    Offset(inset + x * (size.width - 2 * inset), top + (.12f + .76f * fraction) * plotHeight)
+                    Offset(inset + x * (size.width - 2 * inset), yFor(it))
                 } }
                 for (fraction in listOf(.12f, .5f, .88f)) {
                     val y = top + plotHeight * fraction
@@ -284,36 +309,39 @@ internal const val MIN_TREND_POINTS = 4
                 }
                 val area = Path()
                 val line = Path()
-                for (index in segments) {
-                    val left = requireNotNull(positions[index - 1])
-                    val right = requireNotNull(positions[index])
-                    area.moveTo(left.x, bottom)
+                val baseline = zeroY ?: bottom
+                for ((a, b) in segments) {
+                    val left = requireNotNull(positions[a])
+                    val right = requireNotNull(positions[b])
+                    area.moveTo(left.x, baseline)
                     area.lineTo(left.x, left.y)
                     area.lineTo(right.x, right.y)
-                    area.lineTo(right.x, bottom)
+                    area.lineTo(right.x, baseline)
                     area.close()
                     line.moveTo(left.x, left.y)
                     line.lineTo(right.x, right.y)
                 }
                 drawPath(area, Brush.verticalGradient(listOf(color.copy(alpha = .20f), color.copy(alpha = .018f)), top, bottom))
-                drawPath(line, color, style = Stroke(width = 2.25.dp.toPx(), cap = StrokeCap.Round))
-                if (hasBridges) {
-                    val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
-                    val observed = positions.indices.filter { positions[it] != null }
-                    for ((a, b) in observed.zipWithNext()) {
-                        if (points[b].first != points[a].first.plusDays(1)) {
-                            drawLine(color.copy(alpha = .65f), requireNotNull(positions[a]), requireNotNull(positions[b]),
-                                1.5.dp.toPx(), pathEffect = dash)
-                        }
-                    }
+                val stroke = Stroke(width = 2.25.dp.toPx(), cap = StrokeCap.Round)
+                if (zeroY == null) drawPath(line, color, style = stroke)
+                else {
+                    val split = (zeroY / size.height).coerceIn(.001f, .999f)
+                    drawPath(line, Brush.verticalGradient(0f to positive, split to positive, split to negative, 1f to negative), style = stroke)
+                    drawLine(zeroLine.copy(alpha = .75f), Offset(inset, zeroY), Offset(size.width - inset, zeroY), 1.dp.toPx())
+                }
+                val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
+                for ((a, b) in bridges) {
+                    drawLine(color.copy(alpha = .65f), requireNotNull(positions[a]), requireNotNull(positions[b]),
+                        1.5.dp.toPx(), pathEffect = dash)
                 }
                 positions.forEachIndexed { index, position ->
                     if (position != null) {
-                        drawCircle(color, if (points.size <= 30) 2.8.dp.toPx() else 1.3.dp.toPx(), position)
+                        val dot = if (zeroY == null) color else if (position.y > zeroY) negative else positive
+                        drawCircle(dot, if (points.size <= 30) 2.8.dp.toPx() else 1.3.dp.toPx(), position)
                         if (points[index].first == day) {
                             drawLine(color.copy(alpha = .38f), position, Offset(position.x, bottom), 1.dp.toPx(),
                                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())))
-                            drawCircle(color, 4.8.dp.toPx(), position)
+                            drawCircle(dot, 4.8.dp.toPx(), position)
                             drawCircle(surface, 2.4.dp.toPx(), position)
                         }
                     }
@@ -331,6 +359,7 @@ internal const val MIN_TREND_POINTS = 4
                 Text(if (sameYear) "${last.monthValue}/${last.dayOfMonth}" else last.toString(), color = muted, style = axisText)
             }
         }
+        if (showZero) Text("参考线 · 0%", style = axisText, color = muted)
         if (gapNote != null) Text(gapNote, style = axisText, color = muted)
     }
 }

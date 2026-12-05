@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.investmentDirectionColor
+
 import com.shadow.app.recordAmountText
 
 import com.shadow.app.ShadowCard
@@ -169,8 +171,8 @@ private fun String.evidenceHeading() = trim().substringBefore('（').substringBe
                 Box(Modifier.weight(1f)) { DataCaption("第 ${index + 1} 行") }
                 side?.let { (label, value) ->
                     DataCaption(label)
-                    val mark = when (value) { "买入" -> Mark.Investment; "卖出" -> Mark.Assistant; else -> Mark.Overview }
-                    Surface(color = mark.wash, contentColor = mark.ink, shape = MaterialTheme.shapes.small) {
+                    val ink = investmentDirectionColor(when (value) { "买入" -> 1; "卖出" -> -1; else -> null })
+                    Surface(color = ink.copy(alpha = .12f), contentColor = ink, shape = MaterialTheme.shapes.small) {
                         Text(value, Modifier.padding(horizontal = 9.dp, vertical = 3.dp), style = MaterialTheme.typography.labelLarge)
                     }
                 }

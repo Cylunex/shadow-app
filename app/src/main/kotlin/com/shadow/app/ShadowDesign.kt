@@ -195,7 +195,8 @@ internal fun Modifier.shadowExpansion() = animateContentSize(
 
 @Composable internal fun ShadowRow(mark: Mark, title: String, note: String = "", value: String = "", status: String? = null,
     titleMaxLines: Int = 1, statusActive: Boolean = true, open: (() -> Unit)? = null) {
-    val action = if (open != null) Modifier.clickable(role = Role.Button, onClick = open) else Modifier
+    val action = if (open != null) Modifier.clip(MaterialTheme.shapes.medium)
+        .clickable(role = Role.Button, onClick = open) else Modifier
     Row(Modifier.fillMaxWidth().then(action).heightIn(min = 48.dp).padding(vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         MarkTile(mark)

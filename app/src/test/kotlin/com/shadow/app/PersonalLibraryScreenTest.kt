@@ -48,7 +48,9 @@ class PersonalLibraryScreenTest {
         compose.onNodeWithContentDescription("标题").performTextInput("摘录")
         awaitState { draft?.contains("摘录") == true }
         compose.onNodeWithContentDescription("返回").performClick()
-        compose.runOnIdle { assertEquals(1, backs); assertNotNull(model.editor) }
+        compose.onNodeWithText("放弃这次编辑？").assertIsDisplayed()
+        compose.onNodeWithText("继续编辑").performClick()
+        compose.runOnIdle { assertEquals(0, backs); assertNotNull(model.editor) }
         compose.runOnIdle { model = model(); active.value = model }
         awaitState { model.ready || model.notice != null }
         assertTrue(model.notice, model.ready)
@@ -69,12 +71,16 @@ class PersonalLibraryScreenTest {
         compose.onNodeWithContentDescription("摘录的操作").performClick()
         compose.onNodeWithText("加入助手草稿").performClick()
         assertEquals("摘录\n\n分享进来的原文", handoff)
-        compose.onNodeWithText("新建笔记").performClick()
+        compose.onNodeWithContentDescription("新建笔记").performClick()
         compose.onNodeWithContentDescription("标题").performTextInput("不保存的草稿")
         compose.onNodeWithContentDescription("正文")
             .performTouchInput { click(Offset(width / 2f, height * .75f)) }
             .assertIsFocused().performTextInput("写在空白处")
         awaitState { draft?.contains("写在空白处") == true }
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithText("放弃这次编辑？").assertIsDisplayed()
+        compose.onNodeWithText("继续编辑").performClick()
+        compose.onNodeWithText("写在空白处").assertExists()
         compose.onNodeWithContentDescription("笔记操作").performClick()
         compose.onNodeWithText("放弃编辑").performClick()
         awaitState { model.editor == null && draft.isNullOrEmpty() }

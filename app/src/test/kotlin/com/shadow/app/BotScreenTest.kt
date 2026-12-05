@@ -467,17 +467,13 @@ class BotScreenTest {
         compose.onNodeWithText("等你提供下一章材料").assertIsDisplayed()
         screenshot("commitments-wait-320")
         compose.onNodeWithText("查看事项操作").performClick()
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("当前完整目标与要求"))
         compose.onNodeWithText("当前完整目标与要求").assertIsDisplayed()
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("继续跟进"))
-        compose.onNodeWithText("继续跟进").assertIsDisplayed(); compose.onNodeWithText("确认目标已完成").assertDoesNotExist()
+        compose.onNodeWithText("继续跟进").performScrollTo().assertIsDisplayed(); compose.onNodeWithText("确认目标已完成").assertDoesNotExist()
         val pause = compose.onNodeWithText("暂停跟进").getUnclippedBoundsInRoot()
         val resume = compose.onNodeWithText("继续跟进").getUnclippedBoundsInRoot()
         assertEquals(pause.top, resume.top)
         assertTrue(pause.left < resume.left)
-        compose.onNodeWithText("全部").assertIsDisplayed()
         screenshot("commitments-actions-320")
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("查看关联工作与成果"))
         compose.onNodeWithText("查看关联工作与成果").performScrollTo().assertIsDisplayed()
     }
     @Test fun commitmentRefreshKeepsExpandedControlsAndWithdrawsStaleContentButNotPendingReceipt() {
@@ -487,7 +483,7 @@ class BotScreenTest {
         compose.setContent { BotTheme { BotScreen(screen.value, vm) } }
         compose.onNodeWithText("查看事项操作").performClick()
         compose.runOnIdle { screen.value = screen.value.copy(bot = screen.value.bot.copy(commitments = CommitmentState(active = true, page = page.copy()))) }
-        compose.onNodeWithText("收起事项操作").assertIsDisplayed()
+        compose.onNodeWithText("事项操作").assertIsDisplayed()
         compose.runOnIdle { screen.value = screen.value.copy(bot = screen.value.bot.copy(commitments = CommitmentState(active = true, error = "读取失败"), pending = listOf(
             PendingCommand("command-one", "assistant", "", 1, action = "commitment.pause", commitmentId = "c", expectedVersion = 1)))) }
         compose.onNodeWithText("一起读完这本书").assertDoesNotExist()
@@ -729,7 +725,7 @@ class BotScreenTest {
         compose.onNodeWithText(rows[24].text).assertIsDisplayed()
         compose.runOnIdle { page.value = page.value.copy(items = (1..10).map { Message("old$it", "user", "更早消息 $it", now - it) } + rows) }
         compose.onNodeWithText(rows[24].text).assertIsDisplayed()
-        compose.onNodeWithText("定位消息", substring = false).performClick()
+        compose.onNodeWithContentDescription("定位消息").performClick()
         compose.onNodeWithText(rows[19].text).assertIsDisplayed()
     }
 
@@ -771,8 +767,8 @@ class BotScreenTest {
             bot = bot.copy(selected = "assistant", capabilities = setOf("messageHistory")))
         compose.setContent { BotTheme { BotScreen(state, vm) } }
         compose.onNodeWithContentDescription("发送消息").assertDoesNotExist()
+        compose.onNodeWithContentDescription("搜索聊天记录").assertIsDisplayed()
         compose.onNodeWithContentDescription("聊天选项").performClick()
-        compose.onNodeWithText("搜索聊天记录").assertIsDisplayed()
         compose.onNodeWithText("事项与成果").assertDoesNotExist()
     }
 

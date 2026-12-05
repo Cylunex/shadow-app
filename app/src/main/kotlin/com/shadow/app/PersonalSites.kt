@@ -50,10 +50,9 @@ internal fun openPersonalSite(context: Context, address: URI, onError: (String) 
     }
     val sites = remember(notes) { notes.orEmpty().mapNotNull { note -> personalSiteAddress(note.body)?.let { note to it } } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("我的站点", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                if (sites.isNotEmpty()) Button(onClick = { editing = true }) { Text("添加站点") }
+        if (sites.isNotEmpty()) item {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                Button(onClick = { editing = true }) { Text("添加站点") }
             }
         }
         when {
@@ -66,13 +65,13 @@ internal fun openPersonalSite(context: Context, address: URI, onError: (String) 
             }
             else -> for ((host, bookmarks) in sites.groupBy { it.second.rawAuthority.lowercase(java.util.Locale.ROOT) }) {
                 item(key = "host:$host") {
-                    Text(host, style = MaterialTheme.typography.titleMedium, color = Mark.Library.ink)
-                }
-                items(bookmarks, key = { it.first.id }) { (note, address) ->
-                    ShadowCard(padding = 10.dp) {
-                        val path = address.rawPath.orEmpty().ifBlank { "/" }
-                        ShadowRow(Mark.Library, note.title, note = path,
-                            titleMaxLines = 2, open = { openPersonalSite(context, address, onError) })
+                    ShadowCard(padding = 14.dp) {
+                        Text(host, style = MaterialTheme.typography.titleMedium, color = Mark.Library.ink)
+                        bookmarks.forEachIndexed { index, (note, address) ->
+                            if (index > 0) ShadowRowDivider()
+                            ShadowRow(Mark.Library, note.title, note = address.rawPath.orEmpty().ifBlank { "/" },
+                                titleMaxLines = 2, open = { openPersonalSite(context, address, onError) })
+                        }
                     }
                 }
             }
@@ -90,6 +89,10 @@ internal fun openPersonalSite(context: Context, address: URI, onError: (String) 
                     label = { Text("站点名称") }, singleLine = true)
                 ShadowTextField(url, { url = it }, enabled = !saving, label = { Text("网址") },
                     placeholder = { Text("https://example.com") }, singleLine = true,
+                    isError = url.isNotBlank() && address == null,
+                    supportingText = if (url.isNotBlank() && address == null) {
+                        { Text("请输入完整的 http:// 或 https:// 网址。") }
+                    } else null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
                 Text(error ?: "站点随个人资料保存，可以在资料页编辑或导出。", style = MaterialTheme.typography.bodySmall)
             }

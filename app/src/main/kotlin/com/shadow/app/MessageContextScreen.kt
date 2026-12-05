@@ -4,40 +4,65 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.MessageContextPage
 import com.shadow.bot.ResourceRef
 import kotlinx.coroutines.launch
 
-@Composable internal fun MessageContextScreen(state: ScreenState, vm: BotViewModel) {
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun MessageContextScreen(state: ScreenState, vm: BotViewModel, onBack: () -> Unit) {
     val page = state.bot.messageContext
     if (page == null) {
-        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (state.bot.contextBusy) { CircularProgressIndicator(); Text("正在定位消息…") }
-            else Text(state.bot.contextError ?: "历史内容已更新，请返回搜索后重新定位。")
-            TextButton(onClick = { vm.navigate(Destination.Search) }) { Text("返回搜索") }
+        Column {
+            ContextTopBar(onBack)
+            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (state.bot.contextBusy) { BusyMark(Mark.Assistant, 28.dp); Text("正在定位消息…") }
+                else Text(state.bot.contextError ?: "历史内容已更新，请返回搜索后重新定位。")
+            }
         }
         return
     }
     MessageContextView(page, state.bot.searchQuery, state.bot.contextBusy, state.bot.offline || state.bot.syncIssue != null,
-        vm::moreMessageContext, vm::resetMessageContext, vm::openResource)
+        vm::moreMessageContext, vm::resetMessageContext, vm::openResource, onBack)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun ContextTopBar(onBack: (() -> Unit)?, scroll: TopAppBarScrollBehavior? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    ShadowTopAppBar(title = { Text("消息前后文") }, navigationIcon = {
+        if (onBack != null) IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回搜索")
+        }
+    }, actions = actions, scrollBehavior = scroll)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun MessageContextView(page: MessageContextPage, query: String, busy: Boolean, offline: Boolean,
-    onMore: (Boolean) -> Unit, onReset: () -> Unit, onResource: (ResourceRef) -> Unit) {
+    onMore: (Boolean) -> Unit, onReset: () -> Unit, onResource: (ResourceRef) -> Unit, onBack: (() -> Unit)? = null) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val anchorIndex = page.items.indexOfFirst { it.id == page.anchor.id && it.role == page.anchor.role }
     // The initial jump is keyed by identity, not by page size or background refresh.
     LaunchedEffect(page.entryId, page.anchor) { if (anchorIndex >= 0) list.scrollToItem(anchorIndex + 1) }
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = { scope.launch { if (anchorIndex >= 0) list.animateScrollToItem(anchorIndex + 1) } }) { Text("定位消息") }
-            TextButton(onClick = onReset, enabled = !busy && !offline) { Text("重新读取") }
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
+        ContextTopBar(onBack, scroll) {
+            IconButton(onClick = { scope.launch { list.animateScrollToItem(anchorIndex + 1) } }, enabled = anchorIndex >= 0) {
+                Box(Modifier.fillMaxSize().semantics { contentDescription = "定位消息" }, contentAlignment = Alignment.Center) {
+                    MarkIcon(Mark.Travel, tint = LocalContentColor.current)
+                }
+            }
+            ShadowRefreshButton("重新读取消息", enabled = !busy && !offline, onClick = onReset)
         }
         if (offline) Text("当前未连接，恢复后会核对历史内容。", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.labelSmall)
         Box(Modifier.fillMaxWidth().height(2.dp)) { if (busy) LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -51,13 +76,11 @@ import kotlinx.coroutines.launch
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val day = dayLabel(message.at)
                     if (index == 0 || dayLabel(page.items[index - 1].at) != day) Text(day, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Surface(shape = RoundedCornerShape(16.dp), color = if (anchor) Mark.Assistant.wash else MaterialTheme.colorScheme.surface) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ShadowCard(padding = 12.dp, color = if (anchor) Mark.Assistant.wash else MaterialTheme.colorScheme.surface) {
                             Text("${if (message.role == "user") "你" else message.personaName.ifBlank { "伙伴" }} · ${time(message.at)}${if (anchor) " · 定位消息" else ""}", style = MaterialTheme.typography.labelSmall)
                             if (message.text.isNotBlank()) SearchMessageText(message.text, query)
                             message.resourceRef?.let { ChatResourceCard(it, message.resourceTitle, onResource) }
                             message.attachments.forEach { Text("附件 · ${it.name}", style = MaterialTheme.typography.bodySmall) }
-                        }
                     }
                 }
             }

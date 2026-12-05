@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+
 import com.shadow.app.ShadowTopAppBar
 
 import com.shadow.app.ShadowEmptyState
@@ -198,7 +200,10 @@ private fun LazyListScope.importReceipts(m: LifeImportModel,open: (ImportAck)->U
 internal fun ImportChoice(label: String, value: String, options: Map<String,String>, onPick: (String)->Unit) {
     var showing by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton(onClick={ showing=true }) { Text("$label  ${options[value] ?: value}") }
+        OutlinedButton(onClick = { showing = true }) {
+            Text("$label  ${options[value] ?: value}")
+            Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(18.dp))
+        }
         DropdownMenu(expanded=showing,onDismissRequest={ showing=false }) {
             options.forEach { (k,v) -> DropdownMenuItem(text={ Text(v) },onClick={ showing=false; onPick(k) }) }
         }

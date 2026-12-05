@@ -1,5 +1,11 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowDateField
+import com.shadow.app.ShadowTabs
+import com.shadow.app.shadowExpansion
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
+
 import com.shadow.app.Mark
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowTextField
@@ -152,11 +158,10 @@ internal fun LifeLibraryPage(
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         LifeLibraryHeading("生活资料") { if (returnToInvestmentList) readBody = false else host.finish() }
-        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((key, label) in listOf("body" to "正文", "notes" to "阅读笔记 ${article.notes.size}", "sources" to "原件与来源")) {
-                ShadowFilterChip(section == key, { section = key; uiScope.launch { list.scrollToItem(0) } }, label = { Text(label) })
-            }
-        }
+        ShadowTabs(linkedMapOf("body" to "正文", "notes" to "阅读笔记 ${article.notes.size}", "sources" to "原件与来源"),
+            section, { if (section != it) { section = it; uiScope.launch { list.scrollToItem(0) } } },
+            Modifier.padding(horizontal = 16.dp))
+        var actionPart by rememberSaveable(article.revision) { mutableStateOf<Int?>(null) }
         LazyColumn(Modifier.fillMaxWidth().weight(1f), state = list, contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item(key = "heading") {
@@ -206,10 +211,17 @@ internal fun LifeLibraryPage(
                 if (article.originals.isNotEmpty()) TextButton(onClick = { section = "sources" }) { Text("查看原件") }
             }
             if (section == "body") itemsIndexed(parts, key = { _, part -> "text-${part.offset}" }) { index, part ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SelectionContainer { Text(part.text.trimEnd('\r','\n'), style = MaterialTheme.typography.bodyLarge) }
+                val selected = actionPart == part.offset
+                val open = if (canNote || canMark) Modifier.clickable(role = Role.Button,
+                    onClickLabel = if (selected) "收起段落操作" else "段落操作") {
+                    actionPart = if (selected) null else part.offset
+                } else Modifier
+                Column(Modifier.shadowExpansion(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SelectionContainer {
+                        Text(part.text.trimEnd('\r','\n'), open.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge)
+                    }
                     val end = part.offset + part.text.length
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (selected) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (canNote) TextButton(onClick = {
                             editor.change(LibraryEdit(LibraryAction.Note, article.revision, part.offset, end))
                         }) { Text("为这段写笔记") }
@@ -305,7 +317,7 @@ private fun LibraryWriteForm(
             item { ShadowTextField(draft.title, { change(draft.copy(title = it)) }, Modifier.fillMaxWidth(), label = { Text("标题") }, singleLine = true) }
             item { ShadowTextField(draft.text, { change(draft.copy(text = it)) }, Modifier.fillMaxWidth(), label = { Text("正文") }, minLines = 4, maxLines = 12) }
             item { ShadowTextField(draft.category.orEmpty(),{change(draft.copy(category=it.take(80)))},Modifier.fillMaxWidth(),label={Text("分类")},singleLine=true) }
-            item { ShadowTextField(draft.documentDate.orEmpty(),{change(draft.copy(documentDate=it.take(10)))},Modifier.fillMaxWidth(),label={Text("资料日期（年-月-日）")},singleLine=true) }
+            item { ShadowDateField(draft.documentDate.orEmpty(), "资料日期（可选）") { change(draft.copy(documentDate = it)) } }
             item { ShadowTextField(draft.tagLines.orEmpty(),{change(draft.copy(tagLines=it.take(1980)))},Modifier.fillMaxWidth(),label={Text("标签（每行一个）")},maxLines=5) }
             item { ShadowTextField(draft.url, { change(draft.copy(url = it)) }, Modifier.fillMaxWidth(), label = { Text("链接") }, singleLine = true) }
         }

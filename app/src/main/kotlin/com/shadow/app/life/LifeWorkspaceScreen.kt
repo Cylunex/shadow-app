@@ -20,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -95,6 +96,7 @@ internal fun LifeWorkspaceScreen(
         model::refresh, model::saveMeal, model::saveWeight, { model.retrySync(it) }, onDiscuss, onDevices, initialDate, initialMealId, initialAccountId, onTimeline, onInbox, onCollections, initialSubjectId, onSearch, onQuick, onOpenSubmission, onWeightSample, onOpenHome, onFeatures, datedWeightTrend, editHomeLayout)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LifeWorkspaceContent(
     initialPage: LifeWorkspacePage,
@@ -221,13 +223,10 @@ internal fun LifeWorkspaceContent(
                 showQueue -> "提交记录"
                 else -> page.title
             }
+            val scroll = key(title) { TopAppBarDefaults.pinnedScrollBehavior() }
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = ::back) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
-                        }
-                        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                Column(Modifier.fillMaxSize().safeDrawingPadding().nestedScroll(scroll.nestedScrollConnection)) {
+                    LifePageHeading(title, ::back, scroll = scroll) {
                         if (onHome && onSearch != null) IconButton(onClick = onSearch) {
                             Icon(Icons.Outlined.Search, "搜索生活记录")
                         }

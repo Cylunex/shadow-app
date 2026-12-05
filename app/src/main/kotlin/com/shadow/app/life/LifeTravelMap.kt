@@ -9,6 +9,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -107,8 +109,17 @@ internal data class TravelCamera(val x: Double,val y: Double,val span: Double) {
     var selected by remember(layer) { mutableStateOf<TravelPin?>(null) }
     val latestPin by rememberUpdatedState(onPin)
     val latestPoint by rememberUpdatedState(onPoint)
+    val dark = MaterialTheme.colorScheme.surface.luminance() < .4f
+    val sea = Color(if (dark) 0xFF202F35 else 0xFFC1E1E6)
+    val terrain = Color(if (dark) 0xFF33392F else 0xFFE5EBD9)
+    val coast = Color(if (dark) 0xFF697C68 else 0xFF9DB6A5)
+    val planned = Color(if (dark) 0xFFCDB0DF else 0xFF6A526E)
+    val track = Color(if (dark) 0xFF86D4D7 else 0xFF00777E)
+    val visited = Color(if (dark) 0xFF99D3B1 else 0xFF266E48)
+    val saved = Color(if (dark) 0xFFF0AF92 else 0xFF8E472F)
+    val pinEdge = if (dark) MaterialTheme.colorScheme.background else Color.White
     Column {
-        Canvas(Modifier.fillMaxWidth().height(height).semantics { contentDescription="旅行地图，可缩放、移动和选择地点" }
+        Canvas(Modifier.fillMaxWidth().height(height).clip(MaterialTheme.shapes.large).semantics { contentDescription="旅行地图，可缩放、移动和选择地点" }
             .pointerInput(layer) {
                 detectTransformGestures { centroid,pan,zoom,_ ->
                     val old=camera;val scale=min(size.width,size.height).toDouble()/old.span
@@ -125,7 +136,7 @@ internal data class TravelCamera(val x: Double,val y: Double,val span: Double) {
                     }
                 },onLongPress={tap->latestPoint?.invoke(camera.coordinate(tap.x.toDouble(),tap.y.toDouble(),size.width.toDouble(),size.height.toDouble()))})
             }) {
-            drawRect(Color(0xffc1e1e6))
+            drawRect(sea)
             val scale=min(size.width,size.height)/camera.span
             fun point(p:TravelPoint)=Offset((size.width/2+camera.delta(p.lon)*scale).toFloat(),(size.height/2+(worldY(p.lat)-camera.y)*scale).toFloat())
             // Keep land rings continuous across the antimeridian; wrap copies into the viewport.
@@ -144,15 +155,15 @@ internal data class TravelCamera(val x: Double,val y: Double,val span: Double) {
                     };land.close()
                 }
             }
-            drawPath(land,Color(0xffe5ebd9));drawPath(land,Color(0xff9db6a5),style=Stroke(1.dp.toPx()))
+            drawPath(land, terrain);drawPath(land, coast, style = Stroke(1.dp.toPx()))
             fun lines(lines:List<List<TravelPoint>>,color:Color,dashed:Boolean){
                 for(line in lines) for(i in 1 until line.size) {
                     val a=point(line[i-1]);val b=point(line[i])
                     if(abs(a.x-b.x)<scale/2)drawLine(color,a,b,2.dp.toPx(),pathEffect=if(dashed)androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8f,6f)) else null)
                 }
             }
-            lines(layer.plans,Color(0xff6a526e),true);lines(layer.tracks,Color(0xff00777e),false)
-            for(pin in layer.pins){val p=point(pin.point);drawCircle(Color.White,7.dp.toPx(),p);drawCircle(if(pin.kind=="visit")Color(0xff266e48)else Color(0xff8e472f),5.dp.toPx(),p)}
+            lines(layer.plans, planned, true); lines(layer.tracks, track, false)
+            for(pin in layer.pins){val p=point(pin.point);drawCircle(pinEdge,7.dp.toPx(),p);drawCircle(if(pin.kind=="visit") visited else saved,5.dp.toPx(),p)}
         }
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
             TextButton(onClick={ camera=camera.copy(span=(camera.span/2).coerceAtLeast(.000005)) }){Text("放大")}

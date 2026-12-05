@@ -32,6 +32,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.foundation.rememberScrollState
@@ -159,26 +161,38 @@ class MainActivity : ComponentActivity() {
     LaunchedEffect(state.bot.selected, state.bot.workBrowser.query, state.bot.workBrowser.status, state.bot.workBrowser.revision) { workListState.scrollToItem(0) }
     LaunchedEffect(state.bot.selected, state.bot.searchQuery) { searchListState.scrollToItem(0) }
     val role = state.bot.roles.find { it.id == state.bot.selected }
+    val parent = when (val destination = state.destination) {
+        is Destination.Resource -> destination.origin
+        is Destination.Project -> if (destination.picking) Destination.ResourcePicker else destination.origin
+        Destination.ResourcePicker -> Destination.Chat
+        is Destination.InvestmentTrade -> destination.origin
+        is Destination.InvestmentHolding -> destination.origin
+        Destination.Library -> state.libraryOrigin
+        Destination.Chat -> state.chatOrigin
+        Destination.Investments -> state.investmentOrigin
+        Destination.OverviewSearch, Destination.Profile, Destination.Conversations -> Destination.Ecosystem
+        Destination.Settings -> state.settingsOrigin
+        Destination.MessageContext -> Destination.Search
+        Destination.WorkDetail -> state.workOrigin
+        Destination.ArtifactPreview -> Destination.WorkDetail
+        Destination.Search, Destination.Progress, Destination.Persona, Destination.Memories, Destination.Commitments, Destination.Browser, Destination.Growth, Destination.AttachmentPreview -> Destination.Chat
+        else -> Destination.Conversations
+    }
     val back = {
         if (state.destination == Destination.Memories && state.bot.memoryBrowser.detail != null) vm.closeMemory()
-        else vm.navigate(when (val destination = state.destination) {
-            is Destination.Resource -> destination.origin
-            is Destination.Project -> if (destination.picking) Destination.ResourcePicker else destination.origin
-            Destination.ResourcePicker -> Destination.Chat
-            is Destination.InvestmentTrade -> destination.origin
-            is Destination.InvestmentHolding -> destination.origin
-            Destination.Library -> state.libraryOrigin
-            Destination.Chat -> state.chatOrigin
-            Destination.Investments -> state.investmentOrigin
-            Destination.OverviewSearch, Destination.Profile, Destination.Conversations -> Destination.Ecosystem
-            Destination.Settings -> state.settingsOrigin
-            Destination.MessageContext -> Destination.Search
-            Destination.WorkDetail -> state.workOrigin
-            Destination.ArtifactPreview -> Destination.WorkDetail
-            Destination.Search, Destination.Progress, Destination.Persona, Destination.Memories, Destination.Commitments, Destination.Browser, Destination.Growth, Destination.AttachmentPreview -> Destination.Chat
-            else -> Destination.Conversations
-        })
+        else vm.navigate(parent)
     }
+    var lastPage by remember { mutableStateOf<Pair<Destination, Destination>?>(null) }
+    val direction = remember(state.destination) {
+        lastPage?.let { (previous, previousParent) ->
+            when {
+                previous.isHomeTab && state.destination.isHomeTab -> 0
+                previousParent == state.destination -> -1
+                else -> 1
+            }
+        }
+    }
+    SideEffect { lastPage = state.destination to parent }
     val investmentDestination = when (val current = state.destination) {
         Destination.Investments, is Destination.InvestmentTrade, is Destination.InvestmentHolding -> true
         is Destination.Resource -> current.ref.kind == "foliant.trade" && FoliantClient.configured
@@ -189,10 +203,14 @@ class MainActivity : ComponentActivity() {
         !(resource.ref.kind == "foliant.trade" && '_' in resource.ref.id && FoliantClient.configured)
     BackHandler(state.destination != Destination.Ecosystem) { back() }
     var menuOpen by remember(state.destination) { mutableStateOf(false) }
-    Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
+    if (menuOpen) ChatToolsSheet(state, vm, { menuOpen = false })
+    val scrollBehavior = key(state.destination) { TopAppBarDefaults.pinnedScrollBehavior() }
+    Scaffold(modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = MaterialTheme.colorScheme.background, bottomBar = {
         if (state.destination.isHomeTab) ShadowNavigation(state.destination) { if (it == Destination.Conversations) vm.enterAssistant() else vm.navigate(it) }
     }, topBar = {
-        if (!investmentDestination && !nativeResource && state.destination !in setOf(Destination.Ecosystem, Destination.Profile, Destination.Library)) ShadowTopAppBar(title = {
+        if (!investmentDestination && !nativeResource && state.destination !is Destination.Project &&
+            state.destination !in setOf(Destination.Ecosystem, Destination.Profile, Destination.Library, Destination.MessageContext)) ShadowTopAppBar(scrollBehavior = scrollBehavior, title = {
             if (state.destination == Destination.Chat) Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BotAvatar(role?.name ?: "S", role?.id.orEmpty(), 34.dp)
@@ -238,20 +256,12 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.semantics { contentDescription = "连接设置" }) { MarkIcon(Mark.Settings) }
                 if (state.destination == Destination.Conversations && "createRole" in state.bot.capabilities) IconButton(onClick = { vm.navigate(Destination.CreateRole) }) { Icon(Icons.Outlined.Add, "添加伙伴") }
             } else if (state.destination == Destination.Chat) {
-                Box {
-                    IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.MoreVert, "聊天选项") }
-                    DropdownMenu(menuOpen, { menuOpen = false }) {
-                        DropdownMenuItem(text = { Text("我的伙伴") }, onClick = { menuOpen = false; vm.navigate(Destination.Conversations) })
-                        if ("messageHistory" in state.bot.capabilities) DropdownMenuItem(text = { Text("搜索聊天记录") }, onClick = { menuOpen = false; vm.navigate(Destination.Search) })
-                        if (!state.directGateway || "work" in state.bot.capabilities) DropdownMenuItem(text = { Text("事项与成果") }, onClick = { menuOpen = false; vm.navigate(Destination.Progress) })
-                        if ("contactArchive" in state.bot.capabilities) DropdownMenuItem(text = { Text(if (role?.archived == true) "移回聊天列表" else "归档聊天") }, onClick = { menuOpen = false; vm.archiveContact() })
-                        if ("personas" in state.bot.capabilities) DropdownMenuItem(text = { Text("角色与人设") }, onClick = { menuOpen = false; vm.navigate(Destination.Persona) })
-                        if ("memories" in state.bot.capabilities) DropdownMenuItem(text = { Text("共享记忆") }, onClick = { menuOpen = false; vm.navigate(Destination.Memories) })
-                        if ("browserHandoff" in state.bot.capabilities) DropdownMenuItem(text = { Text("浏览器接手") }, onClick = { menuOpen = false; vm.navigate(Destination.Browser) })
-                        if ("commitments" in state.bot.capabilities) DropdownMenuItem(text = { Text("持续事项") }, onClick = { menuOpen = false; vm.navigate(Destination.Commitments) })
-                        if ("growth" in state.bot.capabilities) DropdownMenuItem(text = { Text("成长手记") }, onClick = { menuOpen = false; vm.navigate(Destination.Growth) })
+                if ("messageHistory" in state.bot.capabilities) {
+                    IconButton(onClick = { vm.navigate(Destination.Search) }) {
+                        Icon(Icons.Outlined.Search, "搜索聊天记录")
                     }
                 }
+                IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.MoreVert, "聊天选项") }
             } else {
                 val canRead = !state.connecting && !state.bot.needsLogin && !state.bot.busy
                 when (state.destination) {
@@ -281,32 +291,34 @@ class MainActivity : ComponentActivity() {
             NoticeBanner(error, state.bot.needsLogin) {
                 if (state.bot.needsLogin) vm.navigate(Destination.Settings) else vm.refresh()
             }
-            when (val destination = state.destination) {
-                Destination.Ecosystem -> overviewPages.SaveableStateProvider("overview-" + vm.overviewSessionKey) { EcosystemScreen(state, vm, projectBrowser) }
-                Destination.Profile -> overviewPages.SaveableStateProvider("profile") { ProfileScreen(state, vm) }
-                Destination.OverviewSearch -> overviewPages.SaveableStateProvider("search-" + vm.overviewSessionKey) { OverviewSearchScreen(state, vm) }
-                Destination.ResourcePicker, is Destination.Project -> EcosystemScreen(state, vm, projectBrowser)
-                Destination.Investments -> overviewPages.SaveableStateProvider("investments") { FoliantScreen(vm) }
-                is Destination.InvestmentTrade -> FoliantScreen(vm, "${destination.id}_${destination.ledger}")
-                is Destination.InvestmentHolding -> FoliantScreen(vm, initialHolding = destination)
-                is Destination.Resource -> if (nativeResource) ResourceScreen(state, vm, destination.ref, back, projectBrowser::refresh)
-                    else FoliantScreen(vm, destination.ref.id)
-                Destination.Library -> PersonalLibraryScreen(vm::discussInAssistant, state.libraryIncomingText, vm::libraryTextHandled, onBack = back)
-                Destination.Conversations -> Contacts(state, vm)
-                Destination.Chat -> key(state.bot.selected) { Chat(state, vm, chatListState) }
-                Destination.Settings -> Settings(state, vm)
-                Destination.CreateRole -> CreateRole(state, vm)
-                Destination.Progress -> Progress(state.bot, vm, workListState, connecting = state.connecting)
-                Destination.WorkDetail -> WorkDetailScreen(state, vm)
-                Destination.ArtifactPreview -> ArtifactScreen(state)
-                Destination.Search -> MessageSearchScreen(state, vm, searchListState)
-                Destination.MessageContext -> MessageContextScreen(state, vm)
-                Destination.AttachmentPreview -> AttachmentPreviewScreen(state, vm)
-                Destination.Memories -> MemoryScreen(state, vm)
-                Destination.Browser -> BrowserScreen(state, vm)
-                Destination.Commitments -> CommitmentScreen(state, vm)
-                Destination.Growth -> GrowthScreen(state, vm)
-                Destination.Persona -> PersonaEditor(state, vm)
+            ShadowPageTransition(state.destination, direction, Modifier.weight(1f).fillMaxWidth()) {
+                when (val destination = state.destination) {
+                    Destination.Ecosystem -> overviewPages.SaveableStateProvider("overview-" + vm.overviewSessionKey) { EcosystemScreen(state, vm, projectBrowser) }
+                    Destination.Profile -> overviewPages.SaveableStateProvider("profile") { ProfileScreen(state, vm) }
+                    Destination.OverviewSearch -> overviewPages.SaveableStateProvider("search-" + vm.overviewSessionKey) { OverviewSearchScreen(state, vm) }
+                    Destination.ResourcePicker, is Destination.Project -> EcosystemScreen(state, vm, projectBrowser)
+                    Destination.Investments -> overviewPages.SaveableStateProvider("investments") { FoliantScreen(vm) }
+                    is Destination.InvestmentTrade -> FoliantScreen(vm, "${destination.id}_${destination.ledger}")
+                    is Destination.InvestmentHolding -> FoliantScreen(vm, initialHolding = destination)
+                    is Destination.Resource -> if (nativeResource) ResourceScreen(state, vm, destination.ref, back, projectBrowser::refresh)
+                        else FoliantScreen(vm, destination.ref.id)
+                    Destination.Library -> PersonalLibraryScreen(vm::discussInAssistant, state.libraryIncomingText, vm::libraryTextHandled, onBack = back)
+                    Destination.Conversations -> Contacts(state, vm)
+                    Destination.Chat -> key(state.bot.selected) { Chat(state, vm, chatListState) }
+                    Destination.Settings -> Settings(state, vm)
+                    Destination.CreateRole -> CreateRole(state, vm)
+                    Destination.Progress -> Progress(state.bot, vm, workListState, connecting = state.connecting)
+                    Destination.WorkDetail -> WorkDetailScreen(state, vm)
+                    Destination.ArtifactPreview -> ArtifactScreen(state)
+                    Destination.Search -> MessageSearchScreen(state, vm, searchListState)
+                    Destination.MessageContext -> MessageContextScreen(state, vm, back)
+                    Destination.AttachmentPreview -> AttachmentPreviewScreen(state, vm)
+                    Destination.Memories -> MemoryScreen(state, vm)
+                    Destination.Browser -> BrowserScreen(state, vm)
+                    Destination.Commitments -> CommitmentScreen(state, vm)
+                    Destination.Growth -> GrowthScreen(state, vm)
+                    Destination.Persona -> PersonaEditor(state, vm)
+                }
             }
         }
     }
@@ -330,6 +342,43 @@ class MainActivity : ComponentActivity() {
                         TextButton(onClick = retry) { Text(if (needsLogin) "重连" else "刷新") }
                         IconButton(onClick = { dismissed = true }) { Icon(Icons.Outlined.Close, "关闭提示", Modifier.size(18.dp)) }
                     }
+                }
+            }
+        }
+    }
+}
+
+private data class ChatTool(val mark: Mark, val label: String, val available: Boolean, val open: () -> Unit)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun ChatToolsSheet(state: ScreenState, vm: BotViewModel, dismiss: () -> Unit) {
+    val capabilities = state.bot.capabilities
+    val archived = state.bot.roles.find { it.id == state.bot.selected }?.archived == true
+    val groups = listOf(
+        listOf(
+            ChatTool(Mark.List, "事项与成果", !state.directGateway || "work" in capabilities) { vm.navigate(Destination.Progress) },
+            ChatTool(Mark.More, "浏览器接手", "browserHandoff" in capabilities) { vm.navigate(Destination.Browser) },
+        ),
+        listOf(
+            ChatTool(Mark.Library, "共享记忆", "memories" in capabilities) { vm.navigate(Destination.Memories) },
+            ChatTool(Mark.Calendar, "持续事项", "commitments" in capabilities) { vm.navigate(Destination.Commitments) },
+            ChatTool(Mark.Document, "成长手记", "growth" in capabilities) { vm.navigate(Destination.Growth) },
+        ),
+        listOf(
+            ChatTool(Mark.Profile, "角色与人设", "personas" in capabilities) { vm.navigate(Destination.Persona) },
+            ChatTool(Mark.Assistant, "我的伙伴", true) { vm.navigate(Destination.Conversations) },
+            ChatTool(Mark.Library, if (archived) "移回聊天列表" else "归档聊天", "contactArchive" in capabilities) { vm.archiveContact() },
+        ),
+    ).map { group -> group.filter { it.available } }.filter { it.isNotEmpty() }
+    ModalBottomSheet(onDismissRequest = dismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface) {
+        LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
+            item { Text("聊天选项", Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.titleLarge) }
+            groups.forEachIndexed { index, group ->
+                if (index > 0) item { HorizontalDivider(Modifier.padding(vertical = 6.dp)) }
+                items(group, key = { it.label }) { tool ->
+                    ShadowRow(tool.mark, tool.label, open = { dismiss(); tool.open() })
                 }
             }
         }

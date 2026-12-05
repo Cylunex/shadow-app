@@ -3,6 +3,7 @@ package com.shadow.app
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -61,6 +62,7 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun FoliantScreen(vm: BotViewModel, initialTrade: String? = null,
     initialHolding: Destination.InvestmentHolding? = null) {
     val context = LocalContext.current
@@ -148,11 +150,17 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun InvestmentTopBar(onBack: () -> Unit) {
-    ShadowTopAppBar(title = { Text("投资账本", style = MaterialTheme.typography.titleLarge) },
-        navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } })
+@Composable internal fun InvestmentTopBar(onBack: (() -> Unit)?, title: String = "投资账本",
+    backLabel: String = "返回", scrollBehavior: TopAppBarScrollBehavior? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    ShadowTopAppBar(title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        navigationIcon = {
+            if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, backLabel) }
+        }, actions = actions, scrollBehavior = scrollBehavior)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun FoliantWorkspace(start: String, read: FoliantRead, onDenied: (ApiFailure) -> Unit,
     onDisconnect: (() -> Unit)?, onExit: () -> Unit, onAsk: suspend (JSONObject) -> Unit) {
     var stack by rememberSaveable(start) { mutableStateOf(listOf(start)) }
@@ -167,67 +175,76 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
     val route = stack.last()
     val kind = route.substringBefore('/')
     val argument = Uri.decode(route.substringAfter('/', ""))
-    val section = when (kind) { "stock" -> "stocks"; "fund", "fund-history" -> "funds"; "plan" -> "plans"; "trade" -> "trades"; else -> kind }
     fun navigate(path: String) { if (stack.last() != path) stack = stack + path }
     fun selectPage(page: String) { stack = if (page == "overview") listOf(page) else listOf("overview", page) }
     fun back() { if (stack.size > 1) stack = stack.dropLast(1) else onExit() }
     BackHandler { back() }
     val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-    Column(Modifier.fillMaxSize()) {
-        InvestmentTopBar { if (dispatcher != null) dispatcher.onBackPressed() else back() }
-        if (kind in investmentPages && (start in investmentPages || stack.size > 1)) {
-            val primary = linkedMapOf("overview" to "组合", "stocks" to "持仓", "trades" to "成交")
-            val selected = when (section) {
-                "stocks", "funds" -> "stocks"
-                "trades" -> "trades"
-                "plans" -> if ("funds" in stack) "stocks" else "overview"
-                else -> "overview"
+    val goBack = { if (dispatcher != null) dispatcher.onBackPressed() else back() }
+    val scroll = key(route) { TopAppBarDefaults.pinnedScrollBehavior() }
+    val primaryPage = kind in setOf("overview", "stocks", "funds", "trades") && argument.isEmpty()
+    var previousStack by remember { mutableStateOf<List<String>?>(null) }
+    val direction = remember(route) {
+        previousStack?.let { previous ->
+            when {
+                route in previous.dropLast(1) -> -1
+                primaryPage && previous.last() in setOf("overview", "stocks", "funds", "trades") -> 0
+                else -> 1
             }
-            ShadowTabs(primary, selected, { if (section != it) selectPage(it) }, Modifier.padding(horizontal = 20.dp))
-            val plansFromHoldings = section == "plans" && "funds" in stack
-            if (section in setOf("stocks", "funds") || plansFromHoldings) {
+        }
+    }
+    SideEffect { previousStack = stack }
+    Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
+        if (kind !in setOf("trade", "snapshots")) InvestmentTopBar(goBack, scrollBehavior = scroll)
+        if (primaryPage) {
+            val primary = linkedMapOf("overview" to "组合", "stocks" to "持仓", "trades" to "成交")
+            val selected = if (kind == "funds") "stocks" else kind
+            ShadowTabs(primary, selected, { if (selected != it) selectPage(it) }, Modifier.padding(horizontal = 20.dp))
+            if (kind in setOf("stocks", "funds")) {
                 ShadowChipRow(Modifier.padding(horizontal = 16.dp)) {
                     if ("funds" in available) {
-                        ShadowFilterChip(section == "stocks", { selectPage("stocks") }, label = { Text("股票") })
-                        ShadowFilterChip(section == "funds", { selectPage("funds") }, label = { Text("基金") })
+                        ShadowFilterChip(kind == "stocks", { selectPage("stocks") }, label = { Text("股票") })
+                        ShadowFilterChip(kind == "funds", { selectPage("funds") }, label = { Text("基金") })
                     }
-                    if ((section == "funds" || plansFromHoldings) && "plans" in available) {
-                        ShadowFilterChip(plansFromHoldings, { if (!plansFromHoldings) navigate("plans") }, label = { Text("定投") })
+                    if (kind == "funds" && "plans" in available) {
+                        ShadowFilterChip(false, { navigate("plans") }, label = { Text("定投") })
                     }
                 }
             }
         }
-        history.SaveableStateProvider(route) {
-            when (kind) {
-                "trades" -> FoliantTradesBrowser(argument, reader::read, { navigate("trade/$it") }, onDenied, tradePages)
-                "trade" -> FoliantTradeDetail(argument.toLong(), reader::read, onAsk, onDenied)
-                "snapshots" -> FoliantPerformanceView(reader::read, onDenied)
-                "market" -> FoliantMarketBriefingView(reader::read, onDenied)
-                else -> {
-                    val endpoint = when (kind) {
-                        "fund-history" -> "funds/$argument/history"
-                        "fund", "funds" -> "funds"
-                        "plan", "plans" -> "fund-plans"
-                        "intraday" -> "intraday"
-                        else -> "portfolio"
-                    }
-                    val refreshLabel = when (kind) {
-                        "overview" -> "刷新账本概览"
-                        "stocks" -> "刷新股票持仓"
-                        "funds" -> "刷新基金持仓"
-                        "stock", "fund" -> "刷新持仓详情"
-                        "fund-history" -> "刷新基金历史"
-                        "plans", "plan" -> "刷新基金定投"
-                        "intraday" -> "刷新盘中观察"
-                        else -> null
-                    }
-                    FoliantDataset(endpoint, data, reader::read, onDenied, refreshLabel) { result, refresh, canRefresh ->
-                        when (kind) {
-                            "overview" -> PortfolioOverview(result, available.keys, ::selectPage, { symbol -> navigate("stock/" + Uri.encode(symbol)) }, onDisconnect)
-                            "stocks", "stock", "funds", "fund" -> HoldingPages(kind, argument, result, refresh, ::navigate, ::back, canRefresh)
-                            "fund-history" -> FundHistoryPage(result, argument)
-                            "plans", "plan" -> FundPlanPages(argument, result, ::navigate, ::back)
-                            "intraday" -> IntradayPage(result)
+        ShadowPageTransition(route, direction, Modifier.weight(1f).fillMaxWidth()) {
+            history.SaveableStateProvider(route) {
+                when (kind) {
+                    "trades" -> FoliantTradesBrowser(argument, reader::read, { navigate("trade/$it") }, onDenied, tradePages)
+                    "trade" -> FoliantTradeDetail(argument.toLong(), reader::read, onAsk, onDenied, goBack)
+                    "snapshots" -> FoliantPerformanceView(reader::read, onDenied, goBack)
+                    "market" -> FoliantMarketBriefingView(reader::read, onDenied)
+                    else -> {
+                        val endpoint = when (kind) {
+                            "fund-history" -> "funds/$argument/history"
+                            "fund", "funds" -> "funds"
+                            "plan", "plans" -> "fund-plans"
+                            "intraday" -> "intraday"
+                            else -> "portfolio"
+                        }
+                        val refreshLabel = when (kind) {
+                            "overview" -> "刷新账本概览"
+                            "stocks" -> "刷新股票持仓"
+                            "funds" -> "刷新基金持仓"
+                            "stock", "fund" -> "刷新持仓详情"
+                            "fund-history" -> "刷新基金历史"
+                            "plans", "plan" -> "刷新基金定投"
+                            "intraday" -> "刷新盘中观察"
+                            else -> null
+                        }
+                        FoliantDataset(endpoint, data, reader::read, onDenied, refreshLabel) { result, refresh, canRefresh ->
+                            when (kind) {
+                                "overview" -> PortfolioOverview(result, available.keys, ::selectPage, { symbol -> navigate("stock/" + Uri.encode(symbol)) }, onDisconnect)
+                                "stocks", "stock", "funds", "fund" -> HoldingPages(kind, argument, result, refresh, ::navigate, ::back, canRefresh)
+                                "fund-history" -> FundHistoryPage(result, argument)
+                                "plans", "plan" -> FundPlanPages(argument, result, ::navigate, ::back)
+                                "intraday" -> IntradayPage(result)
+                            }
                         }
                     }
                 }

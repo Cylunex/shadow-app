@@ -1,6 +1,7 @@
 package com.shadow.app.life
 
 import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowTabs
 import com.shadow.app.Mark
 
 import androidx.compose.foundation.layout.*
@@ -23,22 +24,8 @@ private val captureSections = linkedMapOf(
 )
 
 @Composable internal fun CaptureSectionSelector(section: String, select: (String) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        OutlinedButton(onClick = { expanded = true }) {
-            Text(captureSections.getValue(section), style = MaterialTheme.typography.labelLarge)
-            Icon(Icons.Outlined.KeyboardArrowDown, "切换采集页面", Modifier.size(18.dp))
-        }
-        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-            for ((id, title) in captureSections) {
-                if (id == "sources" || id == "search") continue
-                DropdownMenuItem(text = { Text(title) }, onClick = {
-                    expanded = false
-                    select(id)
-                }, trailingIcon = { if (id == section) Icon(Icons.Outlined.Check, "已选择") })
-            }
-        }
-    }
+    val main = remember { captureSections.filterKeys { it != "sources" && it != "search" } }
+    ShadowTabs(main, section.takeIf(main::containsKey), select, Modifier.padding(horizontal = 16.dp))
 }
 
 @Composable internal fun CaptureSourceRow(title: String, subtitle: String, icon: ImageVector, open: () -> Unit) {

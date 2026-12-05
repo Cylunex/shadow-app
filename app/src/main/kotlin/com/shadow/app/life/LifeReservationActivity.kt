@@ -1,5 +1,9 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCheckRow
+import com.shadow.app.ShadowLocalDateTimeField
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+
 import com.shadow.app.ShadowTopAppBar
 
 import com.shadow.app.ShadowCard
@@ -115,12 +119,12 @@ class LifeReservationActivity : ComponentActivity() {
                                 item { ReservationChoice("状态",reservationStates,form.optString("state"),active) { model.change("state",it) } }
                                 item { ReservationChoice("可见范围",mapOf("private" to "仅自己可见","shared" to "同行可见"),form.optString("visibility"),active) { model.change("visibility",it) } }
                                 for ((key,label) in mapOf("starts_at" to "开始时间","ends_at" to "结束时间")) item {
-                                    ShadowTextField(form.optString(key),{model.change(key,it)},Modifier.fillMaxWidth(),enabled=active,singleLine=true,
-                                        label={Text(label)},placeholder={Text("年-月-日 时:分")})
+                                    ShadowLocalDateTimeField(form.optString(key), label.removeSuffix("时间"),
+                                        enabled = active, zone = current.zone, chooseOffset = true) { model.change(key, it) }
                                 }
                                 for ((key,label) in reservationFields) item { ReservationText(label,form,key,active) { model.change(key,it) } }
                                 if (row == null) {
-                                    item { Row { Checkbox(form.optBoolean("hasFare"),{model.change("hasFare",it)},enabled=active);Text("同时记录已实际支付的票价") } }
+                                    item { ShadowCheckRow("同时记录已实际支付的票价", form.optBoolean("hasFare"), { model.change("hasFare", it) }, enabled = active) }
                                     if (form.optBoolean("hasFare")) {
                                         item { ReservationText("实付金额（元）",form,"fare",active,true) { model.change("fare",it) } }
                                         item {
@@ -143,7 +147,10 @@ class LifeReservationActivity : ComponentActivity() {
 @Composable private fun ReservationChoice(label: String, choices: Map<String,String>, selected: String, active: Boolean, choose:(String)->Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton(onClick = {expanded=true},enabled=active) { Text("$label · ${choices[selected] ?: selected}") }
+        OutlinedButton(onClick = { expanded = true }, enabled = active) {
+            Text("$label · ${choices[selected] ?: selected}")
+            Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(18.dp))
+        }
         DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) {
             choices.forEach { (code,text) -> DropdownMenuItem(text={Text(text)},onClick={choose(code);expanded=false}) }
         }

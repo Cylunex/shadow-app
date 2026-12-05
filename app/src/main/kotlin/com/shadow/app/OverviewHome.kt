@@ -191,7 +191,11 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
             }
         }
     }
-    ShadowRefresh(recentRefresh > 0 && ownerResult == null, {
+    val refreshing = resumed && recentRefresh > 0 && (
+        ownerResult == null || readings[Indicator.Portfolio] == null ||
+            owner != null && (readings[Indicator.Steps] == null || readings[Indicator.Spending] == null)
+        )
+    ShadowRefresh(refreshing, {
         vm.invalidateRecentRecords()
         recentRefresh++
         retry++
@@ -211,6 +215,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                 SectionTitle("卡片顺序", "完成") { sheet = null }
                 DataCaption("有读数的卡片按此顺序优先展示在页首。")
                 order.forEachIndexed { index, kind ->
+                    if (index > 0) ShadowRowDivider()
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) { ShadowRow(kind.mark, kind.label) }
                         fun move(to: Int) {
@@ -309,17 +314,13 @@ private fun Reading.tileNote(kind: Indicator): String =
         return
     }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    Surface(onClick = {
+    ShadowCard(onClick = {
         if (kind == Indicator.Steps && reading?.goalProgress != null) {
             haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick)
         }
         open()
-    }, shape = MaterialTheme.shapes.extraLarge, color = colors.surface, border = shadowCardBorder()) {
-        val highlight = if (kind == Indicator.Steps && !reading?.value.isNullOrBlank()) {
-            Modifier.background(shadowCardHighlight(Mark.Health))
-        } else Modifier
-        Row(Modifier.fillMaxWidth().then(highlight)
-            .padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    }, padding = 0.dp, highlight = kind.mark.takeUnless { reading?.value.isNullOrBlank() }) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MarkIcon(kind.mark, Modifier.size(18.dp))
@@ -331,12 +332,15 @@ private fun Reading.tileNote(kind: Indicator): String =
                         (slideInVertically(tween(150)) { it / 4 } + fadeIn(tween(150))) togetherWith
                             (slideOutVertically(tween(150)) { -it / 4 } + fadeOut(tween(150)))
                     }, label = "概览读数") { display ->
+                        val amount = display.substringBefore(' ')
                         Text(buildAnnotatedString {
-                            append(display.substringBefore(' '))
+                            append(amountWithFraction(amount))
                             if (' ' in display) withStyle(SpanStyle(fontSize = 14.sp, color = colors.onSurfaceVariant)) {
                                 append(" " + display.substringAfter(' '))
                             }
-                        }, color = colors.onSurface, style = MaterialTheme.typography.displaySmall)
+                        }, color = colors.onSurface, style = MaterialTheme.typography.displaySmall,
+                            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(17.sp, 38.sp),
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
                 }
                 if (!reading?.note.isNullOrBlank()) DataCaption(reading!!.note)

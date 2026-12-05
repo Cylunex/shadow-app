@@ -2,6 +2,8 @@ package com.shadow.app
 
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.ui.Alignment
@@ -19,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -86,11 +89,10 @@ internal class ProjectBrowseMemory {
                 picking && !native -> "当前服务未提供可选择的原生记录。"
                 else -> "此项目已从目录移除或关闭了数据访问。"
             }
-            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = { vm.navigate(if (picking) Destination.ResourcePicker else route.origin) }) {
-                    Text("返回项目目录")
-                }
+            ProjectPage(project?.title?.ifBlank { project.name } ?: "项目内容",
+                onBack = { vm.navigate(if (picking) Destination.ResourcePicker else route.origin) },
+                refresh = vm::refresh, canRefresh = !state.connecting) {
+                Text(message, Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         return
@@ -195,23 +197,40 @@ internal class RecentReading<T> {
     fun current() = vm.state.value.bot.projectDirectory == directory && !vm.state.value.connecting
     val domains = project.preview != null || native && project.weightTrend
     var activityTab by remember(directory, project, picking) { mutableStateOf(!domains) }
-    Column(Modifier.fillMaxSize()) {
-        if (!picking && domains && directory.projectActivity) FlowRow(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ShadowFilterChip(selected = !activityTab, onClick = { activityTab = false }, label = { Text("项目记录") })
-            ShadowFilterChip(selected = activityTab, onClick = { activityTab = true }, label = { Text("对话与事项") })
+    val header: @Composable () -> Unit = {
+        if (!picking && domains && directory.projectActivity) {
+            ShadowTabs(linkedMapOf("records" to "项目记录", "activity" to "对话与事项"),
+                if (activityTab) "activity" else "records", { activityTab = it == "activity" },
+                Modifier.padding(horizontal = 20.dp))
         }
-        if (!picking && directory.projectActivity && activityTab) {
-            ProjectActivityView(directory, project, readable, read = { vm.readProjectActivity(directory, project) },
-                onBack = { vm.navigate(route.origin) }, onRefreshConnection = vm::refresh)
-        } else {
+    }
+    val back = { vm.navigate(if (picking) Destination.ResourcePicker else route.origin) }
+    if (!picking && directory.projectActivity && activityTab) {
+        ProjectActivityView(directory, project, readable, read = { vm.readProjectActivity(directory, project) },
+            onBack = back, onRefreshConnection = vm::refresh, header = header)
+    } else {
         ProjectRecords(directory, project, readable, native, picking, read = { cursor ->
             if (directory.resourceLists) vm.readResourceList(directory, project, cursor)
             else vm.readProjectPreview(directory, project).let { ResourceListPage(it.projectId, it.title, it.items, null) }
-        }, onBack = { vm.navigate(if (picking) Destination.ResourcePicker else route.origin) },
-            onRefreshConnection = vm::refresh, onOpen = { if (current()) vm.openProjectResource(directory,it) },
-            onCollect = { if (current()) vm.collectReference(it) }, onDiscuss = { if (current()) vm.discussInAssistant(it) }, memory = memory)
-        }
+        }, onBack = back, onRefreshConnection = vm::refresh,
+            onOpen = { if (current()) vm.openProjectResource(directory, it) },
+            onCollect = { if (current()) vm.collectReference(it) },
+            onDiscuss = { if (current()) vm.discussInAssistant(it) }, memory = memory, header = header)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun ProjectPage(title: String, onBack: () -> Unit, refresh: () -> Unit, canRefresh: Boolean,
+    header: @Composable () -> Unit = {}, content: @Composable () -> Unit,
+) {
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
+        ShadowTopAppBar(title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            navigationIcon = {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回项目目录") }
+            }, actions = { ShadowRefreshButton("重新读取", canRefresh, refresh) }, scrollBehavior = scroll)
+        header()
+        content()
     }
 }
 
@@ -219,7 +238,9 @@ internal class RecentReading<T> {
 @Composable internal fun ProjectRecords(directory: ProjectDirectory, project: EcosystemProject, readable: Boolean,
     native: Boolean, picking: Boolean, read: suspend (String?) -> ResourceListPage, onBack: () -> Unit,
     onRefreshConnection: () -> Unit, onOpen: (ResourceRef) -> Unit, onCollect: (String) -> Unit, onDiscuss: (String) -> Unit,
-    memory: ProjectBrowseMemory = remember(directory, project, readable) { ProjectBrowseMemory() }) {
+    memory: ProjectBrowseMemory = remember(directory, project, readable) { ProjectBrowseMemory() },
+    header: @Composable () -> Unit = {},
+) {
     val paging = remember(memory, memory.revision) { mutableStateOf(memory.completed) }
     var attempt by remember(paging) { mutableIntStateOf(0) }
     val pages = paging.value
@@ -243,58 +264,53 @@ internal class RecentReading<T> {
             paging.value = retained.copy(loading = false, error = domainReadError(failure))
         }
     }
-    LazyColumn(Modifier.fillMaxSize(), state = memory.list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = onBack) { Text("返回项目目录") }
-                TextButton(onClick = { if (readable) memory.refresh() else onRefreshConnection() },
-                    enabled = !readable || project.preview == null || !pages.loading) { Text("重新读取") }
+    ProjectPage(project.title.ifBlank { project.name }, onBack,
+        refresh = { if (readable) memory.refresh() else onRefreshConnection() },
+        canRefresh = !readable || project.preview == null || !pages.loading, header = header) {
+        LazyColumn(Modifier.fillMaxSize(), state = memory.list, contentPadding = PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (readable && native && project.weightTrend) item {
+                OutlinedButton(onClick = { onOpen(ResourceRef.weightTrend) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("近 30 天体重趋势")
+                }
             }
-            if (project.name != project.title && project.title.isNotBlank()) Text(project.name,
-                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(project.title.ifBlank { project.name }, style = MaterialTheme.typography.headlineSmall)
-        }
-        if (readable && native && project.weightTrend) item {
-            OutlinedButton(onClick = { onOpen(ResourceRef.weightTrend) }, modifier = Modifier.fillMaxWidth()) {
-                Text("近 30 天体重趋势")
+            project.preview?.let { title -> item {
+                val heading = if (!directory.resourceLists) title else when (project.id) {
+                    "life" -> "餐食记录"
+                    "foliant" -> "成交记录"
+                    "novel" -> "我的书架"
+                    "mdc" -> "片库作品"
+                    else -> title
+                }
+                Text(heading, style = MaterialTheme.typography.titleMedium)
+            } }
+            if (!readable) item { Text("连接恢复后会重新读取项目记录。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            val rows = pages.items
+            if (readable && pages.loaded && pages.error == null && rows.isEmpty() && pages.nextCursor == null) item {
+                ShadowEmptyState(when (project.id) {
+                    "life" -> Mark.Life
+                    "foliant" -> Mark.Investment
+                    else -> Mark.Library
+                }, "项目中暂时没有可显示的记录。")
             }
-        }
-        project.preview?.let { title -> item {
-            val heading = if (!directory.resourceLists) title else when (project.id) {
-                "life" -> "餐食记录"
-                "foliant" -> "成交记录"
-                "novel" -> "我的书架"
-                "mdc" -> "片库作品"
-                else -> title
+            items(rows) { row ->
+                val ref = row.ref?.takeIf { native }
+                if (ref != null) {
+                    NativeRecordRow(ref, row) { onOpen(ref) }
+                } else if (picking) {
+                    ListItem(headlineContent = { Text(row.title) }, supportingContent = { Text("此摘要未提供可插入的记录。") })
+                } else {
+                    ProjectRecordCard("${project.name} · ${project.preview}", row,
+                        onCollect = onCollect, onDiscuss = onDiscuss)
+                }
             }
-            Text(heading, style = MaterialTheme.typography.titleMedium)
-        } }
-        if (!readable) item { Text("连接恢复后会重新读取项目记录。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        val rows = pages.items
-        if (readable && pages.loaded && pages.error == null && rows.isEmpty() && pages.nextCursor == null) item {
-            ShadowEmptyState(when (project.id) {
-                "life" -> Mark.Life
-                "foliant" -> Mark.Investment
-                else -> Mark.Library
-            }, "项目中暂时没有可显示的记录。")
-        }
-        items(rows) { row ->
-            val ref = row.ref?.takeIf { native }
-            if (ref != null) {
-                NativeRecordRow(ref, row) { onOpen(ref) }
-            } else if (picking) {
-                ListItem(headlineContent = { Text(row.title) }, supportingContent = { Text("此摘要未提供可插入的记录。") })
-            } else {
-                ProjectRecordCard("${project.name} · ${project.preview}", row,
-                    onCollect = onCollect, onDiscuss = onDiscuss)
-            }
-        }
-        if (readable && pages.loading && project.preview != null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        pages.error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
-        if (readable && !pages.loading && (pages.nextCursor != null || pages.error != null)) item {
-            OutlinedButton(onClick = { if (!paging.value.loading) { paging.value = pages.copy(loading = true); attempt++ } },
-                modifier = Modifier.fillMaxWidth()) {
-                Text(if (pages.error != null) "重试此页" else "加载更多")
+            if (readable && pages.loading && project.preview != null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            pages.error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
+            if (readable && !pages.loading && (pages.nextCursor != null || pages.error != null)) item {
+                OutlinedButton(onClick = { if (!paging.value.loading) { paging.value = pages.copy(loading = true); attempt++ } },
+                    modifier = Modifier.fillMaxWidth()) {
+                    Text(if (pages.error != null) "重试此页" else "加载更多")
+                }
             }
         }
     }

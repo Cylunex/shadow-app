@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -230,7 +231,11 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
         item {
             when {
                 busy && rows.isEmpty() -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                busy -> Unit
+                busy -> Row(Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BusyMark(Mark.Investment, 18.dp)
+                    Text("正在加载更多成交…", style = MaterialTheme.typography.bodySmall)
+                }
                 error != null -> Column { Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = { retry++ }) { Text("重试") } }
                 next != null -> OutlinedButton(onClick = { depth = loaded + 1 }) { Text("更多成交") }
@@ -384,20 +389,18 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun FoliantTradeDetail(
     tradeId: Long, read: suspend (String, String) -> JSONObject, onAsk: suspend (JSONObject) -> Unit,
     onDenied: (ApiFailure) -> Unit, onBack: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var asking by remember(tradeId) { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize()) {
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
         FoliantReadPage("trades/$tradeId", read, onDenied, pullRefreshLabel = "刷新成交详情", header = { refresh, canRefresh ->
-            Row(Modifier.fillMaxWidth().padding(end = 12.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回成交记录") }
-                else Spacer(Modifier.width(16.dp))
-                Text("成交详情", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                ShadowRefreshButton("刷新成交详情", canRefresh, refresh)
-            }
+            InvestmentTopBar(onBack, title = "成交详情", backLabel = "返回成交记录", scrollBehavior = scroll,
+                actions = { ShadowRefreshButton("刷新成交详情", canRefresh, refresh) })
         }) { row, refresh, canRefresh ->
             if (row.optLong("id", -1L) != tradeId) {
                 Column(Modifier.padding(16.dp)) {
@@ -410,13 +413,17 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                 LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item { FolioBanner(row.folioText("name") ?: "成交记录", row.folioNumber("amount")?.let { it.investmentText() + " 元" },
                         listOfNotNull(row.folioText("code")), emptyLabel = "金额未提供") }
-                    item { InvestmentFact("成交方向", side, investmentTradeColor(side)) }
-                    item { InvestmentFact("成交时间（北京时间）", "${stamp.day}  ${stamp.time}") }
-                    item { FolioMetrics("成交价（元）" to row.folioNumber("price").investmentText(),
-                        "成交数量" to row.folioNumber("quantity").investmentText()) }
-                    item { FolioMetrics("佣金（元）" to row.folioNumber("commission").investmentText(),
-                        "税费（元）" to row.folioNumber("tax").investmentText()) }
-                    item { InvestmentFact("成交编号", tradeId.toString()) }
+                    item {
+                        ShadowCard {
+                            InvestmentFact("成交方向", side, investmentTradeColor(side))
+                            InvestmentFact("成交时间（北京时间）", "${stamp.day}  ${stamp.time}")
+                            FolioMetrics("成交价（元）" to row.folioNumber("price").investmentText(),
+                                "成交数量" to row.folioNumber("quantity").investmentText())
+                            FolioMetrics("佣金（元）" to row.folioNumber("commission").investmentText(),
+                                "税费（元）" to row.folioNumber("tax").investmentText())
+                            InvestmentFact("成交编号", tradeId.toString())
+                        }
+                    }
                 }
                 AskAssistantBar(label = if (asking) "正在核对账本…" else "问助手", enabled = !asking) {
                     if (!asking) {

@@ -1,5 +1,13 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCheckRow
+import com.shadow.app.ShadowDateField
+import com.shadow.app.ShadowLocalDateTimeField
+import com.shadow.app.ShadowTimeField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import java.time.ZoneId
+
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowSearchBar
@@ -23,8 +31,25 @@ import org.json.JSONObject
         return
     }
     @Composable fun field(key:String,label:String,max:Int=200,active:Boolean=can){
-        ShadowTextField(if(d.isNull(key))"" else d.optString(key),{m.change(key,it.take(max))},Modifier.fillMaxWidth(),
-            label={Text(label)},singleLine=key!="note",enabled=active)
+        val value = if (d.isNull(key)) "" else d.optString(key)
+        val change: (String) -> Unit = { m.change(key, it.take(max)) }
+        when (key) {
+            "occurred_on", "settled_on", "next_due_on", "ended_on", "effective_due_on", "intended_on",
+            "started_on", "expires_on" -> ShadowDateField(value, label, active, change = change)
+            "local_time" -> ShadowTimeField(value, label, active, change = change)
+            "snoozed_until" -> ShadowLocalDateTimeField(value, label, active, ZoneId.of(d.getString("time_zone")),
+                change = change)
+            else -> {
+                val keyboard = when (key) {
+                    "interval_days", "replenish_lead_days", "total_units", "units", "pack_count" -> KeyboardType.Number
+                    "amount", "rate", "base_amount", "expected_amount", "initial_quantity", "expected_daily_usage",
+                    "replenish_threshold", "quantity", "pack_size", "discount" -> KeyboardType.Decimal
+                    else -> KeyboardType.Text
+                }
+                ShadowTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) },
+                    singleLine = key != "note", enabled = active, keyboardOptions = KeyboardOptions(keyboardType = keyboard))
+            }
+        }
     }
     @Composable fun choose(key:String,label:String,list:Map<String,String>,active:Boolean=can){
         Text(label,style=MaterialTheme.typography.titleMedium)
@@ -58,7 +83,7 @@ import org.json.JSONObject
             field("title","周期事项");field("amount","预计金额（CNY，可选）",27);field("category","分类",80)
             choose("cadence","重复频率",states("daily","weekly","monthly","yearly","interval"),can&&!d.has("id"))
             if(d.optString("cadence")=="interval")field("interval_days","间隔天数",3,can&&!d.has("id"))
-            field("next_due_on","下次日期（年-月-日）",10);field("local_time","当地提醒时间（如 09:00，可选）",8)
+            field("next_due_on","下次日期",10);field("local_time","当地提醒时间（可选）",8)
             choose("state","计划状态",states("active","paused","ended"))
             if(d.optString("state")=="ended")field("ended_on","终止日期",10)
             Text("时区 ${d.getString("time_zone")}");d.reviewText("recurrence_rule")?.let{Text("既有规则 $it")}
@@ -66,7 +91,7 @@ import org.json.JSONObject
         FinanceEdit.Occurrence->{
             choose("state","期次状态",states("pending","handled","dismissed","snoozed"))
             field("effective_due_on","调整后的到期日期",10)
-            if(d.getString("state")=="snoozed")field("snoozed_until","延至时刻（例如 2026-11-30T09:00，${d.getString("time_zone")}）",48)
+            if(d.getString("state")=="snoozed")field("snoozed_until","延至（${d.getString("time_zone")}）",48)
             link()
         }
         FinanceEdit.Wish->{
@@ -91,12 +116,12 @@ import org.json.JSONObject
                     (if(d.optString("match_mode")=="food_ref")mapOf("food_ref" to "保留原食物关联") else emptyMap()))
                 if(d.optString("match_mode")=="exact_name")field("match_value","摄入的准确名称")
                 field("replenish_threshold","补货阈值（可选）",27);field("replenish_lead_days","补货提前天数（可选）",3)
-                Row{ Checkbox(d.optBoolean("reminder_enabled"),onCheckedChange={m.change("reminder_enabled",it)},enabled=can);Text("启用补货提醒") }
+                ShadowCheckRow("启用补货提醒", d.optBoolean("reminder_enabled"), { m.change("reminder_enabled", it) }, enabled = can)
             }
             field("note","备注",2000)
         }
         FinanceEdit.Redeem,FinanceEdit.Use->{
-            field("occurred_on","使用日期（年-月-日）",10)
+            field("occurred_on","使用日期",10)
             if(mode==FinanceEdit.Use)field("quantity","实际用量",27) else field("units","实际次数",7)
             field("note","备注",2000);if(d.has("use_id"))choose("state","这次使用",mapOf("active" to "有效","voided" to "撤销误记"))
         }

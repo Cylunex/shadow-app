@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import java.math.MathContext
@@ -33,13 +34,15 @@ import java.math.MathContext
 @Composable internal fun FolioTableCell(
     primary: String, secondary: String?, modifier: Modifier, endAligned: Boolean = false,
     secondaryColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    primaryColor: Color = MaterialTheme.colorScheme.onSurface,
+    primaryColor: Color = MaterialTheme.colorScheme.onSurface, singleLine: Boolean = false,
 ) {
     val align = if (endAligned) TextAlign.End else TextAlign.Start
     Column(modifier, horizontalAlignment = if (endAligned) Alignment.End else Alignment.Start) {
         Text(primary, textAlign = align, color = primaryColor,
+            maxLines = if (singleLine) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
         if (secondary != null) Text(secondary, textAlign = align, color = secondaryColor,
+            maxLines = if (singleLine) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
     }
 }

@@ -114,9 +114,9 @@ class FoliantWorkspaceTest {
             ui.onNodeWithText(label).assertIsDisplayed().getUnclippedBoundsInRoot().left
         }
         assertTrue(headers.zipWithNext().all { (left, right) -> left < right })
-        ui.onNode(hasText("证券乙") and hasText("+20") and hasText("+50%") and hasText("8") and hasText("现 7.5")
+        ui.onNode(hasText("证券乙") and hasText("+20.00") and hasText("+50.00%") and hasText("8") and hasText("现 7.5")
             and hasText("222222 · ¥60")).assertIsDisplayed()
-        ui.onNode(hasText("证券甲") and hasText("-5.64") and hasText("-28.2%")).assertIsDisplayed()
+        ui.onNode(hasText("证券甲") and hasText("-5.64") and hasText("-28.20%")).assertIsDisplayed()
         capture("股票持仓表")
         ui.runOnIdle { appearancePreferences(ui.activity).edit().putString("theme", "Dark").apply() }
         capture("股票持仓表-dark")

@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowSwitchRow
+
 import com.shadow.app.ShadowEmptyState
 
 import com.shadow.app.ShadowCard
@@ -437,12 +439,12 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
         ShadowTextField(f.travelText(key).orEmpty(),{set(key,it)},Modifier.fillMaxWidth(),enabled=enabled,label={Text(label)})
     }
     @Composable fun toggle(key:String,label:String,enabled:Boolean=true){
-        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Switch(f.optBoolean(key),{v->
-            val next=JSONObject(f.toString()).put(key,v)
-            if(!v&&key=="enabled")next.put("auto_accounting",false)
-            if(!v&&key in setOf("enabled","auto_accounting"))next.put("local",false)
+        ShadowSwitchRow(label, f.optBoolean(key), { value ->
+            val next = JSONObject(f.toString()).put(key, value)
+            if (!value && key == "enabled") next.put("auto_accounting", false)
+            if (!value && key in setOf("enabled", "auto_accounting")) next.put("local", false)
             model.set(next)
-        },enabled=enabled);Text(label,Modifier.padding(start=8.dp))}
+        }, enabled = enabled)
     }
     LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Text(action.label,style=MaterialTheme.typography.headlineMedium)}

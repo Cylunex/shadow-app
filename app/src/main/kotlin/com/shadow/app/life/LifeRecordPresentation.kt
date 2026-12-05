@@ -8,6 +8,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import com.shadow.app.Mark
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowSplitRow
+import com.shadow.app.ShadowTopAppBar
 import com.shadow.app.warningInk
 import java.time.LocalDate
 
@@ -66,11 +67,18 @@ internal fun recordKindTitle(kind: String) = when (kind) {
 @Composable internal fun LifeMetricGrid(metrics: List<Pair<String, String>>) =
     MetricGrid(metrics, MaterialTheme.typography.titleLarge, preferThreeColumns = true)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun LifePageHeading(title: String, back: () -> Unit, backLabel: String = "返回") {
-    Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, backLabel) }
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-    }
+    LifePageHeading(title, back, backLabel, scroll = null)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun LifePageHeading(title: String, back: () -> Unit, backLabel: String = "返回",
+    scroll: TopAppBarScrollBehavior?, actions: @Composable RowScope.() -> Unit = {},
+) {
+    ShadowTopAppBar(title = { Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, backLabel) } },
+        actions = actions, windowInsets = WindowInsets(0, 0, 0, 0), scrollBehavior = scroll)
 }
 
 @Composable internal fun DataCaption(text: String) {

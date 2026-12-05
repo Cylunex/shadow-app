@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowDateField
+
 import com.shadow.app.Mark
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowRow
@@ -89,7 +91,7 @@ import java.time.LocalDate
                 ) {
                     Text(scene.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = on, onCheckedChange = null,
-                        colors = SwitchDefaults.colors(checkedTrackColor = Mark.Health.ink, checkedThumbColor = Mark.Health.wash))
+                        colors = SwitchDefaults.colors(checkedTrackColor = Mark.Investment.ink, checkedThumbColor = Mark.Investment.wash))
                 }
                 if (on) drafts[scene]?.let { label ->
                     TextButton(onClick = { context.startActivity(InvestmentCaptureActivity.forDraft(context, owner, scene)) }) {
@@ -205,12 +207,24 @@ class InvestmentCaptureActivity : ComponentActivity() {
             val active = owner
             val capture = pages
             Surface(Modifier.fillMaxSize()) {
+                var confirmDiscard by remember(active, capture) { mutableStateOf(false) }
+                if (confirmDiscard && active != null && capture != null) AlertDialog(
+                    onDismissRequest = { confirmDiscard = false },
+                    title = { Text("取消整次采集？") },
+                    text = { Text("已采集的页面将从本机草稿中移除。") },
+                    confirmButton = {
+                        TextButton(onClick = { confirmDiscard = false; discard(active, capture) }, enabled = !saving) {
+                            Text("确认取消采集", color = MaterialTheme.colorScheme.error)
+                        }
+                    },
+                    dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("保留采集") } },
+                )
                 Column(Modifier.safeDrawingPadding().fillMaxSize().padding(horizontal = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton(onClick = ::finish, enabled = !saving) { Text(if (page == null) "返回" else "返回来源应用") }
                         if (active != null && draftVersion != null && submissionId == null && capture != null) {
-                            TextButton(enabled = !saving, onClick = { discard(active, capture) }) { Text("取消整次采集") }
+                            TextButton(enabled = !saving, onClick = { confirmDiscard = true }) { Text("取消整次采集") }
                         }
                     }
                     Text(scene?.title ?: "投资列表", style = MaterialTheme.typography.headlineSmall)
@@ -270,10 +284,9 @@ class InvestmentCaptureActivity : ComponentActivity() {
                         }
                         foliantReceipt?.let { Text(it) }
                         if (needsDate && foliantReceipt == null) {
-                            OutlinedTextField(value = dateText, onValueChange = { dateText = it.take(10) },
-                                label = { Text("填写缺失的成交日期") }, placeholder = { Text("YYYY-MM-DD") },
-                                isError = dateText.isNotBlank() && confirmedDate == null,
-                                singleLine = true, enabled = !saving, modifier = Modifier.fillMaxWidth())
+                            ShadowDateField(dateText, "填写缺失的成交日期", !saving, initialDate = evidence.date) {
+                                dateText = it
+                            }
                             if (dateText.isBlank()) TextButton(onClick = { dateText = evidence.date.toString() },
                                 enabled = !saving) { Text("确认使用采集日 ${evidence.date}") }
                         }

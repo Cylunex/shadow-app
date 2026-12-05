@@ -23,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import com.shadow.app.ShadowCard
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
@@ -65,17 +67,15 @@ internal fun sleepRecording(fact:JSONObject):SleepRecording {
 }
 
 @Composable private fun RecordingCard(content:@Composable ColumnScope.()->Unit) {
-    Surface(Modifier.fillMaxWidth(), shape=MaterialTheme.shapes.large, color=MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.padding(16.dp), verticalArrangement=Arrangement.spacedBy(8.dp), content=content)
-    }
+    ShadowCard(padding = 16.dp, content = content)
 }
 
 private val stageNames=mapOf("awake" to "清醒","rem" to "REM","light" to "浅睡","deep" to "深睡")
-private fun sleepBandColor(label:String)=when(label){
-  "清醒"->Color(0xFFE09A53)
-  "REM"->Color(0xFFBB89CB)
-  "浅睡"->Color(0xFF8B8AE1)
-  else->Color(0xFF6457BE)
+private fun sleepBandColor(label: String, dark: Boolean) = when (label) {
+    "清醒" -> Color(if (dark) 0xFFF5BC7C else 0xFFA85D20)
+    "REM" -> Color(if (dark) 0xFFE0B1EE else 0xFF975DAA)
+    "浅睡" -> Color(if (dark) 0xFFB9BAFF else 0xFF6564B8)
+    else -> Color(if (dark) 0xFF998CE9 else 0xFF5649A4)
 }
 private fun epoch(value:String)=Instant.parse(value).toEpochMilli()
 private fun stamp(value:String,zone:String)=DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.of(zone)).format(Instant.parse(value))
@@ -98,6 +98,7 @@ private fun fraction(value:Long,from:Long,to:Long)=if(to>from)((value-from).toDo
   val grid=MaterialTheme.colorScheme.outlineVariant
   val cursor=MaterialTheme.colorScheme.onSurface
   val labels=stageNames.values.toList()
+  val dark = MaterialTheme.colorScheme.surface.luminance() < .4f
   RecordingCard{
     Text("整晚睡眠阶段",style=MaterialTheme.typography.titleLarge)
     record.score?.let{Text("设备睡眠评分  $it / 100",style=MaterialTheme.typography.labelLarge)}
@@ -119,7 +120,7 @@ private fun fraction(value:Long,from:Long,to:Long)=if(to>from)((value-from).toDo
         times.forEachIndexed{i,(a,b)->
           val x=fraction(a,left,right)*size.width
           val end=fraction(b,left,right)*size.width
-          val color=sleepBandColor(stageNames.getValue(stages[i].stage.wireValue))
+          val color=sleepBandColor(stageNames.getValue(stages[i].stage.wireValue), dark)
           if(i>0&&times[i-1].second==a)drawLine(color,Offset(x,y(i-1)),Offset(x,y(i)),1.5.dp.toPx())
           drawLine(color,Offset(x,y(i)),Offset(end,y(i)),7.dp.toPx())
         }

@@ -3,6 +3,11 @@ package com.shadow.app
 import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -23,6 +28,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.*
 
@@ -85,15 +91,26 @@ internal val BotState.currentBrowserPage: BrowserView?
                     }
                 }
                 if (view.screenshot.isNotBlank()) item {
-                    val bitmap = remember(view.sessionId, view.version) {
-                        runCatching {
-                            require(view.screenshot.length <= 6_000_000)
-                            val bytes = Base64.decode(view.screenshot, Base64.DEFAULT)
-                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                        }.getOrNull()
+                    key(view.sessionId, view.version, view.screenshot) {
+                        val preview by produceState<Pair<ImageBitmap?, Boolean>>(null to false) {
+                            val bitmap = withContext(Dispatchers.Default) {
+                                runCatching {
+                                    require(view.screenshot.length <= 6_000_000)
+                                    val bytes = Base64.decode(view.screenshot, Base64.DEFAULT)
+                                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                }.getOrNull()
+                            }
+                            value = bitmap to true
+                        }
+                        val (bitmap, complete) = preview
+                        val shape = MaterialTheme.shapes.medium
+                        when {
+                            bitmap != null -> Image(bitmap, "读取时的浏览器页面",
+                                Modifier.fillMaxWidth().clip(shape).border(shadowCardBorder(), shape))
+                            complete -> Text("截图未能显示，可重新查看页面。")
+                            else -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
                     }
-                    if (bitmap != null) Image(bitmap, "读取时的浏览器页面", Modifier.fillMaxWidth())
-                    else Text("截图未能显示，可重新查看页面。")
                 }
                 item { ShadowCard(padding = 16.dp) { BrowserControls(view, enabled, vm) } }
                 item {
@@ -146,9 +163,22 @@ internal val BotState.currentBrowserPage: BrowserView?
             }
         }
         view.controls.find { it.ref == selected }?.let { control ->
-            if (control.fillable) ShadowTextField(value, { if (it.length <= 10000) value = it }, enabled = enabled, modifier = Modifier.fillMaxWidth(),
-                label = { Text("填写内容（不保存）") }, visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+            if (control.fillable) {
+                val type = control.type.lowercase()
+                val masked = type == "password"
+                val keyboard = when (type) {
+                    "password" -> KeyboardType.Password
+                    "email" -> KeyboardType.Email
+                    "tel" -> KeyboardType.Phone
+                    "number" -> KeyboardType.Decimal
+                    "url" -> KeyboardType.Uri
+                    else -> KeyboardType.Text
+                }
+                ShadowTextField(value, { if (it.length <= 10000) value = it }, enabled = enabled, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("填写内容（不保存）") },
+                    visualTransformation = if (masked) PasswordVisualTransformation() else VisualTransformation.None,
+                    keyboardOptions = KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = false))
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val actionPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 OutlinedButton(onClick = { value = ""; vm.actBrowser(view, "click", control.ref) }, enabled = enabled,

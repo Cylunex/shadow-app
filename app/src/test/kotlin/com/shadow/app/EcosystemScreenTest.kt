@@ -100,14 +100,14 @@ class EcosystemScreenTest {
         list.performScrollToNode(hasText("近期成交"))
         compose.onNodeWithText("近期成交").assertIsDisplayed().performClick()
         compose.runOnIdle { state.value = connected.copy(bot = connected.bot.copy(syncIssue = "网络中断")) }
-        compose.onNodeWithText("返回项目目录").assertIsDisplayed()
+        compose.onNodeWithContentDescription("返回项目目录").assertIsDisplayed()
         compose.onNodeWithText("连接恢复后会重新读取项目记录。").assertIsDisplayed()
         compose.runOnIdle { state.value = connected }
         compose.onNodeWithText("近期成交").assertIsDisplayed()
         compose.runOnIdle { state.value = initial.copy(bot = initial.bot.copy(needsLogin = true)) }
         compose.onNodeWithText("当前连接已失效，重新连接后可查看此项目。").assertIsDisplayed()
         compose.onNodeWithText("我的项目").assertDoesNotExist()
-        compose.onNodeWithText("返回项目目录").performClick()
+        compose.onNodeWithContentDescription("返回项目目录").performClick()
         compose.runOnIdle { state.value = initial.copy(bot = initial.bot.copy(offline = true)) }
         compose.onNodeWithText("查看近期成交").assertDoesNotExist()
         list.performScrollToNode(hasText("常用"))
@@ -294,7 +294,7 @@ class EcosystemScreenTest {
         compose.captureUiPage("project-activity")
         compose.runOnIdle { current = current.copy(messages = emptyList(), works = emptyList()) }
         list.performScrollToIndex(0)
-        compose.onNodeWithText("重新读取").performClick()
+        compose.onNodeWithContentDescription("重新读取").performClick()
         compose.onNodeWithText("这个项目还没有对话或事项。").assertIsDisplayed()
         compose.onNodeWithText("已核对原始材料").assertDoesNotExist()
     }

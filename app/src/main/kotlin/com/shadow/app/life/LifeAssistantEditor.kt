@@ -1,5 +1,9 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowDateField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowSearchBar
 
@@ -71,7 +75,15 @@ internal fun AssistantEditor(m:LifeAssistantModel) {
     }
 }
 @Composable private fun AssistantField(m:LifeAssistantModel,f:JSONObject,k:String,label:String,max:Int) {
-    ShadowTextField(f.importText(k).orEmpty(),{v->if(v.length<=max)m.field(k,v.takeIf(String::isNotEmpty))},Modifier.fillMaxWidth(),label={Text(label)})
+    val value = f.importText(k).orEmpty()
+    val change: (String) -> Unit = { if (it.length <= max) m.field(k, it.takeIf(String::isNotEmpty)) }
+    if (k in setOf("valid_from", "valid_to_exclusive")) ShadowDateField(value, label, !m.busy, change = change)
+    else ShadowTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) },
+        keyboardOptions = KeyboardOptions(keyboardType = when (k) {
+            "minutes" -> KeyboardType.Number
+            "amount" -> KeyboardType.Decimal
+            else -> KeyboardType.Text
+        }))
 }
 @Composable private fun AssistantEnum(m:LifeAssistantModel,f:JSONObject,k:String,label:String,choices:List<String>) {
     ImportChoice(label,f.optString(k),choices.associateWith{assistantLabels[it]?:it}){m.field(k,it)}

@@ -14,55 +14,50 @@ import com.shadow.bot.ProjectActivity
 import com.shadow.bot.ProjectDirectory
 
 @Composable internal fun ProjectActivityView(directory: ProjectDirectory, project: EcosystemProject, readable: Boolean,
-    read: suspend () -> ProjectActivity, onBack: () -> Unit, onRefreshConnection: () -> Unit) {
+    read: suspend () -> ProjectActivity, onBack: () -> Unit, onRefreshConnection: () -> Unit, header: @Composable () -> Unit = {}) {
     var revision by remember(directory, project) { mutableIntStateOf(0) }
     val result = readDomainData(directory, project, revision, readable && directory.projectActivity, read)
     val activity = result.value
     var selectedPartner by remember(directory, project) { mutableStateOf<String?>(null) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = onBack) { Text("返回项目目录") }
-                TextButton(onClick = { if (readable) revision++ else onRefreshConnection() },
-                    enabled = !readable || activity != null || result.error != null) { Text("重新读取") }
-            }
-            Text(project.name, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("项目对话与事项", style = MaterialTheme.typography.headlineSmall)
-        }
-        when {
-            !readable -> item { Text("连接恢复后会重新读取项目活动。") }
-            result.error != null -> item { Text(result.error, color = MaterialTheme.colorScheme.error) }
-            activity == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            activity.messages.isEmpty() && activity.works.isEmpty() -> item { ShadowEmptyState(Mark.Assistant, "这个项目还没有对话或事项。") }
-            else -> {
-                val partners = (activity.messages.map { it.entryId to it.entryName } + activity.works.map { it.entryId to it.entryName }).toMap()
-                val partner = selectedPartner?.takeIf { it in partners }
-                val messages = activity.messages.filter { partner == null || it.entryId == partner }
-                val works = activity.works.filter { partner == null || it.entryId == partner }
-                if (partners.size > 1) item {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ShadowFilterChip(partner == null, { selectedPartner = null }, label = { Text("全部伙伴") })
-                        for ((id, name) in partners) ShadowFilterChip(partner == id, { selectedPartner = id },
-                            label = { Text(name.ifBlank { "伙伴" }) })
+    ProjectPage(project.title.ifBlank { project.name }, onBack,
+        refresh = { if (readable) revision++ else onRefreshConnection() },
+        canRefresh = !readable || activity != null || result.error != null, header = header) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            when {
+                !readable -> item { Text("连接恢复后会重新读取项目活动。") }
+                result.error != null -> item { Text(result.error, color = MaterialTheme.colorScheme.error) }
+                activity == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                activity.messages.isEmpty() && activity.works.isEmpty() -> item { ShadowEmptyState(Mark.Assistant, "这个项目还没有对话或事项。") }
+                else -> {
+                    val partners = (activity.messages.map { it.entryId to it.entryName } + activity.works.map { it.entryId to it.entryName }).toMap()
+                    val partner = selectedPartner?.takeIf { it in partners }
+                    val messages = activity.messages.filter { partner == null || it.entryId == partner }
+                    val works = activity.works.filter { partner == null || it.entryId == partner }
+                    if (partners.size > 1) item {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ShadowFilterChip(partner == null, { selectedPartner = null }, label = { Text("全部伙伴") })
+                            for ((id, name) in partners) ShadowFilterChip(partner == id, { selectedPartner = id },
+                                label = { Text(name.ifBlank { "伙伴" }) })
+                        }
                     }
-                }
-                item { Text("最近对话 · ${messages.size}", style = MaterialTheme.typography.titleMedium) }
-                if (messages.isEmpty()) item { Text("当前范围暂无对话。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                items(messages) { message ->
-                    val author = if (message.role == "user") "我" else message.entryName
-                    val meta = listOf("与${message.entryName}的对话", contactTime(message.at).takeIf { message.at > 0 })
-                        .filterNotNull().joinToString(" · ")
-                    Box(Modifier.fillMaxWidth(), contentAlignment = if (message.role == "user") androidx.compose.ui.Alignment.CenterEnd else androidx.compose.ui.Alignment.CenterStart) {
-                        ActivityEntry(title = author, meta = meta, preview = message.text, detailLabel = "消息内容", detail = message.text,
-                            modifier = Modifier.fillMaxWidth(.9f), fromUser = message.role == "user")
+                    item { Text("最近对话 · ${messages.size}", style = MaterialTheme.typography.titleMedium) }
+                    if (messages.isEmpty()) item { Text("当前范围暂无对话。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    items(messages) { message ->
+                        val author = if (message.role == "user") "我" else message.entryName
+                        val meta = listOf("与${message.entryName}的对话", contactTime(message.at).takeIf { message.at > 0 })
+                            .filterNotNull().joinToString(" · ")
+                        Box(Modifier.fillMaxWidth(), contentAlignment = if (message.role == "user") androidx.compose.ui.Alignment.CenterEnd else androidx.compose.ui.Alignment.CenterStart) {
+                            ActivityEntry(title = author, meta = meta, preview = message.text, detailLabel = "消息内容", detail = message.text,
+                                modifier = Modifier.fillMaxWidth(.9f), fromUser = message.role == "user")
+                        }
                     }
-                }
-                item { Text("最近事项 · ${works.size}", style = MaterialTheme.typography.titleMedium) }
-                if (works.isEmpty()) item { Text("当前范围暂无事项。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                items(works) { work ->
-                    val state = work.state.takeIf(String::isNotBlank)?.let(::workState) ?: "暂无状态"
-                    ActivityEntry(title = work.goal.ifBlank { "事项 ${work.id}" }, meta = work.entryName, preview = "", status = state,
-                        detailLabel = "事项结果", detail = work.result.ifBlank { "尚无结果。" }, modifier = Modifier.fillMaxWidth())
+                    item { Text("最近事项 · ${works.size}", style = MaterialTheme.typography.titleMedium) }
+                    if (works.isEmpty()) item { Text("当前范围暂无事项。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    items(works) { work ->
+                        val state = work.state.takeIf(String::isNotBlank)?.let(::workState) ?: "暂无状态"
+                        ActivityEntry(title = work.goal.ifBlank { "事项 ${work.id}" }, meta = work.entryName, preview = "", status = state,
+                            detailLabel = "事项结果", detail = work.result.ifBlank { "尚无结果。" }, modifier = Modifier.fillMaxWidth())
+                    }
                 }
             }
         }

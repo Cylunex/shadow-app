@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowDateField
+
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 
@@ -146,8 +148,8 @@ internal data class CaptureSearch(val from:LocalDate,val until:LocalDate,val zon
         item {
             TravelButton(if (filters) "收起条件" else "日期与筛选条件") { filters = !filters }
             if (filters) {
-                ShadowTextField(from, { from = it.take(10) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("开始日期") })
-                ShadowTextField(to, { to = it.take(10) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("结束日期（含当天）") })
+                ShadowDateField(from, "开始日期", clearable = false) { from = it }
+                ShadowDateField(to, "结束日期（含当天）", clearable = false) { to = it }
                 TravelTabs(mapOf("" to "所有类型") + activityKinds, kind) { kind = it }
                 TravelTabs(mapOf("" to "所有行为") + behaviors, behavior) { behavior = it }
                 TravelTabs(mapOf("" to "所有领域") + domains, domain) { domain = it }

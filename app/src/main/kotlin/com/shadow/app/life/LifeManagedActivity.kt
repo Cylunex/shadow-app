@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowDateField
+import com.shadow.app.ShadowTimeField
+
 import com.shadow.app.ShadowTopAppBar
 
 import com.shadow.app.ShadowTextField
@@ -8,7 +11,6 @@ import com.shadow.app.Mark
 import com.shadow.app.ShadowCard
 import com.shadow.app.BusyMark
 
-import android.app.DatePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -322,7 +324,9 @@ private fun LazyListScope.managedForm(edit: ManagedEdit, fields: Map<String,Stri
             textField("title","${edit.label}名称",200)
             choices("state","状态",if (edit == ManagedEdit.Action) actionStates else milestoneStates)
             dateField("due_on","截止日期")
-            if (edit == ManagedEdit.Action) textField("time","当地时间（HH:mm，可选）",5)
+            if (edit == ManagedEdit.Action) item("time") {
+                ShadowTimeField(fields["time"].orEmpty(), "当地时间（可选）", !busy) { change("time", it) }
+            }
         }
     }
     item { Button(onClick = save, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("保存") } }
@@ -337,13 +341,5 @@ private fun LazyListScope.managedForm(edit: ManagedEdit, fields: Map<String,Stri
 }
 
 @Composable internal fun LifeDateField(value: String, label: String, enabled: Boolean, change: (String) -> Unit) {
-    val context = LocalContext.current
-    ShadowTextField(value,{ if (it.length <= 10) change(it) },Modifier.fillMaxWidth(),enabled = enabled,singleLine = true,
-        label = { Text(label) },placeholder = { Text("YYYY-MM-DD") },trailingIcon = {
-            IconButton(enabled = enabled,onClick = {
-                val initial = runCatching { LocalDate.parse(value) }.getOrDefault(LocalDate.now())
-                DatePickerDialog(context,{ _, year, month, day -> change(LocalDate.of(year, month+1,day).toString()) },
-                    initial.year,initial.monthValue-1,initial.dayOfMonth).show()
-            }) { Icon(Icons.Outlined.DateRange,"选择$label") }
-        })
+    ShadowDateField(value, label, enabled, change = change)
 }

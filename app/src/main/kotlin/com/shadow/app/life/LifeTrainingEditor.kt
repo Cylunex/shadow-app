@@ -1,6 +1,11 @@
 package com.shadow.app.life
 
 import com.shadow.app.ShadowTextField
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowSearchBar
 
@@ -19,7 +24,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable internal fun TrainingEditor(model: TrainingModel, draft: JSONObject, back: () -> Unit) {
     val isPlan = model.screen == TrainingScreen.PlanEditor
     val menu = remember(draft) { model.menu() }
@@ -127,7 +132,10 @@ import java.time.LocalDate
                     trainingFocus.forEach { (key,label) -> ShadowFilterChip(draft.getString("focus") == key,{model.change { it.put("focus",key) }},{Text(label)},enabled = enabled) }
                 }
             }
-            item { TrainingRest(draft,enabled,model::change) }
+            item { TrainingRestOptions(draft, enabled, model::change) }
+            if (draft.has("restUntil")) stickyHeader("rest-timer") {
+                TrainingRestTimer(draft.optLong("restUntil"), enabled, model::change)
+            }
             val rows = draft.getJSONArray("rows").mealRows()
             items(rows,key = { "actual/" + it.getJSONObject("exercise").getString("id") }) { row ->
                 val exercise = row.getJSONObject("exercise")
@@ -195,16 +203,43 @@ import java.time.LocalDate
             } } else null)
         sets.forEachIndexed { number,set ->
             val marked = set.optBoolean("done")
-            Row { Checkbox(marked,{value -> model.change { copy ->
-                val current = copy.getJSONArray("rows").getJSONObject(index).getJSONArray("sets").getJSONObject(number)
-                if (value) trainingSet(exercise,current)
-                current.put("done",value)
-                if(value)copy.put("restUntil",System.currentTimeMillis()+1000L*copy.optInt("restSeconds",60))
-            }},enabled=enabled); Text("第 ${number+1} 组") }
-            ShadowTextField(set.optString("value"),{value-> edit { it.getJSONObject(number).put("value",value).put("done",false) }},Modifier.fillMaxWidth(),
-                enabled=enabled,singleLine=true,label={Text(if (exercise.getString("unit") == "reps") "实际次数" else "实际秒数")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
-            if (exercise.getString("equipment") == "dumbbell") ShadowTextField(set.optString("load"),{value -> edit { it.getJSONObject(number).put("load",value).put("done",false) }},
-                Modifier.fillMaxWidth(),enabled=enabled,singleLine=true,label={Text("每只哑铃公斤数（选填）")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
+            val reps = exercise.getString("unit") == "reps"
+            val dumbbell = exercise.getString("equipment") == "dumbbell"
+            val heading = "第 ${number + 1} 组"
+            @Composable fun Done() {
+                Checkbox(marked, { value -> model.change { copy ->
+                    val current = copy.getJSONArray("rows").getJSONObject(index).getJSONArray("sets").getJSONObject(number)
+                    if (value) trainingSet(exercise, current)
+                    current.put("done", value)
+                    if (value) copy.put("restUntil", System.currentTimeMillis() + 1000L * copy.optInt("restSeconds", 60))
+                } }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "${heading}完成" })
+            }
+            @Composable fun Load(modifier: Modifier) {
+                ShadowTextField(set.optString("load"), { value -> edit { it.getJSONObject(number).put("load", value).put("done", false) } },
+                    modifier, enabled = enabled, singleLine = true, label = { Text("每只 kg") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+            }
+            @Composable fun Count(modifier: Modifier) {
+                ShadowTextField(set.optString("value"), { value -> edit { it.getJSONObject(number).put("value", value).put("done", false) } },
+                    modifier, enabled = enabled, singleLine = true, label = { Text(if (reps) "次数" else "秒数") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val compact = maxWidth >= (if (dumbbell) 269 else 188).dp * LocalDensity.current.fontScale
+                if (compact) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(heading, style = MaterialTheme.typography.labelMedium)
+                    if (dumbbell) Load(Modifier.weight(1f))
+                    Count(Modifier.weight(1f))
+                    Done()
+                } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(heading, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                        Done()
+                    }
+                    if (dumbbell) Load(Modifier.fillMaxWidth())
+                    Count(Modifier.fillMaxWidth())
+                }
+            }
             if (sets.size>1 && !marked) TextButton(onClick={edit {it.remove(number)}},enabled=enabled) { Text("移除此组") }
         }
         Row {

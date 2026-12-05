@@ -1,6 +1,8 @@
 package com.shadow.app.life
 
 import com.shadow.app.ShadowFilterChip
+import com.shadow.app.ShadowCard
+import androidx.compose.ui.Alignment
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -23,23 +25,31 @@ internal val trainingDifficulty = mapOf("easy" to "入门","moderate" to "进阶
     }
 }
 
-@Composable internal fun TrainingRest(draft:JSONObject,enabled:Boolean,change:((JSONObject)->Unit)->Unit) {
-    val until=draft.optLong("restUntil")
-    val length=draft.optInt("restSeconds",60)
+@Composable internal fun TrainingRestTimer(until: Long, enabled: Boolean, change: ((JSONObject) -> Unit) -> Unit) {
     var now by remember(until) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(until) {
-        while(now < until) { delay(500); now=System.currentTimeMillis() }
+        while (now < until) {
+            delay(250)
+            now = System.currentTimeMillis()
+        }
     }
-    val remaining=(until-now+999)/1000
-    if(remaining>0) {
-        Text("组间休息 · 剩余 ${remaining} 秒",style=MaterialTheme.typography.titleMedium)
-        TextButton(onClick={change { it.remove("restUntil") }},enabled=enabled){Text("结束休息")}
-    } else {
-        Text("完成一组后的休息时间",style=MaterialTheme.typography.labelLarge)
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            listOf(30,60,90).forEach { seconds ->
-                ShadowFilterChip(length==seconds,{change{it.put("restSeconds",seconds)}},{Text("${seconds}秒")},enabled=enabled)
-            }
+    val remaining = (until - now + 999) / 1000
+    if (remaining > 0) ShadowCard(padding = 8.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("组间休息 · $remaining 秒", Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+            TextButton(onClick = { change { it.remove("restUntil") } }, enabled = enabled) { Text("结束休息") }
+        }
+    }
+}
+
+@Composable internal fun TrainingRestOptions(draft: JSONObject, enabled: Boolean, change: ((JSONObject) -> Unit) -> Unit) {
+    val length = draft.optInt("restSeconds", 60)
+    Text("完成一组后的休息时间", style = MaterialTheme.typography.labelLarge)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(30, 60, 90).forEach { seconds ->
+            ShadowFilterChip(length == seconds, { change { it.put("restSeconds", seconds) } },
+                { Text("${seconds}秒") }, enabled = enabled)
         }
     }
 }

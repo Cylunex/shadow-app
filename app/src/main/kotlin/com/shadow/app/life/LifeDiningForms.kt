@@ -1,5 +1,9 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowDateField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+
 import com.shadow.app.Mark
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowFilterChip
@@ -105,7 +109,11 @@ import java.time.LocalDate
     var enqueued by rememberSaveable(draft.draftId) { mutableStateOf(false) }
     val editable = !busy && !draft.checking && !draft.observationError && draft.receipt==null && !enqueued
     @Composable fun field(key:String,label:String,multi:Boolean=false,enabled:Boolean=editable){
-        ShadowTextField(values.diningText(key),{set(key,it)},label={Text(label)},enabled=enabled,modifier=Modifier.fillMaxWidth(),singleLine=!multi)
+        if (key in setOf("from", "to")) ShadowDateField(values.diningText(key), label, enabled) { set(key, it) }
+        else ShadowTextField(values.diningText(key), { set(key, it) }, label = { Text(label) }, enabled = enabled,
+            modifier = Modifier.fillMaxWidth(), singleLine = !multi,
+            keyboardOptions = KeyboardOptions(keyboardType = if (key in diningNutrients ||
+                key in setOf("quantity", "grams", "price", "perGrams", "stapleFee")) KeyboardType.Decimal else KeyboardType.Text))
     }
     @Composable fun options(key:String,options:Map<String,String>){ FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)){
         options.forEach{(k,label)->ShadowFilterChip(selected=values.diningText(key)==k,onClick={set(key,k)},label={Text(label)},enabled=editable)}

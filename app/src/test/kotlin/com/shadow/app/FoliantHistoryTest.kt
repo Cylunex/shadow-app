@@ -213,7 +213,6 @@ class FoliantHistoryTest {
         ui.onNodeWithText("+8.00%").assertIsDisplayed()
         list.performScrollToNode(hasText("快照记录的市值变动（元）"))
         ui.onNodeWithText("2026-11-15 至 2026-12-01").performScrollTo().assertIsDisplayed()
-        list.performScrollToNode(hasContentDescription("返回估值历史"))
         ui.onNodeWithContentDescription("返回估值历史").performClick()
         list.performScrollToNode(hasText("2026-09-05"))
         ui.onNodeWithText("2026-09-05").performClick()
@@ -236,6 +235,23 @@ class FoliantHistoryTest {
         ui.onNodeWithContentDescription("选择趋势指标").performScrollTo().performClick()
         ui.onNodeWithText("持仓成本").performClick()
         ui.onNodeWithText("所选区间暂无持仓成本记录").assertExists()
+    }
+
+    @Test fun snapshotTrendJoinsWeekendsAndRetainsWeekdayGaps() {
+        val friday = java.time.LocalDate.parse("2026-11-27")
+        val monday = friday.plusDays(3)
+        assertTrue(investmentDatesAreAdjacent(friday, monday, skipWeekends = true))
+        assertFalse(investmentDatesAreAdjacent(friday, monday, skipWeekends = false))
+        assertFalse(investmentDatesAreAdjacent(friday, monday.plusDays(1), skipWeekends = true))
+
+        val points = listOf(friday, monday, monday.plusDays(1), monday.plusDays(3))
+            .mapIndexed { index, date -> date to (index + 1).toBigDecimal() }
+        ui.setContent { BotTheme { DatedInvestmentChart(points, "市值", " 元", skipWeekends = true) } }
+        val chart = ui.onNode(hasContentDescription("市值趋势", substring = true))
+        chart.performTouchInput { swipe(centerRight, centerLeft, durationMillis = 450) }
+        chart.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+            "2026-11-27 · 市值 1 元"))
+        ui.onNodeWithText("虚线表示两笔记录之间缺少数据").assertIsDisplayed()
     }
 
     @Test fun leavingTradeDuringAssistantCheckCancelsThePendingShare() {

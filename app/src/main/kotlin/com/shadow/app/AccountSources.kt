@@ -1,6 +1,7 @@
 package com.shadow.app
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -20,14 +21,19 @@ import kotlinx.coroutines.withContext
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     var lifeStatus by remember { mutableStateOf("正在读取") }
     var foliantStatus by remember { mutableStateOf("正在读取") }
+    var foliantConnected by remember { mutableStateOf(false) }
     LaunchedEffect(lifecycle) {
         if (!lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
         val account = withContext(Dispatchers.IO) { runCatching { (context.applicationContext as? ShadowApp)?.sessions?.active() } }
         lifeStatus = account.fold({ if (it != null) "已连接" else if (shadowAccountConfigured) "待登录" else "服务未配置" }, { "暂不可用" })
+        foliantConnected = false
         foliantStatus = try {
             when {
                 !FoliantClient.configured -> "服务未配置"
-                FoliantClient.activeGrant(context) != null -> "已连接"
+                FoliantClient.activeGrant(context) != null -> {
+                    foliantConnected = true
+                    "已连接"
+                }
                 else -> "待登录"
             }
         } catch (cancel: CancellationException) { throw cancel }
@@ -43,7 +49,7 @@ import kotlinx.coroutines.withContext
         ShadowRow(Mark.Life, "生活", note = "Life", status = lifeStatus, statusActive = lifeStatus == "已连接", open = { life(LifeWorkspacePage.Today) })
         ShadowRowDivider()
         ShadowRow(Mark.Investment, "投资", note = "Foliant", status = if (gateway != null) "通过助手连接" else foliantStatus,
-            statusActive = gateway != null || foliantStatus == "已连接", open = {
+            statusActive = gateway != null || foliantConnected, open = {
             vm.navigate(gateway?.let { Destination.Project(it.id, origin = Destination.Profile) } ?: Destination.Investments)
         })
         ShadowRowDivider()
@@ -56,11 +62,15 @@ import kotlinx.coroutines.withContext
             else -> "待连接"
         }, statusActive = bot.connected && !bot.needsLogin && !bot.offline && bot.syncIssue == null && !state.connecting,
             open = { if (shadowAccountConfigured) vm.enterAssistant() else vm.navigate(Destination.Settings) })
-        if (state.baseUrl.isNotEmpty() || lifeStatus == "已连接" || foliantStatus == "已保存授权") {
+        if (state.baseUrl.isNotEmpty() || lifeStatus == "已连接" || foliantConnected) {
             if (confirming) {
-                Text("退出此手机上的三个来源？原账号的待发记录将在重新登录后恢复。")
-                TextButton(onClick = { confirming = false; vm.signOutAll() }) { Text("确认退出本机账号") }
-                TextButton(onClick = { confirming = false }) { Text("取消") }
+                Column(androidx.compose.ui.Modifier.shadowExpansion()) {
+                    Text("退出此手机上的三个来源？原账号的待发记录将在重新登录后恢复。")
+                    TextButton(onClick = { confirming = false; vm.signOutAll() }) {
+                        Text("确认退出本机账号", color = MaterialTheme.colorScheme.error)
+                    }
+                    TextButton(onClick = { confirming = false }) { Text("取消") }
+                }
             } else TextButton(onClick = { confirming = true }) { Text("退出统一账号") }
         }
     }

@@ -273,7 +273,6 @@ class LifeCaptureBrowseTest {
                 awaitText("这个范围内没有匹配的来源。")
                 assertEquals(2, thirdAttempts.get())
                 assertEquals(7, reads.get())
-                ui.onNodeWithContentDescription("切换采集页面").performClick()
                 ui.onNodeWithText("资料与餐食").performClick()
                 ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("当天没有可见的截图资料。"))
                 ui.onNodeWithText("当天没有可见的截图资料。").assertIsDisplayed()

@@ -1,6 +1,7 @@
 package com.shadow.app
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.BorderStroke
@@ -12,11 +13,15 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Switch
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -37,9 +42,15 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -48,6 +59,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
@@ -117,22 +129,26 @@ import androidx.compose.ui.text.input.VisualTransformation
     IconButton(onClick = onClick, enabled = enabled) { Icon(Icons.Outlined.Refresh, contentDescription = label) }
 }
 
-@Composable internal fun ShadowChipRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+@Composable internal fun ShadowChipRow(modifier: Modifier = Modifier,
+    edgeColor: Color = MaterialTheme.colorScheme.background, content: @Composable RowScope.() -> Unit) {
     val scroll = rememberScrollState()
     Box(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(6.dp), content = content)
-        ScrollEdges(scroll)
+        ScrollEdges(scroll, edgeColor = edgeColor)
     }
 }
 
-@Composable private fun BoxScope.ScrollEdges(scroll: ScrollState, width: androidx.compose.ui.unit.Dp = 16.dp) {
-    val background = MaterialTheme.colorScheme.background
+@Composable internal fun BoxScope.ScrollEdges(scroll: ScrollState, width: androidx.compose.ui.unit.Dp = 16.dp,
+    edgeColor: Color = MaterialTheme.colorScheme.background) {
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Box(Modifier.matchParentSize()) {
-        val transparent = background.copy(alpha = 0f)
+        val transparent = edgeColor.copy(alpha = 0f)
+        val start = listOf(edgeColor, transparent).let { if (rtl) it.reversed() else it }
+        val end = start.reversed()
         if (scroll.value > 0 && scroll.canScrollBackward) Spacer(Modifier.align(Alignment.CenterStart).width(width).fillMaxHeight()
-            .background(Brush.horizontalGradient(listOf(background, transparent))))
+            .background(Brush.horizontalGradient(start)))
         if (scroll.canScrollForward) Spacer(Modifier.align(Alignment.CenterEnd).width(width).fillMaxHeight()
-            .background(Brush.horizontalGradient(listOf(transparent, background))))
+            .background(Brush.horizontalGradient(end)))
     }
 }
 
@@ -198,12 +214,16 @@ import androidx.compose.ui.text.input.VisualTransformation
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
     val shape = MaterialTheme.shapes.small
-    val fill = if (isError) colors.errorContainer else colors.surfaceContainerLow
-    val edge = when {
+    val fill = when {
+        isError -> colors.errorContainer
+        colors.surface.luminance() < .4f -> colors.background
+        else -> colors.surfaceContainerLow
+    }
+    val edge by animateColorAsState(when {
         isError -> colors.error
         focused -> colors.primary
         else -> colors.outlineVariant
-    }
+    }, tween(150), label = "输入框边缘")
     val semantics = if (isError) Modifier.semantics { error("输入内容有误") } else Modifier
     BasicTextField(value, onValueChange, modifier = modifier.then(semantics)
         .defaultMinSize(minWidth = TextFieldDefaults.MinWidth, minHeight = TextFieldDefaults.MinHeight),
@@ -221,4 +241,46 @@ import androidx.compose.ui.text.input.VisualTransformation
                         .border(if (focused) 1.5.dp else .7.dp, if (enabled) edge else edge.copy(alpha = .5f), shape))
                 })
         })
+}
+
+@Composable internal fun ShadowPageTransition(
+    page: Any, direction: Int?, modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val initialDirection = remember(page) { direction }
+    val progress = remember(page) { Animatable(if (initialDirection == null) 1f else 0f) }
+    val layoutSign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
+    LaunchedEffect(progress) {
+        if (progress.value < 1f) progress.animateTo(1f, tween(if (initialDirection == 0) 180 else 220))
+    }
+    Box(modifier.clipToBounds()) {
+        Box(Modifier.fillMaxSize().graphicsLayer {
+            alpha = .65f + .35f * progress.value
+            translationX = size.width * (initialDirection ?: 0) * layoutSign * (1f - progress.value) / 6f
+        }) { content() }
+    }
+}
+
+@Composable internal fun ShadowCheckRow(label: String, checked: Boolean, change: (Boolean) -> Unit,
+    modifier: Modifier = Modifier, enabled: Boolean = true,
+) {
+    Row(modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).heightIn(min = 48.dp)
+        .toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = change)
+        .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Checkbox(checked, onCheckedChange = null, enabled = enabled)
+        Text(label, color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable internal fun ShadowSwitchRow(label: String, checked: Boolean, change: (Boolean) -> Unit,
+    modifier: Modifier = Modifier, enabled: Boolean = true,
+) {
+    Row(modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).heightIn(min = 48.dp)
+        .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = change)
+        .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(label, Modifier.weight(1f), color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+        Switch(checked, onCheckedChange = null, enabled = enabled)
+    }
 }

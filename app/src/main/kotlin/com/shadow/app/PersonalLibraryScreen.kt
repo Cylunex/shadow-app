@@ -14,6 +14,8 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -67,7 +69,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
         val text = note.asText()
         if (text.length <= 4000) onDiscuss(text) else excerpt = text
     }
+    var confirmDiscard by remember(draft?.note?.id) { mutableStateOf(false) }
     val goBack: (() -> Unit)? = when {
+        draft != null -> ({ if (!vm.busy) confirmDiscard = true })
         showSites -> ({
             sites = false
             vm.load()
@@ -75,12 +79,23 @@ import androidx.lifecycle.viewmodel.compose.viewModel
         showReader -> ({ readingId = null })
         else -> onBack
     }
-    BackHandler(showSites || showReader) { goBack?.invoke() }
+    BackHandler(draft != null || showSites || showReader) { goBack?.invoke() }
+    if (draft != null && confirmDiscard) AlertDialog(
+        onDismissRequest = { confirmDiscard = false },
+        title = { Text("放弃这次编辑？") },
+        text = { Text("这次编辑中的内容将被清除。") },
+        confirmButton = {
+            TextButton(onClick = { confirmDiscard = false; vm.discard() }) {
+                Text("放弃编辑", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("继续编辑") } },
+    )
 
     val toRemove = remove
     if (toRemove != null) AlertDialog(onDismissRequest = { remove = null }, title = { Text("移除笔记？") },
         text = { Text("“${toRemove.title}”将从本机资料库移除。") },
-        confirmButton = { TextButton(onClick = { vm.remove(toRemove); remove = null }) { Text("移除") } },
+        confirmButton = { TextButton(onClick = { vm.remove(toRemove); remove = null }) { Text("移除", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { remove = null }) { Text("取消") } })
     val selectedText = excerpt
     if (selectedText != null) AlertDialog(onDismissRequest = { excerpt = null }, title = { Text("选择带给助手的片段") },
@@ -92,10 +107,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
             enabled = selectedText.isNotBlank() && selectedText.length <= 4000) { Text("加入草稿") } },
         dismissButton = { TextButton(onClick = { excerpt = null }) { Text("取消") } })
 
+    val scroll = key(showSites, showReader, draft != null) { TopAppBarDefaults.pinnedScrollBehavior() }
     Scaffold(
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            ShadowTopAppBar(title = { Text(when {
+            ShadowTopAppBar(scrollBehavior = scroll, title = { Text(when {
                 draft != null -> if (draft.original == null) "新建笔记" else "编辑笔记"
                 showSites -> "我的站点"
                 showReader -> "笔记"
@@ -118,6 +135,23 @@ import androidx.lifecycle.viewmodel.compose.viewModel
                         }
                         TextButton(onClick = { vm.save(draft) },
                             enabled = vm.ready && !vm.busy && draft.note.title.isNotBlank() && draft.note.body.isNotBlank()) { Text("保存") }
+                    } else if (vm.ready && !showSites && !showReader) {
+                        IconButton(onClick = { vm.edit(LibraryEditor.new()) }, enabled = !vm.busy) {
+                            Icon(Icons.Outlined.Add, "新建笔记")
+                        }
+                        Box {
+                            IconButton(onClick = { menu = true }, enabled = !vm.busy) { Icon(Icons.Outlined.MoreVert, "资料文件") }
+                            DropdownMenu(menu, { menu = false }) {
+                                DropdownMenuItem(text = { Text("导入 JSON 文件") }, onClick = {
+                                    menu = false
+                                    importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                                })
+                                DropdownMenuItem(text = { Text("导出明文 JSON") }, enabled = vm.notes.isNotEmpty(), onClick = {
+                                    menu = false
+                                    exporter.launch("shadow-personal-library.json")
+                                })
+                            }
+                        }
                     }
                 })
         },
@@ -142,23 +176,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
                 }
                 val results = remember(vm.notes, query) { vm.notes.filter { it.matches(query) } }
                 LazyColumn(state = shelfList, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    item {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Text("资料架", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                            Button(onClick = { vm.edit(LibraryEditor.new()) }, enabled = !vm.busy) { Text("新建笔记") }
-                            Box {
-                                IconButton(onClick = { menu = true }, enabled = !vm.busy) { Icon(Icons.Outlined.MoreVert, "资料文件") }
-                                DropdownMenu(menu, { menu = false }) {
-                                    DropdownMenuItem(text = { Text("导入 JSON 文件") }, onClick = {
-                                        menu = false; importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
-                                    })
-                                    DropdownMenuItem(text = { Text("导出明文 JSON") }, enabled = vm.notes.isNotEmpty(), onClick = {
-                                        menu = false; exporter.launch("shadow-personal-library.json")
-                                    })
-                                }
-                            }
-                        }
-                    }
                     item {
                         val links = remember(vm.notes) { vm.notes.count { personalSiteAddress(it.body) != null } }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -247,7 +264,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
         BasicTextField(note.body, { if (it.length <= PersonalLibraryFile.maxBody) onChange(draft.copy(note = note.copy(body = it))) },
             enabled = !busy, textStyle = bodyStyle, cursorBrush = SolidColor(colors.primary),
             modifier = Modifier.fillMaxWidth().weight(1f).semantics { contentDescription = "正文" }, decorationBox = { input ->
-                Box(Modifier.fillMaxSize()) {
+                Box {
                     if (note.body.isEmpty()) Text("正文", style = bodyStyle, color = colors.onSurfaceVariant)
                     input()
                 }

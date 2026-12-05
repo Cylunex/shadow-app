@@ -1,6 +1,11 @@
 package com.shadow.app
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -247,7 +252,10 @@ import kotlinx.coroutines.launch
                 bot.liveReply?.let { live -> item(key = "live:${live.id}") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (live.text.isNotBlank()) Text(live.text, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 27.sp))
-                        Text("正在生成…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            BusyMark(Mark.Assistant, 16.dp)
+                            Text("正在生成…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 } }
                 items(pending.asReversed(), key = { "pending:${it.id}" }) { command ->
@@ -280,10 +288,13 @@ import kotlinx.coroutines.launch
                         modifier = Modifier.fillMaxWidth()) { Text(if (bot.historyBusy) "正在读取…" else "查看更早消息") }
                 }
             }
-            if (showJump) FilledTonalButton(onClick = { scope.launch { scroll.animateScrollToItem(0); followingLatest = true } },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp), elevation = ButtonDefaults.filledTonalButtonElevation(4.dp)) {
-                Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp)); Text("回到最新")
+            androidx.compose.animation.AnimatedVisibility(showJump, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
+                FilledTonalButton(onClick = { scope.launch { scroll.animateScrollToItem(0); followingLatest = true } },
+                    modifier = Modifier.padding(8.dp), elevation = ButtonDefaults.filledTonalButtonElevation(4.dp)) {
+                    Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("回到最新")
+                }
             }
         }
         if (state.speaking) TextButton(onClick = vm::stopSpeaking, modifier = Modifier.fillMaxWidth()) { Text("停止朗读") }
@@ -311,9 +322,12 @@ import kotlinx.coroutines.launch
     val dictate = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK) result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let(onDictate)
     }
+    val interactions = remember { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    val colors = MaterialTheme.colorScheme
+    val edge by animateColorAsState(if (focused && enabled) colors.primary else colors.outlineVariant, tween(150), label = "消息输入边缘")
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-        Surface(shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Surface(shape = RoundedCornerShape(26.dp), color = colors.surface, border = BorderStroke(1.dp, edge)) {
             Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.Bottom) {
                 Box {
                     IconButton(onClick = { attachmentMenu = true }, enabled = enabled, modifier = Modifier.size(48.dp)) {
@@ -334,7 +348,7 @@ import kotlinx.coroutines.launch
                 }
                 BasicTextField(text, { if (it.length <= 4000) { tooLong = false; onChange(it) } else tooLong = true },
                     modifier = Modifier.weight(1f).heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 11.dp)
-                        .semantics { contentDescription = "消息输入框" }, maxLines = 6,
+                        .semantics { contentDescription = "消息输入框" }, maxLines = 6, interactionSource = interactions,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     decorationBox = { inner ->
@@ -358,7 +372,7 @@ import kotlinx.coroutines.launch
 
 @Composable internal fun ChatResourceCard(ref: ResourceRef, title: String, open: (ResourceRef) -> Unit) {
     Surface(onClick = { open(ref) }, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface) {
+        color = MaterialTheme.colorScheme.surface, border = shadowCardBorder()) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MarkTile(when (ref.projectId) { "life" -> Mark.Life; "foliant" -> Mark.Investment; else -> Mark.Library })
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -366,11 +380,12 @@ import kotlinx.coroutines.launch
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(title.ifBlank { ref.label }, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "查看详情")
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "查看详情", tint = MaterialTheme.colorScheme.outline)
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun MessageBubble(text: String, own: Boolean, caption: String, attachments: List<Attachment>, vm: BotViewModel, messageId: String? = null, companionVoice: Boolean = false,
     resourceRef: ResourceRef? = null, resourceTitle: String = "") {
     val clipboard = LocalClipboardManager.current
@@ -379,7 +394,10 @@ import kotlinx.coroutines.launch
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         Column(Modifier.align(if (own) Alignment.TopEnd else Alignment.TopStart).widthIn(max = maxWidth * if (own) .86f else 1f),
             horizontalAlignment = if (own) Alignment.End else Alignment.Start) {
-            resourceRef?.let { ChatResourceCard(it, resourceTitle, vm::openResource) }
+            resourceRef?.let {
+                ChatResourceCard(it, resourceTitle, vm::openResource)
+                if (text.isNotBlank() || attachments.isNotEmpty()) Spacer(Modifier.height(8.dp))
+            }
             attachments.forEach { attachment ->
                 AttachmentCard(attachment) { vm.previewAttachment(attachment) }
                 Spacer(Modifier.height(6.dp))
@@ -414,9 +432,21 @@ import kotlinx.coroutines.launch
             }
         }
     }
-    if (selecting) AlertDialog(onDismissRequest = { selecting = false }, title = { Text("选择文字") },
-        text = { SelectionContainer { Text(text, Modifier.verticalScroll(rememberScrollState())) } },
-        confirmButton = { TextButton(onClick = { selecting = false }) { Text("完成") } })
+    if (selecting) ModalBottomSheet(onDismissRequest = { selecting = false },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("选择文字", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                TextButton(onClick = { selecting = false }) { Text("完成") }
+            }
+            SelectionContainer {
+                Text(text, Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                    style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+    }
 }
 
 @Composable private fun OutgoingMessageText(text: String, modifier: Modifier = Modifier) {

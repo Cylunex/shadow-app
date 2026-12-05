@@ -1,5 +1,16 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowDateField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.shadow.app.ShadowTimeField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowFilterChip
 
@@ -135,29 +146,68 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
             "day_plan"->{
                 val date=row.getString("plan_date");val stops=row.travelRows("items")
                 if(writable&&TravelEdit.Day.cap in caps)item{TravelButton("添加停留"){start(TravelEdit.Day,travelForm(data,TravelEdit.Day,date))}}
-                items(stops.size){index->val stop=stops[index]
-                    Column{ItineraryLine(stop.travelText("starts_at")?.let{java.time.Instant.parse(it).atZone(data.zone).format(itineraryTime)},
-                            "停留 ${index+1}",stop.getString("title"),stop.travelText("note"))
-                        stop.travelText("place_id")?.let{TravelButton("打开收藏地点"){openPlace(it)}}
-                        stop.travelText("place_id")?.takeIf{p->data.rows("places").any{it.getString("id")==p && travelPoint(it.travelText("latitude"),it.travelText("longitude"))!=null}}?.let{place->
-                            TravelButton("在地图定位"){focused=place;scope.launch{list.animateScrollToItem(1)}}
+                items(stops.size, key = { stops[it].getString("stop_id") }) { index ->
+                    val stop = stops[index]
+                    val stopId = stop.getString("stop_id")
+                    val place = stop.travelText("place_id")
+                    val mapped = place != null && data.rows("places").any {
+                        it.getString("id") == place && travelPoint(it.travelText("latitude"), it.travelText("longitude")) != null
+                    }
+                    val editable = writable && TravelEdit.Day.cap in caps
+                    val canVisit = writable && "travel.record_visit" in caps
+                    val next = stops.getOrNull(index + 1)
+                    val bookings = data.rows("reservations").filter { it.getString("state") == "confirmed" }
+                    val canConnect = (next != null || bookings.isNotEmpty()) && writable && TravelEdit.Connection.cap in caps
+                    var menu by remember { mutableStateOf(false) }
+                    ShadowCard(padding = 12.dp) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) {
+                                ItineraryLine(stop.travelText("starts_at")?.let { java.time.Instant.parse(it).atZone(data.zone).format(itineraryTime) },
+                                    "停留 ${index + 1}", stop.getString("title"), stop.travelText("note"))
+                            }
+                            if (place != null || canVisit || editable || canConnect) Box {
+                                IconButton(onClick = { menu = true }) {
+                                    Icon(Icons.Outlined.MoreVert, "${stop.getString("title")}的操作")
+                                }
+                                DropdownMenu(menu, { menu = false }) {
+                                    @Composable fun Action(label: String, destructive: Boolean = false, run: () -> Unit) {
+                                        DropdownMenuItem(text = {
+                                            Text(label, color = if (destructive) MaterialTheme.colorScheme.error else LocalContentColor.current)
+                                        }, onClick = { menu = false; run() })
+                                    }
+                                    if (place != null) {
+                                        Action("打开收藏地点") { openPlace(place) }
+                                        if (mapped) Action("在地图定位") { focused = place; scope.launch { list.animateScrollToItem(1) } }
+                                    }
+                                    if (canVisit) Action("记录在此实际到访") { visit(stop.getString("title")) }
+                                    if (editable) {
+                                        Action("编辑停留") {
+                                            start(TravelEdit.Day, travelForm(data, TravelEdit.Day, date).put("editStop", stopId)
+                                                .put("title", stop.getString("title")).put("note", stop.travelText("note"))
+                                                .put("place", place).put("time", stop.travelText("starts_at")?.let {
+                                                    java.time.Instant.parse(it).atZone(data.zone).toLocalTime().toString()
+                                                }))
+                                        }
+                                        for (step in listOf(-1, 1)) if (index + step in stops.indices) Action(if (step < 0) "上移" else "下移") {
+                                            start(TravelEdit.Day, travelForm(data, TravelEdit.Day, date).put("move", stopId).put("step", step))
+                                            model.submit()
+                                        }
+                                        Action("移除停留", destructive = true) { removing = stopId }
+                                    }
+                                    if (canConnect) Action("估算下一站或预订衔接") {
+                                        start(TravelEdit.Connection, travelConnectionForm(data, row, stop, next?.getString("stop_id"),
+                                            if (next == null) bookings.first().getString("id") else null))
+                                    }
+                                }
+                            }
                         }
-                        if(writable&&"travel.record_visit" in caps)TravelButton("记录在此实际到访"){visit(stop.getString("title"))}
-                        if(writable&&TravelEdit.Day.cap in caps)Row{
-                            TravelButton("编辑停留"){start(TravelEdit.Day,travelForm(data,TravelEdit.Day,date).put("editStop",stop.getString("stop_id")).put("title",stop.getString("title"))
-                                .put("note",stop.travelText("note")).put("place",stop.travelText("place_id"))
-                                .put("time",stop.travelText("starts_at")?.let{java.time.Instant.parse(it).atZone(data.zone).toLocalTime().toString()}))}
-                            val stopId=stop.getString("stop_id")
-                            TravelButton(if(removing==stopId)"确认移除停留" else "移除停留"){if(removing==stopId){removing=null;start(TravelEdit.Day,travelForm(data,TravelEdit.Day,date).put("removeStop",stopId));model.submit()}else removing=stopId}
-                            if(removing==stopId)TravelButton("取消"){removing=null}
-                        }
-                        if(writable&&TravelEdit.Day.cap in caps)Row{for(step in listOf(-1,1))if(index+step in stops.indices)TravelButton(if(step<0)"上移" else "下移"){
-                            start(TravelEdit.Day,travelForm(data,TravelEdit.Day,date).put("move",stop.getString("stop_id")).put("step",step));model.submit()
-                        }}
-                        val next=stops.getOrNull(index+1)
-                        val bookings=data.rows("reservations").filter{it.getString("state")=="confirmed"}
-                        if((next!=null||bookings.isNotEmpty())&&writable&&TravelEdit.Connection.cap in caps)TravelButton("估算下一站或预订衔接"){
-                            start(TravelEdit.Connection,travelConnectionForm(data,row,stop,next?.getString("stop_id"),if(next==null)bookings.first().getString("id")else null))
+                        if (removing == stopId && editable) Row {
+                            TextButton(onClick = {
+                                removing = null
+                                start(TravelEdit.Day, travelForm(data, TravelEdit.Day, date).put("removeStop", stopId))
+                                model.submit()
+                            }) { Text("确认移除停留", color = MaterialTheme.colorScheme.error) }
+                            TextButton(onClick = { removing = null }) { Text("取消") }
                         }
                     }
                 }
@@ -223,7 +273,30 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
     val form=model.form
     fun set(k:String,v:String)=model.field(k,v)
     val input: @Composable (String,String,Int) -> Unit={key,label,limit->
-        ShadowTextField(form.travelText(key).orEmpty(),{set(key,it.take(limit))},Modifier.fillMaxWidth(),label={Text(label)},singleLine=key !in setOf("body","note","tags"))
+        val value = form.travelText(key).orEmpty()
+        val change: (String) -> Unit = { set(key, it.take(limit)) }
+        when (key) {
+            "end" -> ShadowDateField(value, label, clearable = false, change = change)
+            "time" -> ShadowTimeField(value, label, change = change)
+            else -> {
+                val keyboard = when (key) {
+                    "lat", "lon" -> KeyboardType.Decimal
+                    "minutes", "buffer" -> KeyboardType.Number
+                    else -> KeyboardType.Text
+                }
+                val coordinate = key == "lat" || key == "lon"
+                ShadowTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) },
+                    singleLine = key !in setOf("body", "note", "tags"), keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+                    trailingIcon = if (coordinate) {
+                        {
+                            IconButton(onClick = { change(if (value.startsWith('-')) value.drop(1) else "-$value") },
+                                modifier = Modifier.semantics { contentDescription = if (key == "lat") "切换纬度正负" else "切换经度正负" }) {
+                                Text("±", style = MaterialTheme.typography.titleLarge)
+                            }
+                        }
+                    } else null)
+            }
+        }
     }
     var choosePlace by rememberSaveable(edit){mutableStateOf(false)}
     val placeField:@Composable ()->Unit={
@@ -256,15 +329,15 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
         }
         when(edit){
             TravelEdit.Ticket->item{val t=form.getJSONObject("ticket");Text(t.getString("quote"));Text("将登记为私人预订。票面金额仅作为凭证内容。")}
-            TravelEdit.Trip,TravelEdit.CorrectTrip->{item{input("title","旅程名称",200)};item{input("end","结束日期 YYYY-MM-DD",10)};item{input("zone","旅程时区",80)}
+            TravelEdit.Trip,TravelEdit.CorrectTrip->{item{input("title","旅程名称",200)};item{input("end","结束日期",10)};item{input("zone","旅程时区",80)}
                 item{input("note","旅程备注（选填）",2000)};if(edit==TravelEdit.CorrectTrip)item{input("reason","调整原因",500)}}
             TravelEdit.Place->{item{input("title","地点名称",200)};item{input("address","地址（选填）",500)};item{input("lat","纬度（选填）",25)};item{input("lon","经度（选填）",25)}
                 item{input("tags","标签（每行一个）",1950)};item{ShadowFilterChip(form.optBoolean("favorite"),{model.set(JSONObject(form.toString()).put("favorite",!form.optBoolean("favorite")))},label={Text("喜欢这个地点")})}}
             TravelEdit.Map->{if(form.travelText("base")==null)item{input("title","地图名称",200)};item{placeField()};item{TravelTabs(travelState,form.optString("state","candidate")){set("state",it)}}}
-            TravelEdit.Day->{item{placeField()};item{input("title","停留名称",200)};item{input("time","当地时刻 HH:mm（选填）",12)};item{input("note","备注（选填）",1000)}}
+            TravelEdit.Day->{item{placeField()};item{input("title","停留名称",200)};item{input("time","当地时刻（可选）",12)};item{input("note","备注（选填）",1000)}}
             TravelEdit.Check->if(!form.has("item"))item{input("title","行李名称",200)}
             TravelEdit.Segment->{item{input("origin","出发地",200)};item{input("destination","到达地",200)};item{TravelTabs(tripModes,form.getString("mode")){set("mode",it)}}
-                item{input("time","出发时刻 HH:mm（选填）",12)};item{input("note","备注（选填）",2000)}}
+                item{input("time","出发时刻（可选）",12)};item{input("note","备注（选填）",2000)}}
             TravelEdit.Diary->{item{input("body","旅记正文",8000)}
                 val visits=data.rows("visits").filter{travelDayOf(it,data.zone)==form.getString("date")}
                 if(visits.isNotEmpty())item{TravelHeading("关联当天实际到访（选填）")}
@@ -279,7 +352,7 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                 next?.let{item{ShadowFilterChip(form.travelText("reservation")==null,{model.set(travelConnectionForm(data,plan,origin,it.getString("stop_id"),null))},label={Text("下一站 · "+it.getString("title"))})}}
                 items(data.rows("reservations").filter{it.getString("state")=="confirmed"}){r->ShadowFilterChip(form.travelText("reservation")==r.getString("id"),
                     {model.set(travelConnectionForm(data,plan,origin,null,r.getString("id")))},label={Text("预订 · "+r.getString("title"))})}
-                item{input("time","出发时刻 HH:mm",12)};item{TravelTabs(tripModes.filterKeys{it in setOf("walk","metro","bus","rail","taxi","car","other")},form.getString("mode")){set("mode",it)}}
+                item{input("time","出发时刻",12)};item{TravelTabs(tripModes.filterKeys{it in setOf("walk","metro","bus","rail","taxi","car","other")},form.getString("mode")){set("mode",it)}}
                 item{input("minutes","预计路程分钟（未知可留空）",5)};item{input("buffer","预留分钟",5)}}
             TravelEdit.Destination->{item{placeField()};item{input("address","手动补充地址（选填）",600)}}
             TravelEdit.Outcome,TravelEdit.Run->Unit

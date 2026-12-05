@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowDatePicker
+
 import com.shadow.app.ShadowEmptyState
 
 import com.shadow.app.ShadowCard
@@ -10,7 +12,6 @@ import com.shadow.app.MarkTile
 import com.shadow.app.MarkIcon
 import com.shadow.app.shadowCardBorder
 
-import android.app.DatePickerDialog
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -52,22 +53,12 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
 @Composable internal fun JournalDateSelector(date: LocalDate, onDate: (LocalDate) -> Unit, step: Boolean = true,
     monthOnly: Boolean = false, compact: Boolean = false) {
     var choosing by rememberSaveable { mutableStateOf(false) }
-    val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val onSelect by rememberUpdatedState<(LocalDate) -> Unit>({ next ->
         if (next != date) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
         onDate(next)
     })
-    if (choosing) DisposableEffect(context, date, step) {
-        val picker = DatePickerDialog(context, { _, year, month, day ->
-            choosing = false
-            onSelect(LocalDate.of(year, month + 1, day))
-        }, date.year, date.monthValue - 1, date.dayOfMonth)
-        if (step) picker.setButton(android.content.DialogInterface.BUTTON_NEUTRAL, "今天") { _, _ -> onSelect(LocalDate.now()) }
-        picker.setOnDismissListener { choosing = false }
-        picker.show()
-        onDispose { picker.setOnDismissListener(null); picker.dismiss() }
-    }
+    if (choosing) ShadowDatePicker(date, { choosing = false }, today = if (step) ({ LocalDate.now() }) else null, onDate = onSelect)
     if (step) {
         val format = if (date.year == LocalDate.now().year) DateTimeFormatter.ofPattern("M月d日 E", Locale.CHINA) else calendarDate
         Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, border = shadowCardBorder()) {

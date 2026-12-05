@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.shortDay
+
 import com.shadow.app.ShadowCard
 import com.shadow.app.Mark
 
@@ -334,7 +336,7 @@ internal fun journalMealsHomeCard(state: LifeJournalState): HomeCard? {
     if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f) {
         days.forEach { point ->
             val number = point.value
-            LabelValue(point.date.toString(), number?.let { "${it.toLong()} $unit" } ?: if (point.failed) "读取失败" else "未记录")
+            LabelValue(shortDay(point.date.toString()) ?: point.date.toString(), number?.let { "${it.toLong()} $unit" } ?: if (point.failed) "读取失败" else "未记录")
             if (number != null) ComparisonBar((number / max).toFloat())
         }
         return
@@ -343,11 +345,17 @@ internal fun journalMealsHomeCard(state: LifeJournalState): HomeCard? {
         for(point in days)Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
             val n=point.value
             Box(Modifier.height(32.dp),contentAlignment=Alignment.BottomCenter){
-                if(n!=null)Spacer(Modifier.fillMaxWidth(.50f).height((1+30*n/max).toFloat().dp).background(Mark.Health.ink, MaterialTheme.shapes.extraSmall))
-                else Text(if(point.failed)"?" else "—",style=MaterialTheme.typography.labelSmall)
+                if (n != null) {
+                    Spacer(Modifier.fillMaxWidth(.50f).fillMaxHeight().background(Mark.Health.wash, MaterialTheme.shapes.extraSmall))
+                    Spacer(Modifier.fillMaxWidth(.50f).height((1 + 30 * n / max).toFloat().dp)
+                        .background(Mark.Health.ink, MaterialTheme.shapes.extraSmall))
+                } else Text(if(point.failed)"?" else "—",style=MaterialTheme.typography.labelSmall)
             }
             Text(point.date.dayOfMonth.toString()+"日",style=MaterialTheme.typography.labelSmall)
-            if(n!=null)Text(n.toLong().toString(),style=MaterialTheme.typography.labelSmall)
+            if (n != null) {
+                val label = if (n >= 10_000) String.format(java.util.Locale.CHINA, "%.1f万", n / 10_000) else n.toLong().toString()
+                Text(label, style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), maxLines = 1)
+            }
         }
     }
     if(days.any{it.failed})Text("问号表示该日读取失败。",style=MaterialTheme.typography.bodySmall)

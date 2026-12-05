@@ -1,5 +1,10 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCheckRow
+import com.shadow.app.ShadowDateField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowFilterChip
 
@@ -17,7 +22,10 @@ import java.time.LocalDate
     val change = { key: String, value: String -> model.change(draft.field(key,value)) }
     val field: @Composable (String,String) -> Unit = { key,label ->
         ShadowTextField(value = draft.value(key),onValueChange = { change(key,it) },modifier = Modifier.fillMaxWidth(),
-            label = { Text(label) },singleLine = key != "instructions" && key != "note",maxLines = if (key == "instructions") 7 else if (key == "note") 3 else 1)
+            label = { Text(label) }, singleLine = key != "instructions" && key != "note",
+            maxLines = if (key == "instructions") 7 else if (key == "note") 3 else 1,
+            keyboardOptions = KeyboardOptions(keyboardType = if (key in setOf("portions", "qty", "servings", "ingredientQty"))
+                KeyboardType.Decimal else KeyboardType.Text))
     }
     val adding = draft.action == KitchenAction.Build || draft.action == KitchenAction.Recipe
     var choices by remember { mutableStateOf(false) }
@@ -54,13 +62,13 @@ import java.time.LocalDate
             }
             KitchenAction.Build -> {
                 item { field("title","清单名称") }
-                item { Row { Checkbox(checked = draft.value("shortfall").isNotEmpty(),onCheckedChange = { change("shortfall",if (it) model.day.toString() else "") }); Text("只采购库存缺项") } }
+                item { ShadowCheckRow("只采购库存缺项", draft.value("shortfall").isNotEmpty(), { change("shortfall", if (it) model.day.toString() else "") }) }
                 if (draft.value("shortfall").isNotEmpty()) item { JournalDateSelector(LocalDate.parse(draft.value("shortfall")),{ change("shortfall",it.toString()) },false) }
                 item { Text("额外购物项",style = MaterialTheme.typography.titleMedium) }
             }
             KitchenAction.Stock -> {
                 item { field("title","食材名称") }; item { field("qty","库存数量") }; item { field("unit","单位") }
-                item { field("expires","到期日（选填，YYYY-MM-DD）") }; item { field("note","批次备注（选填）") }
+                item { ShadowDateField(draft.value("expires"), "到期日（可选）") { change("expires", it) } }; item { field("note","批次备注（选填）") }
             }
             KitchenAction.Recipe -> {
                 item { field("title","食谱名称") }; item { field("servings","基准份数") }

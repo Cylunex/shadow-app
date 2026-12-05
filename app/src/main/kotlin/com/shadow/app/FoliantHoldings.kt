@@ -168,7 +168,7 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
         }
         if (cost != null && total != null) {
             val share = cost.movePointRight(2).divide(total, 1, RoundingMode.HALF_UP)
-            Text("${share.investmentText()}%", style = MaterialTheme.typography.labelLarge, color = color)
+            Text("${share.investmentText()}%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
         }
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline)
     }
@@ -225,7 +225,7 @@ private enum class StockSort(val label: String) {
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val horizontalScroll = rememberScrollState()
-        val tableWidth = maxOf(maxWidth - 32.dp, 180.dp * LocalDensity.current.fontScale)
+        val tableWidth = maxOf(maxWidth - 32.dp, 352.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))
         val table = Modifier.horizontalScroll(horizontalScroll).width(tableWidth)
         LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
             item {
@@ -249,16 +249,22 @@ private enum class StockSort(val label: String) {
                 ShadowEmptyState(Mark.Investment, if (query.isBlank()) "暂无持仓。" else "没有匹配的持仓。")
             } else stickyHeader {
                 Surface(color = MaterialTheme.colorScheme.background) {
-                    Column(table) {
-                        FolioTableHeader("名称" to 1.2f, "盈亏" to 1f, "数量" to .75f, "成本" to 1.05f)
+                    Box {
+                        Column(table) {
+                            FolioTableHeader("名称" to 1.2f, "盈亏" to 1f, "数量" to .75f, "成本" to 1.05f)
+                        }
+                        ScrollEdges(horizontalScroll)
                     }
                 }
             }
             items(visible, key = { it.getString("code") }) { row ->
-                Column(table) {
-                    val symbol = row.getString("code")
-                    StockHoldingRow(row, symbol) { navigate("stock/" + Uri.encode(symbol)) }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Box {
+                    Column(table) {
+                        val symbol = row.getString("code")
+                        StockHoldingRow(row, symbol) { navigate("stock/" + Uri.encode(symbol)) }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    ScrollEdges(horizontalScroll)
                 }
             }
         }
@@ -314,7 +320,7 @@ private enum class StockSort(val label: String) {
     }
 }
 
-private fun BigDecimal.signedHoldingValue() = (if (signum() > 0) "+" else "") + investmentText()
+private fun BigDecimal.signedHoldingValue() = (if (signum() > 0) "+" else "") + toPlainString()
 
 @Composable private fun StockHoldingRow(row: JSONObject, symbol: String, open: () -> Unit) {
     val pnl = row.folioNumber("pnl")?.setScale(2, RoundingMode.HALF_UP)
@@ -332,11 +338,11 @@ private fun BigDecimal.signedHoldingValue() = (if (signum() > 0) "+" else "") + 
         .joinToString(" · ").takeIf { it.isNotEmpty() }
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).heightIn(min = 50.dp).padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        FolioTableCell(name ?: symbol, stockSubtitle, Modifier.weight(1.2f))
+        FolioTableCell(name ?: symbol, stockSubtitle, Modifier.weight(1.2f), singleLine = true)
         FolioTableCell(pnl?.signedHoldingValue() ?: "—", pnlPercent?.let { it.signedHoldingValue() + "%" },
-            Modifier.weight(1f), endAligned = true, secondaryColor = pnlColor, primaryColor = pnlColor)
-        FolioTableCell(quantity, null, Modifier.weight(.75f), endAligned = true)
-        FolioTableCell(cost, secondaryCost, Modifier.weight(1.05f), endAligned = true)
+            Modifier.weight(1f), endAligned = true, secondaryColor = pnlColor, primaryColor = pnlColor, singleLine = true)
+        FolioTableCell(quantity, null, Modifier.weight(.75f), endAligned = true, singleLine = true)
+        FolioTableCell(cost, secondaryCost, Modifier.weight(1.05f), endAligned = true, singleLine = true)
     }
 }
 
