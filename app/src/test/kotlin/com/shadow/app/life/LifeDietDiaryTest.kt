@@ -62,6 +62,6 @@ class LifeDietDiaryTest {
         ui.onNodeWithText("11-29 餐秤眠").performClick()
         ui.onNodeWithText("2026-11-29 · 1 餐").performClick();assertEquals(prior,meals)
         ui.onNodeWithText("当天体重 66.2 kg").performClick();assertEquals("sample_weight_001",open?.id);assertEquals("observation",open?.kind)
-        ui.onNodeWithText("主睡眠 423 分钟").performClick();assertEquals("sample_sleep_001",open?.id)
+        ui.onNodeWithText("主睡眠 7小时3分").performClick();assertEquals("sample_sleep_001",open?.id)
     }
 }

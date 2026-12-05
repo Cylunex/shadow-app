@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.localTimestampLabel
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,7 +24,9 @@ internal fun reviewEvidenceTarget(r:JSONObject):DayRecordTarget?{
     val evidence=row.reviewRows("evidence")
     var count by rememberSaveable(row.getString("id")){mutableIntStateOf(6)}
     Text("复盘使用的原记录 · ${evidence.size}",style=MaterialTheme.typography.titleMedium)
-    Text("生成修订 ${row.getInt("revision")} · ${row.getString("algorithm_version")} · ${row.getString("generated_at")}",style=MaterialTheme.typography.bodySmall)
+    localTimestampLabel(row.reviewText("generated_at"), recordZone(row.reviewText("time_zone")))?.let {
+        Text("生成于 $it", style = MaterialTheme.typography.bodySmall)
+    }
     if(evidence.isEmpty())Text("本次复盘没有可引用的原记录。")
     for((index,r) in evidence.take(count).withIndex()){
         val name=evidenceKinds[r.getString("type")]?.first ?: r.getString("type")
@@ -45,7 +49,7 @@ internal fun sleepStageLabels(fact:JSONObject):List<Pair<String,String>>{
 }
 @Composable internal fun LifeHealthSleepFacts(fact:JSONObject){
     val phases=remember(fact){sleepStageLabels(fact)}
-    val totals=stages.mapNotNull{(k,v)->fact.reviewText("${k}_minutes")?.let{"$v $it 分钟"}}
+    val totals = stages.mapNotNull { (key, label) -> durationLabel(fact.reviewText("${key}_minutes"))?.let { "$label $it" } }
     if(totals.isNotEmpty()||phases.isNotEmpty()||!fact.isNull("provider_sleep_score")){
         Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("睡眠阶段",style=MaterialTheme.typography.titleMedium)
@@ -62,12 +66,12 @@ internal fun sleepStageLabels(fact:JSONObject):List<Pair<String,String>>{
     Text("近 14 天 · ${model.zone.id}",style=MaterialTheme.typography.titleMedium)
     for((key,title) in listOf("evening" to "晚间训练日","rest" to "明确休息日")){
         val row=page.info.getJSONObject(key)
-        ReviewRow(title,listOfNotNull(row.reviewText("average_minutes")?.let{"次晨平均睡眠 $it 分钟"} ?: "没有次晨睡眠样本",
+        ReviewRow(title,listOfNotNull(durationLabel(row.reviewText("average_minutes"))?.let{"次晨平均睡眠 $it"} ?: "没有次晨睡眠样本",
             "${row.getInt("samples")} 个有效样本","${row.getInt("missing")} 天缺少睡眠").joinToString(" · "))
     }
     for(r in page.rows.asReversed()){
         val group=when(r.getString("group")){"rest"->"明确休息";"evening"->"18:00 后训练";"other"->"其他时段训练";else->"分组未知"}
-        ReviewRow(r.getString("date"),listOfNotNull(group,r.reviewText("sleep_minutes")?.let{"次晨睡眠 $it 分钟"}).joinToString(" · ")){model.begin(ReviewEdit.Rest,r)}
+        ReviewRow(r.getString("date"),listOfNotNull(group,durationLabel(r.reviewText("sleep_minutes"))?.let{"次晨睡眠 $it"}).joinToString(" · ")){model.begin(ReviewEdit.Rest,r)}
         r.reviewText("sleep_id")?.let{id->TextButton(onClick={open(DayRecordTarget("health","sleep_session",id,null))}){Text("查看 ${r.getString("wake_date")} 的睡眠")}}
         for(w in r.reviewRows("workouts"))TextButton(onClick={open(DayRecordTarget("health","workout_session",w.getString("id"),null))}){Text("查看当日训练")}
     }

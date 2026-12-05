@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.localTimestampLabel
+
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 
@@ -73,7 +75,7 @@ import org.json.JSONObject
     r.reviewText("base_amount")?.let { amount ->
         ValuePanel("报价参考换算", "${amount.decimalText()} ${r.getString("base_currency")}") {
             DataCaption("汇率 ${r.getString("rate").decimalText()}")
-            r.reviewText("quoted_at")?.let { DataCaption("报价时间 $it") }
+            localTimestampLabel(r.reviewText("quoted_at"), recordZone(r.reviewText("time_zone")))?.let { DataCaption("报价时间 $it") }
             r.reviewText("source_ref")?.let { DataCaption("报价来源 $it") }
         }
     }

@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.localTimestampLabel
+
 import com.shadow.app.shortDay
 
 import com.shadow.app.ShadowEmptyState
@@ -25,6 +27,10 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
     (0 until arr.length()).joinToString("、"){i-> val k=arr.getString(i);dietGroups[k] ?: k }
 }.orEmpty()
 
+private fun sleepDurationReading(record: JSONObject) =
+    durationLabel(asleepMinutes(record)?.toString())?.let { "入睡时长" to it }
+        ?: durationLabel(record.reviewText("total_minutes"))?.let { "记录时段" to it }
+
 @Composable internal fun InsightDaily(store:LifeInsightStore,day:LocalDate,sleep:Boolean,record:(String,String)->Unit,training:(LocalDate)->Unit,recovery:(LocalDate)->Unit){
     var metric by rememberSaveable{mutableStateOf("steps")}
     var days by rememberSaveable{mutableIntStateOf(30)}
@@ -33,7 +39,8 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
     if(!sleep)InsightChoices(stats,metric){metric=it} else InsightWindow(days,listOf(7,30,90)){days=it}
     LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=20.dp)){
         if(sleep)item { Column(Modifier.padding(horizontal = 20.dp)) { InsightRead(day to days,{store.sleep(day,days)}){v->
-            val summary=v.readings(Triple("average_minutes","平均主睡眠","分钟"),Triple("at_least_seven_hours","满七小时","晚"),
+            val summary = listOfNotNull(durationLabel(v.reviewText("average_minutes"))?.let { "平均主睡眠" to it }) +
+                v.readings(Triple("at_least_seven_hours","满七小时","晚"),
                 Triple("average_efficiency_percent","平均睡眠效率","%"),Triple("efficiency_nights","有效效率记录","晚"),
                 Triple("deep_percent","深睡占比","%"),Triple("rem_percent","快速眼动占比","%"),Triple("average_bedtime","平均入睡",""),
                 Triple("bedtime_variation_minutes","入睡时间波动","分钟"))
@@ -74,23 +81,18 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
                         val main=data?.optJSONObject("sleep")
                         if(main==null){Text("没有主睡眠记录");continue}
                         val window=main.optJSONObject("window")
-                        val zone=window?.reviewText("time_zone")?.let{runCatching{ZoneId.of(it)}.getOrNull()}
-                        fun time(field:String):String?=window?.reviewText(field)?.let {raw->
-                            runCatching{java.time.Instant.parse(raw).atZone(zone ?: return@runCatching raw).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))}.getOrDefault(raw)
-                        }
-                        val details = main.readings(
-                            Triple("deep_minutes", "深睡", "分钟"), Triple("rem_minutes", "快速眼动", "分钟"),
-                            Triple("light_minutes", "浅睡", "分钟"), Triple("awake_minutes", "清醒", "分钟"),
-                            Triple("total_day_minutes", "当日记录含小睡", "分钟"),
-                        )
-                        val asleep = asleepMinutes(main)?.let { "入睡时长" to "$it 分钟" }
-                            ?: ("记录时段" to "${main.getInt("total_minutes")} 分钟")
+                        val zone = recordZone(window?.reviewText("time_zone"))
+                        fun time(field: String) = localTimestampLabel(window?.reviewText(field), zone)
+                        val details = listOf(
+                            "deep_minutes" to "深睡", "rem_minutes" to "快速眼动", "light_minutes" to "浅睡",
+                            "awake_minutes" to "清醒", "total_day_minutes" to "当日记录含小睡",
+                        ).mapNotNull { (field, label) -> durationLabel(main.reviewText(field))?.let { label to it } }
+                        val asleep = sleepDurationReading(main)
                         val interval = listOfNotNull(time("started_at"), time("ended_at")).joinToString(" 至 ")
-                        InsightFactCard("主睡眠", interval, listOf(asleep) + details) { record("sleep_session", main.getString("id")) }
+                        InsightFactCard("主睡眠", interval, listOfNotNull(asleep) + details) { record("sleep_session", main.getString("id")) }
                         for (nap in main.reviewRows("naps")) {
-                            val duration = asleepMinutes(nap)?.let { "入睡时长" to "$it 分钟" }
-                                ?: ("记录时段" to "${nap.getInt("total_minutes")} 分钟")
-                            InsightFactCard("小睡", syncLabel(nap.getString("source_type")), listOf(duration)) { record("sleep_session", nap.getString("id")) }
+                            InsightFactCard("小睡", syncLabel(nap.getString("source_type")),
+                                listOfNotNull(sleepDurationReading(nap))) { record("sleep_session", nap.getString("id")) }
                         }
                     }else{
                         val activity=data?.optJSONObject("activity")
@@ -101,9 +103,8 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
                         }
                         activity?.reviewText("calories_source")?.let{Text("能量来源 "+mapOf("device_summary" to "设备汇总","workout_sum" to "训练合计","equal" to "设备与训练合计一致").getOrDefault(it,it))}
                         data?.optJSONObject("sleep")?.let { main ->
-                            val duration = asleepMinutes(main)?.let { "入睡时长" to "$it 分钟" }
-                                ?: main.reviewText("total_minutes")?.let { "记录时段" to "$it 分钟" }
-                            InsightFactCard("主睡眠", "按醒来日", listOfNotNull(duration)) { record("sleep_session", main.getString("id")) }
+                            InsightFactCard("主睡眠", "按醒来日",
+                                listOfNotNull(sleepDurationReading(main))) { record("sleep_session", main.getString("id")) }
                         }
                         val weights = data?.reviewRows("facts").orEmpty().filter { it.reviewText("key") == "weight" }
                         for (measure in weights) {

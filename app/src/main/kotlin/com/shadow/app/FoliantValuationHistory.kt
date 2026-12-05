@@ -48,7 +48,6 @@ import java.math.MathContext
 import java.math.RoundingMode
 import java.text.NumberFormat
 import java.time.LocalDate
-import java.time.DayOfWeek
 import java.util.Locale
 import kotlin.math.abs
 import com.shadow.app.life.DataCaption
@@ -62,29 +61,23 @@ internal fun BigDecimal.investmentAmount(): String =
 
 private fun BigDecimal?.snapshotAmount() = this?.investmentAmount() ?: "—"
 
-private fun BigDecimal.signedPercentNumber(): String {
-    val rounded = setScale(2, RoundingMode.HALF_UP)
-    return (if (rounded.signum() > 0) "+" else "") + rounded.toPlainString()
-}
-
 private data class FoliantSnapshot(
     val day: LocalDate, val marketValue: BigDecimal?, val cost: BigDecimal?,
     val pnlRatio: BigDecimal?, val count: BigDecimal?, val valueChange: BigDecimal?,
 ) {
-    val percent get() = pnlRatio?.movePointRight(2)?.signedPercentNumber()?.let { "$it%" } ?: "—"
+    val percentValue get() = pnlRatio?.movePointRight(2)
+    val percent get() = percentValue?.signedInvestmentAmount()?.let { "$it%" } ?: "—"
 }
 
 private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
     require(data.getString("currency") == "CNY")
     val records = data.getJSONArray("records")
-    val history = List(records.length()) { index ->
+    return List(records.length()) { index ->
         val row = records.getJSONObject(index)
         FoliantSnapshot(LocalDate.parse(row.getString("snap_date")), row.folioNumber("total_mv"),
             row.folioNumber("total_cost"), row.folioNumber("pnl_pct"),
             row.folioNumber("n_stocks"), row.folioNumber("daily_mv_change"))
-    }
-    require(history.zipWithNext().all { (older, newer) -> older.day < newer.day })
-    return history
+    }.associateBy { it.day }.values.sortedBy { it.day }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -119,14 +112,14 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                         item {
                             ShadowCard(padding = 12.dp) {
                                 FolioMetrics("持仓成本（元）" to point.cost.snapshotAmount(), "持仓盈亏率" to point.percent,
-                                    "持仓股票数" to point.count.investmentText(), changes = mapOf("持仓盈亏率" to point.pnlRatio))
+                                    "持仓股票数" to point.count.investmentText(), changes = mapOf("持仓盈亏率" to point.percentValue))
                             }
                         }
                         if (index > 0 && point.valueChange != null) item {
                             ShadowCard(padding = 14.dp) {
-                                val change = point.valueChange.setScale(2, RoundingMode.HALF_UP)
+                                val change = point.valueChange
                                 InvestmentFact("快照记录的市值变动（元）",
-                                    (if (change.signum() > 0) "+" else "") + change.investmentAmount(), investmentChangeColor(change))
+                                    change.signedInvestmentAmount(), investmentChangeColor(change))
                                 Text("${history[index - 1].day} 至 ${point.day}", style = MaterialTheme.typography.bodySmall)
                             }
                         }
@@ -162,13 +155,12 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                         }
                         val points = visible.map { point -> point.day to when (series) {
                             "持仓成本" -> point.cost
-                            "持仓盈亏率" -> point.pnlRatio?.movePointRight(2)
+                            "持仓盈亏率" -> point.percentValue
                             else -> point.marketValue
                         } }
                         val returns = series == "持仓盈亏率"
-                        DatedInvestmentChart(points, series, if (returns) "%" else " 元",
-                            skipWeekends = true, showZero = returns) {
-                            if (returns) it.signedPercentNumber() else it.snapshotAmount()
+                        DatedInvestmentChart(points, series, if (returns) "%" else " 元", showZero = returns) {
+                            if (returns) it.signedInvestmentAmount() else it.snapshotAmount()
                         }
                     }
                     item(key = "header") {
@@ -182,7 +174,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                                 if (series == "持仓成本" && point.cost != null) Text("持仓成本 ${point.cost.snapshotAmount()} 元",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
                                 Text("持仓盈亏率 ${point.percent}", style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                    color = investmentChangeColor(point.pnlRatio))
+                                    color = investmentChangeColor(point.percentValue))
                             }
                         }
                     }
@@ -199,15 +191,8 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
 
 internal const val MIN_TREND_POINTS = 4
 
-internal fun investmentDatesAreAdjacent(older: LocalDate, newer: LocalDate, skipWeekends: Boolean): Boolean {
-    var next = older.plusDays(1)
-    if (skipWeekends && next < newer && next.dayOfWeek == DayOfWeek.SATURDAY) next = next.plusDays(1)
-    if (skipWeekends && next < newer && next.dayOfWeek == DayOfWeek.SUNDAY) next = next.plusDays(1)
-    return next == newer
-}
-
 @Composable internal fun DatedInvestmentChart(points: List<Pair<LocalDate, BigDecimal?>>, label: String, unit: String,
-    skipWeekends: Boolean = false, showZero: Boolean = false, format: (BigDecimal) -> String = { it.investmentText() }) {
+    showZero: Boolean = false, format: (BigDecimal) -> String = { it.investmentText() }) {
     val samples = remember(points) { points.mapNotNull { (day, value) -> value?.let { day to it } } }
     if (samples.isEmpty()) {
         DataCaption("所选区间暂无${label}记录")
@@ -226,15 +211,14 @@ internal fun investmentDatesAreAdjacent(older: LocalDate, newer: LocalDate, skip
     val last = points.last().first
     val days = last.toEpochDay() - first.toEpochDay()
     val observed = remember(points) { points.indices.filter { points[it].second != null } }
-    val (segments, bridges) = remember(points, skipWeekends) {
-        observed.zipWithNext().partition { (left, right) ->
-            right == left + 1 && investmentDatesAreAdjacent(points[left].first, points[right].first, skipWeekends)
-        }
+    val (segments, bridges) = remember(points) {
+        // The response has no trading calendar. Only a returned date with a missing value confirms a gap.
+        observed.zipWithNext().partition { (left, right) -> right == left + 1 }
     }
     val hasBlankEdges = first != samples.first().first || last != samples.last().first
     val gapNote = when {
-        bridges.isNotEmpty() -> "虚线表示两笔记录之间缺少数据"
-        hasBlankEdges -> "未记录的日期留白"
+        bridges.isNotEmpty() -> "虚线跨过该指标无数值的记录"
+        hasBlankEdges -> "该指标无数值的首尾记录留白"
         else -> null
     }
     val color = Mark.Investment.ink
@@ -249,7 +233,7 @@ internal fun investmentDatesAreAdjacent(older: LocalDate, newer: LocalDate, skip
     val positive = investmentDirectionColor(1)
     val negative = investmentDirectionColor(-1)
     val neutral = investmentDirectionColor(0)
-    fun pointInk(amount: BigDecimal) = if (!showZero) color else when (amount.setScale(2, RoundingMode.HALF_UP).signum()) {
+    fun pointInk(amount: BigDecimal) = if (!showZero) color else when (amount.roundedChange().signum()) {
         1 -> positive
         -1 -> negative
         else -> neutral

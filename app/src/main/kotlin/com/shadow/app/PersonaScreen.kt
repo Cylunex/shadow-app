@@ -36,9 +36,10 @@ import com.shadow.bot.*
 
 @Composable internal fun PersonaForm(draft: PersonaSettings, busy: Boolean, onChange: (PersonaSettings) -> Unit,
     onSave: (PersonaSettings) -> Unit, onImport: () -> Unit, onExport: (PersonaCard) -> Unit, onReload: () -> Unit) {
-    val card = draft.cards.first { it.id == draft.active }
+    val card = draft.cards.firstOrNull { it.id == draft.active }
     val validation = PersonaFiles.validation(draft)
-    fun update(change: (PersonaCard) -> PersonaCard) = onChange(draft.copy(cards = draft.cards.map { if (it.id == card.id) change(it) else it }))
+    fun update(change: (PersonaCard) -> PersonaCard) =
+        onChange(draft.copy(cards = draft.cards.map { if (it.id == card?.id) change(it) else it }))
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("人设可以切换，当前会话与已有关系继续保留。修改在保存后生效。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         item {
@@ -53,25 +54,27 @@ import com.shadow.bot.*
                     DropdownMenu(manage, onDismissRequest = { manage = false }) {
                         DropdownMenuItem(text = { Text("新增") }, enabled = canAdd, onClick = {
                             manage = false
-                            onChange(PersonaFiles.add(draft, PersonaCard("new", "自定义", card.displayName, "", false)))
-                        })
-                        DropdownMenuItem(text = { Text("复制当前卡") }, enabled = canAdd, onClick = {
-                            manage = false
-                            onChange(PersonaFiles.add(draft, card))
+                            onChange(PersonaFiles.add(draft, PersonaCard("new", "自定义", card?.displayName.orEmpty(), "", false)))
                         })
                         DropdownMenuItem(text = { Text("导入人设") }, enabled = canAdd, onClick = {
                             manage = false
                             onImport()
                         })
-                        DropdownMenuItem(text = { Text("导出当前卡") }, enabled = validation == null, onClick = {
-                            manage = false
-                            onExport(card)
-                        })
-                        HorizontalDivider()
-                        DropdownMenuItem(text = { Text("移除") }, enabled = card.id != "default", onClick = {
-                            manage = false
-                            onChange(PersonaFiles.remove(draft, card.id))
-                        }, colors = MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error))
+                        if (card != null) {
+                            DropdownMenuItem(text = { Text("复制当前卡") }, enabled = canAdd, onClick = {
+                                manage = false
+                                onChange(PersonaFiles.add(draft, card))
+                            })
+                            DropdownMenuItem(text = { Text("导出当前卡") }, enabled = validation == null, onClick = {
+                                manage = false
+                                onExport(card)
+                            })
+                            HorizontalDivider()
+                            DropdownMenuItem(text = { Text("移除") }, enabled = card.id != "default", onClick = {
+                                manage = false
+                                onChange(PersonaFiles.remove(draft, card.id))
+                            }, colors = MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error))
+                        }
                     }
                 }
             }
@@ -94,7 +97,7 @@ import com.shadow.bot.*
                 }
             }
         }
-        item {
+        if (card != null) item {
             ShadowCard(padding = 16.dp) {
                 Text("人设设定", style = MaterialTheme.typography.titleMedium)
                 ShadowTextField(card.name, { value -> update { it.copy(name = value.take(60)) } }, enabled = !busy,

@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.shadow.app.Mark
 import com.shadow.app.RecordAmount
 import com.shadow.app.ShadowSplitRow
+import com.shadow.app.localTimestampLabel
 import org.json.JSONObject
 import java.math.BigDecimal
 import java.math.MathContext
@@ -165,7 +166,7 @@ internal fun PersonalAction.canOpenWithResults(values: Map<String, String>): Boo
         }
         else -> emptySet()
     }
-    PersonalRecordFacts(row, shown + listOfNotNull(personalTitleField(row)))
+    PersonalRecordFacts(row, shown + listOfNotNull(personalTitleField(row)), recordZone(row.reviewText("time_zone"), zone))
 }
 
 private fun clipTimestamp(ms: Int): String = java.lang.String.format(java.util.Locale.ROOT, "%d:%02d.%03d", ms / 60000, ms / 1000 % 60, ms % 1000)
@@ -173,7 +174,8 @@ private fun clipTimestamp(ms: Int): String = java.lang.String.format(java.util.L
 @Composable internal fun PersonalEvidenceLinks(capability: String, row: JSONObject, open: (DayRecordTarget) -> Unit) {
     val links = when (capability) {
         "money.reconcile_expenses" -> row.reviewRows("records").map { match ->
-            val label = listOfNotNull(match.reviewText("counterparty") ?: "查看账目", match.reviewText("occurred_at")).joinToString(" · ")
+            val stamp = localTimestampLabel(match.reviewText("occurred_at"), recordZone(match.reviewText("time_zone")))
+            val label = listOfNotNull(match.reviewText("counterparty") ?: "查看账目", stamp).joinToString(" · ")
             label to DayRecordTarget("money", "money_entry", match.getString("record_id"), null)
         }
         "health.evening_sleep" -> row.reviewRows("workouts").mapIndexed { index, workout ->
@@ -196,7 +198,7 @@ private val recordLabels = mapOf(
     "report_title" to "报告","page" to "页码","value" to "结果","unit" to "单位","reference" to "参考范围",
     "station_from" to "出发站","station_to" to "到达站","origin" to "出发地","destination" to "目的地",
     "service_number" to "班次","confirmation_code" to "确认码","printed_fare" to "票面价格","starts_at" to "出发时间",
-    "wake_date" to "起床日","sleep_minutes" to "次晨睡眠（分钟）","duration_minutes" to "用时（分钟）",
+    "wake_date" to "起床日","sleep_minutes" to "次晨睡眠","duration_minutes" to "用时（分钟）",
     "minutes_per_km" to "配速（分钟/公里）","heart_rate_avg" to "平均心率（次/分）","rpe" to "主观运动强度",
     "source_name" to "来源","external_id" to "外部编号","revision" to "修订","note" to "备注"
 )
@@ -249,7 +251,7 @@ private val recordLabels = mapOf(
     }
 }
 
-@Composable private fun PersonalRecordFacts(row: JSONObject, shown: Set<String>) {
+@Composable private fun PersonalRecordFacts(row: JSONObject, shown: Set<String>, zone: ZoneId) {
     val metrics = mutableListOf<Pair<String,String>>()
     val details = mutableListOf<Pair<String,String>>()
     val measured = setOf("value", "raw_amount", "amount", "remaining", "paid_amount", "line_amount", "unit_price", "distance_km", "duration_seconds",
@@ -264,8 +266,17 @@ private val recordLabels = mapOf(
                 "amount", "remaining", "paid_amount", "line_amount" -> row.reviewText("currency")
                 else -> null
             }
-            metrics += label to listOfNotNull(value.toString(), unit).joinToString(" ")
-        } else details += label to value.toString()
+            val display = if (key == "sleep_minutes") durationLabel(value.toString()) ?: continue
+                else listOfNotNull(value.toString(), unit).joinToString(" ")
+            metrics += label to display
+        } else {
+            val display = when (key) {
+                "started_at", "ended_at", "starts_at" -> localTimestampLabel(value.toString(), zone) ?: continue
+                "session_type" -> trainingType(value.toString())
+                else -> value.toString()
+            }
+            details += label to display
+        }
     }
     row.optJSONArray("path")?.takeIf { it.length()>0 }?.let { path ->
         details += "位置" to List(path.length(), path::getString).joinToString(" › ")

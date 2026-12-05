@@ -34,7 +34,8 @@ class LifeHomeCardsTest {
         assertEquals(listOf("实测读数" to "61.5 kg"), cards.getValue(HomeSection.Body).lines.single().readings)
         assertEquals("workout_fixture",cards.getValue(HomeSection.Activity).lines.single().target!!.id)
         assertEquals(listOf("sleep_original","sleep_fixture_nap"),cards.getValue(HomeSection.Sleep).lines.map{it.target!!.id})
-        assertTrue(cards.getValue(HomeSection.Sleep).summary.contains("400"))
+        assertEquals("当天总睡眠 6小时40分 · 低于参考 · 18–60 岁成人睡眠参考", cards.getValue(HomeSection.Sleep).summary)
+        assertEquals(listOf("主睡眠 6小时", "小睡 40分"), cards.getValue(HomeSection.Sleep).lines.map { it.text })
         assertEquals("/api/health/records/measure_fixture",cards.getValue(HomeSection.Body).lines.single().target!!.path)
         assertTrue(runCatching{homeHealthCards(d,date.minusDays(1))}.isFailure)
     }

@@ -127,7 +127,7 @@ internal fun PersonalAction.page(body: JSONObject, offset: Int): PersonalResults
             body.reviewText("candidate_groups")?.let { "待核对同额记录" to "$it 组" })
         "health.evening_sleep" -> listOf("evening" to "晚间训练后", "rest" to "休息日后").mapNotNull { (key, label) ->
             val group = body.optJSONObject(key) ?: return@mapNotNull null
-            val value = group.reviewText("average_minutes")?.let { "次晨平均 $it 分钟" } ?: "没有已知睡眠时长"
+            val value = durationLabel(group.reviewText("average_minutes"))?.let { "次晨平均 $it" } ?: "没有已知睡眠时长"
             label to listOfNotNull(value, group.reviewText("samples")?.let { "$it 个样本" }, group.reviewText("missing")?.let { "缺 $it 天" }).joinToString(" · ")
         }
         else -> emptyList()

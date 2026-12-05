@@ -69,7 +69,7 @@ import androidx.compose.ui.unit.dp
             if (detail.sources.isEmpty()) item { Text("这条记忆暂无可回查的来源。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             items(detail.sources, key = { it.id }) { source ->
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    EvidenceExcerpt(source.at, source.text)
+                    EvidenceExcerpt(localTimestampLabel(source.at) ?: "原始依据", source.text)
                     if (source.truncated) Text("来源较长，仅展示前 4000 字。", style = MaterialTheme.typography.labelSmall)
                 }
             }

@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.localTimestampLabel
+
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -278,7 +280,7 @@ internal fun LifeLibraryPage(
                 itemsIndexed(article.sources) { _, source ->
                     Column {
                         val kind = mapOf("text" to "文字","link" to "链接","image" to "图片","file" to "文件","import" to "导入","manual" to "手动记录")[source.kind] ?: source.kind
-                        Text(listOfNotNull(kind,source.date,source.zone).joinToString(" · "))
+                        Text(listOfNotNull(kind, localTimestampLabel(source.date, recordZone(source.zone))).joinToString(" · "))
                         source.text?.let { SelectionContainer { Text(it) } }
                     }
                 }
@@ -290,7 +292,7 @@ internal fun LifeLibraryPage(
                 items(article.jobs,key = { "job-${it.id}" }) { job ->
                     Column {
                         val state = mapOf("queued" to "等待处理","running" to "处理中","completed" to "已完成","failed" to "失败")[job.state] ?: job.state
-                        Text("${job.processor} · $state · 已尝试 ${job.tries} 次")
+                        Text("$state · 已尝试 ${job.tries} 次")
                         job.error?.let { Text(it) }
                         if (job.state == "failed" && LibraryAction.Retry.capability in capabilities) TextButton(onClick = {
                             editor.submit(owner,id,article,capabilities,LibraryEdit(LibraryAction.Retry,article.revision,job=job.id))

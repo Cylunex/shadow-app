@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.localTimestampLabel
+
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowCheckRow
 import com.shadow.app.ShadowDateField
@@ -108,8 +110,11 @@ internal fun ImportCandidatePage(m: LifeImportModel,b: ImportBatch,r: ImportCand
         Text(rowTitle(r),style=MaterialTheme.typography.headlineSmall)
         Text("${b.header.getString("source_name")} · ${rowLabel(r)}")
         r.raw.importText("external_id")?.let { Text("来源交易号  $it") }
+        val proposedZone = recordZone(r.proposed.importText("time_zone"))
         listOf("occurred_on" to "交易日期","occurred_at" to "交易时刻","time_zone" to "交易时区","category" to "分类","note" to "备注").forEach { (k,label) ->
-            r.proposed.importText(k)?.let { Text("$label  $it") }
+            val raw = r.proposed.importText(k)
+            val display = if (k == "occurred_at") localTimestampLabel(raw, proposedZone) else raw
+            display?.let { Text("$label  $it") }
         }
         r.proposed.importText("payment_method")?.let { Text("支付方式  ${importPayments[it] ?: it}") }
         (r.issues+r.warnings).distinct().forEach { Text(importIssue(it),color=MaterialTheme.colorScheme.tertiary) }

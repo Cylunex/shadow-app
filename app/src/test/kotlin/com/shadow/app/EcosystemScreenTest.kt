@@ -66,8 +66,12 @@ class EcosystemScreenTest {
     @Test fun portfolioCardShowsLastValuationDateAndKeepsCostWhenNoSnapshotExists() {
         val value = mutableStateOf(org.json.JSONObject("""{"total_cost":80,"valuation":{"snap_date":"2026-11-20","total_mv":90}}"""))
         compose.setContent { BotTheme { InvestmentValuation(value.value) } }
-        compose.onNodeWithText("估值截至 ${shortDay("2026-11-20")}").assertIsDisplayed()
+        compose.onNodeWithText("组合快照 ${shortDay("2026-11-20")}").assertIsDisplayed()
         compose.onNodeWithText("¥90.00").assertIsDisplayed()
+        compose.runOnIdle { value.value = org.json.JSONObject("""{"total_cost":80,"valuation":{"snap_date":"2026-11-20","total_mv":90},
+            "holdings":[{"mv":100,"pnl":20,"valuation_basis":"quote","quote_as_of":"2026-11-23T07:00:00Z"}]}""") }
+        compose.onNodeWithText("¥100.00").assertIsDisplayed()
+        compose.onNodeWithText("+20.00 元").assertIsDisplayed()
         compose.runOnIdle { value.value = org.json.JSONObject("""{"total_cost":80,"valuation":null}""") }
         compose.onNodeWithText("暂无估值").assertIsDisplayed()
         compose.onNodeWithText("当前持仓成本 · 80 元").assertIsDisplayed()

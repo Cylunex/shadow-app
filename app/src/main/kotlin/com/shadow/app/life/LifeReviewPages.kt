@@ -83,7 +83,7 @@ internal fun outcome(value:String?)=when(value) { "completed"->"已完成"; "not
 internal fun wellnessReadings(period: JSONObject): Map<String, String> = buildMap {
     put("餐食", "${period.getInt("meals")} 餐 · ${period.getInt("meal_days")} 天")
     put("平均体重", period.reviewText("average_weight_kg")?.let { "$it kg · ${period.getInt("weight_days")} 天" } ?: "未记录")
-    put("日均睡眠", period.reviewText("average_sleep_minutes")?.let { "$it 分钟 · ${period.getInt("sleep_days")} 天" } ?: "未记录")
+    put("日均睡眠", durationLabel(period.reviewText("average_sleep_minutes"))?.let { "$it · ${period.getInt("sleep_days")} 天" } ?: "未记录")
     put("训练", "${period.getInt("workout_sessions")} 次" + (period.reviewText("workout_minutes")?.let { " · 已知 $it 分钟" } ?: ""))
     for ((key, info) in dietNutrients) {
         val value = period.getJSONObject("nutrients").optJSONObject(key) ?: continue
@@ -182,7 +182,7 @@ internal fun agendaProject(row:JSONObject):DayRecordTarget? {
     ReviewRow("$date · ${current.getInt("meals")} 餐",nutrientSummary("energy_kcal",energy)){meals(date)}
     current.optJSONObject("weight")?.let{w->ReviewRow("当天体重 ${w.getString("value")} ${w.getString("unit")}","查看原测量"){
         open(DayRecordTarget("health",w.getString("kind"),w.getString("id"),null))}}
-    current.optJSONObject("sleep")?.let{sleep->ReviewRow("主睡眠 ${sleep.getInt("minutes")} 分钟","查看这晚的原始记录"){
+    current.optJSONObject("sleep")?.let{sleep->ReviewRow(listOfNotNull("主睡眠", durationLabel(sleep.reviewText("minutes"))).joinToString(" "),"查看这晚的原始记录"){
         open(DayRecordTarget("health","sleep_session",sleep.getString("id"),null))}}
     val training=current.getJSONObject("workouts")
     Text("实际训练 ${training.getInt("sessions")} 次 · "+(training.reviewText("minutes")?.let{"已知 $it 分钟"} ?: "时长未记录"))

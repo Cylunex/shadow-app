@@ -32,9 +32,12 @@ internal class FinanceModel(application:Application,private val saved:SavedState
     var query by mutableStateOf((saved.get<String>("query")?:saved.get<String>("parent").takeIf{section==LifeFinanceSection.Prices}).orEmpty());private set
     var category by mutableStateOf(saved.get<String>("category"));private set
     var stats by mutableStateOf(FinanceStatsOptions(saved.get<Int>("months")?:3,saved.get<String>("scene").orEmpty(),
-        saved.get<String>("merchantRank")?:"orders",saved.get<String>("itemRank")?:"purchased_orders"));private set
+        saved.get<String>("merchantRank")?:"orders",saved.get<String>("itemRank")?:"purchased_orders",
+        saved.get<String>("statsCurrency") ?: "CNY"));private set
     fun stats(value:FinanceStatsOptions){
-        stats=value;saved["months"]=value.months;saved["scene"]=value.scene;saved["merchantRank"]=value.merchants;saved["itemRank"]=value.items;more(null)
+        stats=value;saved["months"]=value.months;saved["scene"]=value.scene;saved["merchantRank"]=value.merchants;saved["itemRank"]=value.items
+        saved["statsCurrency"] = value.currency
+        more(null)
     }
     var comparableOnly by mutableStateOf(saved.get<Boolean>("comparableOnly") ?: false)
         private set

@@ -254,7 +254,7 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
     val history = remember(rows) {
         val dated = rows.mapNotNull { row ->
             runCatching { LocalDate.parse(row.folioText("nav_date")) }.getOrNull()?.let { it to row }
-        }.sortedBy { it.first }
+        }.distinctBy { it.first }.sortedBy { it.first }
         FundSeries.entries.associateWith { metric ->
             dated.map { (day, row) ->
                 day to row.takeIf { it.folioText("unit_nav_kind") == metric.kind }?.disclosedNumber(metric.field)
@@ -276,7 +276,7 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
         }
     }
     Text(active.label + "走势", style = MaterialTheme.typography.titleMedium)
-    DatedInvestmentChart(history.getValue(active), active.label, active.suffix, skipWeekends = active == FundSeries.Nav) {
+    DatedInvestmentChart(history.getValue(active), active.label, active.suffix) {
         if (active == FundSeries.Nav) it.unitNavText() else it.toPlainString()
     }
 }
@@ -336,7 +336,9 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
         items(rows) { row ->
             if (values) {
                 ShadowCard(padding = 0.dp) {
-                    Box(Modifier.padding(vertical = 10.dp)) { FundDisclosureRow(row) }
+                    Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FundDisclosureRow(row)
+                    }
                 }
             } else {
                 val day = row.folioText("confirmation_date") ?: row.folioText("trade_date")

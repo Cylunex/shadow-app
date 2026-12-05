@@ -2,10 +2,9 @@ package com.shadow.app.life
 
 import org.json.JSONArray
 import org.json.JSONObject
-import java.time.Instant
+import com.shadow.app.localTimestampLabel
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 private val recordIdPattern = Regex("[a-z][a-z0-9_]{7,127}")
 private val healthKinds = setOf("measurement", "observation", "daily_wellbeing", "sleep_session", "workout_session", "daily_activity", "habit_log")
@@ -148,9 +147,8 @@ private val valueNames = mapOf(
 )
 internal fun lifeRecordLabel(value: String?) = value?.let { valueNames[it] ?: bodyMetrics[it] ?: it }
 
-private val stamp = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm")
-private fun timeOf(value: String?, zone: ZoneId): String? = value?.let { Instant.parse(it).atZone(zone).format(stamp) }
-private fun JSONObject.zone() = field("time_zone")?.let(ZoneId::of) ?: ZoneId.systemDefault()
+private fun timeOf(value: String?, zone: ZoneId): String? = localTimestampLabel(value, zone)
+private fun JSONObject.zone() = recordZone(field("time_zone"))
 private fun JSONObject.numberWithUnit(value: String, unit: String): String? {
     val number = field(value)?.decimalText() ?: return null
     return field(unit)?.let { "$number $it" } ?: number
@@ -187,7 +185,8 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
                     val anchor=row.optJSONObject("anchor")
                     add("资料修订",anchor?.field("item_revision"))
                     LibraryPdfPlace.read(anchor)?.let { add("原件页码",it.page.toString()) }
-                    append(row,"批注" to "note","写于" to "created_at")
+                    append(row,"批注" to "note")
+                    add("写于", timeOf(row.field("created_at"), row.zone()))
                 }
                 "service_card_use" -> {
                     add("使用量",row.getInt("units").toString()+" "+json.getString("unit_label"))
@@ -196,7 +195,8 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
                     link("打开次卡",dayRecordForCard("service_card",parent,null))
                 }
                 "interval_occurrence" -> {
-                    append(row,"发生日期" to "occurred_on","时刻" to "occurred_at","时区" to "time_zone","距前次（天）" to "interval_days","备注" to "note")
+                    append(row,"发生日期" to "occurred_on","距前次（天）" to "interval_days","备注" to "note")
+                    add("时刻", timeOf(row.field("occurred_at"), row.zone()))
                     link("打开间隔事项",dayRecordForCard("interval_event",parent,null))
                 }
                 else -> error("不支持的记录。")

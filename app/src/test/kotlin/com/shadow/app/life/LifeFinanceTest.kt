@@ -32,6 +32,7 @@ class LifeFinanceTest{
         assertEquals(3,input.getInt("expected_revision"));assertFalse(input.has("settled_on"))
         assertEquals("allocation_source1",input.getString("allocation_id"))
         assertTrue(FinanceStatsOptions(12,"physical_retail","net_spend","line_spend").parameters().contains("currency=CNY"))
+        assertTrue(FinanceStatsOptions(12,"physical_retail","net_spend","line_spend", "JPY").parameters().contains("currency=JPY"))
         assertFalse(FinanceStatsOptions().parameters().contains("currency="))
     }
     @Test fun budgetCreatesCannotOverwriteAndForeignWishesKeepTheOriginalCurrencyAndPayment(){

@@ -2,8 +2,10 @@ package com.shadow.app.life
 
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
+import com.shadow.app.localTimestampLabel
 
 import com.shadow.app.ShadowFilterChip
+import com.shadow.app.ShadowChipRow
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -14,7 +16,12 @@ import org.json.JSONObject
 
 @Composable internal fun FinanceDetail(m:FinanceModel,r:JSONObject,open:(LifeFinanceSection,String?,String?)->Unit,source:(DayRecordTarget)->Unit){
     @Composable fun line(label:String,key:String){r.reviewText(key)?.let {
-        val value = if (key in setOf("expected_amount","initial_quantity","consumed_quantity","estimated_remaining_quantity","expected_daily_usage","replenish_threshold","line_amount","pack_count","pack_size","discount")) it.decimalText() else it
+        val value = when (key) {
+            "snoozed_until" -> localTimestampLabel(it, recordZone(r.reviewText("time_zone"))) ?: return@let
+            "expected_amount", "initial_quantity", "consumed_quantity", "estimated_remaining_quantity",
+            "expected_daily_usage", "replenish_threshold", "line_amount", "pack_count", "pack_size", "discount" -> it.decimalText()
+            else -> it
+        }
         Text("$label $value")
     }}
     val s=m.section
@@ -69,6 +76,15 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun FinanceStats(m:FinanceModel,p:FinancePage,source:(DayRecordTarget)->Unit,product:(String)->Unit){
     val settings=m.stats
+    val body = p.body
+    val currencies = remember(body) {
+        body.reviewRows("monthly").flatMap { it.reviewRows("spend") }
+            .plus(body.reviewRows("items").flatMap { it.reviewRows("line_spend") })
+            .plus(body.reviewRows("merchants").flatMap { it.reviewRows("spend") })
+            .mapNotNull { it.reviewText("currency")?.takeIf { code -> code.matches(Regex("[A-Z]{3}")) } }
+            .toSortedSet()
+    }
+    val preferredCurrency = settings.currency.takeIf { it in currencies } ?: currencies.firstOrNull() ?: settings.currency
     @Composable fun select(title:String,choices:Map<String,String>,key:String,update:(String)->Unit){
         Text(title,style=MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){for((value,label) in choices)ShadowFilterChip(key==value,{update(value)},label={Text(label)})}
@@ -79,15 +95,14 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
     if (showFilters) {
     select("截至所选月份",listOf(1,3,6,12).associate{it.toString() to "$it 个月"},settings.months.toString()){m.stats(settings.copy(months=it.toInt()))}
     select("消费场景",financeScenes,settings.scene){m.stats(settings.copy(scene=it))}
-    select("商户排序",merchantRanks,settings.merchants){m.stats(settings.copy(merchants=it))}
-    select("商品排序",itemRanks,settings.items){m.stats(settings.copy(items=it))}
+    select("商户排序",merchantRanks,settings.merchants){m.stats(settings.copy(merchants=it, currency=preferredCurrency))}
+    select("商品排序",itemRanks,settings.items){m.stats(settings.copy(items=it, currency=preferredCurrency))}
     Text("商品类别",style=MaterialTheme.typography.titleSmall)
     FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){
         ShadowFilterChip(selected=m.category==null,onClick={m.search(m.query,null)},label={Text("全部")})
         for((key,label) in financeCategories)ShadowFilterChip(selected=m.category==key,onClick={m.search(m.query,key)},label={Text(label)})
     }
     }
-    val body = p.body
     val coverage = body.getJSONObject("coverage")
     val from = m.period.minusMonths(settings.months - 1L)
     ValuePanel(if (from == m.period) "$from · 消费覆盖" else "$from 至 ${m.period} · 消费覆盖",
@@ -109,21 +124,34 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
         for ((key,label) in reports) ShadowFilterChip(selected = report == key,onClick = { report = key },label = { Text(label) })
     }
     val scope = listOfNotNull(financeScenes[settings.scene].takeIf { settings.scene.isNotEmpty() }, m.category?.let(financeCategories::get), m.query.takeIf(String::isNotBlank))
-    val ordering = when (report) { "merchants" -> merchantRanks[settings.merchants]; "items" -> itemRanks[settings.items]; else -> null }
-    if (ordering != null || scope.isNotEmpty()) Text((scope + listOfNotNull(ordering?.let { "按${it}排序" })).joinToString(" · "),
-        style = MaterialTheme.typography.labelLarge)
     val rows = body.reviewRows(report)
     if (rows.isEmpty()) ShadowEmptyState(Mark.Money, "当前条件下暂无统计。")
+    val applied = body.optJSONObject("applied_filters")
+    val merchantRank = applied?.reviewText("merchant_rank_by") ?: settings.merchants
+    val itemRank = applied?.reviewText("item_rank_by") ?: settings.items
     val counts = when (report) {
-        "merchants" -> if (settings.merchants == "orders") "orders" else null
-        "items" -> settings.items.takeIf { it == "purchased_orders" || it == "confirmed_consumptions" }
+        "merchants" -> if (merchantRank == "orders") "orders" else null
+        "items" -> itemRank.takeIf { it == "purchased_orders" || it == "confirmed_consumptions" }
         else -> "orders"
     }
-    val moneyKey = if (report == "items") "amount" else if (settings.merchants == "gross_spend") "gross" else "net"
+    val currency = applied?.reviewText("currency") ?: settings.currency
+    val ordering = when (report) { "merchants" -> merchantRanks[merchantRank]; "items" -> itemRanks[itemRank]; else -> null }
+    val orderLabel = ordering?.let { if (counts == null) "按 $currency $it 排序" else "按${it}排序" }
+    if (orderLabel != null || scope.isNotEmpty()) Text((scope + listOfNotNull(orderLabel)).joinToString(" · "),
+        style = MaterialTheme.typography.labelLarge)
+    if (counts == null && (currencies.size > 1 || currencies.any { it != currency })) {
+        ShadowChipRow {
+            for (code in (currencies + currency).sorted()) {
+                ShadowFilterChip(code == currency, { if (code != currency && !m.busy) m.stats(settings.copy(currency = code)) },
+                    enabled = !m.busy, label = { Text(code) })
+            }
+        }
+    }
+    val moneyKey = if (report == "items") "amount" else if (merchantRank == "gross_spend") "gross" else "net"
     val moneyTable = if (report == "items") "line_spend" else "spend"
     val bucketNames = mapOf("morning" to "早晨", "lunch" to "午间", "afternoon" to "下午", "dinner" to "晚间", "late_night" to "深夜", "unknown" to "时段未知")
     val values = rows.map { row -> if (counts != null) row.reviewText(counts)?.toBigDecimalOrNull()
-        else row.reviewRows(moneyTable).find { it.reviewText("currency") == "CNY" }?.reviewText(moneyKey)?.toBigDecimalOrNull() }
+        else row.reviewRows(moneyTable).find { it.reviewText("currency") == currency }?.reviewText(moneyKey)?.toBigDecimalOrNull() }
     val maximum = values.filterNotNull().maxOrNull()
     for ((index,row) in rows.withIndex()) {
         val title = when (report) {
@@ -131,7 +159,7 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
             "time_distribution" -> bucketNames[row.getString("bucket")] ?: row.getString("bucket")
             else -> row.getString("canonical_name")
         }
-        val value = if (counts == null) values[index]?.let { "${it.stripTrailingZeros().toPlainString()} CNY" } ?: "无 CNY 金额"
+        val value = if (counts == null) values[index]?.let { lifeMoneyText(it.toPlainString(), currency) } ?: "无 $currency 金额"
             else row.getString(counts) + if (counts == "confirmed_consumptions") " 次确认摄入" else " 笔订单"
         val measurements = buildList {
             if (report == "items") {
@@ -144,8 +172,7 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
                 if (counts != "orders") add("订单" to "${row.getInt("orders")} 笔")
                 row.reviewText("confirmed_meals")?.let { add("确认餐食" to "$it 餐") }
                 row.reviewRows("spend").forEach { entry ->
-                    val currency = entry.reviewText("currency")
-                    if (counts == null && currency == "CNY" && moneyKey == "net") return@forEach
+                    if (counts == null && entry.reviewText("currency") == currency && moneyKey == "net") return@forEach
                     moneyLine(entry, "net")?.let { amount -> add("净支出" to amount) }
                 }
             }

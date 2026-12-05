@@ -53,7 +53,8 @@ internal class ProjectBrowseMemory {
 }
 
 @Composable internal fun rememberProjectBrowseMemory(state: ScreenState): ProjectBrowseMemory {
-    val route = when (val destination = state.destination) {
+    val source = if (state.destination == Destination.Library) state.libraryOrigin else state.destination
+    val route = when (val destination = source) {
         is Destination.Project -> destination
         is Destination.Resource -> destination.origin as? Destination.Project
         else -> null

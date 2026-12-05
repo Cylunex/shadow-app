@@ -248,7 +248,7 @@ class LifeReviewActivity : ComponentActivity() {
             DataCaption("按起床日与时区 ${model.zone.id} 归档")
             for (r in page.rows) {
                 val c=r.optJSONObject("checkin")
-                val info=listOfNotNull(r.optJSONObject("sleep")?.let { "睡眠 ${it.getInt("minutes")} 分钟" },
+                val info=listOfNotNull(durationLabel(r.optJSONObject("sleep")?.reviewText("minutes"))?.let { "睡眠 $it" },
                     c?.reviewText("energy_level")?.let {"精力 $it/10"},c?.reviewText("sleep_quality")?.let {"睡眠质量 $it/10"},c?.reviewText("notes"))
                 ReviewRow(r.getString("wake_date"),info.joinToString(" · ").ifEmpty{"填写晨起感受"}) { model.begin(ReviewEdit.Morning,r) }
                 r.optJSONObject("sleep")?.let{night->TextButton(onClick={project(DayRecordTarget("health","sleep_session",night.getString("id"),null))}){Text("查看当晚睡眠阶段")}}

@@ -179,7 +179,7 @@ private fun deadlineLabel(status: String?, period: String?): String? {
 private fun itemDeadlineDate(raw: String): String = runCatching { LocalDate.parse(raw) }.getOrNull()
     ?.takeIf { it.year == LocalDate.now().year }?.let { "${it.monthValue}月${it.dayOfMonth}日" } ?: raw
 
-private val androidPackage = Regex("""[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+""")
+internal val androidPackage = Regex("""[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+""")
 
 @Composable internal fun lifeApplicationName(packageName: String): String {
     val packages = androidx.compose.ui.platform.LocalContext.current.packageManager

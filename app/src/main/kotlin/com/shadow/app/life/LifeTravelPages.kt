@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.localTimestampLabel
+
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.focus.FocusRequester
@@ -162,7 +164,9 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                     }
                 }
                 LifeMetricGrid(readings)
-                Text("轨迹创建于 ${row.getString("created_at")}",style=MaterialTheme.typography.bodySmall)
+                localTimestampLabel(row.travelText("created_at"), data.zone)?.let {
+                    Text("轨迹创建于 $it", style = MaterialTheme.typography.bodySmall)
+                }
             }
             "day_plan"->{
                 val date=row.getString("plan_date");val stops=row.travelRows("items")

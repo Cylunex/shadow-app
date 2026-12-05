@@ -286,7 +286,13 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
     }
     Column {
         if (loading && (refreshLabel == null || cache[path] == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
-        message?.let { TextButton(onClick = refresh, enabled = !loading) { Text("$it  重试") } }
+        message?.let {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                ShadowEmptyState(Mark.Investment, it) {
+                    TextButton(onClick = refresh, enabled = !loading) { Text("重试") }
+                }
+            }
+        }
         cache[path]?.let { result ->
             if (refreshLabel != null) ShadowRefresh(loading, refresh, refreshLabel, Modifier.fillMaxSize()) { body(result, refresh, !loading) }
             else body(result, refresh, !loading)

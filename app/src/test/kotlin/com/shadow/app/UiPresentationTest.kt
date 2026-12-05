@@ -29,6 +29,23 @@ class UiPresentationTest {
 
     private fun at(value: String) = Instant.parse(value).toEpochMilli()
 
+    @Test fun timestampsAndDurationsHaveReadablePrecision() {
+        val stamp = "2025-12-31T16:00:59.123Z"
+        assertEquals("2026-01-01 00:00", localTimestampLabel(stamp, zone))
+        assertEquals("2026-01-01 00:00", localTimestampLabel(at(stamp), zone))
+        assertEquals("2025-12-31", localTimestampLabel("2025-12-31", zone))
+        assertEquals("2025-12-31 16:00", localTimestampLabel("2025-12-31T16:00", zone))
+        assertNull(localTimestampLabel(0L, zone))
+        assertNull(localTimestampLabel("invalid", zone))
+        assertEquals("7小时43分", com.shadow.app.life.durationLabel("462.50"))
+        assertEquals("8小时", com.shadow.app.life.durationLabel("480"))
+        assertEquals("0分", com.shadow.app.life.durationLabel("0"))
+        assertNull(com.shadow.app.life.durationLabel("-5"))
+        assertEquals("0.00", "0.004".toBigDecimal().signedInvestmentAmount())
+        assertEquals(0, "-0.004".toBigDecimal().roundedChange().signum())
+        assertEquals(1, "0.00005".toBigDecimal().movePointRight(2).roundedChange().signum())
+    }
+
     @Test fun contactTimesUseLocalCalendarDay() {
         val now = at("2026-11-06T00:00:00Z")
         assertEquals("07:59", contactTime(at("2026-11-05T23:59:00Z"), now, zone))

@@ -1,6 +1,7 @@
 package com.shadow.app.life
 
 import com.shadow.app.shortDay
+import com.shadow.app.localTimestampLabel
 
 import com.shadow.app.ShadowCard
 import com.shadow.app.Mark
@@ -109,9 +110,13 @@ internal fun homeHealthCards(data:JSONObject,day:LocalDate,settings:HomeHealthSe
         val value = fact.getString("value").decimalText()
         val unit = fact.getString("unit")
         val label = bodyMetrics[key] ?: lifeRecordLabel(key).orEmpty()
+        val measuredAt = if (key == "weight" && multipleWeights) {
+            localTimestampLabel(fact.mealText("occurred_at"), recordZone(fact.mealText("time_zone")))
+                ?.let { if (it.startsWith("$day ")) it.substringAfter(' ') else it }
+        } else null
         record(label, "health", fact.getString("kind"), fact.getString("id"),
             listOf("实测读数" to "$value $unit"), listOfNotNull(settings.annotation(key, value.toDoubleOrNull(), unit),
-                "记录尾号 ${fact.getString("id").takeLast(8)}".takeIf { key == "weight" && multipleWeights }).joinToString(" · ").ifBlank { null })
+                measuredAt).joinToString(" · ").ifBlank { null })
     }
     val body = facts.zip(lines).filter { (fact, _) -> fact.getString("key") in bodyMetrics || fact.getString("key") == "body_fat_pct" }.map { it.second }
     val activity = r.optJSONObject("activity")
@@ -128,10 +133,14 @@ internal fun homeHealthCards(data:JSONObject,day:LocalDate,settings:HomeHealthSe
             workout.readings(Triple("duration_minutes", "用时", "分钟"), Triple("distance_km", "距离", "km"), Triple("calories_kcal", "消耗", "kcal")))
     }
     val sleep=r.optJSONObject("sleep")?.takeUnless{"sleep_minutes" in settings.hidden}
-    val sleepRows=sleep?.let{s->listOf(record("主睡眠 "+s.getInt("total_minutes")+" 分钟","health","sleep_session",s.getString("id")))+
-        s.getJSONArray("naps").mealRows().map{nap->record("小睡 "+nap.getInt("total_minutes")+" 分钟","health","sleep_session",nap.getString("id"))}}.orEmpty()
+    fun sleepRow(label: String, row: JSONObject) = record(
+        listOfNotNull(label, durationLabel(row.mealText("total_minutes"))).joinToString(" "),
+        "health", "sleep_session", row.getString("id"),
+    )
+    val sleepRows = sleep?.let { listOf(sleepRow("主睡眠", it)) + it.getJSONArray("naps").mealRows().map { nap -> sleepRow("小睡", nap) } }.orEmpty()
     val totalSleep = sleep?.mealText("total_day_minutes")
     val sleepAnnotation = totalSleep?.let { settings.annotation("sleep_minutes", it.toDoubleOrNull(), "分钟") }
+    val sleepDuration = durationLabel(totalSleep)
     return mapOf(HomeSection.Body to HomeCard(body.firstOrNull()?.let { reading ->
             listOfNotNull(reading.text, reading.readings.firstOrNull()?.second, reading.caption).joinToString(" · ")
         } ?: "当天没有身体测量。",body),
@@ -145,11 +154,11 @@ internal fun homeHealthCards(data:JSONObject,day:LocalDate,settings:HomeHealthSe
         HomeSection.Sleep to HomeCard(
             when {
                 "sleep_minutes" in settings.hidden -> "已在健康设置中隐藏睡眠时长。"
-                totalSleep != null -> listOfNotNull("当天总睡眠 $totalSleep 分钟", sleepAnnotation).joinToString(" · ")
+                sleepDuration != null -> listOfNotNull("当天总睡眠 $sleepDuration", sleepAnnotation).joinToString(" · ")
                 else -> "当天没有睡眠记录。"
             }, sleepRows,
-            metrics = totalSleep?.let {
-                listOf(listOfNotNull("总睡眠（含小睡）", sleepAnnotation).joinToString(" · ") to "$it 分钟")
+            metrics = sleepDuration?.let {
+                listOf(listOfNotNull("总睡眠（含小睡）", sleepAnnotation).joinToString(" · ") to it)
             }.orEmpty()))
 }
 

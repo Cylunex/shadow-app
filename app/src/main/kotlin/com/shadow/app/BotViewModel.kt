@@ -849,15 +849,28 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         navigationEpoch++
         stopSpeaking()
         if (mutable.value.connecting) return
+        val current = mutable.value
+        // Saving a reference keeps the underlying conversation and resource context open.
+        if (destination == Destination.Library) {
+            if (current.destination != Destination.Library) {
+                if (!current.systemShare) dismissShare()
+                mutable.value = mutable.value.copy(destination = Destination.Library, libraryOrigin = current.destination,
+                    confirmingDraftRemoval = false, notice = null)
+            }
+            return
+        }
+        if (current.destination == Destination.Library) {
+            mutable.value = current.copy(libraryIncomingText = null)
+            if (destination == current.libraryOrigin) {
+                mutable.value = mutable.value.copy(destination = destination, notice = null)
+                return
+            }
+        }
         if (destination == Destination.Investments && mutable.value.destination.isHomeTab)
             mutable.value = mutable.value.copy(investmentOrigin = mutable.value.destination)
         if (destination == Destination.Settings && mutable.value.destination.isHomeTab)
             mutable.value = mutable.value.copy(settingsOrigin = mutable.value.destination)
-        if (destination == Destination.Library && mutable.value.destination != Destination.Library) {
-            val origin = if (mutable.value.destination == Destination.Ecosystem) Destination.Ecosystem else Destination.Profile
-            mutable.value = mutable.value.copy(libraryOrigin = origin)
-        }
-        if (!mutable.value.systemShare && (destination == Destination.Library || destination == Destination.Ecosystem)) dismissShare()
+        if (!mutable.value.systemShare && destination == Destination.Ecosystem) dismissShare()
         detailLoad?.cancel()
         personaEditorEpoch++
         if (destination != Destination.MessageContext && (destination as? Destination.Resource)?.origin != Destination.MessageContext) repository?.clearMessageContext()
@@ -866,7 +879,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         mutable.value.attachmentPreview?.close()
         mutable.value = mutable.value.copy(destination = destination, confirmingDraftRemoval = false, notice = null, persona = null, personaDraft = null, attachmentPreview = null, attachmentLoading = false)
         if (destination == Destination.Settings && "deviceSessions" in mutable.value.bot.capabilities) loadDevices()
-        if ((destination.isHomeTab || destination == Destination.OverviewSearch || destination == Destination.Library) && mutable.value.bot.selected != null) viewModelScope.launch { repository?.select(null) }
+        if ((destination.isHomeTab || destination == Destination.OverviewSearch) && mutable.value.bot.selected != null) viewModelScope.launch { repository?.select(null) }
         repository?.clearMemories(close = true)
         if (destination == Destination.Memories) searchMemories("", "")
         if (destination == Destination.Progress) openWorks()

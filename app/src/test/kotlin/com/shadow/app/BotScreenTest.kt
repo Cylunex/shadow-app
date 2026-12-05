@@ -711,6 +711,36 @@ class BotScreenTest {
         assertEquals(original, saved)
     }
 
+    @Test fun personaWithMissingActiveCardCanBeRecoveredBySelectingASavedCard() {
+        val draft = mutableStateOf(PersonaSettings("assistant", 1, "missing", true,
+            listOf(PersonaCard("default", "默认", "小影", "", true))))
+        compose.setContent { BotTheme { PersonaForm(draft.value, false, { draft.value = it }, {}, {}, {}, {}) } }
+        compose.onNodeWithText("保存人设").assertIsNotEnabled()
+        compose.onNodeWithText("默认").performClick()
+        assertEquals("default", draft.value.active)
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存人设"))
+        compose.onNodeWithText("保存人设").assertIsEnabled()
+    }
+
+    @Test fun collectingReferenceKeepsTheSourceRouteForBack() {
+        val vm = model()
+        compose.runOnUiThread {
+            val ref = ResourceRef("foliant.trade", "1")
+            val detail = Destination.Resource(ref, Destination.Chat)
+            for (source in listOf(Destination.Chat, detail, Destination.Ecosystem, Destination.Profile)) {
+                vm.navigate(source)
+                vm.collectReference("记录摘要")
+                assertEquals(Destination.Library, vm.state.value.destination)
+                assertEquals(source, vm.state.value.libraryOrigin)
+                vm.collectReference("更新摘要")
+                assertEquals(source, vm.state.value.libraryOrigin)
+                vm.navigate(vm.state.value.libraryOrigin)
+                assertEquals(source, vm.state.value.destination)
+                assertNull(vm.state.value.libraryIncomingText)
+            }
+        }
+    }
+
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi") fun contextLocatesAnchorAndPrependingPreservesReadingPosition() {
         val rows = (1..40).map { Message("$it", "user", "历史消息 $it：周末一起阅读。", now + it) }
         val page = mutableStateOf(MessageContextPage("host", "assistant", 0, MessageRef("20", "user"), rows, "older", "newer"))

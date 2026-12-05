@@ -35,7 +35,7 @@ private fun JSONObject.quoteRows(key: String): List<JSONObject> {
 private fun JSONObject.quoteLabel(key: String): String? = (opt(key) as? String)?.takeIf(String::isNotBlank)
 
 private fun JSONObject.quotePercent(): String {
-    val number = folioNumber("change_pct") ?: return "—"
+    val number = folioNumber("change_pct")?.roundedChange() ?: return "—"
     val value = number.investmentText()
     return when (number.signum()) {
         1 -> "+$value%"
@@ -123,7 +123,7 @@ private fun JSONObject.quotePercent(): String {
 }
 
 @Composable private fun IndexBreadth(rows: List<JSONObject>) {
-    val counts = remember(rows) { rows.groupingBy { it.folioNumber("change_pct")?.signum() }.eachCount() }
+    val counts = remember(rows) { rows.groupingBy { it.folioNumber("change_pct")?.roundedChange()?.signum() }.eachCount() }
     val categories = listOf(1 to "上涨", 0 to "持平", -1 to "下跌", null to "未提供")
     ShadowCard(padding = 14.dp) {
         Text("已收录指数 · ${rows.size}", style = MaterialTheme.typography.titleMedium)

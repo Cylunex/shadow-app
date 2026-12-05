@@ -7,19 +7,23 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
-internal data class FinanceStatsOptions(val months:Int=3,val scene:String="",val merchants:String="orders",val items:String="purchased_orders"){
+internal data class FinanceStatsOptions(
+    val months: Int = 3, val scene: String = "", val merchants: String = "orders",
+    val items: String = "purchased_orders", val currency: String = "CNY",
+) {
     init{
         require(months in setOf(1,3,6,12) && scene in financeScenes && merchants in merchantRanks && items in itemRanks)
+        require(Regex("[A-Z]{3}").matches(currency))
     }
     fun parameters()=buildString{
         if(scene.isNotEmpty())append("&scopes=").append(scene)
         append("&merchant_rank_by=").append(merchants).append("&item_rank_by=").append(items)
-        if(merchants!="orders" || items=="line_spend")append("&currency=CNY")
+        if (merchants != "orders" || items == "line_spend") append("&currency=").append(currency)
     }
 }
 internal val financeScenes=linkedMapOf("" to "全部","restaurant_delivery" to "餐饮外卖","grocery_delivery" to "商超到家","dine_in" to "到店餐饮","physical_retail" to "线下零售","drink_snack" to "饮品零食","unknown" to "待识别")
-internal val merchantRanks=linkedMapOf("orders" to "订单数","gross_spend" to "消费总额（CNY）","net_spend" to "退款后净额（CNY）")
-internal val itemRanks=linkedMapOf("purchased_orders" to "购买订单","confirmed_consumptions" to "实际食用","line_spend" to "购买金额（CNY）")
+internal val merchantRanks=linkedMapOf("orders" to "订单数","gross_spend" to "消费总额","net_spend" to "退款后净额")
+internal val itemRanks=linkedMapOf("purchased_orders" to "购买订单","confirmed_consumptions" to "实际食用","line_spend" to "购买金额")
 
 internal fun foreignCommand(mode:FinanceEdit,d:JSONObject):JournalCommand{
     fun str(key:String)=d.reviewText(key)?:error("请填写完整的交易和日期。")

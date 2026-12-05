@@ -81,10 +81,10 @@ internal data class OverviewReadings(val values: Map<Indicator, Reading>, val re
             val reading = if (!FoliantClient.configured) Reading(note = "暂无估值") else try {
                 val grant = FoliantClient.activeGrant(context)
                 if (grant == null) Reading(note = "登录后查看") else {
-                    val valuation = FoliantClient.read(context, "portfolio", grant.generation).optJSONObject("valuation")
-                    val amount = valuation?.folioNumber("total_mv")
-                    if (amount == null) Reading(note = "暂无估值快照") else Reading(amount.moneyText(), "元",
-                        shortDay(valuation.folioText("snap_date"))?.let { "估值截至 $it" } ?: "估值日期未提供")
+                    val valuation = FoliantClient.read(context, "portfolio", grant.generation).stockValuation()
+                    val amount = valuation.marketValue
+                    if (amount == null) Reading(note = "暂无估值") else Reading(amount.investmentAmount(), "元",
+                        valuation.marketNotes.joinToString(" · "))
                 }
             } catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) { Reading(note = domainReadError(error), failed = true) }

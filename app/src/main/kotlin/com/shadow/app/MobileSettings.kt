@@ -66,7 +66,10 @@ import kotlinx.coroutines.delay
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text(device.name + if (device.current) " · 本机" else "", style = MaterialTheme.typography.titleSmall)
-                    Text(if (device.active) "最近使用 ${date(device.lastSeenAt)} · 到期 ${date(device.expiresAt)}" else "已失效",
+                    Text(if (device.active) listOfNotNull(
+                        localTimestampLabel(device.lastSeenAt)?.let { "最近使用 $it" },
+                        localTimestampLabel(device.expiresAt)?.let { "到期 $it" },
+                    ).joinToString(" · ").ifBlank { "暂无会话时间" } else "已失效",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (device.active && confirmingDevice != device.id) TextButton(onClick = { confirmingDevice = device.id },
@@ -86,5 +89,4 @@ import kotlinx.coroutines.delay
     }
 }
 
-private fun date(at: Long) = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(at))
 private fun Context.activity(): Activity? = when (this) { is Activity -> this; is ContextWrapper -> baseContext.activity(); else -> null }

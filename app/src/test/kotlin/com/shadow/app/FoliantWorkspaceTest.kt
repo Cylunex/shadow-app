@@ -173,7 +173,7 @@ class FoliantWorkspaceTest {
                 .put("valuation_basis", "snapshot").put("valuation_date", "2026-11-20")
         }
         ui.setContent { BotTheme { HoldingPages("stocks", "", data, {}, {}, {}) } }
-        ui.onNodeWithText("盈亏按快照估算", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("组合快照市值（元）").assertIsDisplayed()
         ui.onNodeWithText("报价日盈亏（元）").assertDoesNotExist()
         ui.onNode(hasText("证券乙") and hasText("估 6", substring = true)).assertIsDisplayed()
     }
@@ -185,7 +185,7 @@ class FoliantWorkspaceTest {
                 "total_mv":1950.60,"confirmed_daily_pnl":2.6,"holdings":[{"code":"000001","name":"示例指数基金","shares":1500,"mv":1950.60},{"code":"000002","name":"基金乙","shares":12,
                 "mv":null,"state":"pending_disclosure","nav_date":"2026-11-18","unknown_cost_history":true}]}""")
             "funds/000002/history" -> JSONObject("""{"code":"000002","transaction_count":1,
-                "navs":[{"nav_date":"2026-11-18","unit_nav_kind":"confirmed","unit_nav":1.3456},{"nav_date":"2026-11-17","unit_nav_kind":"confirmed","unit_nav":null},
+                "navs":[{"nav_date":"2026-11-18","unit_nav_kind":"confirmed","unit_nav":1.3456,"acc_nav":2.3456},{"nav_date":"2026-11-17","unit_nav_kind":"confirmed","unit_nav":null},
                     {"nav_date":"2026-11-12","unit_nav_kind":"confirmed","unit_nav":1.312},{"nav_date":"2026-11-10","unit_nav_kind":"confirmed","unit_nav":1.32}],
                 "transactions":[{"txn_type":"申购","trade_date":"2026-10-10","amount":10,"history_status":"legacy_unverified"}]}""")
             "fund-plans" -> JSONObject("""{"plans":[{"id":4,"code":"000002","name":"基金乙","period":"weekly",
@@ -211,6 +211,10 @@ class FoliantWorkspaceTest {
         scroll("记录不足，暂不绘图")
         capture("基金历史净值")
         scroll("1.3456")
+        val rowTop = listOf("2026-11-18", "1.3456", "累计净值 2.3456").map { label ->
+            ui.onNodeWithText(label).getUnclippedBoundsInRoot().top
+        }
+        assertTrue(rowTop.zipWithNext().all { (upper, lower) -> upper < lower })
         scroll("1.3120")
         ui.onAllNodesWithText("1.3120").assertCountEquals(1)
         scroll("1.3200")
@@ -233,6 +237,25 @@ class FoliantWorkspaceTest {
         back()
         scroll("基金持仓")
         ui.onNodeWithText("持仓").assertIsSelected()
+    }
+
+    @Test fun stockValuationUsesQuotesAndMatchingSnapshotsAndShowsCoverageForUnknownRows() {
+        val data = JSONObject("""{"holdings_count":3,"valuation":{"total_mv":900,"snap_date":"2026-11-30"},"holdings":[
+            {"code":"111111","valuation_basis":"quote","quote_as_of":"2026-12-01T07:00:00Z","mv":200,"today_pnl":12},
+            {"code":"222222","valuation_basis":"snapshot","valuation_date":"2026-11-30","mv":150},{"code":"333333"}]}""")
+        val partial = data.stockValuation()
+        assertEquals(350.toBigDecimal(), partial.marketValue)
+        assertEquals("已估值持仓市值", partial.marketLabel)
+        assertTrue("已估值 2/3 只" in partial.marketNotes)
+        assertEquals(12.toBigDecimal(), partial.dailyPnl)
+        assertEquals("已报价日盈亏", partial.dailyLabel)
+        data.getJSONArray("holdings").getJSONObject(2).put("mv", 50).put("valuation_basis", "quote")
+            .put("quote_as_of", "2026-11-30T07:00:00Z").put("today_pnl", 1)
+        val complete = data.stockValuation()
+        assertEquals(400.toBigDecimal(), complete.marketValue)
+        assertEquals("组合市值", complete.marketLabel)
+        assertTrue("报价日期不一" in complete.marketNotes)
+        assertEquals(null, complete.dailyPnl)
     }
     @Test fun pendingInstallmentWithNoMatchingPlanRetainsItsOwnCode() {
         val data = JSONObject("""{"plans":[{"id":2,"code":"000002","name":"另一只基金","enabled":1}],

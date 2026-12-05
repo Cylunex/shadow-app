@@ -40,7 +40,7 @@ internal fun LazyListScope.dayDetailFacts(target: DayRecordTarget, detail: DayRe
     val lead = when (target.kind) {
         "observation", "measurement" -> take("测量值")
         "daily_activity" -> take("步数")?.let { "$it 步" }
-        "sleep_session" -> take("总时长（分钟）")?.let { "记录时段 $it 分钟" }
+        "sleep_session" -> durationLabel(take("总时长（分钟）"))?.let { "记录时段 $it" }
         "habit_log" -> take("完成次数")?.let { "$it 次" }
         "service_card_use" -> take("使用量")
         else -> null
@@ -53,7 +53,8 @@ internal fun LazyListScope.dayDetailFacts(target: DayRecordTarget, detail: DayRe
                 com.shadow.app.MarkTile(mark, 40.dp)
                 Column(Modifier.weight(1f)) {
                     DataCaption(recordKindTitle(target.kind) ?: "生活记录")
-                    Text(detail.title, style = MaterialTheme.typography.headlineSmall)
+                    Text(if (target.kind == "activity_capture" && androidPackage.matches(detail.title)) lifeApplicationName(detail.title)
+                        else detail.title, style = MaterialTheme.typography.headlineSmall)
                 }
             }
             if (money != null) com.shadow.app.RecordAmount(money.first, money.second, mark)
@@ -119,7 +120,7 @@ internal fun LazyListScope.dayDetailFacts(target: DayRecordTarget, detail: DayRe
     items(remaining) { (label, value) ->
         if (label in setOf("备注", "内容", "批注", "说明", "目标", "计划目标")) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { DataCaption(label); SelectionContainer { Text(value) } }
-        } else LabelValue(label, value)
+        } else LabelValue(label, if (label == "应用") lifeApplicationName(value) else value)
     }
 }
 

@@ -180,6 +180,7 @@ class FoliantHistoryTest {
             .put("snap_date", day).put("total_mv", value).put("total_cost", cost ?: JSONObject.NULL)
             .put("pnl_pct", if (cost == null) JSONObject.NULL else 0.08).put("n_stocks", 3).put("daily_mv_change", change)
         val data = JSONObject().put("currency","CNY").put("records", JSONArray(listOf(
+            point("2026-12-01", "1400", "1100", 25),
             point("2026-09-05", "1000", null, 0),
             point("2026-11-15", "1290", "1100", 41),
             point("2026-12-01", "1450", "1180", 60))))
@@ -230,28 +231,29 @@ class FoliantHistoryTest {
         chart.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
             "2026-11-25 · 市值 1,360.00 元"))
         ui.onNodeWithText("1,360.00 元").assertIsDisplayed()
-        ui.onNodeWithText("虚线表示两笔记录之间缺少数据").assertDoesNotExist()
+        ui.onNodeWithText("虚线跨过该指标无数值的记录").assertDoesNotExist()
         capture("估值连续面积")
         ui.onNodeWithContentDescription("选择趋势指标").performScrollTo().performClick()
         ui.onNodeWithText("持仓成本").performClick()
         ui.onNodeWithText("所选区间暂无持仓成本记录").assertExists()
     }
 
-    @Test fun snapshotTrendJoinsWeekendsAndRetainsWeekdayGaps() {
-        val friday = java.time.LocalDate.parse("2026-11-27")
-        val monday = friday.plusDays(3)
-        assertTrue(investmentDatesAreAdjacent(friday, monday, skipWeekends = true))
-        assertFalse(investmentDatesAreAdjacent(friday, monday, skipWeekends = false))
-        assertFalse(investmentDatesAreAdjacent(friday, monday.plusDays(1), skipWeekends = true))
-
-        val points = listOf(friday, monday, monday.plusDays(1), monday.plusDays(3))
-            .mapIndexed { index, date -> date to (index + 1).toBigDecimal() }
-        ui.setContent { BotTheme { DatedInvestmentChart(points, "市值", " 元", skipWeekends = true) } }
+    @Test fun snapshotTrendConnectsHolidayDatesAndMarksOnlyExplicitEmptyValues() {
+        val dates = listOf("2026-09-30", "2026-10-08", "2026-10-09", "2026-10-12", "2026-10-13")
+            .map(java.time.LocalDate::parse)
+        val values = listOf(1, 2, 3, 4, 5).map { it.toBigDecimal() }
+        val points = dates.zip(values)
+        val emptyDate = androidx.compose.runtime.mutableStateOf<java.time.LocalDate?>(null)
+        ui.setContent { BotTheme {
+            DatedInvestmentChart(points.map { (day, value) -> day to value.takeUnless { day == emptyDate.value } }, "市值", " 元")
+        } }
+        ui.onNodeWithText("虚线跨过该指标无数值的记录").assertDoesNotExist()
+        ui.runOnIdle { emptyDate.value = dates[2] }
         val chart = ui.onNode(hasContentDescription("市值趋势", substring = true))
         chart.performTouchInput { swipe(centerRight, centerLeft, durationMillis = 450) }
         chart.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
-            "2026-11-27 · 市值 1 元"))
-        ui.onNodeWithText("虚线表示两笔记录之间缺少数据").assertIsDisplayed()
+            "2026-09-30 · 市值 1 元"))
+        ui.onNodeWithText("虚线跨过该指标无数值的记录").assertIsDisplayed()
     }
 
     @Test fun lossChartKeepsZeroAsReferenceAndLabelsItsActualHigh() {

@@ -19,8 +19,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import java.math.MathContext
+import java.math.RoundingMode
 
-@Composable internal fun investmentChangeColor(value: BigDecimal?): Color = investmentDirectionColor(value?.signum())
+internal fun BigDecimal.roundedChange() = setScale(2, RoundingMode.HALF_UP)
+
+@Composable internal fun investmentChangeColor(value: BigDecimal?): Color = investmentDirectionColor(value?.roundedChange()?.signum())
 
 @Composable internal fun investmentDirectionColor(sign: Int?): Color {
     val colors = MaterialTheme.colorScheme
