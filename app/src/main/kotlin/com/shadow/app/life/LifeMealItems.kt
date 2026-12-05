@@ -9,6 +9,20 @@ internal val nutrientFields = linkedMapOf("amount_g" to "净重（克）", "ener
     "protein_g" to "蛋白质（克）", "carb_g" to "碳水化合物（克）", "fat_g" to "脂肪（克）",
     "fiber_g" to "膳食纤维（克）", "sodium_mg" to "钠（毫克）", "calcium_mg" to "钙（毫克）", "iron_mg" to "铁（毫克）",
     "consumed_fraction" to "实际食用比例（0～1）")
+internal fun mealConsumptionPercent(row: JSONObject): String =
+    if (row.has("consumed_percent")) row.optString("consumed_percent")
+    else row.mealText("consumed_fraction")?.toBigDecimalOrNull()?.movePointRight(2)?.stripTrailingZeros()?.toPlainString().orEmpty()
+
+private fun mealConsumptionFraction(row: JSONObject): String? {
+    if (!row.has("consumed_percent")) return row.mealText("consumed_fraction")
+    val raw = row.optString("consumed_percent").trim()
+    if (raw.isEmpty()) return null
+    val percentage = raw.toBigDecimalOrNull()
+    require(raw.matches(Regex("""[0-9]{1,3}(?:\.[0-9]{1,4})?""")) &&
+        percentage != null && percentage <= 100.toBigDecimal()) { "实际食用比例应在 0% 到 100% 之间，最多四位小数。" }
+    return percentage.movePointLeft(2).stripTrailingZeros().toPlainString()
+}
+
 internal val mealPaymentMethods = linkedMapOf("" to "未填写", "alipay" to "支付宝", "wechat" to "微信", "bank_card" to "银行卡",
     "cash" to "现金", "bank_transfer" to "转账", "jd_pay" to "京东支付", "jd_baitiao" to "京东白条",
     "huabei" to "花呗", "gift_card" to "礼品卡", "mixed" to "组合支付", "other" to "其他")
@@ -76,7 +90,7 @@ internal fun mealFoodInput(draft: JSONObject): JSONObject {
     require((quantity == null) == (unit == null) && unit.orEmpty().length <= 32) { "份量和单位须一起填写，单位最多 32 字。" }
     if (unit != null) result.put("unit", unit)
     for (field in listOf("quantity") + nutrientFields.keys) {
-        val raw = draft.mealText(field) ?: continue
+        val raw = (if (field == "consumed_fraction") mealConsumptionFraction(draft) else draft.mealText(field)) ?: continue
         val label = nutrientFields[field] ?: "份量"
         require(raw.matches(Regex("[0-9]{1,18}(?:\\.[0-9]{1,6})?"))) { "$label 须为非负数，最多六位小数。" }
         val value = raw.toBigDecimal()
@@ -142,7 +156,7 @@ internal fun mealItemsCommand(mode: MealAction, draft: JSONObject): JournalComma
             val edited = draft.getJSONArray("foods").getJSONObject(0)
             val before = JSONObject(draft.getString("originalFood"))
             if (draft.optBoolean("fractionOnly")) {
-                val fraction = edited.mealText("consumed_fraction") ?: throw IllegalArgumentException("请填写食用比例。")
+                val fraction = mealConsumptionFraction(edited) ?: throw IllegalArgumentException("请填写食用比例。")
                 val validated = mealFoodInput(JSONObject().put("name", "比例").put("consumed_fraction", fraction))
                 require(before.mealText("consumed_fraction")?.toBigDecimalOrNull() != validated.getString("consumed_fraction").toBigDecimal()) { "食用比例没有变化。" }
                 input.put("consumed_fraction", validated.getString("consumed_fraction"))

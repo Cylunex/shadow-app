@@ -51,13 +51,22 @@ internal class FinanceModel(application:Application,private val saved:SavedState
     private var observation:Job?=null
     private fun fail(e:Exception){error=e.message?:"请检查连接后重试。";busy=false}
 
+    val draftChanged get() = draft?.let { it.toString() != saved.get<String>("initialDraft") } == true
+
     fun reload(){
-        work?.cancel();observation?.cancel();owner=null;page=null;receipt=null;error=null;busy=true
+        if (edit != null && work?.isActive == true) return
+        work?.cancel();error=null;busy=true
         work=viewModelScope.launch { try {
             val session=withContext(Dispatchers.IO){queue.active()}
-            check(session!=null&&session.accountId==saved.get<String>("owner")&&session.subjectId==saved.get<String>("subject")&&session.generation==saved.get<Long>("generation")){"生活账号已切换，请从当前账号重新打开账本。"}
+            val valid = session!=null&&session.accountId==saved.get<String>("owner")&&session.subjectId==saved.get<String>("subject")&&session.generation==saved.get<Long>("generation")
+            if (!valid) {
+                observation?.cancel(); owner = null; page = null; receipt = null
+                error("生活账号已切换，请从当前账号重新打开账本。")
+            }
+            checkNotNull(session)
             owner=session
-            if(edit!=null)observe(session) else{
+            if(edit!=null && observation?.isActive != true)observe(session)
+            else if(edit!=null)busy=false else{
                 val data=FinanceStore(app,session).read(section,period,zone,id,query,saved.get<String>("cursor"),saved.get<String>("before"),saved.get<String>("parent"),category,stats,comparableOnly)
                 page=data
                 if(id!=null)data.period?.let{period=it;saved["date"]=it.atDay(1).toString()}
@@ -75,7 +84,7 @@ internal class FinanceModel(application:Application,private val saved:SavedState
         val date=if(YearMonth.from(today)==period)today else period.atDay(1)
         val data=financeDraft(mode,period,date,zone,record,use)
         if(mode==FinanceEdit.Occurrence)page?.body?.reviewRows("recurring_plans")?.firstOrNull {it.getString("id")==record?.getString("plan_id")}?.let{data.put("time_zone",it.getString("time_zone"))}
-        edit=mode;saved["edit"]=mode.name;draft=data;saved["draft"]=data.toString();saved["command"]=journalCommandId(UUID.randomUUID().toString())
+        edit=mode;saved["edit"]=mode.name;draft=data;saved["draft"]=data.toString(); saved["initialDraft"] = draft.toString();saved["command"]=journalCommandId(UUID.randomUUID().toString())
         observe(requireNotNull(owner))
     }
     fun change(key:String,value:Any?){

@@ -50,8 +50,7 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
             .putExtra("date",date.toString()).putExtra("owner",owner.accountId).putExtra("subject",owner.subjectId).putExtra("generation",owner.generation)
     }
     private var visible by mutableIntStateOf(0)
-    override fun onResume(){super.onResume();visible=kotlin.math.abs(visible)+1}
-    override fun onPause(){visible=-kotlin.math.abs(visible);super.onPause()}
+    override fun onResume(){super.onResume();visible++}
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState);enableEdgeToEdge();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val app=application as ShadowApp
@@ -61,16 +60,17 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
             WatchLifeBrowseOwner(app) { if (visible > 0) visible++ }
             val launch=rememberLifeChildLauncher(this)
             val retained=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-            var owner by remember(visible){mutableStateOf<ProductSession?>(null)}
-            var authError by remember(visible){mutableStateOf<String?>(null)}
+            var owner by remember{mutableStateOf<ProductSession?>(null)}
+            var authError by remember{mutableStateOf<String?>(null)}
             LaunchedEffect(visible){
                 if(visible<=0)return@LaunchedEffect
                 try{
+                    authError = null
                     val active=withContext(Dispatchers.IO){app.sessions.active()}
                     check(active!=null && active.accountId==intent.getStringExtra("owner") && active.subjectId==intent.getStringExtra("subject")
                         && active.generation==intent.getLongExtra("generation",-1)){"生活账号已经切换，请从当前账号打开全部功能。"}
                     owner=active
-                }catch(c:CancellationException){throw c}catch(e:Exception){authError=e.message}
+                }catch(c:CancellationException){throw c}catch(e:Exception){owner = null; authError=e.message}
             }
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background){
                 val session=owner

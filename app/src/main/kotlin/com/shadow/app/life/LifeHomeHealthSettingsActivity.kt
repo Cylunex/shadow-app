@@ -36,29 +36,31 @@ class LifeHomeHealthSettingsActivity:ComponentActivity(){
             .putExtra("metric",metric).putExtra("unit",unit)
     }
     private var visit by mutableIntStateOf(0)
-    override fun onResume(){super.onResume();visit=kotlin.math.abs(visit)+1}
-    override fun onPause(){visit=-kotlin.math.abs(visit);super.onPause()}
+    override fun onResume(){super.onResume();visit++}
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState);enableEdgeToEdge();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val app=application as ShadowApp
         setContent{BotTheme{
-            var store by remember(visit){mutableStateOf<HomeHealthPreferences?>(null)}
-            var setting by remember(visit){mutableStateOf<HomeHealthSettings?>(null)}
+            var store by remember{mutableStateOf<HomeHealthPreferences?>(null)}
+            var setting by remember{mutableStateOf<HomeHealthSettings?>(null)}
             var choice by rememberSaveable{mutableStateOf(intent.getStringExtra("metric"))}
-            var error by remember(visit){mutableStateOf<String?>(null)}
+            var error by remember{mutableStateOf<String?>(null)}
             var saving by remember{mutableStateOf(false)}
             val scope=rememberCoroutineScope()
             LaunchedEffect(visit){if(visit<=0)return@LaunchedEffect
                 try{
+                    error = null
                     val session=withContext(Dispatchers.IO){app.sessions.active()}
                     check(session!=null && session.accountId==intent.getStringExtra("owner") && session.subjectId==intent.getStringExtra("subject") && session.generation==intent.getLongExtra("generation",-1)){"生活账号已变化，请重新打开设置。"}
                     val prefs=HomeHealthPreferences(app,session)
                     val data=withContext(Dispatchers.IO){prefs.read()}
                     app.checkLifeAccount(session);setting=data;store=prefs
-                }catch(c:CancellationException){throw c}catch(e:Exception){error=e.message ?: "无法读取健康展示偏好。"}
+                }catch(c:CancellationException){throw c}catch(e:Exception){store = null; setting = null; error=e.message ?: "无法读取健康展示偏好。"}
             }
-            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)){
-                LifePageHeading("健康指标与参考目标", { if (choice != null) choice = null else finish() })
+            val back = { if (choice != null) choice = null else finish() }
+            androidx.activity.compose.BackHandler(choice != null, back)
+            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(16.dp)){
+                LifePageHeading("健康指标与参考目标", back)
                 error?.let { JournalError(it) { visit++ } }
                 val data=setting;val prefs=store
                 if(data==null || prefs==null){if(error==null)LinearProgressIndicator(Modifier.fillMaxWidth())}

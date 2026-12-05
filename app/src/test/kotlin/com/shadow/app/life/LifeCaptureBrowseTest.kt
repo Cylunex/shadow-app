@@ -261,7 +261,7 @@ class LifeCaptureBrowseTest {
                 scenario.moveToState(Lifecycle.State.RESUMED)
                 awaitText("第二段阅读")
                 ui.onNodeWithText("第二段阅读").assertIsDisplayed()
-                assertEquals(4, reads.get())
+                assertEquals(2, reads.get())
 
                 val list = ui.onNode(hasScrollToIndexAction())
                 list.performScrollToNode(hasText("更多搜索结果"))
@@ -274,7 +274,7 @@ class LifeCaptureBrowseTest {
                 ui.onNodeWithText("重新读取").performScrollTo().performClick()
                 awaitText("这个范围内没有匹配的来源。")
                 assertEquals(2, thirdAttempts.get())
-                assertEquals(7, reads.get())
+                assertEquals(5, reads.get())
                 ui.onNodeWithContentDescription("返回").performClick()
                 ui.onNodeWithText("资料与餐食").performScrollTo().performClick()
                 ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("当天没有可见的截图资料。"))

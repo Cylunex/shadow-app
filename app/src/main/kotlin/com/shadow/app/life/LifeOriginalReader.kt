@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -177,20 +178,24 @@ private fun renderOriginal(file: OriginalFile, mime: String, page: Int): Origina
     onReadPage: ((LibraryAction, Int, Int) -> Unit)? = null) {
     BackHandler(onBack = onBack)
     var page by rememberSaveable(asset.id, initialPage) { mutableIntStateOf(initialPage.coerceAtLeast(1) - 1) }
-    var output by remember(asset) { mutableStateOf<OriginalPage?>(null) }
+    var output by remember(asset, owner.accountId, owner.subjectId, owner.generation) { mutableStateOf<OriginalPage?>(null) }
+    var renderedPage by remember(asset, owner.generation) { mutableIntStateOf(-1) }
     var error by remember(asset) { mutableStateOf<String?>(null) }
     var attempt by remember(asset) { mutableIntStateOf(0) }
     val canPreview = asset.mime == "application/pdf" || asset.mime.startsWith("image/")
     LaunchedEffect(asset, owner.accountId, owner.subjectId, owner.generation, attempt) {
         if (!canPreview) return@LaunchedEffect
-        error = null
-        try {
-            snapshotFlow { page }.collect { number ->
-                output = null
+        snapshotFlow { page }.collectLatest { number ->
+            error = null
+            try {
                 output = cache.use(app, owner, asset) { file -> renderOriginal(file, asset.mime, number) }
+                renderedPage = number
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (e: Exception) {
+                output = null
+                error = (e as? IllegalStateException)?.message ?: "无法预览原件，可尝试保存。"
             }
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (e: Exception) { error = (e as? IllegalStateException)?.message ?: "无法预览原件，可尝试保存。" }
+        }
     }
     Column(Modifier.safeDrawingPadding().fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         LifePageHeading("资料原件", onBack, "返回资料", scroll = null) {
@@ -224,14 +229,15 @@ private fun renderOriginal(file: OriginalFile, mime: String, page: Int): Origina
                                 offset = Offset.Zero
                             })
                         }) {
-                        Image(current.bitmap.asImageBitmap(), "原件第 ${page + 1} 页", Modifier.fillMaxSize().graphicsLayer {
+                        Image(current.bitmap.asImageBitmap(), "原件第 ${renderedPage + 1} 页", Modifier.fillMaxSize().graphicsLayer {
                             scaleX = zoom; scaleY = zoom
                             translationX = offset.x; translationY = offset.y
                         })
                     }
+                    if (page != renderedPage) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (asset.mime == "application/pdf" && onReadPage != null) Row {
-                        TextButton(onClick = { onReadPage(LibraryAction.Position, page + 1, current.pages) }) { Text("保存阅读位置") }
-                        TextButton(onClick = { onReadPage(LibraryAction.Note, page + 1, current.pages) }) { Text("写本页笔记") }
+                        TextButton(onClick = { onReadPage(LibraryAction.Position, page + 1, current.pages) }, enabled = page == renderedPage) { Text("保存阅读位置") }
+                        TextButton(onClick = { onReadPage(LibraryAction.Note, page + 1, current.pages) }, enabled = page == renderedPage) { Text("写本页笔记") }
                     }
                     if (current.pages > 1) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { page-- }, enabled = page > 0) { Text("上一页") }

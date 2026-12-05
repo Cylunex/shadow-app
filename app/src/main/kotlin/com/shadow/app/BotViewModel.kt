@@ -699,6 +699,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         val anchor = mutable.value.bot.messageContext?.anchor ?: return
         viewModelScope.launch { repository?.openMessageContext(anchor) }
     }
+    fun clearMessageSearch() { repository?.clearMessageSearch() }
     fun searchMessages(query: String, more: Boolean = false) { viewModelScope.launch { repository?.searchMessages(query.trim(), more) } }
     fun refresh() {
         if (mutable.value.connecting) return
@@ -881,6 +882,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         if (repository?.state?.value?.browser?.active != true) repository?.beginBrowser()
         viewModelScope.launch { repository?.loadBrowser() }
     }
+    fun closeBrowserPage() { repository?.closeBrowserPage() }
     fun reloadBrowser() { viewModelScope.launch { repository?.loadBrowser() } }
     fun inspectBrowser(session: BrowserSession) { viewModelScope.launch { repository?.inspectBrowser(session) } }
     fun actBrowser(view: BrowserView, action: String, ref: String? = null, text: String? = null) {

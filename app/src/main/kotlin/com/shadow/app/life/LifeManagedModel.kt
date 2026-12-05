@@ -78,12 +78,7 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
 
     fun foreground() {
         check?.cancel()
-        work?.cancel()
-        observation?.cancel()
-        owner = null
         error = null
-        ready = false
-        busy = false
         check = viewModelScope.launch {
             try {
                 requireNotNull(collection) { "管理入口无效。" }
@@ -93,14 +88,19 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
                     "生活账号已切换，请从当前账号重新打开。"
                 }
                 owner = session
+                if (busy) return@launch
                 if (mode != null && draftId != null) {
                     if (inlineMilestone != null && row == null) row = base
-                    observe(session)
+                    if (observation?.isActive != true) observe(session)
                 }
                 else if (recordId != null) refresh()
                 else begin(if (collection == LifeCollection.Items) ManagedEdit.Item else ManagedEdit.Project)
             } catch (cancel: CancellationException) { throw cancel }
-            catch (e: Exception) { owner = null; error = describe(e) }
+            catch (e: Exception) {
+                work?.cancel(); observation?.cancel()
+                owner = null; row = null; ready = false; busy = false
+                error = describe(e)
+            }
         }
     }
 

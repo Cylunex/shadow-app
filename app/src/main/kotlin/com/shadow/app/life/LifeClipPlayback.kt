@@ -47,73 +47,137 @@ internal suspend fun <T> useLifeOriginal(app:ShadowApp, owner:ProductSession, as
     }
 }
 
-@Composable internal fun LifeClipPlayback(app:ShadowApp, owner:ProductSession, row:JSONObject) {
+@Composable internal fun LifeClipPlayback(app: ShadowApp, owner: ProductSession, row: JSONObject) {
     val asset = row.opt("asset_version_id") as? String
     if (asset == null) { Text("原录音已不可用"); return }
+    val start = row.getInt("start_ms")
+    val end = row.getInt("end_ms")
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var request by remember(row, owner) { mutableStateOf<Long?>(null) }
-    var progress by remember(row, owner) { mutableStateOf<Float?>(null) }
-    var error by remember(row, owner) { mutableStateOf<String?>(null) }
-    DisposableEffect(lifecycle,row) {
-        val stop = LifecycleEventObserver { _,event -> if (event == Lifecycle.Event.ON_PAUSE) request = null }
-        lifecycle.addObserver(stop)
-        onDispose { lifecycle.removeObserver(stop) }
-    }
-    LaunchedEffect(request, owner, row) {
-        val started = request ?: return@LaunchedEffect
-        val player = MediaPlayer()
-        try {
-            useLifeOriginal(app,owner,asset,512L*1024*1024) { tmp -> player.setDataSource(tmp.contents.fd); player.prepare() }
-            val start = row.getInt("start_ms")
-            val end = row.getInt("end_ms")
-            require(start in 0 until end && start < player.duration) { "片段范围已失效。" }
-            val ready = CompletableDeferred<Unit>()
-            player.setOnSeekCompleteListener { ready.complete(Unit) }
-            if (start > 0) {
-                player.seekTo(start.toLong(), MediaPlayer.SEEK_CLOSEST)
-                withTimeout(8000) { ready.await() }
+    key(owner.accountId, owner.subjectId, owner.generation, asset, start, end) {
+        var requested by remember { mutableStateOf(false) }
+        var playing by remember { mutableStateOf(false) }
+        var player by remember { mutableStateOf<MediaPlayer?>(null) }
+        var stopAt by remember { mutableIntStateOf(end) }
+        var position by remember { mutableIntStateOf(start) }
+        var scrub by remember { mutableFloatStateOf(-1f) }
+        var seekTo by remember { mutableStateOf<Int?>(null) }
+        var error by remember { mutableStateOf<String?>(null) }
+        DisposableEffect(lifecycle) {
+            val stop = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_PAUSE) {
+                    playing = false
+                    requested = false
+                }
             }
-            app.checkLifeAccount(owner)
-            val stopAt = minOf(end, player.duration)
-            player.start()
-            progress = 0f
-            while (player.isPlaying && player.currentPosition < stopAt) {
-                val position = player.currentPosition
-                progress = ((position - start).toFloat() / (stopAt - start)).coerceIn(0f, 1f)
-                delay((stopAt - position).toLong().coerceIn(1, 200))
-                app.checkLifeAccount(owner)
+            lifecycle.addObserver(stop)
+            onDispose { lifecycle.removeObserver(stop) }
+        }
+        WatchLifeBrowseOwner(app) { playing = false; requested = false }
+        LaunchedEffect(requested) {
+            if (!requested) return@LaunchedEffect
+            val media = MediaPlayer()
+            try {
+                useLifeOriginal(app, owner, asset, 512L * 1024 * 1024) { file ->
+                    media.setDataSource(file.contents.fd)
+                    media.prepare()
+                }
+                check(start in 0 until end && start < media.duration) { "片段范围已失效。" }
+                stopAt = minOf(end, media.duration)
+                position = start
+                seekTo = start
+                player = media
+                awaitCancellation()
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (failure: Exception) {
+                error = failure.message ?: "无法播放精选录音。"
+                requested = false
+                playing = false
+            } finally {
+                player = null
+                media.release()
             }
-        } catch (cancel:CancellationException) { throw cancel }
-        catch (e:Exception) { error = e.message ?: "无法播放精选录音。" }
-        finally {
-            player.release()
-            if (request == started) request = null
         }
-    }
-    ShadowCard(padding = 12.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(when {
-                request == null -> "原音选段"
-                progress == null -> "正在校验原音…"
-                else -> "正在播放"
-            }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-            TextButton(onClick = {
-                error = null
-                progress = null
-                request = if (request == null) System.nanoTime() else null
-            }) { Text(if (request == null) "播放选段" else "停止播放") }
+        LaunchedEffect(player, playing, seekTo) {
+            val media = player ?: return@LaunchedEffect
+            val offset = seekTo
+            try {
+                if (media.isPlaying) media.pause()
+                if (offset != null) {
+                    val ready = CompletableDeferred<Unit>()
+                    media.setOnSeekCompleteListener { ready.complete(Unit) }
+                    try {
+                        media.seekTo(offset.toLong(), MediaPlayer.SEEK_CLOSEST)
+                        withTimeout(8_000) { ready.await() }
+                    } finally {
+                        media.setOnSeekCompleteListener(null)
+                    }
+                    position = offset
+                    seekTo = null
+                    return@LaunchedEffect
+                }
+                if (!playing) return@LaunchedEffect
+                withContext(Dispatchers.IO) { app.checkLifeAccount(owner) }
+                media.start()
+                while (media.isPlaying) {
+                    position = media.currentPosition.coerceIn(start, stopAt)
+                    if (position >= stopAt) break
+                    delay((stopAt - position).toLong().coerceIn(1L, 100L))
+                }
+                if (media.isPlaying) media.pause()
+                position = stopAt
+                playing = false
+            } catch (_: TimeoutCancellationException) {
+                error = "无法定位这段录音，请重试。"
+                requested = false
+                playing = false
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (failure: Exception) {
+                error = failure.message ?: "无法播放精选录音。"
+                requested = false
+                playing = false
+            }
         }
-        if (request != null) {
-            val position = progress
-            if (position == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-            else {
-                LinearProgressIndicator(progress = { position }, modifier = Modifier.fillMaxWidth(), drawStopIndicator = {})
-                val seconds = (row.getInt("end_ms") - row.getInt("start_ms")).coerceAtLeast(0) / 1000
-                fun stamp(value: Int) = "%d:%02d".format(value / 60, value % 60)
-                Text("${stamp((position * seconds).toInt())} / ${stamp(seconds)}",
+        val loading = requested && player == null
+        ShadowCard(padding = 12.dp) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (loading) "正在校验原音…" else "原音选段", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                TextButton(onClick = {
+                    error = null
+                    when {
+                        loading -> { requested = false; playing = false }
+                        playing -> playing = false
+                        else -> {
+                            if (position >= stopAt) seekTo = start
+                            requested = true
+                            playing = true
+                        }
+                    }
+                }) { Text(when { loading -> "取消"; playing -> "暂停"; player != null && position < stopAt -> "继续播放"; else -> "播放选段" }) }
+            }
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (player != null) {
+                Slider(value = if (scrub >= 0f) scrub else position.toFloat(),
+                    onValueChange = { scrub = it },
+                    onValueChangeFinished = {
+                        if (scrub >= 0f) {
+                            val selected = scrub.toInt().coerceIn(start, stopAt)
+                            position = selected
+                            if (selected == stopAt) playing = false
+                            seekTo = selected
+                            scrub = -1f
+                        }
+                    }, valueRange = start.toFloat()..stopAt.toFloat(), modifier = Modifier.fillMaxWidth())
+                val duration = stopAt - start
+                Text("${clipTime((if (scrub >= 0f) scrub.toInt() else position) - start, duration)} / ${clipTime(duration, duration)}",
                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
             }
         }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
-    error?.let { Text(it,color = MaterialTheme.colorScheme.error) }
+}
+
+private fun clipTime(positionMs: Int, durationMs: Int): String {
+    val seconds = positionMs.coerceAtLeast(0) / 1000
+    return if (durationMs < 1000) "%.1f 秒".format(positionMs.coerceAtLeast(0) / 1000f)
+    else "%d:%02d".format(seconds / 60, seconds % 60)
 }

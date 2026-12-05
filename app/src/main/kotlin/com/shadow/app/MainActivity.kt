@@ -158,7 +158,7 @@ class MainActivity : ComponentActivity() {
     val chatListState = remember(state.baseUrl, state.bot.selected, state.bot.projectDirectory?.connectionId) { LazyListState() }
     val searchListState = rememberLazyListState()
     val workListState = rememberLazyListState()
-    LaunchedEffect(state.bot.selected, state.bot.workBrowser.query, state.bot.workBrowser.status, state.bot.workBrowser.revision) { workListState.scrollToItem(0) }
+    LaunchedEffect(state.bot.selected, state.bot.workBrowser.query, state.bot.workBrowser.status) { workListState.scrollToItem(0) }
     LaunchedEffect(state.bot.selected, state.bot.searchQuery) { searchListState.scrollToItem(0) }
     val role = state.bot.roles.find { it.id == state.bot.selected }
     val parent = when (val destination = state.destination) {
@@ -179,8 +179,11 @@ class MainActivity : ComponentActivity() {
         else -> Destination.Conversations
     }
     val back = {
-        if (state.destination == Destination.Memories && state.bot.memoryBrowser.detail != null) vm.closeMemory()
-        else vm.navigate(parent)
+        when {
+            state.destination == Destination.Memories && state.bot.memoryBrowser.detail != null -> vm.closeMemory()
+            state.destination == Destination.Browser && state.bot.currentBrowserPage != null -> vm.closeBrowserPage()
+            else -> vm.navigate(parent)
+        }
     }
     var lastPage by remember { mutableStateOf<Pair<Destination, Destination>?>(null) }
     val direction = remember(state.destination) {
@@ -200,7 +203,7 @@ class MainActivity : ComponentActivity() {
     }
     val investmentIdentity by FoliantClient.identityChanges.collectAsState()
     val frameScope = listOf(vm.overviewSessionKey, investmentIdentity, state.bot.projectDirectory,
-        state.connecting, state.bot.connected, state.bot.offline, state.bot.needsLogin, state.bot.syncIssue)
+        state.bot.needsLogin)
     val resource = state.destination as? Destination.Resource
     val nativeResource = resource != null &&
         !(resource.ref.kind == "foliant.trade" && '_' in resource.ref.id && FoliantClient.configured)
@@ -310,7 +313,7 @@ class MainActivity : ComponentActivity() {
                     is Destination.Resource -> if (nativeResource) ResourceScreen(state, vm, destination.ref, back, projectBrowser::refresh)
                         else FoliantScreen(vm, destination.ref.id)
                     Destination.Library -> PersonalLibraryScreen(vm::discussInAssistant, state.libraryIncomingText, vm::libraryTextHandled, onBack = back)
-                    Destination.Conversations -> Contacts(state, vm)
+                    Destination.Conversations -> overviewPages.SaveableStateProvider("contacts-" + vm.overviewSessionKey) { Contacts(state, vm) }
                     Destination.Chat -> key(state.bot.selected) { Chat(state, vm, chatListState) }
                     Destination.Settings -> Settings(state, vm)
                     Destination.CreateRole -> CreateRole(state, vm)

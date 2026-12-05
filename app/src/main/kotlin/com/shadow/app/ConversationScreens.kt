@@ -222,8 +222,8 @@ import kotlinx.coroutines.launch
         snapshotFlow { scroll.isScrollInProgress to (scroll.firstVisibleItemIndex == 0 && scroll.firstVisibleItemScrollOffset < 120) }
             .distinctUntilChanged().collect { (scrolling, nearLatest) -> if (scrolling) followingLatest = nearLatest }
     }
-    LaunchedEffect(bot.messages.lastOrNull()?.id, pending.lastOrNull()?.id) {
-        if (followingLatest && (messages.isNotEmpty() || pending.isNotEmpty())) scroll.scrollToItem(0)
+    LaunchedEffect(bot.messages.lastOrNull()?.id, pending.lastOrNull()?.id, bot.liveReply?.id, bot.liveReply?.text?.length) {
+        if (followingLatest && (messages.isNotEmpty() || pending.isNotEmpty() || bot.liveReply != null)) scroll.scrollToItem(0)
     }
     Column(Modifier.fillMaxSize()) {
         if (bot.offline) Text("离线副本 · 连接后核对最新内容", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -433,7 +433,7 @@ import kotlinx.coroutines.launch
             }
         }
     }
-    if (selecting) ModalBottomSheet(onDismissRequest = { selecting = false },
+    if (selecting) ModalBottomSheet(onDismissRequest = { selecting = false }, sheetGesturesEnabled = false,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {

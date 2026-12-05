@@ -41,6 +41,20 @@ class LifeMealPhotoRecipeTest {
         assertEquals("food_original",kept.getString("food_ref_id"));assertEquals("参考标签",kept.getString("evidence_note"))
         assertTrue(runCatching { draft.command(source.put("revision",4),ZoneId.of("Asia/Shanghai")) }.isFailure)
     }
+    @Test fun mealConsumptionPercentPreservesOldDraftsAndSendsAValidatedFraction() {
+        val draft = JSONObject().put("name", "豆腐").put("consumed_fraction", "0.375001")
+        assertEquals("37.5001", mealConsumptionPercent(draft))
+        assertEquals("0.375001", mealFoodInput(draft).getString("consumed_fraction"))
+        draft.put("consumed_percent", "75")
+        assertEquals("0.75", mealFoodInput(draft).getString("consumed_fraction"))
+        draft.put("consumed_percent", "0")
+        assertEquals("0", mealFoodInput(draft).getString("consumed_fraction"))
+        draft.put("consumed_percent", "100.0001")
+        assertThrows(IllegalArgumentException::class.java) { mealFoodInput(draft) }
+        draft.put("consumed_percent", "")
+        assertFalse(mealFoodInput(draft).has("consumed_fraction"))
+    }
+
     @Test fun offlinePhotoIsEncryptedRecoveredByOwnerAndEnqueuedExactlyOnce()=runBlocking {
         val app=RuntimeEnvironment.getApplication() as ShadowApp
         if (!WorkManager.isInitialized()) WorkManager.initialize(app, androidx.work.Configuration.Builder().build())

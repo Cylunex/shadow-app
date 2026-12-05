@@ -62,11 +62,11 @@ class LifeReferenceActivity : ComponentActivity() {
             var openedAccount by rememberSaveable { mutableStateOf(expectedAccount) }
             var openedSubject by rememberSaveable { mutableStateOf(intent.getStringExtra("subject")) }
             val requested = if (readLatest) link?.copy(revision = null) else link
-            var newerRevision by remember(generation) { mutableStateOf(false) }
-            var article by remember(generation) { mutableStateOf<LifeArticle?>(null) }
-            var session by remember(generation) { mutableStateOf<ProductSession?>(null) }
-            var error by remember(generation) { mutableStateOf<String?>(null) }
-            var login by remember(generation) { mutableStateOf(false) }
+            var newerRevision by remember { mutableStateOf(false) }
+            var article by remember { mutableStateOf<LifeArticle?>(null) }
+            var session by remember { mutableStateOf<ProductSession?>(null) }
+            var error by remember { mutableStateOf<String?>(null) }
+            var login by remember { mutableStateOf(false) }
             var openOriginal by rememberSaveable { mutableStateOf<String?>(null) }
             var initialPage by rememberSaveable { mutableIntStateOf(1) }
             var originalRevision by rememberSaveable { mutableLongStateOf(-1) }
@@ -96,8 +96,16 @@ class LifeReferenceActivity : ComponentActivity() {
             LaunchedEffect(generation) {
                 if (requested == null) { error = "资料引用格式无效。"; return@LaunchedEffect }
                 try {
+                    error = null; login = false; newerRevision = false
                     val owner = withContext(Dispatchers.IO) { app.sessions.active() }
-                    if (owner == null) { login = true; return@LaunchedEffect }
+                    if (owner == null) {
+                        article = null; session = null; login = true
+                        return@LaunchedEffect
+                    }
+                    val previous = session
+                    if (previous != null && !owner.matchesInboxOwner(previous)) {
+                        article = null; session = null; openOriginal = null
+                    }
                     check((openedAccount == null || owner.accountId == openedAccount) &&
                         (openedSubject == null || owner.subjectId == openedSubject)) { "生活账号已切换，请从当前账号重新打开资料。" }
                     openedAccount = owner.accountId
@@ -105,8 +113,13 @@ class LifeReferenceActivity : ComponentActivity() {
                     article = readLifeApi(app, owner, "/api/library/items/${requested.id}") { requested.resolve(it.readLifeJson()) }
                     session = owner
                 } catch (cancelled: CancellationException) { throw cancelled }
-                catch (e: LibraryRevisionChanged) { error = e.message; newerRevision = true }
-                catch (e: IllegalStateException) { error = e.message ?: "无法读取生活资料。" }
+                catch (e: LibraryRevisionChanged) { article = null; error = e.message; newerRevision = true }
+                catch (e: IllegalStateException) {
+                    if (e !is LifeConnectionUnavailable && (e !is LifeHttpFailure || e.status !in 500..599)) {
+                        article = null; session = null; openOriginal = null
+                    }
+                    error = e.message ?: "无法读取生活资料。"
+                }
                 catch (_: Exception) { error = "无法读取生活资料，请重新打开。" }
             }
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {

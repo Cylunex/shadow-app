@@ -74,15 +74,16 @@ class LifeCollectionsActivity : ComponentActivity() {
             val launchChild = rememberLifeChildLauncher(this@LifeCollectionsActivity)
             val pages = rememberSaveableStateHolder()
             var domain by rememberSaveable { mutableStateOf(initialSection) }
-            var owner by remember(resumed) { mutableStateOf<ProductSession?>(null) }
-            var failure by remember(resumed) { mutableStateOf<String?>(null) }
+            var owner by remember { mutableStateOf<ProductSession?>(null) }
+            var failure by remember { mutableStateOf<String?>(null) }
             LaunchedEffect(resumed) {
                 try {
+                    failure = null
                     owner = withContext(Dispatchers.IO) { app.sessions.active() }?.takeIf { it.accountId == intent.getStringExtra("account") &&
                         it.subjectId == intent.getStringExtra("subject") && (ledger == null || it.generation == intent.getLongExtra("ledgerGeneration", -1)) }
                     if (owner == null) failure = "生活账号已切换，请从当前账号重新打开记录。"
                 } catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { failure = "无法读取本机生活账号，请重试。" }
+                catch (_: Exception) { owner = null; failure = "无法读取本机生活账号，请重试。" }
             }
             val back = { if (domain == null || initialSection != null) finish() else domain = null }
             BackHandler(onBack = back)

@@ -57,7 +57,7 @@ internal val BotState.currentBrowserPage: BrowserView?
     val view = state.bot.currentBrowserPage
     val enabled = !state.bot.busy && !state.bot.needsLogin && !state.connecting && !data.loading
     val list = rememberLazyListState()
-    LaunchedEffect(view?.sessionId, view?.version) { list.scrollToItem(0) }
+    LaunchedEffect(view?.sessionId) { list.scrollToItem(0) }
     val refreshEnabled = view == null && supported && enabled
     val browserItems: LazyListScope.() -> Unit = {
         if (!supported) item { Text("当前服务尚未开放手机浏览器接手。") }

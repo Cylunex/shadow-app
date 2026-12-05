@@ -56,6 +56,10 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         browserRequest++
         mutable.value = mutable.value.copy(browser = BrowserHandoffState(active = !close && mutable.value.browser.active))
     }
+    fun closeBrowserPage() {
+        browserRequest++
+        mutable.value = mutable.value.copy(browser = mutable.value.browser.copy(view = null, loading = false, error = null))
+    }
     fun beginBrowser() {
         clearBrowser()
         mutable.value = mutable.value.copy(browser = BrowserHandoffState(active = true))
@@ -605,18 +609,28 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
             if (error.status == 409) { memoryEpoch = -1; refreshLocked() } else throw error
         } finally { mutable.value = mutable.value.copy(historyBusy = false) }
     }
+    private var messageSearchRequest = 0L
+
+    fun clearMessageSearch() {
+        messageSearchRequest++
+        mutable.value = mutable.value.copy(searchQuery = "", searchResults = emptyList(), searchCursor = null, searchDone = false)
+    }
+
     suspend fun searchMessages(query: String, more: Boolean = false) = operation {
+        val request = messageSearchRequest
         val entry = mutable.value.selected ?: return@operation
         require(query.isNotBlank() && query.length <= 200) { "请输入 1–200 字的搜索词。" }
         val before = if (more && mutable.value.searchQuery == query) mutable.value.searchCursor ?: return@operation else null
         if (before == null) mutable.value = mutable.value.copy(searchQuery = query, searchResults = emptyList(), searchCursor = null, searchDone = false)
         try {
             val page = api.history(entry, before, query)
+            if (request != messageSearchRequest) return@operation
             check(page.entryId == entry && page.query == query.trim())
             if (page.generation != generation || page.epoch != memoryEpoch) throw ApiFailure(409, "历史已更新，请重新搜索。")
             mutable.value = mutable.value.copy(searchResults = (mutable.value.searchResults + page.items.asReversed()).distinctBy { it.role to it.id },
                 searchCursor = page.next, searchDone = true)
         } catch (error: ApiFailure) {
+            if (request != messageSearchRequest) return@operation
             if (error.status == 409) {
                 clearMessageContext()
                 mutable.value = mutable.value.copy(searchResults = emptyList(), searchCursor = null, searchDone = false)

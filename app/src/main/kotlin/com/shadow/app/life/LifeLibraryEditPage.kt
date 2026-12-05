@@ -66,7 +66,10 @@ internal fun LifeLibraryPage(
     }
     if (!ready) { LinearProgressIndicator(Modifier.fillMaxWidth()); return }
     val parts = remember(article.text) { libraryParts(article.text.orEmpty()) }
-    val list = rememberLazyListState()
+    val bodyList = rememberLazyListState()
+    val notesList = rememberLazyListState()
+    val sourcesList = rememberLazyListState()
+    val list = when (section) { "notes" -> notesList; "sources" -> sourcesList; else -> bodyList }
     val uiScope = rememberCoroutineScope()
     val focus = host.intent.getStringExtra("focusAnnotation")
     var located by rememberSaveable(focus,id) { mutableStateOf(false) }
@@ -108,7 +111,8 @@ internal fun LifeLibraryPage(
         return
     }
     if (draft != null) {
-        BackHandler { editor.reset() }
+        val leave = com.shadow.app.rememberDraftBack(editor.draftChanged, editor.busy, editor::reset)
+        BackHandler(onBack = leave)
         if (draft.revision != article.revision) {
             Column(Modifier.safeDrawingPadding().padding(20.dp)) {
                 Text("这条资料已更新到修订 ${article.revision}。")
@@ -117,7 +121,7 @@ internal fun LifeLibraryPage(
         } else if (draft.action == LibraryAction.Recognize) {
             LibraryRecognitionForm(host,owner,article,editor,draft,capabilities,id)
         } else {
-            LibraryWriteForm(draft, editor::change, editor::reset, {
+            LibraryWriteForm(draft, editor::change, leave, {
                 editor.submit(owner, id, article, capabilities, draft)
             }, editor.error, draft.action.capability in capabilities)
         }
@@ -168,7 +172,7 @@ internal fun LifeLibraryPage(
         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
         LifeLibraryHeading("生活资料", scroll = scroll) { if (returnToInvestmentList) readBody = false else host.finish() }
         ShadowTabs(linkedMapOf("body" to "正文", "notes" to "阅读笔记 ${article.notes.size}", "sources" to "原件与来源"),
-            section, { if (section != it) { section = it; uiScope.launch { list.scrollToItem(0) } } },
+            section, { section = it },
             Modifier.padding(horizontal = 16.dp))
         var actionPart by rememberSaveable(article.revision) { mutableStateOf<Int?>(null) }
         LazyColumn(Modifier.fillMaxWidth().weight(1f), state = list, contentPadding = PaddingValues(20.dp),

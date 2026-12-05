@@ -87,7 +87,7 @@ internal fun LifeWorkspaceScreen(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(model, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) model.onForeground()
+            if (event == Lifecycle.Event.ON_RESUME) model.refresh()
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
@@ -135,7 +135,7 @@ internal fun LifeWorkspaceContent(
     val hasTarget = initialAccountId != null || initialMealId != null || initialDate != null
     val context = androidx.compose.ui.platform.LocalContext.current
     var sourceOwner by rememberSaveable(initialPage, targetDate, initialMealId, initialAccountId) { mutableStateOf(initialAccountId) }
-    key(initialPage, state.accountId, state.subjectId, targetDate, initialMealId, initialAccountId) {
+    key(initialPage, state.accountId, state.subjectId, state.sessionGeneration, targetDate, initialMealId, initialAccountId) {
         var page by rememberSaveable { mutableStateOf(initialPage) }
         var mealId by rememberSaveable { mutableStateOf<String?>(null) }
         var form by rememberSaveable { mutableStateOf<JournalForm?>(null) }
@@ -156,9 +156,11 @@ internal fun LifeWorkspaceContent(
         val expandedTiles=tiles.filter{it.visible && !it.compact}.mapTo(mutableSetOf()){it.section}
         val remoteTiles = activeTiles - setOf(HomeSection.Scale, HomeSection.Meals)
         var homeRevision by remember{mutableIntStateOf(0)}
-        val homeCards=remember(state.date,state.accountId,state.subjectId,state.sessionGeneration,state.verifyingOwner,homeRevision){mutableStateMapOf<HomeSection,HomeCard>()}
-        LaunchedEffect(onHome,homeRevision,state.accountId,state.subjectId,state.sessionGeneration,state.date,activeTiles,expandedTiles) {
-            if(!onHome || homeApp==null)return@LaunchedEffect
+        val homeCards=remember(state.date,state.accountId,state.subjectId,state.sessionGeneration){mutableStateMapOf<HomeSection,HomeCard>()}
+        val homeLifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+        val homeVisible = homeLifecycle.isAtLeast(Lifecycle.State.RESUMED)
+        LaunchedEffect(onHome,homeVisible,homeRevision,state.accountId,state.subjectId,state.sessionGeneration,state.date,activeTiles,expandedTiles) {
+            if(!onHome || !homeVisible || homeApp==null)return@LaunchedEffect
             try{
                 val current=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){homeApp.sessions.active()}
                 check(current!=null && current.accountId==state.accountId && current.subjectId==state.subjectId && current.generation==state.sessionGeneration)
@@ -211,6 +213,9 @@ internal fun LifeWorkspaceContent(
         }
         BackHandler { if (state.verifyingOwner) onExit() else back() }
         val savedContent = rememberSaveableStateHolder()
+        val pagePositions = LifeWorkspacePage.entries.associateWith { item ->
+            key(item, state.date) { rememberLazyListState() }
+        }
         if (state.verifyingOwner || (hasTarget && !wrongOwner && state.accountId != null && !targetHandled)) {
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Box(Modifier.safeDrawingPadding().padding(20.dp), contentAlignment = Alignment.TopCenter) {
@@ -302,7 +307,7 @@ internal fun LifeWorkspaceContent(
                         state.subjectId != null && state.sessionGeneration != null && onDevices != null) {
                         LifeActiveCaptureBar(DeviceOwner(state.accountId, state.sessionGeneration, state.subjectId), onDevices)
                     }
-                    val listState = key(page, state.date) { rememberLazyListState() }
+                    val listState = pagePositions.getValue(page)
                     val openForm = form
                     if (openForm != null) {
                         JournalRecordEditor(openForm, state, onDate, onSaveMeal, onSaveWeight, onRetry) {

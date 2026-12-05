@@ -57,6 +57,7 @@ class LifeMealItemsActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent { BotTheme {
+            WatchLifeBrowseOwner(application as com.shadow.life.ShadowApp) { model.resume() }
             val openChild = rememberLifeChildLauncher(this@LifeMealItemsActivity)
             val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture(),model::cameraResult)
             val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(),model::galleryResult)
@@ -71,7 +72,7 @@ class LifeMealItemsActivity : ComponentActivity() {
                 MealAction.Payment -> "补记实际付款"; MealAction.LinkPayment -> "关联已有支出"; MealAction.Photo -> "添加餐照"
                 null -> "菜品与付款"
             }) }, navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } }) }) { padding ->
-                Box(Modifier.fillMaxSize().padding(padding)) {
+                Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                     when {
                         !model.ready || !model.visible -> model.message?.let { JournalError(it, model::resume) }
                             ?: LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -187,7 +188,7 @@ class LifeMealItemsActivity : ComponentActivity() {
                 val expanded = (mode != MealAction.Create) != (index in toggledFoods)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (draft.optBoolean("fractionOnly")) {
-                        MealField(nutrientFields.getValue("consumed_fraction"), row, "consumed_fraction", editable, true) { model.changeFood(index, "consumed_fraction", it) }
+                        MealPercentField(row, editable) { model.changeFood(index, "consumed_percent", it) }
                     } else {
                         MealField("菜品名称", row, "name", editable) { model.changeFood(index, "name", it) }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -199,7 +200,8 @@ class LifeMealItemsActivity : ComponentActivity() {
                         }) { Text(if (expanded) "收起营养字段" else "填写营养和食用比例") }
                         if (expanded) {
                             nutrientFields.forEach { (key, label) ->
-                                MealField(label, row, key, editable, true) { model.changeFood(index, key, it) }
+                                if (key == "consumed_fraction") MealPercentField(row, editable) { model.changeFood(index, "consumed_percent", it) }
+                                else MealField(label, row, key, editable, true) { model.changeFood(index, key, it) }
                             }
                             ShadowCheckRow("使用估算数据", row.optBoolean("estimate"),
                                 { model.changeFood(index, "estimate", it) }, enabled = editable)
@@ -265,6 +267,14 @@ class LifeMealItemsActivity : ComponentActivity() {
         choices.forEach { (code, label) -> ShadowFilterChip(selected == code, { onSelect(code) }, label = { Text(label) }, enabled = editable) }
     }
 }
+@Composable private fun MealPercentField(row: JSONObject, editable: Boolean, change: (String) -> Unit) {
+    val value = mealConsumptionPercent(row)
+    ShadowTextField(value, { if (it.length <= 8) change(it) }, Modifier.fillMaxWidth(), enabled = editable,
+        label = { Text("实际食用比例（%）") }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+    MealChoiceRow(linkedMapOf("50" to "50%", "75" to "75%", "100" to "100%"), value, editable, change)
+}
+
 @Composable private fun MealField(label: String, row: JSONObject, key: String, editable: Boolean, number: Boolean = false, change: (String) -> Unit) {
     ShadowTextField(value = row.optString(key), onValueChange = change, modifier = Modifier.fillMaxWidth(),
         enabled = editable, label = { Text(label) }, singleLine = key !in setOf("note", "evidence_note"),

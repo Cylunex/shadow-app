@@ -37,6 +37,17 @@ internal class LifeTravelModel(application: Application,private val saved: Saved
     var command by mutableStateOf(saved.get<String>("command"));private set
     var ticket by mutableStateOf<JSONObject?>(null);private set
     var library by mutableStateOf<CollectionPage?>(null);private set
+    val draftChanged get() = edit != null && form.toString() != saved.get<String>("initialTravelForm")
+
+    val inlineItem: String? get() = when (edit) {
+        TravelEdit.Check -> form.travelText("item")?.takeIf { form.has("state") && !form.optBoolean("remove") }
+        TravelEdit.Outcome -> form.travelText("stop")
+        else -> null
+    }
+    val inlineState: String? get() = form.travelText("state").takeIf {
+        (command != null || busy) && receipt?.status !== JournalStatus.FAILED
+    }
+
     private var loading: Job?=null
     private var watching:Job?=null
     private var secondary:Job?=null
@@ -44,20 +55,33 @@ internal class LifeTravelModel(application: Application,private val saved: Saved
     private suspend fun load(account:ProductSession,target:TravelTarget)=travelLoad(target,account.subjectId){ fetch(account,it) }
 
     fun resume() {
-        loading?.cancel();watching?.cancel();secondary?.cancel()
-        owner=null;data=null;receipt=null;offline=false;offlineAllowed=false;savedTrips=emptyList();error=null;busy=true
-        ticket=null;library=null
+        loading?.cancel()
+        val initialLoad = data == null
+        if (initialLoad) busy = true
+        error = null
         loading=viewModelScope.launch {
             try {
                 val session=withContext(Dispatchers.IO){ store.active() }
-                check(session!=null && session.accountId==saved.get<String>("owner") && session.subjectId==saved.get<String>("subject") &&
-                    session.generation==saved.get<Long>("generation")){"生活账号已切换，请重新打开旅行。"}
+                if (session == null || session.accountId != saved.get<String>("owner") || session.subjectId != saved.get<String>("subject") ||
+                    session.generation != saved.get<Long>("generation")) {
+                    watching?.cancel(); secondary?.cancel()
+                    owner = null; data = null; receipt = null; ticket = null; library = null; savedTrips = emptyList()
+                    error("生活账号已切换，请重新打开旅行。")
+                }
                 owner=session
-                try { data=load(session,target) }
+                if (!initialLoad && (busy || edit != null)) {
+                    if (command != null && watching?.isActive != true && !busy) watch(session)
+                    return@launch
+                }
+                try {
+                    val latest = load(session, target)
+                    if (edit == null || initialLoad) { data = latest; offline = false; offlineAllowed = false }
+                }
                 catch(cancel:CancellationException){throw cancel}
                 catch(failure:Exception){
                     val message=travelError(failure)
                     offlineAllowed=message.contains("读取中断") || message.contains("暂时无法连接")
+                    if (!offlineAllowed) data = null
                     if(!offlineAllowed && target.tripId!=null && (message.contains("无权")||message.contains("已不存在")))
                         withContext(Dispatchers.IO){ files.remove(session,target.tripId) }
                     throw failure
@@ -71,11 +95,12 @@ internal class LifeTravelModel(application: Application,private val saved: Saved
                     val selected=load(session,TravelTarget(null,"place",travelId(place))).exact("place",place)
                     val initial=travelForm(current,TravelEdit.Day).put("place",place).put("title",selected.getString("name"))
                     saved["usedPlace"]=true;edit=TravelEdit.Day;saved["form"]=TravelEdit.Day.name;set(initial)
+                    saved["initialTravelForm"] = initial.toString()
                 }
                 watch(session)
             } catch(cancel:CancellationException){throw cancel}
             catch(e:Exception){error=travelError(e)}
-            finally{busy=false}
+            finally{if (initialLoad) busy=false}
         }
     }
     fun showOffline() {
@@ -140,6 +165,7 @@ internal class LifeTravelModel(application: Application,private val saved: Saved
     fun start(next:TravelEdit,initial:JSONObject=JSONObject()) {
         if(busy || offline || command!=null || next.cap !in data?.caps.orEmpty())return
         edit=next;saved["form"]=next.name;set(initial);error=null;status=null;result=null
+        saved["initialTravelForm"] = initial.toString()
     }
     fun set(value:JSONObject) { if(command!=null)return;form=value;saved["fields"]=value.toString() }
     fun field(key:String,value:String)=set(JSONObject(form.toString()).put(key,value))

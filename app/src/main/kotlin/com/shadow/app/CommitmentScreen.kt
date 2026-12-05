@@ -31,8 +31,9 @@ import java.time.ZoneId
     var query by remember(state.bot.selected, data.query) { mutableStateOf(data.query) }
     var filter by remember(state.bot.selected, data.status) { mutableStateOf(data.status.ifBlank { "all" }) }
     var actionId by remember(state.bot.selected) { mutableStateOf<String?>(null) }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val list = rememberLazyListState()
-    LaunchedEffect(data.query, data.status, page?.revision) { list.scrollToItem(0) }
+    LaunchedEffect(state.bot.selected, data.query, data.status) { list.scrollToItem(0) }
     val pending = state.bot.pending.filter { it.entryId == state.bot.selected && it.commitmentId != null }
     val supported = "commitmentDetails" in state.bot.capabilities
     val canRead = !state.bot.busy && !state.bot.needsLogin && !state.connecting
@@ -56,7 +57,7 @@ import java.time.ZoneId
                     ShadowChipRow(Modifier.padding(vertical = 4.dp)) {
                         listOf("ongoing" to "跟进中", "ended" to "已结束", "all" to "全部").forEach { (value, label) ->
                             ShadowFilterChip(selected = filter == value, compact = true,
-                                onClick = { filter = value; if (browse) vm.searchCommitments(data.query, if (value == "all") "" else value) },
+                                onClick = { filter = value; if (browse) { keyboard?.hide(); vm.searchCommitments(query.trim(), if (value == "all") "" else value) } },
                                 label = { Text(label, style = MaterialTheme.typography.labelMedium) })
                         }
                     }

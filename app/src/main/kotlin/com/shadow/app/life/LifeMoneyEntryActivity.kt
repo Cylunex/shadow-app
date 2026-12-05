@@ -15,6 +15,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -25,6 +26,11 @@ import androidx.lifecycle.viewmodel.compose.SavedStateHandleSaveableApi
 import androidx.lifecycle.viewmodel.compose.saveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -49,6 +55,11 @@ internal class MoneyEntryDraft(saved: SavedStateHandle) : JournalCommandDraft(sa
     var category by saved.saveable { mutableStateOf("") }
     var note by saved.saveable { mutableStateOf("") }
 
+    val changed get() = amount.isNotBlank() || counterparty.isNotBlank() || category.isNotBlank() || note.isNotBlank()
+    fun restart() {
+        draftId = journalCommandId(UUID.randomUUID().toString())
+        amount = ""; counterparty = ""; category = ""; note = ""
+    }
 }
 
 class LifeMoneyEntryActivity : ComponentActivity() {
@@ -70,11 +81,15 @@ class LifeMoneyEntryActivity : ComponentActivity() {
         val app = application as ShadowApp
         val store = AndroidLifeJournalStore(app)
         setContent { BotTheme {
+            WatchLifeBrowseOwner(app) { revision++ }
+            val back = com.shadow.app.rememberDraftBack(draft.changed && draft.receipt == null, leave = ::finish)
+            androidx.activity.compose.BackHandler { back() }
             val child = rememberLifeChildLauncher(this@LifeMoneyEntryActivity)
-            var owner by remember(revision) { mutableStateOf<ProductSession?>(null) }
-            var error by remember(revision) { mutableStateOf<String?>(null) }
+            var owner by remember { mutableStateOf<ProductSession?>(null) }
+            var error by remember { mutableStateOf<String?>(null) }
             LaunchedEffect(revision) {
                 try {
+                    error = null
                     val session = withContext(Dispatchers.IO) { store.active() }
                     check(session != null && session.accountId == intent.getStringExtra("owner") &&
                         session.subjectId == intent.getStringExtra("subject") && session.generation == intent.getLongExtra("generation", -1)) {
@@ -84,14 +99,15 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                     owner = session
                 } catch (failure: Exception) {
                     if (failure is CancellationException) throw failure
+                    owner = null
                     error = (failure as? IllegalStateException)?.message ?: "无法读取生活账号。"
                 }
             }
             val scroll = TopAppBarDefaults.pinnedScrollBehavior()
             Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = { ShadowTopAppBar(title = { Text("记收支") }, navigationIcon = {
-                IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
+                IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
             }, scrollBehavior = scroll) }) { padding ->
-                Box(Modifier.fillMaxSize().padding(padding)) {
+                Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                     val session = owner
                     when {
                         error != null -> JournalError(requireNotNull(error)) { revision++ }
@@ -111,6 +127,12 @@ class LifeMoneyEntryActivity : ComponentActivity() {
     var busy by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    var focusAmount by androidx.compose.runtime.saveable.rememberSaveable(draft.draftId) {
+        mutableStateOf(draft.amount.isBlank())
+    }
     LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val status = draft.receipt
@@ -144,6 +166,13 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                             finally { busy = false }
                         }
                     }) { Text("查看已保存记录") }
+                    if (status.status != JournalStatus.FAILED) OutlinedButton(enabled = !busy, onClick = {
+                        submitted = false
+                        error = null
+                        draft.restart()
+                        draft.observe(owner, store)
+                    }) { Text("再记一笔") }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Button(onClick = onDone) { Text("返回账本") }
                 }
             }
@@ -161,26 +190,37 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                     JournalDateSelector(LocalDate.parse(draft.dateText), { if (enabled) draft.dateText = it.toString() }, step = false)
                 }
                 item {
-                    ShadowTextField(draft.amount, { draft.amount = it }, Modifier.fillMaxWidth(), enabled = enabled,
-                        singleLine = true, label = { Text("金额") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                    ShadowTextField(draft.amount, { draft.amount = it }, Modifier.fillMaxWidth().focusRequester(focus), enabled = enabled,
+                        singleLine = true, label = { Text("金额") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next))
+                    LaunchedEffect(draft.draftId) {
+                        if (focusAmount) {
+                            focusAmount = false
+                            focus.requestFocus()
+                        }
+                    }
                 }
                 item {
                     ShadowTextField(draft.currency, { draft.currency = it }, Modifier.fillMaxWidth(), enabled = enabled,
-                        singleLine = true, label = { Text("原币币种") }, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters))
+                        singleLine = true, label = { Text("原币币种") }, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Next))
                 }
                 item {
                     ShadowTextField(draft.counterparty, { draft.counterparty = it }, Modifier.fillMaxWidth(), enabled = enabled,
-                        singleLine = true, label = { Text("交易对方（选填）") })
+                        singleLine = true, label = { Text("交易对方（选填）") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
                 }
                 item {
                     ShadowTextField(draft.category, { draft.category = it }, Modifier.fillMaxWidth(), enabled = enabled,
-                        singleLine = true, label = { Text("分类（选填）") })
+                        singleLine = true, label = { Text("分类（选填）") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
                 }
                 item {
-                    ShadowTextField(draft.note, { draft.note = it }, Modifier.fillMaxWidth(), enabled = enabled, label = { Text("备注（选填）") })
+                    ShadowTextField(draft.note, { draft.note = it }, Modifier.fillMaxWidth(), enabled = enabled, label = { Text("备注（选填）") },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus(); keyboard?.hide() }))
                 }
                 item {
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Button(onClick = {
+                        keyboard?.hide()
                         busy = true
                         error = null
                         val input = LifeMoneyInput(LocalDate.parse(draft.dateText), draft.type, draft.amount, draft.currency, draft.counterparty, draft.category, draft.note)
@@ -200,6 +240,5 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                 }
             }
         }
-        error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
     }
 }

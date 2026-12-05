@@ -53,9 +53,10 @@ class LifeMealEditActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent { BotTheme {
+            WatchLifeBrowseOwner(application as ShadowApp) { model.checkOwner() }
             Scaffold(topBar = { ShadowTopAppBar(title = { Text("更正餐食") }, navigationIcon = {
                 IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
-            }) }) { padding -> Box(Modifier.padding(padding)) { MealEditForm(model, ::finish) } }
+            }) }) { padding -> Box(Modifier.padding(padding).consumeWindowInsets(padding)) { MealEditForm(model, ::finish) } }
         } }
     }
 }
@@ -92,25 +93,21 @@ internal class MealEditModel(app: Application, private val saved: SavedStateHand
     fun changeNote(value: String) { note = value; saved["note"] = value }
 
     fun checkOwner() {
-        visible = false
-        ready = false
         error = null
-        owner = null
-        latest = null
-        observation?.cancel()
-        reading?.cancel()
         checking?.cancel()
         checking = viewModelScope.launch {
             try {
                 check(original != null) { "餐食链接无效。" }
                 val session = withContext(Dispatchers.IO) { store.active() }
-                check(session != null && session.accountId == saved.get<String>("owner") &&
-                    session.subjectId == saved.get<String>("subject") && session.generation == saved.get<Long>("generation")) {
-                    "生活账号已切换，请从当前账号重新打开。"
+                if (session == null || session.accountId != saved.get<String>("owner") ||
+                    session.subjectId != saved.get<String>("subject") || session.generation != saved.get<Long>("generation")) {
+                    observation?.cancel(); reading?.cancel()
+                    visible = false; ready = false; owner = null; latest = null; receipt = null
+                    error("生活账号已切换，请从当前账号重新打开。")
                 }
                 owner = session
                 visible = true
-                observe(session)
+                if (observation?.isActive != true) observe(session)
             } catch (cancel: CancellationException) { throw cancel }
             catch (failure: Exception) { error = message(failure) }
         }

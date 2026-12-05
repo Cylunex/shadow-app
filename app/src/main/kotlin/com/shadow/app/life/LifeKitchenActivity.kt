@@ -59,6 +59,7 @@ class LifeKitchenActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent { BotTheme {
+            WatchLifeBrowseOwner(application as com.shadow.life.ShadowApp) { model.foreground() }
             val children = rememberLifeChildLauncher(this)
             val owner = model.owner
             val target = model.target
@@ -74,17 +75,18 @@ class LifeKitchenActivity : ComponentActivity() {
                         kitchenFeatureTabs[model.tab] ?: "厨房"
                     } else "厨房"
                     LifePageHeading(heading, back)
+                    val inline = form?.action == KitchenAction.Item
                     when {
                         owner == null -> model.error?.let { KitchenProblem(it,model::foreground) } ?: LinearProgressIndicator(Modifier.fillMaxWidth())
-                        model.recoveryPending -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                        model.receipt != null -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        model.recoveryPending && !inline -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        model.receipt != null && !inline -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             val receipt = requireNotNull(model.receipt)
                             Text(receipt.message, style = MaterialTheme.typography.titleMedium)
                             model.error?.let { Text(it,color = MaterialTheme.colorScheme.error) }
                             if (receipt.conflict || receipt.canCorrect) OutlinedButton(onClick = model::backFromForm) { Text("重新打开当前版本") }
                             else TextButton(onClick = model::retry, enabled = !model.busy) { Text(if (receipt.status == JournalStatus.COMMITTED) "回读当前记录" else "按原请求重试") }
                         }
-                        form != null -> KitchenForm(model,form)
+                        form != null && !inline -> KitchenForm(model,form)
                         target != null && model.record != null -> {
                             val row = requireNotNull(model.record)
                             KitchenDetails(model,target,row,{ next -> children(intent(this@LifeKitchenActivity,owner,next.kind.wire,next.id,day=model.day)) },{ purchase ->
@@ -129,7 +131,11 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
     var urgentLots by rememberSaveable { mutableStateOf(false) }
     var pendingShopping by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable(model.search) { mutableStateOf(model.search) }
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val positions = tabs.keys.associateWith { page ->
+        key(page) { androidx.compose.foundation.lazy.rememberLazyListState() }
+    }
+    val position = if (tab == null) androidx.compose.foundation.lazy.rememberLazyListState() else positions.getValue(tab)
+    LazyColumn(state = position, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { ShadowTabs(tabs, tab, model::selectTab) }
         when {
             tab == null -> item { Text("当前生活账号没有厨房读取权限。") }
@@ -330,7 +336,14 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                   val lines = groups[group] ?: continue
                   if (selected == null) item { Text(shoppingStates[group] ?: group,style = MaterialTheme.typography.titleMedium) }
                   items(lines,key = { it.getString("id") }) { item ->
-                    val state = item.getString("state")
+                    val id = item.getString("id")
+                    val inline = model.draft?.takeIf { it.action == KitchenAction.Item && it.itemId == id }
+                    val update = model.shoppingUpdates[id]
+                    val receipt = update?.receipt ?: model.receipt.takeIf { inline != null }
+                    val failure = update?.error ?: model.error.takeIf { inline != null }
+                    val failed = receipt?.status == JournalStatus.FAILED || failure != null
+                    val pending = update?.draft ?: inline
+                    val state = pending?.value("state")?.takeIf { !failed } ?: item.getString("state")
                     Column {
                         Text(listOf(item.getString("name"),item.qty()).filter(String::isNotBlank).joinToString(" · "),style = MaterialTheme.typography.titleMedium)
                         discuss(ResourceRef("life.shopping_item",item.getString("id"),parentId = target.id),"讨论这项")
@@ -344,7 +357,20 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                         if (!item.isNull("purchase_item_id")) Text("已关联购买明细，改为待买或跳过会解除该关联。",style = MaterialTheme.typography.bodySmall)
                         if (KitchenAction.Item.capability in model.caps && row.kText("state") != "cancelled") {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { for ((key,label) in shoppingStates)
-                                ShadowFilterChip(selected = state == key,onClick = { if (key != state) model.begin(KitchenAction.Item,item,key) },label = { Text(label) }) }
+                                ShadowFilterChip(selected = state == key, onClick = {
+                                    model.updateShopping(item, key)
+                                }, enabled = pending == null && !model.hasSubmission, label = { Text(label) }) }
+                            if (pending != null) {
+                                Text(failure ?: receipt?.message ?: "正在保存更改…", style = MaterialTheme.typography.bodySmall)
+                                if (failed || receipt?.status == JournalStatus.QUEUED) {
+                                    val retry = if (update != null) ({ model.retryShopping(id) })
+                                        else if (receipt?.canCorrect == true || receipt?.conflict == true) model::backFromForm
+                                        else if (!model.hasSubmission) model::submit else model::retry
+                                    TextButton(onClick = retry, enabled = update?.running != true && !model.busy) {
+                                        Text(if (receipt?.conflict == true || receipt?.canCorrect == true) "读取当前版本" else "按原请求重试")
+                                    }
+                                }
+                            }
                         } else if (selected != null) Text(shoppingStates[state] ?: state)
                     }
                   }

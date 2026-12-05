@@ -45,24 +45,22 @@ internal class ReservationModel(application: Application, private val saved: Sav
     }
 
     fun resume() {
-        owner = null
-        record = null
-        receipt = null
-        verified = false
-        ready = false
         error = null
         loadJob?.cancel()
-        statusJob?.cancel()
         loadJob = viewModelScope.launch {
             try {
                 val account = withContext(Dispatchers.IO) { store.active() }
-                check(account != null && account.accountId == saved.get<String>("owner") && account.subjectId == saved.get<String>("subject") &&
-                    account.generation == saved.get<Long>("generation")) { "生活账号已切换，请从当前账号重新打开。" }
+                if (account == null || account.accountId != saved.get<String>("owner") || account.subjectId != saved.get<String>("subject") ||
+                    account.generation != saved.get<Long>("generation")) {
+                    statusJob?.cancel()
+                    owner = null; record = null; receipt = null; verified = false; ready = false
+                    error("生活账号已切换，请从当前账号重新打开。")
+                }
                 owner = account
                 val base = saved.get<String>("base")
                 if (draft != null && base != null) {
-                    record = ReservationRecord.restore(base)
-                    observe(account)
+                    if (record == null) record = ReservationRecord.restore(base)
+                    if (statusJob?.isActive != true && !busy) observe(account)
                 } else {
                     val data = read(account,initialId)
                     record = data
@@ -71,6 +69,14 @@ internal class ReservationModel(application: Application, private val saved: Sav
             } catch (cancel: CancellationException) { throw cancel }
             catch (failure: Exception) { error = displayError(failure) }
         }
+    }
+
+    fun closeEditor() {
+        if (busy || receipt != null) return
+        statusJob?.cancel()
+        draft = null; ready = true; error = null
+        saved.remove<String>("draft")
+        saved.remove<String>("base")
     }
 
     fun edit(cancelled: Boolean) {

@@ -95,11 +95,12 @@ class LifeDailyEntryActivity : ComponentActivity() {
         if (form == null || runCatching { form.checkOrigin(parent, currency) }.isFailure) { finish(); return }
         setContent { BotTheme {
             val launchChild = rememberLifeChildLauncher(this@LifeDailyEntryActivity)
-            var owner by remember(visibility) { mutableStateOf<ProductSession?>(null) }
-            var error by remember(visibility) { mutableStateOf<String?>(null) }
+            var owner by remember { mutableStateOf<ProductSession?>(null) }
+            var error by remember { mutableStateOf<String?>(null) }
             val draftState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             LaunchedEffect(visibility) {
                 try {
+                    error = null
                     val session = withContext(Dispatchers.IO) { app.sessions.active() }
                     check(session != null && session.accountId == intent.getStringExtra("owner") &&
                         session.subjectId == intent.getStringExtra("subject") && session.generation == intent.getLongExtra("generation", -1)) {
@@ -108,12 +109,12 @@ class LifeDailyEntryActivity : ComponentActivity() {
                     draft.observe(session, store)
                     owner = session
                 } catch (cancel: CancellationException) { throw cancel }
-                catch (failure: Exception) { error = failure.message ?: "无法读取本机账号。" }
+                catch (failure: Exception) { owner = null; error = failure.message ?: "无法读取本机账号。" }
             }
             Scaffold(topBar = { ShadowTopAppBar(title = { Text(form.label) }, navigationIcon = {
                 IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
             }) }) { padding ->
-                Box(Modifier.fillMaxSize().padding(padding)) {
+                Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                     val active = owner
                     when {
                         error != null -> JournalError(requireNotNull(error)) { visibility++ }

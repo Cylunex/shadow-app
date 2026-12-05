@@ -55,8 +55,11 @@ class LifeReviewActivity : ComponentActivity() {
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent { BotTheme {
+            WatchLifeBrowseOwner(application as ShadowApp) { model.reload() }
             val launchChild = rememberLifeChildLauncher(this@LifeReviewActivity)
-            val back = { if (model.edit != null && model.owner != null && !model.busy) model.discard() else finish() }
+            val back = com.shadow.app.rememberDraftBack(model.draftChanged && model.receipt == null, model.edit != null && model.busy) {
+                if (model.edit != null && model.owner != null) model.discard() else finish()
+            }
             BackHandler(onBack=back)
             Scaffold(topBar={ ShadowTopAppBar(title={ Text(model.edit?.title ?: model.section.title) },navigationIcon={
                 IconButton(onClick=back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
@@ -67,7 +70,7 @@ class LifeReviewActivity : ComponentActivity() {
                         verticalArrangement=Arrangement.spacedBy(14.dp)) {
                         if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                         if (model.error != null) JournalError(requireNotNull(model.error),model::reload)
-                        if (owner != null && !model.busy) {
+                        if (owner != null && (model.page != null || model.edit != null || model.receipt != null)) {
                             val store=remember(owner) { LifeReviewStore(application as ShadowApp,owner) }
                             val receipt=model.receipt
                             when {

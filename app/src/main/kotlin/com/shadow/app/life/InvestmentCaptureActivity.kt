@@ -162,17 +162,19 @@ class InvestmentCaptureActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        owner = runCatching { app.sessions.active()?.takeIf(::isOwner) }.getOrNull()
-        val active = owner
-        if (active == null) {
-            error = "本次采集已结束，请在当前生活账号重新摇动手机。"
-            return
-        }
+        load?.cancel()
         val kind = requireNotNull(scene)
         val receipt = submissionId
         val submittedVersion = submittedDraftVersion
         load = lifecycleScope.launch {
             try {
+                val active = withContext(Dispatchers.IO) { app.sessions.active()?.takeIf(::isOwner) }
+                if (active == null) {
+                    owner = null; pages = null
+                    error = "本次采集已结束，请在当前生活账号重新摇动手机。"
+                    return@launch
+                }
+                if (saving) return@launch
                 val (draft, submitted) = withContext(Dispatchers.IO) {
                     val store = InvestmentDraftStore(app, active, kind)
                     val stored = receipt?.let { storedPages(active, it) }
@@ -181,7 +183,8 @@ class InvestmentCaptureActivity : ComponentActivity() {
                     val draft = if (stored == null) store.read() else null
                     draft to stored
                 }
-                check(isOwner(app.sessions.active()))
+                withContext(Dispatchers.IO) { check(isOwner(app.sessions.active())) }
+                owner = active
                 if (submitted == null) submissionId = null else submittedDraftVersion = null
                 draftVersion = draft?.version
                 warning = null
@@ -195,15 +198,11 @@ class InvestmentCaptureActivity : ComponentActivity() {
                 }
                 error = null
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = e.message ?: "未能读取这次采集。" }
+            catch (e: Exception) {
+                owner = null; pages = null
+                error = e.message ?: "未能读取这次采集。"
+            }
         }
-    }
-
-    override fun onPause() {
-        load?.cancel()
-        owner = null
-        pages = null
-        super.onPause()
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
@@ -215,6 +214,7 @@ class InvestmentCaptureActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent { BotTheme {
+            androidx.activity.compose.BackHandler(saving) {}
             val active = owner
             val capture = pages
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {

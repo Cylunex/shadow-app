@@ -61,6 +61,7 @@ class LifeAssistantActivity:ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent{BotTheme{
+            WatchLifeBrowseOwner(application as com.shadow.life.ShadowApp) { m.resume() }
             val owner=m.owner;val host=this@LifeAssistantActivity
             val child=rememberLifeChildLauncher(host);val drafts=rememberSaveableStateHolder()
             val back={ if(m.selectedReceipt!=null)m.closeReceipt() else if(m.form!=null && m.known && !m.busy && (m.submission==null || m.verified))m.cancelForm() else finish() }
@@ -78,11 +79,19 @@ class LifeAssistantActivity:ComponentActivity() {
                     val history = rememberLazyListState()
                     val scope = rememberCoroutineScope()
                     var followLatest by rememberSaveable(m.thread) { mutableStateOf(intent.getStringExtra("focusMessage") == null) }
-                    LaunchedEffect(m.thread, m.busy, receipt, followLatest) {
+                    LaunchedEffect(history) {
+                        snapshotFlow {
+                            val info = history.layoutInfo
+                            val last = info.visibleItemsInfo.lastOrNull()
+                            history.isScrollInProgress to (last != null && last.index == info.totalItemsCount - 1 &&
+                                last.offset + last.size - info.viewportEndOffset < 120)
+                        }.collect { (scrolling, atEnd) -> if (scrolling) followLatest = atEnd }
+                    }
+                    LaunchedEffect(m.thread, m.messages.lastOrNull()?.optString("id"), m.run?.id, m.run?.answer?.length,
+                        m.busy, receipt, followLatest) {
                         if (m.section == "threads" && m.thread != null && receipt == null && !m.busy && followLatest && m.error == null) {
                             withFrameNanos { }
                             history.scrollToItem((history.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
-                            followLatest = false
                         }
                     }
                     Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
@@ -183,7 +192,12 @@ class LifeAssistantActivity:ComponentActivity() {
                                 val lastVisible = history.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
                                 lastVisible >= 0 && lastVisible < history.layoutInfo.totalItemsCount - 1
                             } }
-                            if (hasNewer) TextButton(onClick = { scope.launch { history.animateScrollToItem((history.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) } },
+                            if (hasNewer) TextButton(onClick = {
+                                scope.launch {
+                                    history.animateScrollToItem((history.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+                                    followLatest = true
+                                }
+                            },
                                 modifier = Modifier.align(Alignment.End)) { Text("查看最新") }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,

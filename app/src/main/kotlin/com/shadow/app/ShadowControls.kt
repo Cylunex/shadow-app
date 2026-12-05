@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Switch
 import androidx.compose.material3.FilterChip
@@ -34,6 +35,7 @@ import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -45,6 +47,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
@@ -347,5 +351,24 @@ private class PageFrames(private val first: GraphicsLayer, private val second: G
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(label, Modifier.weight(1f), color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
         Switch(checked, onCheckedChange = null, enabled = enabled)
+    }
+}
+
+@Composable internal fun rememberDraftBack(dirty: Boolean, busy: Boolean = false, leave: () -> Unit): () -> Unit {
+    var confirm by remember { mutableStateOf(false) }
+    if (confirm && dirty) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("放弃未保存的更改？") },
+        confirmButton = {
+            TextButton(onClick = { confirm = false; leave() }) {
+                Text("放弃更改", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("继续编辑") } },
+    )
+    return {
+        if (!busy) {
+            if (dirty) confirm = true else leave()
+        }
     }
 }

@@ -45,12 +45,13 @@ internal fun highlightedMessage(text: String, query: String, style: SpanStyle): 
 }
 
 @Composable internal fun MessageSearchScreen(state: ScreenState, vm: BotViewModel, listState: LazyListState = rememberLazyListState()) {
-    var query by remember(state.bot.selected) { mutableStateOf(state.bot.searchQuery) }
+    var query by androidx.compose.runtime.saveable.rememberSaveable(state.bot.selected) { mutableStateOf(state.bot.searchQuery) }
     val keyboard = LocalSoftwareKeyboardController.current
     fun search() { if (query.isNotBlank() && !state.bot.busy) { keyboard?.hide(); vm.searchMessages(query.trim()) } }
-    Column(Modifier.fillMaxSize().imePadding().padding(start = 20.dp, end = 20.dp, top = 8.dp),
+    Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ShadowSearchBar(query, { query = it.take(200) }, "搜索这个聊天的全部记录", autofocus = state.bot.searchQuery.isEmpty(), submitEnabled = query.isNotBlank() && !state.bot.busy, onSubmit = ::search)
+        ShadowSearchBar(query, { query = it.take(200) }, "搜索这个聊天的全部记录", autofocus = state.bot.searchQuery.isEmpty(), submitEnabled = query.isNotBlank() && !state.bot.busy, onSubmit = ::search,
+            onClear = { query = ""; vm.clearMessageSearch() })
         if (state.bot.searchQuery.isBlank()) {
             Box(Modifier.padding(top = 20.dp)) { ShadowEmptyState(Mark.Assistant, "输入关键词，在当前聊天中查找消息。") }
             return@Column

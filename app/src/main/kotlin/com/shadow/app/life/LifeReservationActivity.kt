@@ -50,12 +50,20 @@ class LifeReservationActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent { BotTheme {
+            WatchLifeBrowseOwner(application as com.shadow.life.ShadowApp) { model.resume() }
             val launchChild = rememberLifeChildLauncher(this@LifeReservationActivity)
             val current = model.record
             val account = model.owner
+            val back = {
+                if (!model.busy) {
+                    if (current?.row != null && model.draft != null && model.receipt == null) model.closeEditor()
+                    else finish()
+                }
+            }
+            androidx.activity.compose.BackHandler { back() }
             val scroll = TopAppBarDefaults.pinnedScrollBehavior()
             Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = { ShadowTopAppBar(title = { Text(if (current?.row == null) "新增预订" else "预订登记") }, navigationIcon = {
-                IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
+                IconButton(onClick = back, enabled = !model.busy) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
             }, scrollBehavior = scroll) }) { padding ->
                 LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(), contentPadding = PaddingValues(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {

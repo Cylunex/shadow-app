@@ -251,6 +251,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
 }
 @Composable internal fun LabArchiveRead(store:LifeInsightStore,open:(String)->Unit,manage:()->Unit){
     var report by rememberSaveable{mutableStateOf<String?>(null)}
+    androidx.activity.compose.BackHandler(report != null) { report = null }
     var offset by rememberSaveable(report){mutableIntStateOf(0)}
     TextButton(onClick=manage){Text("录入及更正体检指标")}
     if(report!=null)TextButton(onClick={report=null}){Text("返回报告列表")}

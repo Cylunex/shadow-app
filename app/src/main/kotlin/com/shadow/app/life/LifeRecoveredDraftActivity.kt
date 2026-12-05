@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
@@ -21,7 +22,12 @@ import com.shadow.life.ProductSession
 import com.shadow.life.QueueCrypto
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -54,40 +60,98 @@ class LifeRecoveredDraftActivity:ComponentActivity(){
     companion object{internal fun intent(c:Context,o:ProductSession,key:String)=Intent(c,LifeRecoveredDraftActivity::class.java)
         .putExtra("owner",o.accountId).putExtra("subject",o.subjectId).putExtra("generation",o.generation).putExtra("group",key)}
     private var epoch by mutableIntStateOf(0)
-    override fun onResume(){super.onResume();epoch=kotlin.math.abs(epoch)+1}
-    override fun onPause(){epoch=-kotlin.math.abs(epoch);super.onPause()}
+    private var flushOnPause: (() -> Unit)? = null
+    override fun onResume(){super.onResume();epoch++}
+    override fun onPause(){flushOnPause?.invoke();super.onPause()}
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState);enableEdgeToEdge();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val app=application as ShadowApp;val journal=AndroidLifeJournalStore(app)
         setContent{BotTheme{
             val launchChild=rememberLifeChildLauncher(this)
             val scope=rememberCoroutineScope()
-            var group by remember(epoch){mutableStateOf<HandoffGroup?>(null)}
-            var owner by remember(epoch){mutableStateOf<ProductSession?>(null)}
-            var editor by remember(epoch){mutableStateOf<RecoveredEdits?>(null)}
-            var edits by remember(epoch){mutableStateOf<RestoredEdits?>(null)}
-            var form by remember(epoch){mutableStateOf<RecoveredForm?>(null)}
-            var msg by remember(epoch){mutableStateOf<String?>(null)}
-            var busy by remember(epoch){mutableStateOf(false)}
-            var receipt by remember(epoch){mutableStateOf<JournalSubmission?>(null)}
-            var verified by remember(epoch){mutableStateOf(false)}
-            var target by remember(epoch){mutableStateOf<DayRecordTarget?>(null)}
-            LaunchedEffect(epoch){if(epoch<=0)return@LaunchedEffect
+            var group by remember{mutableStateOf<HandoffGroup?>(null)}
+            var owner by remember{mutableStateOf<ProductSession?>(null)}
+            var editor by remember{mutableStateOf<RecoveredEdits?>(null)}
+            var edits by remember{mutableStateOf<RestoredEdits?>(null)}
+            var form by remember{mutableStateOf<RecoveredForm?>(null)}
+            var msg by remember{mutableStateOf<String?>(null)}
+            var busy by remember{mutableStateOf(false)}
+            var receipt by remember{mutableStateOf<JournalSubmission?>(null)}
+            var verified by remember{mutableStateOf(false)}
+            var target by remember{mutableStateOf<DayRecordTarget?>(null)}
+            var persisted by remember { mutableStateOf<RestoredEdits?>(null) }
+            val writes = remember { Mutex() }
+            var reload by remember { mutableIntStateOf(0) }
+            LaunchedEffect(epoch, reload) {
+                if (epoch == 0) return@LaunchedEffect
                 try{
                     val o=withContext(Dispatchers.IO){app.sessions.active()}
-                    check(o!=null && o.accountId==intent.getStringExtra("owner") && o.subjectId==intent.getStringExtra("subject") && o.generation==intent.getLongExtra("generation",-1)){"生活账号已切换，请重新打开。"}
-                    val g=withContext(Dispatchers.IO){resumedHandoff(app,o,requireNotNull(intent.getStringExtra("group")))}
-                    val store=RecoveredEdits(app,o,g);val d=withContext(Dispatchers.IO){store.read()}
-                    app.checkLifeAccount(o);owner=o;group=g;editor=store;edits=d;target=recoveredTarget(g.scope)
+                    if (o == null || o.accountId != intent.getStringExtra("owner") || o.subjectId != intent.getStringExtra("subject") ||
+                        o.generation != intent.getLongExtra("generation", -1)) {
+                        owner = null; group = null; editor = null; edits = null; persisted = null
+                        form = null; target = null; receipt = null; verified = false
+                        error("生活账号已切换，请重新打开。")
+                    }
+                    if (editor != null) return@LaunchedEffect
+                    val g = withContext(Dispatchers.IO) { resumedHandoff(app, o, requireNotNull(intent.getStringExtra("group"))) }
+                    val store = RecoveredEdits(app, o, g)
+                    val d = withContext(Dispatchers.IO) { store.read() }
+                    owner = o; group = g; editor = store; edits = d; persisted = d; target = recoveredTarget(g.scope)
                 }catch(c:CancellationException){throw c}catch(e:Exception){msg=e.localizedMessage ?: "无法读取本机草稿。"}
             }
+            suspend fun persist(change: (RestoredEdits) -> RestoredEdits = { it }): Boolean = writes.withLock {
+                val store = editor ?: return@withLock false
+                val before = persisted ?: return@withLock false
+                val current = edits ?: return@withLock false
+                val next = change(current)
+                if (next == before) return@withLock true
+                withContext(NonCancellable) {
+                    try {
+                        val saved = withContext(Dispatchers.IO) { store.save(before, next) }
+                        if (editor !== store) return@withContext false
+                        persisted = saved
+                        edits = if (edits == current) saved else edits?.copy(version = saved.version)
+                        msg = null
+                        true
+                    } catch (e: Exception) {
+                        msg = e.localizedMessage ?: "草稿未能保存到本机。"
+                        false
+                    }
+                }
+            }
+            LaunchedEffect(edits?.fields, editor) {
+                if (edits != persisted) {
+                    delay(300)
+                    persist()
+                }
+            }
+            val flush = {
+                if (edits != persisted) scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    withContext(NonCancellable) { persist() }
+                }
+                Unit
+            }
+            val latestFlush by rememberUpdatedState(flush)
+            DisposableEffect(Unit) {
+                flushOnPause = { latestFlush() }
+                onDispose { flushOnPause = null }
+            }
+            fun leave() {
+                if (busy) return
+                if (edits == persisted) finish()
+                else scope.launch {
+                    busy = true
+                    try { if (persist()) finish() } finally { busy = false }
+                }
+            }
+            BackHandler { leave() }
             val id=edits?.command
-            LaunchedEffect(owner,id){val o=owner ?:return@LaunchedEffect;val cmd=id ?:return@LaunchedEffect
+            LaunchedEffect(owner,id,reload){val o=owner ?:return@LaunchedEffect;val cmd=id ?:return@LaunchedEffect
                 verified=false;receipt=null
                 try{journal.submission(o,cmd).collect{receipt=it;verified=true}}
                 catch(c:CancellationException){throw c}catch(e:Exception){msg="无法核对原提交状态。"}
             }
-            LaunchedEffect(group,verified,receipt?.status==JournalStatus.COMMITTED){
+            LaunchedEffect(group,verified,receipt?.status==JournalStatus.COMMITTED,reload){
                 val o=owner ?:return@LaunchedEffect;val g=group ?:return@LaunchedEffect
                 if(!verified || receipt?.status==JournalStatus.COMMITTED)return@LaunchedEffect
                 try{
@@ -95,35 +159,55 @@ class LifeRecoveredDraftActivity:ComponentActivity(){
                     app.checkLifeAccount(o);form=f;target=f.source ?: target
                 }catch(c:CancellationException){throw c}catch(e:Exception){msg=e.localizedMessage ?: "无法核对原草稿的来源。"}
             }
-            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)){
-                TextButton(onClick=::finish){Text("返回")};Text(form?.title ?: group?.title ?: "交接草稿",style=MaterialTheme.typography.headlineSmall)
+            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(16.dp)){
+                TextButton(onClick={ leave() }, enabled = !busy){Text("返回")};Text(form?.title ?: group?.title ?: "交接草稿",style=MaterialTheme.typography.headlineSmall)
                 val o=owner;val g=group;val f=form;val d=edits;val store=editor
                 val original=target
-                if(o!=null && original!=null)TextButton(onClick={launchChild(LifeDayDetailActivity.intent(this@LifeRecoveredDraftActivity,o,original))}){Text("查看关联原记录")}
-                msg?.let{Text(it,color=MaterialTheme.colorScheme.error);TextButton(onClick={epoch++}){Text("重新读取")}}
+                if(o!=null && original!=null)TextButton(onClick={
+                    scope.launch {
+                        if (edits == persisted || persist()) {
+                            launchChild(LifeDayDetailActivity.intent(this@LifeRecoveredDraftActivity, o, original))
+                        }
+                    }
+                }, enabled = !busy){Text("查看关联原记录")}
+                msg?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = {
+                        if (edits != persisted) scope.launch { persist() }
+                        else if (editor == null) reload++
+                        else { verified = false; reload++ }
+                    }, enabled = !busy) { Text(if (edits != persisted) "重试保存草稿" else "重新读取") }
+                }
                 val state=receipt
                 if(o!=null && g!=null && d!=null && store!=null && verified){
-                    fun persist(change:(RestoredEdits)->RestoredEdits):Boolean=try{val live=checkNotNull(edits);edits=store.save(live,change(live));msg=null;true}catch(e:Exception){msg=e.localizedMessage;false}
                     if(state!=null){Text(state.message)
                         if(state.status==JournalStatus.COMMITTED)TextButton(onClick={scope.launch{try{
                             val resolved=journal.committedTarget(o,d.command) ?: target
                             checkNotNull(resolved){"回执未包含可打开的记录。"};launchChild(LifeDayDetailActivity.intent(this@LifeRecoveredDraftActivity,o,resolved))
                         }catch(c:CancellationException){throw c}catch(e:Exception){msg=e.localizedMessage}}}){Text("查看已保存记录")}
-                        else if(state.canCorrect)TextButton(onClick={persist{it.copy(command=journalCommandId(UUID.randomUUID().toString()),frozen=null)}}){Text("调整后重填")}
+                        else if(state.canCorrect)TextButton(onClick={
+                            busy = true
+                            scope.launch {
+                                try { persist { it.copy(command = journalCommandId(UUID.randomUUID().toString()), frozen = null) } }
+                                finally { busy = false }
+                            }
+                        }, enabled = !busy){Text("调整后重填")}
                         else TextButton(onClick={scope.launch{try{journal.retry(o,d.command)}catch(c:CancellationException){throw c}catch(e:Exception){msg=e.localizedMessage}}}){Text("按原编号重试")}
                     }else if(f!=null || d.frozen!=null){
                         val fields=f?.defaults.orEmpty()+g.values+d.fields
                         LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
                             if(f!=null)items(f.labels.keys.toList(),key={it}){k->
-                                ShadowTextField(fields[k].orEmpty(),{v->persist{it.copy(fields=it.fields+(k to v))}},Modifier.fillMaxWidth(),
+                                ShadowTextField(fields[k].orEmpty(),{ v -> edits = edits?.let { it.copy(fields = it.fields + (k to v)) } },Modifier.fillMaxWidth(),
                                     label={Text(f.labels.getValue(k))},enabled=!busy && d.frozen==null)
                             }
                             item{Button(onClick={
                                 try{
-                                    val body=d.frozen ?: requireNotNull(f).command(fields).envelope(d.command).toString()
-                                    if(d.frozen==null && !persist{it.copy(frozen=body)})return@Button
+                                    val current = requireNotNull(edits)
+                                    val values = f?.defaults.orEmpty() + g.values + current.fields
+                                    val body = current.frozen ?: requireNotNull(f).command(values).envelope(current.command).toString()
                                     busy=true
                                     scope.launch{try{
+                                        if (!persist { it.copy(frozen = body) }) return@launch
                                         val j=JSONObject(body);journal.enqueue(o,d.command,JournalCommand(j.getString("capability"),j.getJSONObject("input")))
                                     }catch(c:CancellationException){throw c}catch(e:Exception){msg=e.localizedMessage}finally{busy=false}}
                                 }catch(e:Exception){msg=e.localizedMessage ?: "请检查日期和字段。"}

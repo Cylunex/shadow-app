@@ -11,12 +11,19 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
+
+internal data class ShoppingUpdate(
+    val id: String, val draft: KitchenDraft, val receipt: JournalSubmission? = null,
+    val error: String? = null, val running: Boolean = true,
+)
 
 internal class LifeKitchenModel(app: Application, private val saved: SavedStateHandle) : AndroidViewModel(app) {
     private val life = app as ShadowApp
@@ -70,7 +77,15 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
         private set
     var planningError by mutableStateOf<String?>(null)
         private set
-    private var ticket = saved.get<String>("command")
+    private var ticket by mutableStateOf(saved.get<String>("command"))
+    val hasSubmission get() = ticket != null
+    val shoppingUpdates = mutableStateMapOf<String, ShoppingUpdate>().apply {
+        JSONArray(saved.get<String>("shoppingUpdates") ?: "[]").mealRows().forEach { row ->
+            val form = KitchenDraft.restore(row.getString("draft"))
+            put(requireNotNull(form.itemId), ShoppingUpdate(row.getString("id"), form))
+        }
+    }
+    private val shoppingJobs = mutableMapOf<String, Job>()
     private var loading: Job? = null
     private var watcher: Job? = null
 
@@ -96,23 +111,22 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
 
     fun foreground() {
         loading?.cancel()
-        watcher?.cancel()
-        owner = null
-        rows = emptyMap()
-        caps = emptySet()
-        record = null
-        receipt = null
-        recoveryPending = ticket != null
+        recoveryPending = ticket != null && receipt == null
         error = null
         recipeError = null
         planningError = null
         loading = viewModelScope.launch {
             try {
                 val session = withContext(Dispatchers.IO) { store.active() }
-                check(session != null && session.accountId == saved.get<String>("owner") &&
-                    session.subjectId == saved.get<String>("subject") && session.generation == saved.get<Long>("generation")) {
-                    "生活账号已切换，请重新打开厨房。"
+                if (session == null || session.accountId != saved.get<String>("owner") ||
+                    session.subjectId != saved.get<String>("subject") || session.generation != saved.get<Long>("generation")) {
+                    watcher?.cancel()
+                    shoppingJobs.values.forEach { it.cancel() }
+                    shoppingJobs.clear(); shoppingUpdates.clear(); persistShoppingUpdates()
+                    owner = null; rows = emptyMap(); caps = emptySet(); record = null; receipt = null
+                    error("生活账号已切换，请重新打开厨房。")
                 }
+                if (busy || watcher?.isActive == true && ticket != null) return@launch
                 check(saved.get<String>("kind") == null || target != null) { "厨房记录链接无效。" }
                 val catalog = fetch(session,"/api/capabilities")
                 check(catalog.getString("subject_id") == session.subjectId) { "生活账号已变化。" }
@@ -144,14 +158,25 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
                         check(kitchenParentKind(sub) == chosen.kind && source != null && kitchenId.matches(source)) { "厨房条目链接无效。" }
                         kitchenChild(detail,requireNotNull(sub),source)
                     }
-                    record = detail
+                    replaceKitchenRecord(detail)
                 }
                 withContext(Dispatchers.IO) { life.checkLifeAccount(session) }
-                rows = results
+                rows = rows.filterKeys { it == KitchenKind.Recipe && recipeError != null ||
+                    it != KitchenKind.Recipe && planningError != null } + results
                 owner = session
                 ticket?.let { observe(session,it) }
+                for ((item, update) in shoppingUpdates.toMap()) {
+                    if (shoppingJobs[item]?.isActive != true && update.error == null &&
+                        update.receipt?.status != JournalStatus.FAILED) watchShopping(session, item, update)
+                }
             } catch (cancel: CancellationException) { throw cancel }
-            catch (failure: Exception) { error = describe(failure) }
+            catch (failure: Exception) {
+                if (target != null && failure !is LifeConnectionUnavailable &&
+                    (failure !is LifeHttpFailure || failure.status !in 500..599)) {
+                    owner = null; record = null
+                }
+                error = describe(failure)
+            }
         }
     }
 
@@ -181,7 +206,7 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
     }
     fun backFromForm() { if (!busy) { clearForm(); foreground() } }
     fun begin(action: KitchenAction, item: JSONObject? = null, state: String? = null) {
-        if (owner == null || busy || action.capability !in caps) return
+        if (owner == null || busy || ticket != null || action.capability !in caps) return
         val current = record
         val fields = when (action) {
             KitchenAction.Plan -> mapOf("title" to "", "entryDate" to day.toString(),"meal" to "lunch","portions" to "1")
@@ -205,6 +230,77 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
         change(next)
         if (action == KitchenAction.Item) submit()
     }
+    private fun persistShoppingUpdates() {
+        saved["shoppingUpdates"] = JSONArray(shoppingUpdates.values.map {
+            JSONObject().put("id", it.id).put("draft", it.draft.saved())
+        }).toString()
+    }
+
+    private fun replaceKitchenRecord(latest: JSONObject) {
+        val previous = record
+        if (previous == null || previous.kText("id") != latest.kText("id") ||
+            previous.getInt("revision") <= latest.getInt("revision")) record = latest
+    }
+
+    fun updateShopping(item: JSONObject, state: String) {
+        val session = owner ?: return
+        val list = record ?: return
+        val itemId = item.getString("id")
+        if (itemId in shoppingUpdates || ticket != null || state == item.getString("state") ||
+            KitchenAction.Item.capability !in caps) return
+        val form = KitchenDraft(KitchenAction.Item, mapOf("state" to state),
+            baseId = list.getString("id"), revision = item.getInt("revision"), itemId = itemId)
+        val update = ShoppingUpdate(journalCommandId(UUID.randomUUID().toString()), form)
+        shoppingUpdates[itemId] = update
+        persistShoppingUpdates()
+        watchShopping(session, itemId, update, enqueue = true)
+    }
+
+    fun retryShopping(item: String) {
+        val session = owner ?: return
+        val update = shoppingUpdates[item] ?: return
+        if (update.running) return
+        if (update.receipt?.conflict == true || update.receipt?.canCorrect == true) {
+            shoppingJobs.remove(item)?.cancel()
+            shoppingUpdates.remove(item)
+            persistShoppingUpdates()
+            foreground()
+        } else watchShopping(session, item, update, enqueue = update.receipt == null, retry = true)
+    }
+
+    private fun watchShopping(session: ProductSession, item: String, update: ShoppingUpdate,
+        enqueue: Boolean = false, retry: Boolean = false) {
+        shoppingJobs.remove(item)?.cancel()
+        shoppingUpdates[item] = update.copy(error = null, running = true)
+        shoppingJobs[item] = viewModelScope.launch {
+            try {
+                if (enqueue) store.enqueue(session, update.id, update.draft.command(record, zone))
+                else if (retry && update.receipt?.status != JournalStatus.COMMITTED) store.retry(session, update.id)
+                val confirmed = store.submission(session, update.id).first { receipt ->
+                    if (!owner.matchesInboxOwner(session) || shoppingUpdates[item]?.id != update.id) return@first true
+                    shoppingUpdates[item] = update.copy(receipt = receipt, running = false)
+                    receipt == null || receipt.status != JournalStatus.QUEUED
+                }
+                if (shoppingUpdates[item]?.id != update.id || !owner.matchesInboxOwner(session)) return@launch
+                if (confirmed == null) error("无法读取本机购物更改，请重试。")
+                if (confirmed.status != JournalStatus.COMMITTED) return@launch
+                shoppingUpdates[item] = update.copy(receipt = confirmed, running = true)
+                val latest = committedKitchenRecord(session, update.id, update.draft).second
+                if (!owner.matchesInboxOwner(session) || shoppingUpdates[item]?.id != update.id) return@launch
+                replaceKitchenRecord(latest)
+                status = "已保存到 Life"
+                shoppingUpdates.remove(item)
+                persistShoppingUpdates()
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (failure: Exception) {
+                val active = shoppingUpdates[item]
+                if (active?.id == update.id && owner.matchesInboxOwner(session)) {
+                    shoppingUpdates[item] = active.copy(error = describe(failure), running = false)
+                }
+            }
+        }
+    }
+
     fun change(value: KitchenDraft) {
         if (busy || ticket != null) return
         draft = value
@@ -232,13 +328,19 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
     }
     fun submit() {
         val session = owner ?: return
-        val form = draft ?: return
-        if (busy || ticket != null || form.action.capability !in caps) return
-        val command = try {
-            require(form.value("ingredient").isBlank() && form.value("ingredientQty").isBlank() && form.value("ingredientUnit").isBlank() &&
-                (form.action != KitchenAction.Plan || form.value("entryTitle").isBlank())) { "请先加入正在填写的餐次或食材。" }
-            form.command(record,zone)
-        } catch (failure: Exception) { error = describe(failure); return }
+        val initial = draft ?: return
+        if (busy || ticket != null || initial.action.capability !in caps) return
+        if (initial.action == KitchenAction.Plan && (initial.value("entryTitle").isNotBlank() || initial.value("recipe").isNotBlank())) {
+            addEntry()
+            if (error != null) return
+        }
+        if (listOf("ingredient", "ingredientQty", "ingredientUnit").any { initial.value(it).isNotBlank() }) {
+            addIngredient()
+            if (error != null) return
+        }
+        val form = requireNotNull(draft)
+        val command = try { form.command(record, zone) }
+        catch (failure: Exception) { error = describe(failure); return }
         val id = journalCommandId(UUID.randomUUID().toString())
         ticket = id; saved["command"] = id; busy = true; recoveryPending = true; error = null
         viewModelScope.launch {
@@ -262,23 +364,28 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
             }
         }
     }
+    private suspend fun committedKitchenRecord(session: ProductSession, id: String, form: KitchenDraft): Pair<KitchenTarget, JSONObject> {
+        val (next,rev) = withContext(Dispatchers.IO) {
+            life.checkLifeAccount(session)
+            val pending = requireNotNull(life.database.commands().command(id))
+            check(pending.accountId == session.accountId && pending.subjectId == session.subjectId && pending.state == "committed")
+            kitchenReceipt(form,id,JSONObject(life.queue.receiptBody(pending)))
+        }
+        val latest = readTarget(session,next)
+        check(latest.getInt("revision") >= rev) { "服务端已确认，正在等待最新版本。" }
+        if (form.action == KitchenAction.Build) check(latest.getString("meal_plan_id") == form.baseId && latest.getInt("meal_plan_revision") == form.revision)
+        if (form.action == KitchenAction.Item) {
+            val actual = kitchenChild(latest,"shopping_item",requireNotNull(form.itemId))
+            val version = actual.getInt("revision")
+            check(version > requireNotNull(form.revision) && (version > form.revision + 1 || actual.getString("state") == form.value("state")))
+        }
+        return next to latest
+    }
+
     private suspend fun readCommit(session: ProductSession, id: String) {
         val form = draft ?: return
         try {
-            val (next,rev) = withContext(Dispatchers.IO) {
-                life.checkLifeAccount(session)
-                val pending = requireNotNull(life.database.commands().command(id))
-                check(pending.accountId == session.accountId && pending.subjectId == session.subjectId && pending.state == "committed")
-                kitchenReceipt(form,id,JSONObject(life.queue.receiptBody(pending)))
-            }
-            val latest = readTarget(session,next)
-            check(latest.getInt("revision") >= rev) { "服务端已确认，正在等待最新版本。" }
-            if (form.action == KitchenAction.Build) check(latest.getString("meal_plan_id") == form.baseId && latest.getInt("meal_plan_revision") == form.revision)
-            if (form.action == KitchenAction.Item) {
-                val actual = kitchenChild(latest,"shopping_item",requireNotNull(form.itemId))
-                val version = actual.getInt("revision")
-                check(version > requireNotNull(form.revision) && (version > form.revision + 1 || actual.getString("state") == form.value("state")))
-            }
+            val (next, latest) = committedKitchenRecord(session, id, form)
             if (session != owner || ticket != id) return
             if (form.action != KitchenAction.Item) {
                 childKind = null; childId = null; saved.remove<String>("childKind"); saved.remove<String>("childId")

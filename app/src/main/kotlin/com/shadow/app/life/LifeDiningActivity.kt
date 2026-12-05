@@ -33,6 +33,8 @@ import com.shadow.bot.ResourceRef
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.time.LocalDate
@@ -102,10 +104,15 @@ class LifeDiningActivity : ComponentActivity() {
                 finally { if(requestEpoch==epoch) loading=false }
             }
             LaunchedEffect(resumes,page,day,applied,merchant,refresh) {
-                epoch++; owner = null; data=null; rows=emptyList(); next=emptyMap()
-                val active = app.sessions.active()
+                epoch++
+                next = emptyMap()
+                val active = withContext(Dispatchers.IO) { runCatching { app.sessions.active() }.getOrNull() }
                 if (active == null || active.accountId!=intent.getStringExtra("owner") || active.subjectId!=intent.getStringExtra("subject") ||
-                    active.generation!=intent.getLongExtra("generation",-1)) { failure="生活账号已切换，请返回重开。"; loading=false; return@LaunchedEffect }
+                    active.generation!=intent.getLongExtra("generation",-1)) {
+                    owner = null; data = null; rows = emptyList(); merchants = emptyList()
+                    failure = "生活账号已切换，请返回重开。"; loading = false
+                    return@LaunchedEffect
+                }
                 owner=active; draft.observe(active,store); read(active,false)
             }
             val active=owner

@@ -64,6 +64,7 @@ class LifeManagedActivity : ComponentActivity() {
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent { BotTheme {
+            WatchLifeBrowseOwner(application as com.shadow.life.ShadowApp) { model.foreground() }
             val launchChild = rememberLifeChildLauncher(this@LifeManagedActivity)
             ManagedScreen(model, ::finish, openSource = {kind,id,revision->
                 model.owner?.let { managedSourceIntent(this@LifeManagedActivity,it,kind,id,revision) }?.let(launchChild)
@@ -97,7 +98,7 @@ class LifeManagedActivity : ComponentActivity() {
         IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
     }, scrollBehavior = scroll) }) { padding ->
         val canRefresh = edit == null && model.owner != null && pendingMilestone == null
-        ShadowRefresh(canRefresh && model.busy, model::refresh, "刷新记录", Modifier.fillMaxSize().padding(padding), enabled = canRefresh) {
+        ShadowRefresh(canRefresh && model.busy, model::refresh, "刷新记录", Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), enabled = canRefresh) {
             key(edit, model.recordId) { LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (model.owner == null) {

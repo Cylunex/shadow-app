@@ -71,6 +71,7 @@ class LifeCaptureActivity:ComponentActivity(){
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState);window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);enableEdgeToEdge()
         setContent{BotTheme{
+            WatchLifeBrowseOwner(application as com.shadow.life.ShadowApp) { model.resume() }
             val launch=rememberLifeChildLauncher(this)
             val files=rememberCaptureFilePickers(archive)
             val pages = rememberSaveableStateHolder()

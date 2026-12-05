@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.*
@@ -24,6 +25,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,6 +65,7 @@ import com.shadow.app.shadowCardBorder
 
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val retries = remember { mutableStateMapOf<String, Int>() }
+    var thumbnail by remember { mutableStateOf<Bitmap?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (showHeading) Text("关联图片 · ${images.size} 张", style = MaterialTheme.typography.titleMedium)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -70,11 +73,15 @@ import com.shadow.app.shadowCardBorder
                 val id = requireNotNull(photo.imageId)
                 val result = key(retries[id]) { mealPhoto(id, 512, preview) }
                 val shape = MaterialTheme.shapes.medium
+                val image = result?.getOrNull()
                 Column(Modifier.width(164.dp).clip(shape).border(shadowCardBorder(), shape).background(MaterialTheme.colorScheme.surface)
-                    .clickable(role = Role.Button, onClickLabel = "放大图片") { selected = id }) {
+                    .clickable(enabled = result != null, role = Role.Button,
+                        onClickLabel = if (image != null) "放大图片" else "重试") {
+                        if (image != null) { thumbnail = image; selected = id }
+                        else retries[id] = (retries[id] ?: 0) + 1
+                    }) {
                     Box(Modifier.fillMaxWidth().aspectRatio(1.25f).background(MaterialTheme.colorScheme.surfaceContainerHigh),
                         contentAlignment = Alignment.Center) {
-                        val image = result?.getOrNull()
                         when {
                             image != null -> Image(image.asImageBitmap(), "${photo.label}缩略图", Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop)
@@ -90,7 +97,7 @@ import com.shadow.app.shadowCardBorder
     }
 
     images.firstOrNull { it.imageId == selected }?.let { photo ->
-        MealPhotoPreviewDialog(images, requireNotNull(photo.imageId), preview, close = { selected = null },
+        MealPhotoPreviewDialog(images, requireNotNull(photo.imageId), preview, close = { selected = null; thumbnail = null }, thumbnail = thumbnail,
             onRetry = { id -> retries[id] = (retries[id] ?: 0) + 1 })
     }
 }
@@ -134,7 +141,13 @@ import com.shadow.app.shadowCardBorder
                                     zoomedPage = index.takeIf { zoom > 1f }
                                 }
                                 Image(image.asImageBitmap(), "${photo.label}预览", Modifier.fillMaxSize()
-                                    .transformable(gesture, canPan = { zoom > 1f }).graphicsLayer {
+                                    .pointerInput(index) {
+                                        detectTapGestures(onDoubleTap = {
+                                            zoom = if (zoom > 1f) 1f else 2.5f
+                                            pan = Offset.Zero
+                                            zoomedPage = index.takeIf { zoom > 1f }
+                                        })
+                                    }.transformable(gesture, canPan = { zoom > 1f }).graphicsLayer {
                                         scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y
                                     }, contentScale = ContentScale.Fit)
                             } else if (result == null) CircularProgressIndicator()

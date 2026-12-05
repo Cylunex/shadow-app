@@ -61,13 +61,23 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
     }
     private suspend fun still(o: ProductSession)=withContext(Dispatchers.IO){runCatching { app.checkLifeAccount(o) }.isSuccess}
     fun pause(){observer?.cancel()}
+    private var ownerCheck: Job? = null
+
     fun resume() {
-        observer?.cancel();queue?.cancel();work?.cancel();owner=null;focusedEntry=null;focusedMessage=null;run=null;items=emptyList();threads=emptyList();messages=emptyList();runs=emptyList()
-        evidence=emptyList();selectedReceipt=null;earlier=null;next=null;known=false;submission=null;verified=false;busy=true;error=null
-        work=viewModelScope.launch {
+        ownerCheck?.cancel()
+        ownerCheck = viewModelScope.launch {
             try {
                 val o=withContext(Dispatchers.IO){store.active()}
-                require(o!=null && o.accountId==saved.get<String>("owner") && o.subjectId==saved.get<String>("subject") && o.generation==saved.get<Long>("generation")) { "生活账号已切换，请从当前账号重新打开。" }
+                if (o == null || o.accountId != saved.get<String>("owner") || o.subjectId != saved.get<String>("subject") ||
+                    o.generation != saved.get<Long>("generation")) {
+                    observer?.cancel(); queue?.cancel(); work?.cancel()
+                    owner = null; focusedEntry = null; focusedMessage = null; run = null
+                    items = emptyList(); threads = emptyList(); messages = emptyList(); runs = emptyList()
+                    selectedReceipt = null; evidence = emptyList(); submission = null; known = false; verified = false
+                    error("生活账号已切换，请从当前账号重新打开。")
+                }
+                if (work?.isActive == true) return@launch
+                busy = true; error = null
                 require(section in assistantSections && (thread==null || section=="threads"));owner=o
                 when {
                     section!="threads" && saved.get<String>("entryId")!=null -> {
@@ -77,7 +87,7 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
                         else args.put("include_inactive",true).put("on",LocalDate.now().toString())
                         focusedEntry=post(o,section,args).children("items").singleOrNull()?.takeIf{it.getString("id")==id}
                             ?: error("这条助手记录已不可用。")
-                        if(form!=null)watchQueue(o)
+                        if (form != null && queue?.isActive != true) watchQueue(o)
                     }
                     section!="threads" -> {
                         if (section=="learning" && form==null && saved.get<Boolean>("usedEvidence")!=true) saved.get<String>("evidence")?.let { id ->
@@ -85,7 +95,8 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
                             storeForm(assistantForm(section,null,UUID.randomUUID().toString()).put("operation_ids",JSONArray().put(op.id)))
                             saved["cmd"]=journalCommandId(UUID.randomUUID().toString());saved["usedEvidence"]=true
                         }
-                        if(form!=null) watchQueue(o);loadItems(o,0)
+                        if (form != null && queue?.isActive != true) watchQueue(o)
+                        loadItems(o,0)
                     }
                     thread==null -> threads=get(o,"/api/threads").children("items")
                     else -> {
@@ -97,7 +108,7 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
                 }
             } catch(c:CancellationException){throw c}
             catch(e:Exception){ error=issue(e) }
-            finally{ busy=false }
+            finally { if (work?.isActive != true) busy = false }
         }
     }
     private suspend fun readFocusedMessage(o: ProductSession, threadId: String, messageId: String): JSONObject {
@@ -121,8 +132,14 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
     private suspend fun history(o:ProductSession,cursor:String?) {
         val page=get(o,"/api/threads/${assistantId(requireNotNull(thread))}/messages?limit=30"+(cursor?.let{"&cursor=${Uri.encode(it)}"} ?: ""))
         val rows=page.children("items"); rows.forEach{ assistantId(it.getString("id"));require(it.getString("role") in listOf("user","assistant")) }
-        messages=(rows + (if(cursor==null) emptyList() else messages)).distinctBy{it.getString("id")}
-        earlier=page.importText("next_cursor").also{require(it==null || it!=cursor)}
+        val incoming = rows.mapTo(mutableSetOf()) { it.getString("id") }
+        val overlaps = cursor == null && messages.any { it.getString("id") in incoming }
+        if (overlaps) {
+            messages = (messages.filterNot { it.getString("id") in incoming } + rows).distinctBy { it.getString("id") }
+        } else {
+            messages = (rows + if (cursor == null) emptyList() else messages).distinctBy { it.getString("id") }
+            earlier = page.importText("next_cursor").also { require(it == null || it != cursor) }
+        }
     }
     fun moreMessages()=action{ o->earlier?.let{history(o,it)} }
     private suspend fun readRuns(o:ProductSession) {
@@ -136,7 +153,9 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
         val t=assistantId(requireNotNull(thread));assistantId(id)
         observer?.cancel();saved["run"]=id
         observer=viewModelScope.launch {
-            var current=AssistantRun(id,t,"running");var sawRunning=false;var replayed=false
+            var current = run?.takeIf { it.id == id && it.thread == t } ?: AssistantRun(id, t, "running")
+            var sawRunning = current.status == "running" && current.sequence > 0
+            var replayed = false
             try {
                 do {
                     val page=get(o,"/api/runs/$id?after=${current.sequence}&limit=100")

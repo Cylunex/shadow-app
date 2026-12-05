@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
     var query by remember(browser.query) { mutableStateOf(browser.query) }
     var collapsed by remember(state.bot.selected, browser.query, browser.kind) { mutableStateOf(emptySet<String>()) }
     val keyboard = LocalSoftwareKeyboardController.current
-    val listState = remember(browser.query, browser.kind, browser.revision) { LazyListState() }
+    val listState = remember(state.bot.selected, browser.query, browser.kind) { LazyListState() }
     val detailState = rememberLazyListState()
     var action by remember(detail?.item?.id) { mutableStateOf("") }
     var correction by remember(detail?.item?.id) { mutableStateOf(detail?.item?.text.orEmpty()) }

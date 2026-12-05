@@ -61,28 +61,25 @@ internal class TrainingModel(application: Application, private val saved: SavedS
     }
     fun selectTrainingDate(value: LocalDate) { date = value; saved["day"] = value.toString() }
     fun reload() {
-        ready = false
-        owner = null
-        plan = null
-        fact = null
-        recent = null
-        draft = null
-        receipt = null
-        opened = null
         error = null
         loading?.cancel()
-        observing?.cancel()
         loading = viewModelScope.launch {
             try {
                 val current = withContext(Dispatchers.IO) { store.active() }
-                check(current != null && current.accountId == saved.get<String>("owner") && current.subjectId == saved.get<String>("subject") &&
-                    current.generation == saved.get<Long>("generation")) { "生活账号已切换，请从当前账号重新打开训练。" }
+                if (current == null || current.accountId != saved.get<String>("owner") || current.subjectId != saved.get<String>("subject") ||
+                    current.generation != saved.get<Long>("generation")) {
+                    observing?.cancel()
+                    ready = false; owner = null; plan = null; fact = null; recent = null
+                    draft = null; receipt = null; opened = null
+                    error("生活账号已切换，请从当前账号重新打开训练。")
+                }
                 owner = current
                 when (screen) {
                     TrainingScreen.Plan -> plan = readTrainingPlan(app,current,requireNotNull(id))
                     TrainingScreen.Fact -> fact = readTrainingFact(app,current,requireNotNull(id))
                     TrainingScreen.Home -> recent = withContext(Dispatchers.IO) { drafts.recent(current) }
                     TrainingScreen.PlanEditor, TrainingScreen.Session -> {
+                        if (ready && draft != null && observing?.isActive == true) return@launch
                         val restored = withContext(Dispatchers.IO) { drafts.read(current,slot) }
                         if (restored != null) {
                             draft = restored

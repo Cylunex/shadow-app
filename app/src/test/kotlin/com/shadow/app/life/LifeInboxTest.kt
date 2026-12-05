@@ -70,6 +70,38 @@ class LifeInboxTest {
         assertEquals("library_original" to owner.accountId, reference)
     }
 
+    @Test fun aSlowLocalWriteLeavesOtherRowsInteractiveAndKeepsPaginationOnReturn() = runBlocking {
+        val firstWrite = CompletableDeferred<Unit>()
+        val launched = mutableListOf<String>()
+        val inbox = LifeInboxController(object : LifeNoticeStore {
+            override fun active() = owner
+            override suspend fun page(owner: ProductSession, cursor: String?) =
+                if (cursor == null) LifeNoticePage(listOf(notice("first")), "next")
+                else LifeNoticePage(listOf(notice("second")), null)
+            override suspend fun update(owner: ProductSession, item: String, action: NoticeAction): String {
+                launched += item
+                if (item == "first") firstWrite.await()
+                return "command_$item"
+            }
+            override suspend fun preferences(owner: ProductSession, value: InboxPreferences) = "preferences"
+            override fun observe(owner: ProductSession, commandId: String) = flowOf("committed")
+        }, CoroutineScope(Dispatchers.Unconfined))
+        inbox.open(owner.accountId)
+        inbox.more()
+        inbox.update("first", NoticeAction.Read)
+        inbox.update("first", NoticeAction.Read)
+        inbox.update("second", NoticeAction.Read)
+        assertEquals(listOf("first", "second"), launched)
+        assertFalse(inbox.state.busy)
+        assertEquals(setOf("first"), inbox.state.savingRows)
+        inbox.open(owner.accountId)
+        assertEquals(listOf("first", "second"), inbox.state.items.map { it.id })
+        assertEquals(ReadReceipt.Waiting, inbox.state.items.last().receipt)
+        firstWrite.complete(Unit)
+        assertTrue(inbox.state.savingRows.isEmpty())
+        assertTrue(inbox.state.items.all { it.receipt == ReadReceipt.Waiting })
+    }
+
     @Test fun wrongAccountAndAnAccountChangeDuringAReadReturnNoRowsOrActions() {
         val store = Notices()
         val inbox = LifeInboxController(store, CoroutineScope(Dispatchers.Unconfined))

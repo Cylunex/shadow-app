@@ -56,6 +56,7 @@ class LifeTrainingActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent { BotTheme {
+            WatchLifeBrowseOwner(application as com.shadow.life.ShadowApp) { model.reload() }
             val pages = rememberSaveableStateHolder()
             BackHandler { model.back(::finish) }
             val title = when (model.screen) {

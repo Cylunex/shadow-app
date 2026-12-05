@@ -132,7 +132,7 @@ import org.json.JSONObject
             if(d.optString("price_basis")!="paid")field("discount","已知该行优惠",27)
         }
     }
-    Button(onClick=m::save){Text(if(m.locked)"继续提交" else "保存")}
+    Button(onClick = m::save, enabled = !m.busy) { Text(if (m.busy) "正在保存…" else if (m.locked) "继续提交" else "保存") }
 }
 
 @Composable private fun FinanceExpensePicker(store:FinanceStore,choose:(String,String)->Unit){

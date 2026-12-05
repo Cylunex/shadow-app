@@ -73,15 +73,19 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
     var retry by remember { mutableIntStateOf(0) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { retry++ }
     val history = key(identityChange) { rememberSaveableStateHolder() }
-    if (!lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return
-    key(identityChange, retry) {
+    val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+    key(identityChange) {
         var grant by remember { mutableStateOf<FoliantGrant?>(null) }
         var ready by remember { mutableStateOf(false) }
         var issue by remember { mutableStateOf<String?>(null) }
-        LaunchedEffect(Unit) {
-            try { grant = FoliantClient.activeGrant(context) }
+        LaunchedEffect(resumed, retry) {
+            if (!resumed) return@LaunchedEffect
+            try { grant = FoliantClient.activeGrant(context); issue = null }
             catch (cancel: CancellationException) { throw cancel }
-            catch (error: ApiFailure) { issue = error.message }
+            catch (error: ApiFailure) {
+                if (error.status in setOf(401, 403, 404, 410)) grant = null
+                issue = error.message
+            }
             catch (_: Exception) { issue = "暂时无法读取投资账本。" }
             ready = true
         }
@@ -100,12 +104,12 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
         val matches = (externalScope == null || externalScope == current?.ledger) &&
             (initialTrade == null || id != null && id > 0)
         Column(Modifier.fillMaxSize()) {
-            if (!ready || issue != null || current == null || !matches) InvestmentTopBar(onExit)
+            if (!ready || current == null || !matches) InvestmentTopBar(onExit)
             when {
                 !ready -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                issue != null || current == null -> Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                current == null -> Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(issue ?: if (FoliantClient.configured) "登录后可查看本人投资账本。" else "此版本尚未配置投资服务。")
-                    if (FoliantClient.useSharedAccount && current == null && (issue == null || context.shadowAccount() == null)) {
+                    if (FoliantClient.useSharedAccount && (issue == null || context.shadowAccount() == null)) {
                         Button(onClick = { life(LifeWorkspacePage.Today) }) { Text("登录 Shadow") }
                     } else if (FoliantClient.configured && !FoliantClient.useSharedAccount) Button(onClick = {
                         launcher.launch(Intent(context, OidcLoginActivity::class.java).putExtra("foliant", true))

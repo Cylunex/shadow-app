@@ -49,10 +49,10 @@ import com.shadow.life.ShadowApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToLong
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
-import kotlin.math.roundToLong
 
 class LifeHealthInsightsActivity:ComponentActivity() {
     companion object {
@@ -65,8 +65,7 @@ class LifeHealthInsightsActivity:ComponentActivity() {
         }
     }
     private var visible by mutableIntStateOf(0)
-    override fun onResume(){super.onResume();visible=kotlin.math.abs(visible)+1}
-    override fun onPause(){visible=-kotlin.math.abs(visible);super.onPause()}
+    override fun onResume(){super.onResume();visible++}
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState);enableEdgeToEdge();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -74,16 +73,17 @@ class LifeHealthInsightsActivity:ComponentActivity() {
         setContent { BotTheme {
             val child=rememberLifeChildLauncher(this)
             val retained=rememberSaveableStateHolder()
-            var owner by remember(visible){mutableStateOf<ProductSession?>(null)}
-            var failure by remember(visible){mutableStateOf<String?>(null)}
+            var owner by remember{mutableStateOf<ProductSession?>(null)}
+            var failure by remember{mutableStateOf<String?>(null)}
             LaunchedEffect(visible) {
                 if(visible<=0)return@LaunchedEffect
                 try{
+                    failure = null
                     val s=withContext(Dispatchers.IO){app.sessions.active()}
                     check(s!=null && s.accountId==intent.getStringExtra("owner") && s.subjectId==intent.getStringExtra("subject") &&
                         s.generation==intent.getLongExtra("generation",-1)){"生活账号已切换，请从当前账号重新打开。"}
                     owner=s
-                }catch(c:CancellationException){throw c}catch(e:Exception){failure=e.message ?: "无法读取生活账号。"}
+                }catch(c:CancellationException){throw c}catch(e:Exception){owner = null; failure=e.message ?: "无法读取生活账号。"}
             }
             val background = MaterialTheme.colorScheme.background
             Surface(Modifier.fillMaxSize(), color = background) { Column(Modifier.safeDrawingPadding().fillMaxSize()){
@@ -179,20 +179,27 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
         return true
     }
     val observed = values.sortedBy { it.first }
-    val input = if (daily) Modifier.pointerInput(observed, first, last, haptics) {
+    fun nearest(x: Float, width: Int): LocalDate {
+        val fraction = (x / width.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val target = first.toEpochDay() + fraction * (last.toEpochDay() - first.toEpochDay()).toDouble()
+        return observed.minBy { kotlin.math.abs(it.first.toEpochDay() - target) }.first
+    }
+    val input = Modifier.pointerInput(observed, first, last, haptics) {
         detectTapGestures { position ->
-            val span = last.toEpochDay() - first.toEpochDay()
-            val day = first.plusDays((span * (position.x / size.width).toDouble()).roundToLong().coerceIn(0L, span))
-            if (observed.any { it.first == day }) inspect(day)
+            val day = if (daily) {
+                val span = last.toEpochDay() - first.toEpochDay()
+                val candidate = first.plusDays((span * (position.x / size.width.coerceAtLeast(1)).toDouble()).roundToLong().coerceIn(0L, span))
+                if (observed.none { it.first == candidate }) return@detectTapGestures
+                candidate
+            } else nearest(position.x, size.width)
+            if (day == inspected) inspected = null else inspect(day)
         }
     }.pointerInput(observed, first, last, haptics) {
-        detectHorizontalDragGestures { change, _ ->
+        detectHorizontalDragGestures(onDragStart = { inspect(nearest(it.x, size.width)) }) { change, _ ->
             change.consume()
-            val fraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-            val target = first.toEpochDay() + fraction * (last.toEpochDay() - first.toEpochDay()).toDouble()
-            inspect(observed.minBy { kotlin.math.abs(it.first.toEpochDay() - target) }.first)
+            inspect(nearest(change.position.x, size.width))
         }
-    } else Modifier
+    }
     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         Column(Modifier.height(96.dp), verticalArrangement = if (low == high) Arrangement.Center else Arrangement.SpaceBetween) {
             Text(insightNumber(high), style = MaterialTheme.typography.labelSmall, color = muted)
@@ -203,16 +210,14 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
                 .semantics {
                     contentDescription = "趋势图，${values.size} 个观测值"
                     if (reading != null) stateDescription = reading
-                    if (daily) {
-                        val index = observed.indexOfFirst { it.first == (inspected ?: selected) }
-                        customActions = buildList {
+                    val index = observed.indexOfFirst { it.first == (inspected ?: selected) }
+                    customActions = buildList {
                             observed.getOrNull(if (index < 0) observed.lastIndex else index - 1)?.let { point ->
                                 add(CustomAccessibilityAction("上一个数据点") { inspect(point.first) })
                             }
                             observed.getOrNull(index + 1)?.let { point ->
                                 add(CustomAccessibilityAction("下一个数据点") { inspect(point.first) })
                             }
-                        }
                     }
                 }) {
                 if (low == high) {
@@ -239,7 +244,7 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
                 Text(first.toString(), style = MaterialTheme.typography.labelSmall, color = muted)
                 if (first != last) Text(last.toString(), style = MaterialTheme.typography.labelSmall, color = muted)
             }
-            if (reading != null) DataCaption(reading)
+            DataCaption(reading ?: "点按或滑动图表查看读数")
         }
     }
 }

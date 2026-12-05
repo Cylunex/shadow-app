@@ -82,16 +82,17 @@ class LifeDayDetailActivity : ComponentActivity() {
             WatchLifeBrowseOwner(app) { visibility++ }
             val launchChild = rememberLifeChildLauncher(this@LifeDayDetailActivity)
             var attempt by remember { mutableIntStateOf(0) }
-            var detail by remember(visibility, attempt) { mutableStateOf<DayRecordDetail?>(null) }
-            var cachedAt by remember(visibility, attempt) { mutableStateOf<Long?>(null) }
-            var canVoid by remember(visibility,attempt){mutableStateOf(false)}
-            var sleepFact by remember(visibility,attempt) { mutableStateOf<org.json.JSONObject?>(null) }
-            var purchaseRecordId by remember(visibility, attempt) { mutableStateOf<String?>(null) }
-            var selectedTarget by remember(visibility, attempt) { mutableStateOf(target) }
-            var owner by remember(visibility, attempt) { mutableStateOf<ProductSession?>(null) }
-            var error by remember(visibility, attempt) { mutableStateOf<String?>(null) }
+            var detail by remember { mutableStateOf<DayRecordDetail?>(null) }
+            var cachedAt by remember { mutableStateOf<Long?>(null) }
+            var canVoid by remember{mutableStateOf(false)}
+            var sleepFact by remember { mutableStateOf<org.json.JSONObject?>(null) }
+            var purchaseRecordId by remember { mutableStateOf<String?>(null) }
+            var selectedTarget by remember { mutableStateOf(target) }
+            var owner by remember { mutableStateOf<ProductSession?>(null) }
+            var error by remember { mutableStateOf<String?>(null) }
             LaunchedEffect(visibility, attempt) {
                 try {
+                    error = null
                     val path = checkNotNull(target.path) { "记录链接无效。" }
                     val session = withContext(Dispatchers.IO) { app.sessions.active() }
                     check(session != null && session.accountId == intent.getStringExtra("owner") &&
@@ -153,6 +154,10 @@ class LifeDayDetailActivity : ComponentActivity() {
                     }
                 } catch (failed: Exception) {
                     if (failed is CancellationException) throw failed
+                    if (failed !is LifeConnectionUnavailable && (failed !is LifeHttpFailure || failed.status !in 500..599)) {
+                        owner = null; detail = null; cachedAt = null; canVoid = false
+                        sleepFact = null; purchaseRecordId = null
+                    }
                     error = (failed as? IllegalStateException)?.message ?: "暂时无法读取这条记录。"
                 }
             }

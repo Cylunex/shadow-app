@@ -55,9 +55,12 @@ class LifeFinanceActivity:ComponentActivity(){
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState);enableEdgeToEdge();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent{BotTheme{
+            WatchLifeBrowseOwner(application as ShadowApp) { model.reload() }
             val launch=rememberLifeChildLauncher(this@LifeFinanceActivity)
             val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-            val back={if(model.owner!=null&&model.edit!=null&&!model.busy)model.discard() else finish()}
+            val back = com.shadow.app.rememberDraftBack(model.draftChanged && model.receipt == null, model.edit != null && model.busy) {
+                if (model.owner != null && model.edit != null) model.discard() else finish()
+            }
             BackHandler(onBack=back)
             val topBarScroll = TopAppBarDefaults.pinnedScrollBehavior()
             Scaffold(Modifier.nestedScroll(topBarScroll.nestedScrollConnection), topBar = {
@@ -67,8 +70,8 @@ class LifeFinanceActivity:ComponentActivity(){
             }) { pad ->
                 val canRefresh = model.owner != null && model.edit == null && model.receipt == null
                 ShadowRefresh(canRefresh && model.busy, model::reload, "刷新账本", Modifier.fillMaxSize().padding(pad), enabled = canRefresh) {
-                    if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    else pages.SaveableStateProvider("${model.section}/${model.period}/${model.id}/${model.edit}") {
+                    if (model.busy && !canRefresh) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    pages.SaveableStateProvider("${model.section}/${model.period}/${model.id}/${model.edit}") {
                       val scroll = rememberScrollState()
                       val ledgerOverview = model.section == LifeFinanceSection.Overview && model.page != null && model.owner != null &&
                           model.edit == null && model.receipt == null
@@ -77,7 +80,7 @@ class LifeFinanceActivity:ComponentActivity(){
                           verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         if (!ledgerOverview) model.error?.let { JournalError(it, model::reload) }
                         val current=model.owner
-                        if(current!=null&&!model.busy){
+                        if (current != null && (model.page != null || model.edit != null || model.receipt != null)) {
                             val receipt=model.receipt
                             when{
                                 receipt!=null->{

@@ -211,10 +211,15 @@ import java.time.LocalDate
             val reps = exercise.getString("unit") == "reps"
             val dumbbell = exercise.getString("equipment") == "dumbbell"
             val heading = "第 ${number + 1} 组"
+            var problem by remember(set.toString()) { mutableStateOf<String?>(null) }
             @Composable fun Done() {
-                Checkbox(marked, { value -> model.change { copy ->
+                Checkbox(marked, { value ->
+                    if (value) {
+                        problem = runCatching { trainingSet(exercise, set) }.exceptionOrNull()?.message
+                        if (problem != null) return@Checkbox
+                    }
+                    model.change { copy ->
                     val current = copy.getJSONArray("rows").getJSONObject(index).getJSONArray("sets").getJSONObject(number)
-                    if (value) trainingSet(exercise, current)
                     current.put("done", value)
                     if (value) copy.put("restUntil", System.currentTimeMillis() + 1000L * copy.optInt("restSeconds", 60))
                 } }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "${heading}完成" })
@@ -245,10 +250,18 @@ import java.time.LocalDate
                     Count(Modifier.fillMaxWidth())
                 }
             }
+            problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             if (sets.size>1 && !marked) TextButton(onClick={edit {it.remove(number)}},enabled=enabled) { Text("移除此组") }
         }
         Row {
-            TextButton(onClick={edit { require(it.length()<30) {"一个动作最多 30 组。"}; it.put(JSONObject()) }},enabled=enabled) { Text("添加一组") }
+            TextButton(onClick = {
+                edit { rows ->
+                    require(rows.length() < 30) { "一个动作最多 30 组。" }
+                    val previous = rows.optJSONObject(rows.length() - 1)
+                    rows.put(JSONObject().put("load", previous?.optString("load").orEmpty())
+                        .put("value", previous?.optString("value").orEmpty()))
+                }
+            }, enabled = enabled && sets.size < 30) { Text("添加一组") }
             if (sets.none { it.optBoolean("done") }) TextButton(onClick={model.change { it.getJSONArray("rows").remove(index) }},enabled=enabled) { Text("移除动作") }
         }
     }

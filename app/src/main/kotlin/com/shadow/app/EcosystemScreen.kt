@@ -58,10 +58,7 @@ internal class ProjectBrowseMemory {
         is Destination.Resource -> destination.origin as? Destination.Project
         else -> null
     }
-    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-    val readable = lifecycle.isAtLeast(Lifecycle.State.STARTED) && state.bot.connected && !state.connecting &&
-        !state.bot.offline && !state.bot.needsLogin && state.bot.syncIssue == null
-    return remember(route, state.bot.projectDirectory, readable) { ProjectBrowseMemory() }
+    return remember(route, state.bot.projectDirectory, state.bot.needsLogin) { ProjectBrowseMemory() }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -238,13 +235,13 @@ internal class RecentReading<T> {
 @Composable internal fun ProjectRecords(directory: ProjectDirectory, project: EcosystemProject, readable: Boolean,
     native: Boolean, picking: Boolean, read: suspend (String?) -> ResourceListPage, onBack: () -> Unit,
     onRefreshConnection: () -> Unit, onOpen: (ResourceRef) -> Unit, onCollect: (String) -> Unit, onDiscuss: (String) -> Unit,
-    memory: ProjectBrowseMemory = remember(directory, project, readable) { ProjectBrowseMemory() },
+    memory: ProjectBrowseMemory = remember(directory, project) { ProjectBrowseMemory() },
     header: @Composable () -> Unit = {},
 ) {
     val paging = remember(memory, memory.revision) { mutableStateOf(memory.completed) }
     var attempt by remember(paging) { mutableIntStateOf(0) }
     val pages = paging.value
-    LaunchedEffect(paging, attempt) {
+    LaunchedEffect(paging, attempt, readable) {
         if (!readable || project.preview == null || attempt == 0 && memory.completed.loaded) return@LaunchedEffect
         val cursor = paging.value.nextCursor
         paging.value = paging.value.copy(loading = true, error = null)
@@ -359,11 +356,14 @@ internal data class DomainRead<T>(val value: T? = null, val error: String? = nul
 
 @Composable internal fun <T> readDomainData(directory: ProjectDirectory?, target: Any, revision: Int,
     readable: Boolean, load: suspend () -> T): DomainRead<T> {
-    val result = remember(directory, target, revision, readable) { mutableStateOf(DomainRead<T>()) }
-    LaunchedEffect(result) {
+    val result = remember(directory, target) { mutableStateOf(DomainRead<T>()) }
+    LaunchedEffect(result, revision, readable) {
         if (readable) try { result.value = DomainRead(value = load()) }
         catch (cancel: CancellationException) { throw cancel }
-        catch (failure: Exception) { result.value = DomainRead(error = domainReadError(failure), status = (failure as? ApiFailure)?.status) }
+        catch (failure: Exception) {
+            val status = (failure as? ApiFailure)?.status
+            result.value = DomainRead(result.value.value.takeUnless { status in setOf(401, 403, 404, 410) }, domainReadError(failure), status)
+        }
     }
     return result.value
 }

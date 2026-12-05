@@ -28,6 +28,8 @@ internal class LifeLibraryEditor(app: Application, private val saved: SavedState
     var error by mutableStateOf<String?>(null)
         private set
 
+    val draftChanged get() = draft?.persisted()?.let { it != saved.get<String>("libraryInitialDraft") } == true
+
     fun bind(key: String) {
         if (key == binding) return
         reset()
@@ -41,6 +43,7 @@ internal class LifeLibraryEditor(app: Application, private val saved: SavedState
                 error = "内容超过此字段可保存的长度。"
                 return
             }
+            if (draft == null) saved["libraryInitialDraft"] = value.persisted()
             draft = value
             saved["libraryDraft"] = value.persisted()
             error = null
@@ -52,6 +55,7 @@ internal class LifeLibraryEditor(app: Application, private val saved: SavedState
         commandId = null
         saved.remove<String>("librarySubmission")
         saved.remove<String>("libraryDraft")
+        saved.remove<String>("libraryInitialDraft")
         error = null
         busy = false
     }

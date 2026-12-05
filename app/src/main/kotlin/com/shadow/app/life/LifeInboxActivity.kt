@@ -58,6 +58,7 @@ import kotlinx.coroutines.launch
 internal data class LifeInboxState(
     val session: ProductSession? = null, val items: List<LifeNotice> = emptyList(), val next: String? = null,
     val preferences: InboxPreferences? = null, val preferencePending: InboxPending? = null,
+    val savingRows: Set<String> = emptySet(),
     val busy: Boolean = true, val error: String? = null, val signedOut: Boolean = false, val wrongOwner: Boolean = false,
 )
 
@@ -71,21 +72,30 @@ internal class LifeInboxController(private val store: LifeNoticeStore, private v
     private val usedCursors = mutableSetOf<String>()
 
     fun open(accountId: String?, subjectId: String? = null) {
-        clear()
         expected = accountId
         expectedSubject = subjectId
         val owner = try { store.active() } catch (_: Exception) {
+            clear()
             state = LifeInboxState(busy = false, error = "无法读取本机的生活账号。")
             retryAction = { open(accountId, subjectId) }
             return
         }
-        if (owner == null) { state = LifeInboxState(busy = false, signedOut = true); return }
+        if (owner == null) {
+            clear()
+            state = LifeInboxState(busy = false, signedOut = true)
+            return
+        }
         if ((accountId != null && owner.accountId != accountId) || (subjectId != null && owner.subjectId != subjectId)) {
             changed()
             return
         }
-        state = LifeInboxState(session = owner)
-        fetch(owner, null)
+        if (state.session.matchesInboxOwner(owner)) {
+            if (usedCursors.isEmpty()) refresh()
+        } else {
+            clear()
+            state = LifeInboxState(session = owner)
+            fetch(owner, null)
+        }
     }
 
     fun clear() {
@@ -109,7 +119,7 @@ internal class LifeInboxController(private val store: LifeNoticeStore, private v
 
     fun refresh() {
         val owner = state.session ?: return
-        if (state.busy || !current(owner)) return
+        if (state.busy || state.savingRows.isNotEmpty() || !current(owner)) return
         usedCursors.clear()
         fetch(owner, null)
     }
@@ -117,7 +127,7 @@ internal class LifeInboxController(private val store: LifeNoticeStore, private v
     fun more() {
         val owner = state.session ?: return
         val cursor = state.next ?: return
-        if (!state.busy && current(owner)) fetch(owner, cursor)
+        if (!state.busy && state.savingRows.isEmpty() && current(owner)) fetch(owner, cursor)
     }
 
     private fun fetch(owner: ProductSession, cursor: String?) {
@@ -145,22 +155,24 @@ internal class LifeInboxController(private val store: LifeNoticeStore, private v
     fun update(id: String, action: NoticeAction) {
         val owner = state.session ?: return
         val notice = state.items.find { it.id == id } ?: return
-        if (state.busy || (notice.receipt == ReadReceipt.Failed && action != notice.action) ||
-            (action == NoticeAction.Read && notice.isRead) || (action == NoticeAction.Unread && !notice.isRead) || notice.receipt == ReadReceipt.Waiting || !current(owner)) return
-        retryAction = null
-        state = state.copy(busy = true, error = null)
-        job = scope.launch {
+        if (state.busy || id in state.savingRows || notice.receipt == ReadReceipt.Waiting || !current(owner)) return
+        if (notice.receipt == ReadReceipt.Failed) {
+            if (action != notice.action) return
+        } else if ((action == NoticeAction.Read && notice.isRead) || (action == NoticeAction.Unread && !notice.isRead)) return
+        state = state.copy(savingRows = state.savingRows + id)
+        scope.launch {
             try {
                 val command = store.update(owner, id, action)
-                if (current(owner)) state = state.copy(busy = false, items = state.items.map {
+                if (current(owner)) state = state.copy(items = state.items.map {
                     if (it.id == id) it.copy(receipt = ReadReceipt.Waiting, commandId = command, action = action) else it
                 })
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
-                if (current(owner)) {
-                    state = state.copy(busy = false, error = "未能保存提醒更改，请重试。")
-                    retryAction = { update(id, action) }
-                }
+                if (current(owner)) state = state.copy(items = state.items.map {
+                    if (it.id == id) it.copy(receipt = ReadReceipt.Failed, action = action) else it
+                })
+            } finally {
+                if (state.session.matchesInboxOwner(owner)) state = state.copy(savingRows = state.savingRows - id)
             }
         }
     }
@@ -248,6 +260,7 @@ class LifeInboxActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         incomingTarget = extractTarget(intent)
         setContent { BotTheme {
+            WatchLifeBrowseOwner(application as ShadowApp) { openInbox() }
             val launchChild = rememberLifeChildLauncher(this@LifeInboxActivity)
             val owner = inbox.state.session
             LaunchedEffect(incomingTarget, owner) {
@@ -284,7 +297,6 @@ class LifeInboxActivity : ComponentActivity() {
         inbox.state.session?.let { (application as ShadowApp).refreshNotificationDevice(it) }
     }
     override fun onResume() { super.onResume(); openInbox() }
-    override fun onPause() { inbox.clear(); super.onPause() }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -355,7 +367,7 @@ class LifeInboxActivity : ComponentActivity() {
                 for ((day, notices) in noticesToShow.groupBy { it.day }) {
                     if (day != null) item(key = "day-$day") { LifeSectionTitle(day.toString()) }
                     items(notices, key = { it.id }) { item ->
-                        InboxNoticeCard(item, state.busy, { inbox.openTarget(item, onTarget) }) { action ->
+                        InboxNoticeCard(item, state.busy, item.id in state.savingRows, { inbox.openTarget(item, onTarget) }) { action ->
                             inbox.update(item.id, action)
                         }
                     }
@@ -374,10 +386,10 @@ class LifeInboxActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun InboxNoticeCard(item: LifeNotice, busy: Boolean, open: () -> Unit, update: (NoticeAction) -> Unit) {
+@Composable private fun InboxNoticeCard(item: LifeNotice, busy: Boolean, saving: Boolean, open: () -> Unit, update: (NoticeAction) -> Unit) {
     val scope = rememberCoroutineScope()
     val swipe = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled) { distance -> distance * .45f } }
-    val canUpdate = !busy && item.receipt == null
+    val canUpdate = !busy && !saving && item.receipt == null
     val readAction = if (item.isRead) NoticeAction.Unread else NoticeAction.Read
     val commands = listOf(readAction, NoticeAction.Snooze, NoticeAction.Dismiss)
     val actionModifier = Modifier.semantics {
@@ -395,6 +407,7 @@ class LifeInboxActivity : ComponentActivity() {
             scope.launch { swipe.reset() }
         },
         backgroundContent = {
+            if (swipe.dismissDirection == SwipeToDismissBoxValue.Settled) return@SwipeToDismissBox
             val reading = swipe.dismissDirection == SwipeToDismissBoxValue.StartToEnd
             Box(Modifier.fillMaxSize().background(
                 if (reading) MaterialTheme.colorScheme.primaryContainer else Mark.Money.wash, MaterialTheme.shapes.extraLarge)
@@ -406,6 +419,7 @@ class LifeInboxActivity : ComponentActivity() {
         }) {
         ShadowCard(onClick = open.takeIf { item.target != null }, onClickLabel = item.target?.label, padding = 14.dp) {
             val readStatus = when {
+                saving -> "正在保存更改…"
                 item.receipt == ReadReceipt.Waiting -> "已保存在本机，等待同步"
                 item.receipt == ReadReceipt.Failed -> "同步失败 · ${item.action.label}"
                 item.snoozed -> "已推迟"
@@ -445,7 +459,7 @@ class LifeInboxActivity : ComponentActivity() {
                 }
             }
             if (item.receipt == ReadReceipt.Failed) {
-                TextButton(onClick = { update(item.action) }, enabled = !busy) { Text("重新同步") }
+                TextButton(onClick = { update(item.action) }, enabled = !busy && !saving) { Text("重新同步") }
             }
         }
     }

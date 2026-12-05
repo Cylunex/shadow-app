@@ -175,21 +175,19 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
         if (showLifeRecords || showInvestmentRecords) item(key = "recent") {
             ShadowCard {
                 Text("最近记录", style = MaterialTheme.typography.titleLarge)
-                key(recentRefresh) {
-                    if (showLifeRecords) {
-                        DataCaption("生活")
-                        LocalLifeOverview("", vm, state, day, refresh = false) {
-                            if (life?.preview != null) RecentProjectRecord(directory, life, vm)
-                        }
+                if (showLifeRecords) {
+                    DataCaption("生活")
+                    LocalLifeOverview("", vm, state, day, refresh = false, revision = recentRefresh) {
+                        if (life?.preview != null) RecentProjectRecord(directory, life, vm, recentRefresh)
                     }
-                    if (showInvestmentRecords) {
-                        if (showLifeRecords) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        DataCaption("投资")
-                        if (FoliantClient.configured) InvestmentOverview("", vm, refresh = false)
-                        else if (foliant?.preview != null) {
-                            ShadowRow(Mark.Investment, foliant.preview.orEmpty(), "来自助手连接", open = ::investments)
-                            RecentProjectRecord(directory, foliant, vm, recentRefresh)
-                        }
+                }
+                if (showInvestmentRecords) {
+                    if (showLifeRecords) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    DataCaption("投资")
+                    if (FoliantClient.configured) InvestmentOverview("", vm, refresh = false, revision = recentRefresh)
+                    else if (foliant?.preview != null) {
+                        ShadowRow(Mark.Investment, foliant.preview.orEmpty(), "来自助手连接", open = ::investments)
+                        RecentProjectRecord(directory, foliant, vm, recentRefresh)
                     }
                 }
             }

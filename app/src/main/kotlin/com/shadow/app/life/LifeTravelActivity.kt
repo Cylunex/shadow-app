@@ -72,16 +72,21 @@ class LifeTravelActivity:ComponentActivity(){
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState);window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);enableEdgeToEdge()
         setContent { BotTheme {
+            WatchLifeBrowseOwner(application as com.shadow.life.ShadowApp) { model.resume() }
             val owner=model.owner;val data=model.data;val launch=rememberLifeChildLauncher(this)
             val workspaces = rememberSaveableStateHolder()
-            val back={ if(model.edit!=null && model.command==null && !model.busy)model.clear() else finish() }
+            val back = com.shadow.app.rememberDraftBack(model.draftChanged && model.command == null && model.inlineItem == null,
+                model.edit != null && model.busy) {
+                if (model.edit != null && model.command == null) model.clear() else finish()
+            }
             BackHandler(onBack=back)
-            val overview = data?.target?.kind == null && model.edit == null && model.receipt == null && model.command == null
+            val inline = model.inlineItem != null
+            val overview = data?.target?.kind == null && (inline || model.edit == null && model.receipt == null && model.command == null)
             val scroll = TopAppBarDefaults.pinnedScrollBehavior()
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background){Column(Modifier.safeDrawingPadding().fillMaxSize().nestedScroll(scroll.nestedScrollConnection)){
                 LifePageHeading(if (overview) data?.trip?.travelText("title") ?: "我的旅行" else "旅行", back, scroll = scroll)
                 if(owner==null || data==null){
-                    if(model.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if(model.busy && !inline)LinearProgressIndicator(Modifier.fillMaxWidth())
                     model.error?.let { Text(it,Modifier.padding(12.dp));TextButton(onClick=model::resume){Text("重新读取")} }
                     if(owner!=null && model.offlineAllowed){
                         for((id,title)in model.savedTrips)if(model.target.tripId==null||model.target.tripId==id)TextButton(onClick={
@@ -94,17 +99,17 @@ class LifeTravelActivity:ComponentActivity(){
                         launch(LifeDayDetailActivity.intent(this@LifeTravelActivity,owner,DayRecordTarget(if(kind=="money_entry")"money" else "travel",kind,id,parent)))
                     }
                     val library:(String)->Unit={id->launch(LifeReferenceActivity.forAccount(this@LifeTravelActivity,id,owner.accountId,owner.subjectId))}
-                    if(model.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-                    model.error?.let{Text(it,Modifier.padding(8.dp),color=MaterialTheme.colorScheme.error)}
+                    if(model.busy && !inline)LinearProgressIndicator(Modifier.fillMaxWidth())
+                    model.error?.takeUnless { inline }?.let{Text(it,Modifier.padding(8.dp),color=MaterialTheme.colorScheme.error)}
                     val pending=model.receipt
                     when {
-                        pending!=null->Column(Modifier.padding(16.dp)){
+                        pending!=null && !inline->Column(Modifier.padding(16.dp)){
                             Text(pending.message);TextButton(onClick=if(pending.conflict||pending.canCorrect)({model.clear();model.resume()}) else model::retry){
                                 Text(if(pending.conflict||pending.canCorrect)"重新读取当前版本" else if(pending.status==JournalStatus.COMMITTED)"重新回读" else "按原请求重试")
                             }
                         }
-                        model.command!=null->Text("正在核对本机请求")
-                        model.edit!=null->TravelFormPage(model,data,requireNotNull(model.edit))
+                        model.command!=null && !inline->Text("正在核对本机请求")
+                        model.edit!=null && !inline->TravelFormPage(model,data,requireNotNull(model.edit))
                         else->{
                             val t=data.target
                             model.status?.let { Text(it,Modifier.padding(horizontal=16.dp)) }
@@ -151,7 +156,10 @@ class LifeTravelActivity:ComponentActivity(){
     var mapDay by rememberSaveable { mutableStateOf<String?>(null) }
     fun child(kind:String,row:JSONObject)=open(TravelTarget(if(kind in setOf("place","travel_map"))null else id,kind,row.getString("id")))
     fun form(kind:TravelEdit,extra:JSONObject=travelForm(data,kind))=model.start(kind,extra)
-    LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    val positions = choices.keys.associateWith { page ->
+        key(page) { androidx.compose.foundation.lazy.rememberLazyListState() }
+    }
+    LazyColumn(state = positions.getValue(tab), contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{
             trip?.let {
                 val dates = "${it.getString("starts_on")} 至 ${it.getString("ends_on")}"
@@ -330,11 +338,18 @@ class LifeTravelActivity:ComponentActivity(){
                 if(list!=null){
                     item { BagProgress(list.travelRows("items")) }
                     if(!model.offline)item{TravelButton("打开行李清单"){child("checklist",list)}}
-                    items(list.travelRows("items")){r->TravelBagRow(r,edit&&TravelEdit.Check.cap in caps,remove={
-                        form(TravelEdit.Check,travelForm(data,TravelEdit.Check).put("item",r.getString("id")).put("remove",true));model.submit()
-                    }){state->
-                        form(TravelEdit.Check,travelForm(data,TravelEdit.Check).put("item",r.getString("id")).put("state",state));model.submit()
-                    }}
+                    items(list.travelRows("items"), key = { "bag-" + it.getString("id") }) { row ->
+                        val id = row.getString("id")
+                        val updating = model.inlineItem == id
+                        TravelBagRow(row, edit && TravelEdit.Check.cap in caps && model.inlineItem == null, remove = {
+                            form(TravelEdit.Check, travelForm(data, TravelEdit.Check).put("item", id).put("remove", true))
+                            model.submit()
+                        }, pendingState = model.inlineState.takeIf { updating }) { state ->
+                            form(TravelEdit.Check, travelForm(data, TravelEdit.Check).put("item", id).put("state", state))
+                            model.submit()
+                        }
+                        if (updating) TravelInlineStatus(model)
+                    }
                 }else item{ShadowEmptyState(Mark.Travel, "暂无行李清单。")}
             }
             "diary"->{

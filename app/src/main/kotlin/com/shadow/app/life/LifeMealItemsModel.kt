@@ -71,19 +71,18 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
     }
 
     fun resume() {
-        visible = false
-        ready = false
-        owner = null
-        createdMealId = null
-        details = null
         reading?.cancel()
-        observing?.cancel()
         message = null
         reading = viewModelScope.launch {
             try {
                 val account = withContext(Dispatchers.IO) { store.active() }
-                check(account != null && account.accountId == saved.get<String>("owner") && account.subjectId == saved.get<String>("subject")
-                    && account.generation == saved.get<Long>("generation")) { "生活账号已切换，请从当前账号重新打开。" }
+                if (account == null || account.accountId != saved.get<String>("owner") || account.subjectId != saved.get<String>("subject")
+                    || account.generation != saved.get<Long>("generation")) {
+                    observing?.cancel(); readingPhoto?.cancel()
+                    owner = null; visible = false; ready = false
+                    details = null; receipt = null; createdMealId = null
+                    error("生活账号已切换，请从当前账号重新打开。")
+                }
                 owner = account
                 val handoff = saved.get<String>("handoffDraft")
                 if (handoff != null && saved.get<Boolean>("handoffApplied") != true) {
@@ -103,7 +102,8 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
                 withContext(Dispatchers.IO) { photos.recover(account) }
                 visible = true
                 consumePhoto()
-                if (mode != null) observe(account) else loadDetails(account)
+                if (mode == null) loadDetails(account)
+                else if (observing?.isActive != true) observe(account)
             } catch (cancel: CancellationException) { throw cancel }
             catch (failure: Exception) {
                 if (owner == null) clearCamera()
@@ -126,7 +126,7 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
             val id = commandId
             val rows = store.submission(account,id)
             val statuses = if (draft.mealText("localPhoto") == null) rows else rows.combine(
-                WorkManager.getInstance(life).getWorkInfosForUniqueWorkFlow("meal-photo-$id").onStart { emit(emptyList()) }
+                WorkManager.getInstance(life).getWorkInfosForUniqueWorkFlow(mealPhotoWorkName(id, account.generation)).onStart { emit(emptyList()) }
             ) { row, jobs ->
                 row ?: if (withContext(Dispatchers.IO) { photos.staged(account,id) }) {
                     val failed = jobs.any { it.state == WorkInfo.State.FAILED } && jobs.none { !it.state.isFinished }
@@ -182,9 +182,10 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         val copy = JSONObject(draft.toString())
         val foods=copy.getJSONArray("foods")
         val row=foods.getJSONObject(index)
-        if(key=="name" && mode!=MealAction.EditFood && row.has("food_ref_id") && row.optString("name").trim()!=value.toString().trim())
-            foods.put(index,JSONObject().put("name",value))
-        else row.put(key,value)
+        if (key == "name" && mode != MealAction.EditFood && row.optString("name").trim() != value.toString().trim()) {
+            row.remove("food_ref_id")
+        }
+        row.put(key, value)
         persistDraft(copy)
     }
     fun addFood() {

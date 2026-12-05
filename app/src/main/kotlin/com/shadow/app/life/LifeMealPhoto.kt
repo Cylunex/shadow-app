@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.AtomicFile
+import android.util.LruCache
 import androidx.core.content.FileProvider
 import androidx.work.*
 import com.shadow.life.PendingAttachment
@@ -26,10 +27,25 @@ import org.json.JSONObject
 private const val PHOTO_MAX = 20*1024*1024
 private val mealPhotoCommand = Regex("cmd_shadow_journal_[0-9a-f]{32}")
 
+internal fun mealPhotoWorkName(id: String, generation: Long) = "meal-photo-$id-$generation"
+
+private data class MealThumbnailKey(
+    val accountId: String, val subjectId: String, val generation: Long, val apiBase: String, val imageId: String, val maxEdge: Int,
+)
+
+private val mealThumbnails = object : LruCache<MealThumbnailKey, Bitmap>(8 * 1024 * 1024) {
+    override fun sizeOf(key: MealThumbnailKey, value: Bitmap): Int = value.allocationByteCount
+}
+
 internal suspend fun readMealPhoto(app: ShadowApp, owner: ProductSession, id: String, maxEdge: Int): Bitmap {
+    val key = MealThumbnailKey(owner.accountId, owner.subjectId, owner.generation, owner.apiBase, mealIdValue(id), maxEdge)
+    if (maxEdge <= 512) {
+        withContext(Dispatchers.IO) { app.checkLifeAccount(owner) }
+        mealThumbnails.get(key)?.let { return it }
+    }
     val job = currentCoroutineContext()
     val byteLimit = 32L * 1024 * 1024
-    return readLifeApi(app, owner, "/api/assets/${mealIdValue(id)}/preview", onHeaders = { length, _ ->
+    return readLifeApi(app, owner, "/api/assets/${key.imageId}/preview", onHeaders = { length, _ ->
         check(length <= byteLimit) { "此图片超过本机预览大小。" }
     }) { stream ->
         val path = File.createTempFile("meal-preview-", ".part", app.cacheDir)
@@ -56,7 +72,7 @@ internal suspend fun readMealPhoto(app: ShadowApp, owner: ProductSession, id: St
                 })) { "无法显示此图片。" }
             }
         } finally { path.delete() }
-    }
+    }.also { if (maxEdge <= 512) mealThumbnails.put(key, it) }
 }
 
 internal fun mealPhotoMime(bytes:ByteArray):String {
@@ -162,7 +178,7 @@ internal class MealPhotoVault(private val app:ShadowApp) {
             require(mealPhotoCommand.matches(id))
             val request=OneTimeWorkRequestBuilder<LifeMealPhotoWorker>().setInputData(workDataOf("cmd" to id,"generation" to o.generation,"owner" to o.accountId,"subject" to o.subjectId,"base" to o.apiBase))
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
-            WorkManager.getInstance(app).enqueueUniqueWork("meal-photo-$id-${o.generation}",ExistingWorkPolicy.KEEP,request)
+            WorkManager.getInstance(app).enqueueUniqueWork(mealPhotoWorkName(id, o.generation),ExistingWorkPolicy.KEEP,request)
         }
         fun cameraFile(context:Context,name:String):File {
             require(name==UUID.fromString(name).toString())

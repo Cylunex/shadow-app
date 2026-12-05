@@ -27,6 +27,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
@@ -104,7 +105,7 @@ private val timeLabel = DateTimeFormatter.ofPattern("HH:mm")
     val clear: (() -> Unit)? = if (clearable && value.isNotBlank()) ({ change("") }) else null
     PickerField(label, date?.format(dateLabel) ?: value, "选择日期", enabled, clear,
         icon = { Icon(Icons.Outlined.DateRange, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }) { open = true }
-    if (open) ShadowDatePicker(date ?: initialDate, { open = false }) { change(it.toString()) }
+    if (open) ShadowDatePicker(date ?: initialDate, { open = false }, today = { LocalDate.now() }) { change(it.toString()) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -119,7 +120,16 @@ private val timeLabel = DateTimeFormatter.ofPattern("HH:mm")
     if (open) {
         val initial = time ?: LocalTime.now()
         val state = rememberTimePickerState(initialHour = initial.hour, initialMinute = initial.minute, is24Hour = true)
-        AlertDialog(onDismissRequest = { open = false }, title = { Text(label) }, text = { TimeInput(state) },
+        var dial by rememberSaveable { mutableStateOf(false) }
+        AlertDialog(onDismissRequest = { open = false }, title = { Text(label) }, text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (dial) TimePicker(state) else TimeInput(state)
+                Row {
+                    TextButton(onClick = { dial = !dial }) { Text(if (dial) "键盘输入" else "使用表盘") }
+                    TextButton(onClick = { change(LocalTime.now().format(timeLabel)); open = false }) { Text("现在") }
+                }
+            }
+        },
             confirmButton = {
                 TextButton(onClick = { change(LocalTime.of(state.hour, state.minute).format(timeLabel)); open = false }) {
                     Text("确定")

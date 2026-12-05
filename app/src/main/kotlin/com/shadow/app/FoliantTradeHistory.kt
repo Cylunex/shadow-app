@@ -101,7 +101,13 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     pages: MutableMap<Pair<String, String>, JSONObject> = remember { mutableMapOf() },
 ) {
     var input by rememberSaveable(initialQuery) { mutableStateOf(initialQuery.take(120)) }
-    val query = input.trim()
+    var query by remember(initialQuery) { mutableStateOf(input.trim()) }
+    LaunchedEffect(input) {
+        if (query != input.trim()) {
+            delay(250)
+            query = input.trim()
+        }
+    }
     var daily by rememberSaveable { mutableStateOf(initialQuery.isBlank()) }
     var period by rememberSaveable { mutableStateOf(TradePeriod.ALL) }
     var direction by rememberSaveable { mutableStateOf(TradeDirection.ALL) }
@@ -116,7 +122,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     var offset by rememberSaveable(filters) { mutableIntStateOf(0) }
     var depth by rememberSaveable(filters) { mutableIntStateOf(1) }
     var loaded by remember(filters) { mutableIntStateOf(0) }
-    var rows by remember(filters) { mutableStateOf(emptyList<DatedTrade>()) }
+    var rows by remember(initialQuery) { mutableStateOf(emptyList<DatedTrade>()) }
     var next by remember(filters) { mutableStateOf<String?>(null) }
     var busy by remember(filters) { mutableStateOf(true) }
     var error by remember(filters) { mutableStateOf<String?>(null) }
@@ -126,7 +132,6 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
         busy = true
         error = null
         try {
-            if (loaded == 0 && query.isNotEmpty()) delay(250)
             while (loaded < depth && (loaded == 0 || next != null)) {
                 val cursor = next
                 val path = cursor?.let { "trades?cursor=$it" } ?: "trades"
@@ -146,7 +151,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                         (start == null || trade.date != null && trade.date in start..today)
                 }
                 pages[key] = page
-                rows = (rows + matches).distinctBy(DatedTrade::id)
+                rows = (if (cursor == null) matches else rows + matches).distinctBy(DatedTrade::id)
                 cursor?.let(seen::add)
                 // The server sorts by actual trade time, newest first.
                 val olderThanPeriod = start != null && batch.any { it.date != null && it.date < start }
@@ -181,16 +186,14 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
             anchor = -1
         }
     }
-    val refresh = {
+    val refresh: () -> Unit = {
         pages.clear()
         seen.clear()
         loaded = 0
         next = null
-        rows = emptyList()
         depth = 1
         retry++
-        anchor = 0
-        offset = 0
+
     }
     val tradeItems: LazyListScope.() -> Unit = {
         item(key = "search") {
@@ -364,8 +367,10 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
-            value = null
-            if (failure is ApiFailure && failure.status in setOf(401, 403)) deny(failure)
+            if (failure is ApiFailure && failure.status in setOf(401, 403, 404, 410)) {
+                value = null
+                if (failure.status in setOf(401, 403)) deny(failure)
+            }
             error = (failure as? ApiFailure)?.message ?: "暂时无法读取投资记录。"
         } finally { loading = false }
     }
@@ -377,9 +382,18 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
         }
     }
     header(refresh, !loading)
-    if (data != null && pullRefreshLabel != null) {
-        ShadowRefresh(loading, refresh, pullRefreshLabel, Modifier.fillMaxSize()) { content(data, refresh, !loading) }
-    } else if (data != null) content(data, refresh, !loading)
+    if (data != null) {
+        val retained: @Composable () -> Unit = {
+            Column(Modifier.fillMaxSize()) {
+                error?.let { message ->
+                    TextButton(onClick = refresh) { Text("$message 点击重试", color = MaterialTheme.colorScheme.error) }
+                }
+                androidx.compose.foundation.layout.Box(Modifier.weight(1f)) { content(data, refresh, !loading) }
+            }
+        }
+        if (pullRefreshLabel != null) ShadowRefresh(loading, refresh, pullRefreshLabel, Modifier.fillMaxSize()) { retained() }
+        else retained()
+    }
     else Column(Modifier.fillMaxWidth().padding(16.dp)) {
         val message = error
         if (message == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else {

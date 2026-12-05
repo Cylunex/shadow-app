@@ -47,14 +47,16 @@ internal data class OverviewRow(
 @Composable private fun <T> SourceRows(
     query: String, source: Any?, label: String, noResults: String,
     retained: RecentReading<List<T>>? = null, scope: kotlinx.coroutines.CoroutineScope? = null,
-    status: @Composable () -> Unit = {}, refresh: Boolean = true, inset: Boolean = false,
+    status: @Composable () -> Unit = {}, refresh: Boolean = true, inset: Boolean = false, revision: Int = 0,
     empty: @Composable () -> Unit = { Text(noResults) }, render: @Composable (T) -> Unit, read: suspend () -> List<T>,
 ) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-    if (!lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return
+    val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     var retry by remember { mutableIntStateOf(0) }
     val current = retained ?: remember(query, source) { RecentReading<List<T>>() }
-    LaunchedEffect(query, source, retry) {
+    LaunchedEffect(query, source, retry, resumed, revision) {
+        if (!resumed) return@LaunchedEffect
+        if (revision > 0) current.invalidate()
         current.load(scope ?: this) {
             if (query.isNotEmpty()) delay(300)
             read()
@@ -72,8 +74,8 @@ internal data class OverviewRow(
         if (result != null) status()
         when {
             grantMessage != null -> Text(grantMessage)
-            failure != null -> TextButton(onClick = { retry++ }) { Text("暂时无法读取，点击重试") }
-            result == null -> ReadingSkeleton()
+            result == null && failure == null -> ReadingSkeleton()
+            result == null -> Unit
             result.isEmpty() -> empty()
             else -> result.forEachIndexed { index, row ->
                 if (index > 0) {
@@ -82,6 +84,7 @@ internal data class OverviewRow(
                 render(row)
             }
         }
+        if (failure != null && grantMessage == null) TextButton(onClick = { retry++ }) { Text("暂时无法读取，点击重试") }
         if (refresh && result != null) IconButton(onClick = { current.invalidate(); retry++ }, modifier = Modifier.align(Alignment.End)) { Icon(Icons.Outlined.Refresh, "刷新${label}摘要") }
     }
 }
@@ -101,19 +104,20 @@ internal data class OverviewRow(
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun LocalLifeOverview(query: String, vm: BotViewModel, state: ScreenState, day: LocalDate = LocalDate.now(), refresh: Boolean = true, fallback: @Composable () -> Unit) {
+@Composable internal fun LocalLifeOverview(query: String, vm: BotViewModel, state: ScreenState, day: LocalDate = LocalDate.now(), refresh: Boolean = true, revision: Int = 0, fallback: @Composable () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as? ShadowApp
     if (app == null) { fallback(); return }
     val launch = rememberUpdatedState(rememberLifeIntentLauncher(vm, state))
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-    if (!lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return
+    val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     var ownerRevision by remember { mutableIntStateOf(0) }
     WatchLifeBrowseOwner(app) { ownerRevision++ }
     var owner by remember(ownerRevision) { mutableStateOf<ProductSession?>(null) }
     var checked by remember(ownerRevision) { mutableStateOf(false) }
     var failed by remember(ownerRevision) { mutableStateOf(false) }
-    LaunchedEffect(ownerRevision) {
+    LaunchedEffect(ownerRevision, resumed) {
+        if (!resumed) return@LaunchedEffect
         val account = withContext(Dispatchers.IO) { runCatching { app.sessions.active() } }
         owner = account.getOrNull()
         failed = account.isFailure
@@ -126,10 +130,11 @@ internal data class OverviewRow(
         else if (checked) fallback()
         return
     }
-    var cachedAt by remember(query, current) { mutableStateOf<Long?>(null) }
+    val identity = libraryOwnerKey(current, current.apiBase)
+    var cachedAt by remember(query, identity) { mutableStateOf<Long?>(null) }
     val emptyLabel = if (query.isEmpty()) "今天暂无生活记录" else "没有找到生活记录"
-    SourceRows(query, current to day, "生活", emptyLabel,
-        status = { LifeOfflineLabel(cachedAt) }, refresh = refresh, empty = {
+    SourceRows(query, identity to day, "生活", emptyLabel,
+        status = { LifeOfflineLabel(cachedAt) }, refresh = refresh, revision = revision, empty = {
             Text(emptyLabel)
             if (query.isEmpty() && cachedAt == null) {
                 val entries = listOf(
@@ -165,12 +170,12 @@ internal data class OverviewRow(
     }
 }
 
-@Composable internal fun InvestmentOverview(query: String, vm: BotViewModel, refresh: Boolean = true) {
+@Composable internal fun InvestmentOverview(query: String, vm: BotViewModel, refresh: Boolean = true, revision: Int = 0) {
     val context = LocalContext.current
     val store = remember(context) { SecureStateStore(context) }
     val identityRevision by FoliantClient.identityChanges.collectAsState()
     SourceRows(query, store to identityRevision, "投资", if (query.isEmpty()) "暂无成交记录" else "没有匹配的持仓或成交", retained = if (query.isEmpty()) vm.directTradeSummary(identityRevision) else null,
-        scope = if (query.isEmpty()) vm.viewModelScope else null, refresh = refresh, inset = query.isEmpty(), render = { row: OverviewRow ->
+        scope = if (query.isEmpty()) vm.viewModelScope else null, refresh = refresh, revision = revision, inset = query.isEmpty(), render = { row: OverviewRow ->
         if (query.isEmpty()) ShadowRow(Mark.Investment, row.title, row.subtitle + " · " + row.fields.first().second,
             row.fields.last().second, open = row.open)
         else OverviewReading(row)

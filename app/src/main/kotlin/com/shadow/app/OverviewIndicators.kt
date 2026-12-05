@@ -46,8 +46,8 @@ internal fun lifeReading(kind: Indicator, card: HomeCard): Reading {
 @Composable internal fun activeOverviewOwner(app: ShadowApp?, resumed: Boolean, retry: Int): State<Result<ProductSession?>?> {
     var revision by remember(app) { mutableIntStateOf(0) }
     if (app != null) WatchLifeBrowseOwner(app) { revision++ }
-    return key(app, revision, retry) {
-        produceState<Result<ProductSession?>?>(null, resumed) {
+    return key(app, revision) {
+        produceState<Result<ProductSession?>?>(null, resumed, retry) {
             if (resumed) value = withContext(Dispatchers.IO) { runCatching { app?.sessions?.active() } }
         }
     }
@@ -57,8 +57,8 @@ internal fun lifeReading(kind: Indicator, card: HomeCard): Reading {
     app: ShadowApp?, ownerResult: Result<ProductSession?>?, day: LocalDate, resumed: Boolean, retry: Int,
 ): Map<Indicator, Reading> {
     val owner = ownerResult?.getOrNull()
-    val life = remember(owner, resumed, day, retry) { mutableStateMapOf<Indicator, Reading>() }
-    LaunchedEffect(life, app, owner) {
+    val life = remember(owner?.accountId, owner?.subjectId, owner?.generation, owner?.apiBase, day) { mutableStateMapOf<Indicator, Reading>() }
+    LaunchedEffect(life, app, resumed, retry) {
         if (resumed && app != null && owner != null) {
             loadHomeCards(app, owner, day, setOf(HomeSection.Activity, HomeSection.Money), emptySet()) { cards ->
                 cards[HomeSection.Activity]?.let { life[Indicator.Steps] = lifeReading(Indicator.Steps, it) }
@@ -68,8 +68,8 @@ internal fun lifeReading(kind: Indicator, card: HomeCard): Reading {
     }
     val context = LocalContext.current
     val identity by FoliantClient.identityChanges.collectAsState()
-    val investment by key(identity, resumed, retry) {
-        produceState<Reading?>(null) {
+    val investment by key(identity) {
+        produceState<Reading?>(null, resumed, retry) {
             if (!resumed) return@produceState
             value = if (!FoliantClient.configured) Reading(note = "暂无估值") else try {
                 val grant = FoliantClient.activeGrant(context)

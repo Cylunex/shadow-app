@@ -27,16 +27,31 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 import java.time.LocalDate
 
-@Composable internal fun TravelBagRow(row:JSONObject,editable:Boolean,remove:()->Unit,choose:(String)->Unit){
+@Composable internal fun TravelBagRow(row:JSONObject,editable:Boolean,remove:()->Unit,
+    pendingState: String? = null, choose:(String)->Unit){
     val states=mapOf("needed" to "待准备","packed" to "已备好","skipped" to "跳过")
     var confirm by rememberSaveable(row.getString("id")){mutableStateOf(false)}
     Column { Text(row.getString("title"));row.travelText("note")?.let{Text(it)}
         if(editable)TravelTabs(states,row.getString("state")){if(it!=row.getString("state"))choose(it)}
-        else Text(states[row.getString("state")].orEmpty())
+        else Text(states[pendingState ?: row.getString("state")].orEmpty())
         if(editable)Row{TravelButton(if(confirm)"确认移除此项" else "移除此项"){if(confirm){confirm=false;remove()}else confirm=true}
             if(confirm)TravelButton("取消"){confirm=false}}
     }
 }
+@Composable internal fun TravelInlineStatus(model: LifeTravelModel) {
+    val receipt = model.receipt
+    val error = model.error
+    if (model.command != null || error != null) {
+        Text(error ?: receipt?.message ?: "正在保存更改…", style = MaterialTheme.typography.bodySmall)
+        when {
+            receipt?.conflict == true || receipt?.canCorrect == true ->
+                TextButton(onClick = { model.clear(); model.resume() }, enabled = !model.busy) { Text("读取当前版本") }
+            error != null || receipt?.status == JournalStatus.FAILED ->
+                TextButton(onClick = if (model.command == null) model::submit else model::retry, enabled = !model.busy) { Text("重试") }
+        }
+    }
+}
+
 @Composable internal fun TravelTicketPicker(model:LifeTravelModel,book:(String?)->Unit,library:(String)->Unit){
     var q by rememberSaveable { mutableStateOf("") };var activeQuery by rememberSaveable{mutableStateOf("")}
     Column{TravelHeading("从资料库核对铁路确认单")
@@ -215,11 +230,18 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
             "checklist"->{
                 item { BagProgress(row.travelRows("items")) }
                 if(writable&&TravelEdit.Check.cap in caps)item{TravelButton("添加行李"){start(TravelEdit.Check,travelForm(data,TravelEdit.Check))}}
-                items(row.travelRows("items")){r->TravelBagRow(r,writable&&TravelEdit.Check.cap in caps,remove={
-                    start(TravelEdit.Check,travelForm(data,TravelEdit.Check).put("item",r.getString("id")).put("remove",true));model.submit()
-                }){state->
-                    start(TravelEdit.Check,travelForm(data,TravelEdit.Check).put("item",r.getString("id")).put("state",state));model.submit()
-                }}
+                items(row.travelRows("items"), key = { it.getString("id") }) { r ->
+                    val id = r.getString("id")
+                    val updating = model.inlineItem == id
+                    Column {
+                        TravelBagRow(r, writable && TravelEdit.Check.cap in caps && model.inlineItem == null, remove = {
+                            start(TravelEdit.Check, travelForm(data, TravelEdit.Check).put("item", id).put("remove", true)); model.submit()
+                        }, pendingState = model.inlineState.takeIf { updating }) { state ->
+                            start(TravelEdit.Check, travelForm(data, TravelEdit.Check).put("item", id).put("state", state)); model.submit()
+                        }
+                        if (updating) TravelInlineStatus(model)
+                    }
+                }
             }
             "connection"->item{
                 Text(listOfNotNull(row.travelText("plan_date"),tripModes[row.getString("mode")],row.travelText("travel_minutes")?.let{"行程 $it 分钟"},
@@ -253,7 +275,10 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                     val outcomes=active.travelRows("outcomes").associateBy{it.getString("stop_id")}
                     items(active.getJSONObject("plan_snapshot").travelRows("days")){d->Column{TravelHeading(d.getString("plan_date"))
                         for(s in d.travelRows("items")){Text(s.getString("title"));val key=s.getString("stop_id");val state=outcomes[key]?.getString("state")
-                            if(state==null&&TravelEdit.Outcome.cap in caps)Row{for((wire,label)in mapOf("arrived" to "已到达","skipped" to "跳过"))TravelButton(label){
+                            if (model.inlineItem == key) {
+                                model.inlineState?.let { Text(if (it == "arrived") "已到达" else "已跳过") }
+                                TravelInlineStatus(model)
+                            } else if(state==null&&TravelEdit.Outcome.cap in caps && model.inlineItem == null)Row{for((wire,label)in mapOf("arrived" to "已到达","skipped" to "跳过"))TravelButton(label){
                                 start(TravelEdit.Outcome,JSONObject().put("run",id).put("stop",key).put("state",wire));model.submit()
                             }}else if(state!=null)Text(if(state=="arrived")"已到达" else "已跳过")
                         }

@@ -59,11 +59,22 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
         error("原始采集已不存在或当前账号不可见。")
     }
     fun resume(){
-        paging?.cancel();reading?.cancel();watch?.cancel();startBlank()
+        reading?.cancel()
+        val initialLoad = owner == null
+        if (initialLoad) busy = true
+        issue = null
         reading=viewModelScope.launch{
             try{
                 val account=withContext(Dispatchers.IO){store.active()}
-                check(account!=null&&account.accountId==saved.get<String>("owner")&&account.subjectId==saved.get<String>("subject")&&account.generation==saved.get<Long>("generation")){"生活账号已切换，请重新打开采集。"}
+                if (account == null || account.accountId != saved.get<String>("owner") || account.subjectId != saved.get<String>("subject") ||
+                    account.generation != saved.get<Long>("generation")) {
+                    paging?.cancel(); watch?.cancel(); write?.cancel()
+                    owner = null; record = null; caps = emptySet(); workspace = null
+                    activity = null; policy = null; insights = null; partial = emptyMap(); receipt = null
+                    error("生活账号已切换，请重新打开采集。")
+                }
+                if (write?.isActive == true || paging?.isActive == true) return@launch
+                if (!initialLoad && edit != null && watch?.isActive == true) return@launch
                 withContext(Dispatchers.IO) { app.checkLifeAccount(account) }
                 owner = account
                 val c=get(account,"/api/capabilities");check(c.getString("subject_id")==account.subjectId)
@@ -71,11 +82,12 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
                 if(target==null)readDaily(account)else try{record=exact(account,target)}catch(e:IllegalStateException){
                     if((command!=null && edit in setOf(CaptureEdit.DeleteRecording,CaptureEdit.DeleteActivity) || removed) && e.message=="这条生活记录已不存在。")record=null else throw e
                 }
-                withContext(Dispatchers.IO){app.checkLifeAccount(account)};owner=account;observe(account)
-            }catch(e:CancellationException){throw e}catch(e:Exception){issue=captureIssue(e)}finally{if(isActive)busy=false}
+                withContext(Dispatchers.IO){app.checkLifeAccount(account)};owner=account
+                if (watch?.isActive != true) observe(account)
+            }catch(e:CancellationException){throw e}catch(e:Exception){issue=captureIssue(e)}
+            finally { if (initialLoad && isActive) busy = false }
         }
     }
-    private fun startBlank(){owner=null;record=null;caps=emptySet();workspace=null;activity=null;policy=null;insights=null;partial=emptyMap();issue=null;receipt=null;busy=true}
     private suspend fun readDaily(account:ProductSession)=coroutineScope{
         check("life.capture_workspace" in caps){"当前账号无权查看采集。"}
         val w=async{get(account,captureDatePath(day,zone))}

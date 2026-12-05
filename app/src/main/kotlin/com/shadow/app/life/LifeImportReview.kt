@@ -45,7 +45,7 @@ private val ImportCandidate.duplicate get() = duplicateCandidate != null || dupl
 internal fun ImportBatchPage(m: LifeImportModel,b: ImportBatch,open: (String)->Unit) {
     var status by rememberSaveable(b.id) { mutableStateOf("") }
     var page by rememberSaveable(b.id,status) { mutableIntStateOf(0) }
-    var chosen by rememberSaveable(b.id) { mutableStateOf("{}") }
+    var chosen by rememberSaveable(b.id, status) { mutableStateOf("{}") }
     var decision by rememberSaveable(b.id,chosen) { mutableStateOf("") }
     val selected = JSONObject(chosen)
     val rows = b.rows.filter { status.isEmpty() || it.status == status || status == "duplicate" && it.duplicate }

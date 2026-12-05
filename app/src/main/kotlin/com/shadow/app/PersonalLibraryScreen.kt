@@ -163,7 +163,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
         },
         snackbarHost = { SnackbarHost(snackbars) },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             if (showSites) PersonalSites(vm.store, vm::showNotice)
             else if (!vm.ready) {
                 if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())

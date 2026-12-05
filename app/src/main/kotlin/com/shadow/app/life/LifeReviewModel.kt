@@ -46,16 +46,25 @@ internal class LifeReviewModel(app: Application, private val saved: SavedStateHa
     private val command get() = requireNotNull(saved.get<String>("command"))
     private var cursor by mutableStateOf(saved.get<String>("cursor"))
 
+    val draftChanged get() = draft?.let { it.toString() != saved.get<String>("initialDraft") } == true
+
     fun reload() {
-        work?.cancel(); observation?.cancel()
-        owner = null; page = null; error = null; receipt = null; busy = true
+        if (edit != null && work?.isActive == true) return
+        work?.cancel()
+        error = null; busy = true
         work = viewModelScope.launch {
             try {
                 val session = withContext(Dispatchers.IO) { queue.active() }
-                check(session != null && session.accountId == saved.get<String>("owner") &&
-                    session.subjectId == saved.get<String>("subject") && session.generation == saved.get<Long>("generation")) { "生活账号已切换，请从当前账号重新打开。" }
+                val valid = session != null && session.accountId == saved.get<String>("owner") &&
+                    session.subjectId == saved.get<String>("subject") && session.generation == saved.get<Long>("generation")
+                if (!valid) {
+                    observation?.cancel(); owner = null; page = null; receipt = null
+                    error("生活账号已切换，请从当前账号重新打开。")
+                }
+                checkNotNull(session)
                 owner = session
-                if (edit != null) observe(session) else {
+                if (edit != null && observation?.isActive != true) observe(session)
+                else if (edit != null) busy = false else {
                     page = archivePage(session); busy = false
                 }
             } catch (cancel: CancellationException) { throw cancel }
@@ -74,7 +83,7 @@ internal class LifeReviewModel(app: Application, private val saved: SavedStateHa
         if (busy || edit != null || owner == null) return
         edit = mode; saved["edit"]=mode.name
         val value = reviewDraft(mode,base,date,zone)
-        draft = value; saved["draft"]=value.toString()
+        draft = value; saved["draft"]=value.toString(); saved["initialDraft"] = draft.toString()
         saved["command"] = journalCommandId(UUID.randomUUID().toString())
         observe(requireNotNull(owner))
     }

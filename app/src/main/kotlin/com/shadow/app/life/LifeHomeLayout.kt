@@ -42,7 +42,9 @@ internal class LifeHomeLayout(context:Context,account:String,subject:String) {
     }
     fun save(tiles:List<HomeTile>){
         require(tiles.map{it.section}.toSet()==HomeSection.entries.toSet() && tiles.size==HomeSection.entries.size)
-        check(prefs.edit().putString(key,tiles.joinToString(","){(if(it.visible)"" else "-")+(if(it.compact && it.section.compactable)"~" else "")+it.section.name}).commit())
+        prefs.edit().putString(key, tiles.joinToString(",") {
+            (if (it.visible) "" else "-") + (if (it.compact && it.section.compactable) "~" else "") + it.section.name
+        }).apply()
     }
     fun applyLegacy(cards:String?,compact:String?,replace:Boolean=false):Boolean {
         if(cards==null && compact==null || !replace && prefs.contains(key))return false
