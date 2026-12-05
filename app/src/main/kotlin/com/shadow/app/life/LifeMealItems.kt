@@ -19,6 +19,20 @@ internal fun mealIdValue(id: String) = id.also { require(idPattern.matches(it)) 
 
 internal data class MealItemData(val id: String, val revision: Int, val input: String)
 internal data class MealSource(val label: String, val imageId: String?)
+internal fun JSONObject.mealSources(): List<MealSource> = optJSONArray("sources")?.let { rows ->
+    (0 until rows.length()).mapNotNull { index ->
+        val source = rows.optJSONObject(index) ?: return@mapNotNull null
+        val kind = source.mealText("kind")
+        val label = when (source.mealText("role")) {
+            "meal_photo", "replacement" -> "餐照"
+            "order_screenshot" -> "订单截图"
+            else -> if (kind == "image") "关联图片" else "关联凭据"
+        }
+        val image = source.mealText("asset_version_id")?.takeIf { kind == "image" && idPattern.matches(it) }
+        MealSource(listOfNotNull(label, source.mealText("captured_on"), source.mealText("original_text")).joinToString(" · "), image)
+    }
+}.orEmpty()
+
 internal data class MealPayment(val recordId: String, val label: String, val currency: String? = null,
                                val description: String = "")
 internal data class MealDetails(val meal: MealSnapshot, val items: List<MealItemData>, val payments: List<MealPayment>, val sources: List<MealSource>) {
@@ -45,12 +59,7 @@ internal data class MealDetails(val meal: MealSnapshot, val items: List<MealItem
             val linked = json.optJSONArray("related_records")?.mealRows().orEmpty().filter {
                 it.optString("domain") == "money" && it.optString("kind") == "money_entry"
             }.map { MealPayment(mealIdValue(it.getString("id")), listOfNotNull(it.mealText("title"), it.mealText("supporting")).joinToString(" · ")) }
-            val sources = json.optJSONArray("sources")?.mealRows().orEmpty().map { s ->
-                val role = when (s.mealText("role")) { "meal_photo" -> "餐照"; "order_screenshot" -> "订单截图"; else -> "关联凭据" }
-                val image = s.mealText("asset_version_id")?.takeIf { s.mealText("kind") == "image" && idPattern.matches(it) }
-                MealSource(listOfNotNull(role, s.mealText("captured_on"), s.mealText("original_text")).joinToString(" · "), image)
-            }
-            return MealDetails(meal, items, (payments + linked).distinctBy { it.recordId }, sources)
+            return MealDetails(meal, items, (payments + linked).distinctBy { it.recordId }, json.mealSources())
         }
     }
 }

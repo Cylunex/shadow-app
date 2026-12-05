@@ -93,7 +93,8 @@ internal fun LifeWorkspaceScreen(
         onDispose { lifecycle.removeObserver(observer) }
     }
     LifeWorkspaceContent(initialPage, state, onExit, onLogin, onLogout, model::selectDate,
-        model::refresh, model::saveMeal, model::saveWeight, { model.retrySync(it) }, onDiscuss, onDevices, initialDate, initialMealId, initialAccountId, onTimeline, onInbox, onCollections, initialSubjectId, onSearch, onQuick, onOpenSubmission, onWeightSample, onOpenHome, onFeatures, datedWeightTrend, editHomeLayout)
+        model::refresh, model::saveMeal, model::saveWeight, { model.retrySync(it) }, onDiscuss, onDevices, initialDate, initialMealId, initialAccountId, onTimeline, onInbox, onCollections, initialSubjectId, onSearch, onQuick, onOpenSubmission, onWeightSample, onOpenHome, onFeatures, datedWeightTrend, editHomeLayout,
+        photoPreview = model::previewMealPhoto)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -126,6 +127,7 @@ internal fun LifeWorkspaceContent(
     onFeatures: (() -> Unit)? = null,
     datedWeightTrend: Boolean = false,
     editHomeLayout: Boolean = false,
+    photoPreview: (suspend (String, String, Int) -> android.graphics.Bitmap)? = null,
 ) {
     // An incoming record belongs to the first account that opens it. Signing in to another
     // account later must never replay that link against the new account's records.
@@ -350,7 +352,12 @@ internal fun LifeWorkspaceContent(
                                     val diet=if(state.subjectId!=null && state.sessionGeneration!=null) ({
                                         context.startActivity(LifeHealthInsightsActivity.destination(context,state.accountId,state.subjectId,state.sessionGeneration,"diet",state.date,meal.id))
                                     }) else null
-                                    if (state.mealsCachedAt == null) mealDetail(meal, state.date, onDiscuss, edit, manage, void, diet)
+                                    if (state.mealsCachedAt == null) {
+                                        val preview: (suspend (String, Int) -> android.graphics.Bitmap)? = photoPreview?.let { read ->
+                                            { imageId, size -> read(meal.id, imageId, size) }
+                                        }
+                                        mealDetail(meal, state.date, onDiscuss, edit, manage, void, diet, state.sessionGeneration, preview)
+                                    }
                                     else mealDetail(meal, state.date, null)
                                 }
                             }

@@ -1,10 +1,12 @@
 package com.shadow.app.life
 
 import android.app.Application
+import android.graphics.Bitmap
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.shadow.life.ProductSession
+import com.shadow.life.ShadowApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -97,6 +99,15 @@ internal class LifeJournalViewModel internal constructor(
 
     fun saveWeight(kilograms: String, draftId: String) =
         save(draftId) { JournalCommand.weight(mutable.value.date, ZoneId.systemDefault(), kilograms) }
+
+    suspend fun previewMealPhoto(mealId: String, imageId: String, maxEdge: Int): Bitmap {
+        val owner = checkNotNull(session)
+        val current = mutable.value
+        check(!current.verifyingOwner && current.mealsCachedAt == null && current.mealError == null && current.meals.any { meal ->
+            meal.id == mealId && meal.photos.any { it.imageId == imageId }
+        }) { "这张关联图片已不可用。" }
+        return readMealPhoto(getApplication<ShadowApp>(), owner, imageId, maxEdge)
+    }
 
     private fun save(draftId: String, build: () -> JournalCommand) {
         val owner = session ?: return

@@ -12,6 +12,7 @@ internal data class JournalFood(val name: String, val quantity: String?, val uni
                                 val estimated: Boolean = false, val evidence: String? = null)
 internal data class JournalMeal(
     val id: String, val mealType: String, val foods: List<JournalFood>, val note: String?, val snapshot: MealSnapshot? = null,
+    val photos: List<MealSource> = emptyList(),
 )
 internal data class JournalWeight(val id: String, val date: LocalDate, val kilograms: Double, val occurredAt: String? = null, val source: String? = null)
 internal data class WeightHistory(
@@ -102,7 +103,8 @@ internal suspend fun readJournalMeals(date: LocalDate, get: suspend (String) -> 
             val items = row.getJSONArray("items")
             meals[id] = JournalMeal(id, row.getString("meal_type"), List(items.length()) { position ->
                 items.getJSONObject(position).mealFoodForDisplay()
-            }, row.nullableText("note"), runCatching { MealSnapshot.from(row) }.getOrNull())
+            }, row.nullableText("note"), runCatching { MealSnapshot.from(row) }.getOrNull(),
+                row.mealSources().filter { it.imageId != null }.distinctBy { it.imageId })
         }
         cursor = page.nullableText("next_cursor")
         check(cursor == null || cursor.isNotBlank() && cursor.length <= 1000 && visited.add(cursor)) { "餐食分页未能继续，请重试。" }

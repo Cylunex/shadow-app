@@ -377,33 +377,10 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         next.remove("localPhoto")
         persistDraft(next)
     }
-    suspend fun preview(imageId: String): android.graphics.Bitmap {
+    suspend fun preview(imageId: String, maxEdge: Int): android.graphics.Bitmap {
         val account = checkNotNull(owner)
         check(details?.sources?.any { it.imageId == imageId } == true)
-        return readLifeApi(life, account, "/api/assets/${mealIdValue(imageId)}/preview") { stream ->
-            val path = java.io.File.createTempFile("meal-preview-", ".part", life.cacheDir)
-            try {
-                java.io.RandomAccessFile(path, "rw").use { file ->
-                    check(path.delete()) { "无法打开图片预览。" }
-                    val buffer = ByteArray(8192)
-                    while (true) {
-                        val size = stream.read(buffer)
-                        if (size < 0) break
-                        check(file.length() + size <= 32L * 1024 * 1024) { "此图片超过本机预览大小。" }
-                        file.write(buffer, 0, size)
-                    }
-                    file.seek(0)
-                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    android.graphics.BitmapFactory.decodeFileDescriptor(file.fd, null, bounds)
-                    check(bounds.outWidth > 0 && bounds.outHeight > 0) { "此原件无法作为图片预览。" }
-                    var factor = 1
-                    while (maxOf(bounds.outWidth, bounds.outHeight) / factor > 2048) factor *= 2
-                    file.seek(0)
-                    val display = android.graphics.BitmapFactory.Options().apply { inSampleSize = factor }
-                    checkNotNull(android.graphics.BitmapFactory.decodeFileDescriptor(file.fd, null, display)) { "无法显示此图片。" }
-                }
-            } finally { path.delete() }
-        }
+        return readMealPhoto(life, account, imageId, maxEdge)
     }
     private fun publicError(error: Exception) = (error as? IllegalStateException)?.message ?: "暂时无法读取餐食记录。"
 }

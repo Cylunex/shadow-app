@@ -51,12 +51,14 @@ class LifeWorkspaceScreenTest {
         targetId: String? = null,
         targetOwner: String? = null,
         datedTrend: Boolean = false,
+        photoPreview: (suspend (String, String, Int) -> Bitmap)? = null,
     ) {
         BotTheme {
             LifeWorkspaceContent(page, state.value, {}, onLogin, {}, { date ->
                 if (date != state.value.date) state.value = state.value.copy(date = date, meals = emptyList(), weights = emptyList())
             }, onRefresh, onSaveMeal, onSaveWeight, onRetry, onDiscuss, initialDate = targetDate, initialMealId = targetId,
-                initialAccountId = targetOwner, onQuick = onQuick, onOpenHome = onOpenHome, onFeatures = onFeatures, datedWeightTrend = datedTrend)
+                initialAccountId = targetOwner, onQuick = onQuick, onOpenHome = onOpenHome, onFeatures = onFeatures,
+                datedWeightTrend = datedTrend, photoPreview = photoPreview)
         }
     }
 
@@ -138,6 +140,40 @@ class LifeWorkspaceScreenTest {
         compose.setContent { Screen(state, onQuick = { chosen.add(it) }) }
         listOf("训练计划","购买售后","厨房").forEach { scrollTo(it).performClick() }
         assertEquals(listOf(LifeQuickAction.Training,LifeQuickAction.AfterSale,LifeQuickAction.Kitchen),chosen)
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun mealDetailShowsLinkedPhotosAndWithdrawsThePreviewOffline() {
+        val meal = JournalMeal("meal_with_photos", "lunch", listOf(JournalFood("番茄炒蛋", null, null)), null,
+            photos = listOf(MealSource("餐照", "assetv_food"), MealSource("订单截图", "assetv_receipt")))
+        val state = mutableStateOf(signedIn().copy(meals = listOf(meal), sessionGeneration = 1L))
+        val reads = mutableListOf<Pair<String, Int>>()
+        compose.setContent {
+            Screen(state, LifeWorkspacePage.Meals, photoPreview = { mealId, asset, size ->
+                assertEquals(meal.id, mealId)
+                reads.add(asset to size)
+                Bitmap.createBitmap(80, 60, Bitmap.Config.ARGB_8888).apply {
+                    eraseColor(if (asset == "assetv_food") 0xffba6635.toInt() else 0xffd8d0b8.toInt())
+                }
+            })
+        }
+        scrollTo("番茄炒蛋").assertIsDisplayed()
+        compose.onNodeWithText("2 张图片", substring = true).assertIsDisplayed()
+        compose.runOnIdle { assertTrue(reads.isEmpty()) }
+        scrollTo("番茄炒蛋").performClick()
+        compose.onNodeWithText("关联图片 · 2 张").assertIsDisplayed()
+        compose.onNodeWithContentDescription("餐照缩略图").assertIsDisplayed()
+        screenshot("meal-linked-photos-320.png")
+        compose.onNodeWithContentDescription("餐照缩略图").performClick()
+        compose.onNodeWithContentDescription("餐照预览").assertIsDisplayed()
+        compose.runOnIdle {
+            assertTrue("assetv_food" to 512 in reads)
+            assertTrue("assetv_food" to 2048 in reads)
+            state.value = state.value.copy(mealsCachedAt = 1L)
+        }
+        compose.onNodeWithContentDescription("餐照预览").assertDoesNotExist()
+        compose.onNodeWithText("2 张关联图片，联网后可查看。").assertIsDisplayed()
     }
 
     @Test fun pendingMealClosesOnlyForItsOwnCommandAndRetryKeepsTheId() {

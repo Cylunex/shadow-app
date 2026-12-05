@@ -23,7 +23,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -33,7 +32,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
@@ -101,23 +99,7 @@ class LifeMealItemsActivity : ComponentActivity() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun MealItemsList(data: MealDetails, begin: (MealAction, MealItemData?) -> Unit,
-    preview: suspend (String) -> android.graphics.Bitmap, openPayment: (MealPayment) -> Unit) {
-    var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    selected?.let { id ->
-        var bitmap by remember(id) { mutableStateOf<android.graphics.Bitmap?>(null) }
-        var failure by remember(id) { mutableStateOf<String?>(null) }
-        LaunchedEffect(id) {
-            try { bitmap = preview(id) }
-            catch (cancel: CancellationException) { throw cancel }
-            catch (error: Exception) { failure = (error as? IllegalStateException)?.message ?: "暂时无法读取餐照。" }
-        }
-        AlertDialog(onDismissRequest = { selected = null }, confirmButton = { TextButton(onClick = { selected = null }) { Text("关闭") } },
-            title = { Text("餐照") }, text = {
-                val image = bitmap
-                if (image != null) Image(image.asImageBitmap(), "餐照原件", Modifier.fillMaxWidth())
-                else if (failure != null) Text(requireNotNull(failure)) else LinearProgressIndicator(Modifier.fillMaxWidth())
-            })
-    }
+    preview: suspend (String, Int) -> android.graphics.Bitmap, openPayment: (MealPayment) -> Unit) {
     val foods = remember(data.items) { data.items.map { JSONObject(it.input).mealFoodForDisplay() } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
@@ -152,12 +134,8 @@ class LifeMealItemsActivity : ComponentActivity() {
             OutlinedButton(onClick = { begin(MealAction.Payment, null) }) { Text("补记实际付款") }
         } }
         item { Text("餐照与凭据", style = MaterialTheme.typography.titleLarge) }
-        items(data.sources) { source ->
-            Column {
-                Text(source.label)
-                source.imageId?.let { id -> TextButton(onClick = { selected = id }) { Text("查看图片") } }
-            }
-        }
+        if (data.sources.any { it.imageId != null }) item { MealPhotoGallery(data.sources, preview) }
+        items(data.sources.filter { it.imageId == null }) { source -> Text(source.label) }
         item { OutlinedButton(onClick = { begin(MealAction.Photo, null) }) { Text("添加餐照") } }
     }
 }

@@ -87,6 +87,25 @@ class LifeJournalTest {
         assertEquals("2026-11-21 20:30:00", late.timeLabel(ZoneId.of("UTC")))
     }
 
+    @Test fun mealListKeepsOnlyReadableImageReferencesFromThatMeal() = runBlocking {
+        val page = JSONObject("""{
+            "items": [
+                {"id":"meal_breakfast","occurred_on":"$day","meal_type":"breakfast","items":[],"sources":[
+                    {"kind":"image","role":"meal_photo","asset_version_id":"assetv_breakfast"},
+                    {"kind":"image","role":"order_screenshot","asset_version_id":"assetv_order"},
+                    {"kind":"image","role":"evidence","asset_version_id":"assetv_breakfast"},
+                    {"kind":"text","role":"evidence","asset_version_id":"assetv_text"},
+                    {"kind":"image","role":"evidence","asset_version_id":"../../other"},
+                    {"kind":"image","role":"meal_photo","asset_version_id":null}
+                ]},
+                {"id":"meal_lunch","occurred_on":"$day","meal_type":"lunch","items":[]}
+            ]
+        }""")
+        val meals = readJournalMeals(day) { page }
+        assertEquals(listOf(MealSource("餐照", "assetv_breakfast"), MealSource("订单截图", "assetv_order")), meals.first().photos)
+        assertTrue(meals.last().photos.isEmpty())
+    }
+
     @Test fun moneyUsesTheOriginalCurrencySourceScaleAndOptionalDescriptions() {
         val cny = LifeMoneyInput(day, "expense", "008.5", "cny", " 商户 ", "餐饮", "午餐").command(zone)
         assertEquals("money.record_entry", cny.capability)
