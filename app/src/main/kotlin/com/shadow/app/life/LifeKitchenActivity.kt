@@ -8,6 +8,8 @@ import com.shadow.app.Mark
 import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowSearchBar
 import com.shadow.app.ShadowTabs
+import com.shadow.app.ShadowSplitRow
+import com.shadow.app.warningInk
 
 import android.content.Context
 import android.content.Intent
@@ -18,12 +20,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -181,10 +181,10 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
             if (kind == KitchenKind.Lot && records.isNotEmpty()) item {
                 Text("有效期 · ${model.day}", style = MaterialTheme.typography.titleMedium)
                 val urgent = groups["已到期"].orEmpty().size + groups["七天内到期"].orEmpty().size
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ShadowFilterChip(!urgentLots, { urgentLots = false }, { Text("全部批次", style = MaterialTheme.typography.labelMedium) })
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ShadowFilterChip(!urgentLots, { urgentLots = false }, { Text("全部批次", style = MaterialTheme.typography.labelSmall) })
                     ShadowFilterChip(urgentLots, { urgentLots = true },
-                        { Text("已到期和临期 · $urgent", style = MaterialTheme.typography.labelMedium) })
+                        { Text("已到期和临期 · $urgent", style = MaterialTheme.typography.labelSmall) })
                 }
                 if (urgentLots && urgent == 0) Text("当前批次中没有已到期或七天内到期的食材。")
             }
@@ -234,8 +234,21 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                             else -> null
                         }
                         val urgent = group != "已用完" && days != null && days <= 7
-                        val detail = listOfNotNull(whenDue.takeUnless { urgent }, expiry?.let { "$it 到期" }).joinToString(" · ")
-                        ValueEntry(row.getString("name"), row.qty(), detail, warningLabel = whenDue.takeIf { urgent }, open = inspect)
+                        ShadowCard(onClick = inspect, padding = 14.dp) {
+                            ShadowSplitRow(leading = {
+                                Text(row.getString("name"), style = MaterialTheme.typography.titleMedium)
+                                val detail = expiry?.let {
+                                    if (it.year == model.day.year) "${it.monthValue}月${it.dayOfMonth}日到期" else "$it 到期"
+                                } ?: whenDue.takeUnless { urgent }
+                                if (detail != null) DataCaption(detail)
+                            }, trailing = {
+                                Text(row.qty(), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
+                                if (urgent && whenDue != null) Surface(shape = MaterialTheme.shapes.small, color = Mark.Money.wash) {
+                                    Text(whenDue, Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                        style = MaterialTheme.typography.labelMedium, color = warningInk)
+                                }
+                            })
+                        }
                     }
                     KitchenKind.Recipe -> {
                         val ingredients = row.optJSONArray("items")?.mealRows()

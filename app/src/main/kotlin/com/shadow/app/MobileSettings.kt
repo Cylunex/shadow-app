@@ -43,12 +43,16 @@ import kotlinx.coroutines.delay
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("实时通知", style = MaterialTheme.typography.titleSmall)
-                    Text(when (pushState) {
+                    val pushLabel = when (pushState) {
                         "ready" -> "已连接推送服务"
                         "registering" -> "正在登记推送服务…"
                         "unavailable", "error" -> "连接不可用，可关闭后重新连接"
                         else -> "通过手机上的 UnifiedPush 服务接收提醒"
-                    }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (pushState == "registering") BusyMark(Mark.Settings, 16.dp)
+                        Text(pushLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 Switch(enabled, onCheckedChange = null, enabled = canToggle)
             }
@@ -56,10 +60,7 @@ import kotlinx.coroutines.delay
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("已连接设备", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            TextButton(onClick = vm::loadDevices, enabled = !state.deviceBusy) { Text("刷新") }
-        }
+        Text("已连接设备", style = MaterialTheme.typography.titleMedium)
         var confirmingDevice by remember(state.baseUrl, state.devices) { mutableStateOf<String?>(null) }
         state.devices.forEach { device ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -69,14 +70,14 @@ import kotlinx.coroutines.delay
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (device.active && confirmingDevice != device.id) TextButton(onClick = { confirmingDevice = device.id },
-                    enabled = !state.deviceBusy && !state.connecting) { Text("撤销", color = MaterialTheme.colorScheme.error) }
+                    enabled = !state.deviceBusy && !state.deviceLoading && !state.connecting) { Text("撤销", color = MaterialTheme.colorScheme.error) }
             }
             if (device.active && confirmingDevice == device.id) {
                 Text("撤销后，此设备的 Bot 凭证、通知和伙伴语音将失效。统一账号及浏览器登录分别管理。", style = MaterialTheme.typography.bodyMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton(onClick = { confirmingDevice = null }) { Text("取消") }
                     Button(onClick = { confirmingDevice = null; vm.revokeDevice(device) },
-                        enabled = !state.deviceBusy && !state.connecting,
+                        enabled = !state.deviceBusy && !state.deviceLoading && !state.connecting,
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error,
                             contentColor = MaterialTheme.colorScheme.onError)) { Text("确认撤销") }
                 }

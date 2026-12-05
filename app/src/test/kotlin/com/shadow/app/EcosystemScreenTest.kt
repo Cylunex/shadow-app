@@ -45,11 +45,11 @@ class EcosystemScreenTest {
         val value = mutableStateOf(org.json.JSONObject("""{"total_cost":80,"valuation":{"snap_date":"2026-11-20","total_mv":90}}"""))
         compose.setContent { BotTheme { InvestmentValuation(value.value) } }
         compose.onNodeWithText("估值截至 ${shortDay("2026-11-20")}").assertIsDisplayed()
-        compose.onNodeWithText("¥90").assertIsDisplayed()
+        compose.onNodeWithText("¥90.00").assertIsDisplayed()
         compose.runOnIdle { value.value = org.json.JSONObject("""{"total_cost":80,"valuation":null}""") }
         compose.onNodeWithText("暂无估值").assertIsDisplayed()
         compose.onNodeWithText("当前持仓成本 · 80 元").assertIsDisplayed()
-        compose.onNodeWithText("¥90").assertDoesNotExist()
+        compose.onNodeWithText("¥90.00").assertDoesNotExist()
     }
 
     @Test fun websiteAddedOnTheHomeScreenIsPortableAndOpensTheSavedPage() {

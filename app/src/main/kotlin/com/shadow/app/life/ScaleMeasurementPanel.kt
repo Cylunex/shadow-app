@@ -77,7 +77,8 @@ internal fun ScaleMeasurementPanel(
             val savedSync = scaleUploadLabel(reading?.queueState)?.takeIf { latest != null && status.scaleState in setOf("queued", "committed") }
             val idle = status.scaleState in setOf("idle", "queued", "committed")
             val showStatus = weight == null || active || notice != null || status.scaleActive || !idle
-            ShadowCard(color = if (active && weight == null) Mark.Scale.wash else MaterialTheme.colorScheme.surface) {
+            ShadowCard(color = if (active && weight == null) Mark.Scale.wash else MaterialTheme.colorScheme.surface,
+                highlight = Mark.Scale.takeIf { weight != null }) {
                 if (weight != null) {
                     Text(if (liveWeight != null) "本次测量" else "最近一次本机读数", style = MaterialTheme.typography.titleMedium)
                     Text(buildAnnotatedString {

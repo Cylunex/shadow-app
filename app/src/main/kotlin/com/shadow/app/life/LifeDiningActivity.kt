@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
 import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowSplitRow
 import com.shadow.bot.ResourceRef
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
@@ -115,6 +117,15 @@ class LifeDiningActivity : ComponentActivity() {
             }
             Scaffold(topBar={ ShadowTopAppBar(title={Text(title)},navigationIcon={
                 IconButton(onClick=::finish){ Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
+            }, actions = {
+                if (page == "menu" && active != null) {
+                    var more by remember { mutableStateOf(false) }
+                    IconButton(onClick = { more = true }) { Icon(Icons.Outlined.MoreVert, "更多饮食功能") }
+                    DropdownMenu(more, onDismissRequest = { more = false }) {
+                        DropdownMenuItem(text = { Text("饮食偏好") }, onClick = { more = false; open("prefs") })
+                        DropdownMenuItem(text = { Text("菜品统计") }, onClick = { more = false; open("stats") })
+                    }
+                }
             }) }) { padding ->
                 val body=data
                 val row=rows.firstOrNull()
@@ -128,14 +139,8 @@ class LifeDiningActivity : ComponentActivity() {
                             DiningBrowseForm(merchant,merchants,applied,showQuery=page!="prefs",enabled=!loading) { m,q -> merchant=m; applied=q; refresh++ }
                         }
                         if (page=="menu") item {
-                            ShadowCard(padding = 14.dp) {
-                                Button(onClick = { open("edit", shop = body?.diningText("merchant").orEmpty().ifBlank { merchant }) }) {
-                                    Text("收录一道菜")
-                                }
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    TextButton(onClick = { open("prefs") }) { Text("饮食偏好") }
-                                    TextButton(onClick = { open("stats") }) { Text("菜品统计") }
-                                }
+                            Button(onClick = { open("edit", shop = body?.diningText("merchant").orEmpty().ifBlank { merchant }) }) {
+                                Text("收录一道菜")
                             }
                         }
                         if (page=="prefs") item { OutlinedButton(onClick={open("prefEdit")}) { Text("记一项偏好") } }
@@ -242,19 +247,19 @@ class LifeDiningActivity : ComponentActivity() {
     val groups = profile?.optJSONArray("groups")?.let { list ->
         (0 until list.length()).mapNotNull { diningGroups[list.getString(it)] }
     }.orEmpty()
-    com.shadow.app.ShadowCard(onClick = open, padding = 14.dp) {
-        Text(record.getString("dish"), style = MaterialTheme.typography.titleLarge)
-        val caption = listOfNotNull(profile?.diningText("cooking")?.ifBlank { null }, groups.joinToString("、").ifBlank { null }).joinToString(" · ")
-        if (caption.isNotBlank()) DataCaption(caption)
-        if (portion != null) {
-            val facts = listOfNotNull(
-                portion.diningText("grams").takeIf(String::isNotBlank)?.let { "每份净重" to "$it 克" },
-                portion.optJSONObject("nutrients")?.diningText("energy_kcal")?.takeIf(String::isNotBlank)?.let { "每份能量" to "$it 千卡" },
-            )
-            if (facts.isNotEmpty()) {
-                ValueFacts(facts)
-                if (portion.optBoolean("estimated")) DataCaption("份量与营养含估算")
-            }
+    val caption = listOfNotNull(profile?.diningText("cooking")?.ifBlank { null }, groups.joinToString("、").ifBlank { null }).joinToString(" · ")
+    val grams = portion?.diningText("grams")?.ifBlank { null }
+    val energy = portion?.optJSONObject("nutrients")?.diningText("energy_kcal")?.ifBlank { null }
+    ShadowCard(onClick = open, padding = 14.dp) {
+        ShadowSplitRow(leading = {
+            Text(record.getString("dish"), style = MaterialTheme.typography.titleLarge)
+            if (caption.isNotBlank()) DataCaption(caption)
+        }, trailing = if (grams == null && energy == null) null else ({
+            grams?.let { Text("每份 $it 克", style = MaterialTheme.typography.titleMedium) }
+            energy?.let { Text("$it 千卡", style = MaterialTheme.typography.labelLarge) }
+        }))
+        if ((grams != null || energy != null) && portion?.optBoolean("estimated") == true) {
+            DataCaption("份量与营养含估算")
         }
     }
 }

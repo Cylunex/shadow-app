@@ -18,16 +18,18 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.shadow.app.Mark
 import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowRefresh
 import com.shadow.app.ShadowRow
 import java.time.ZoneId
 import androidx.compose.ui.Modifier
@@ -101,146 +103,155 @@ class LifePersonalActivity : ComponentActivity() {
                                 picking = null
                             }
                         }
-                    } else LazyColumn(Modifier.padding(padding).fillMaxSize(), state = formList, contentPadding = PaddingValues(16.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        when {
-                            owner == null -> item { Text(model.error ?: "正在读取生活账号…") }
-                            model.viewingSource -> item {
-                                val row = model.sourceRecord
-                                when {
-                                    model.error != null -> JournalError(requireNotNull(model.error),model::checkOwner)
-                                    row == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                                    else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        PersonalRecordReading(requireNotNull(model.source).capability, row, ZoneId.systemDefault(), heading = false)
-                                        if (model.source == PersonalSource.Clip) LifeClipPlayback(application as com.shadow.life.ShadowApp,owner,row)
-                                        TextButton(onClick = model::useSource) { Text("使用这条记录") }
-                                        LifeRecordDiscussion(this@LifePersonalActivity,owner,ResourceRef("life.${requireNotNull(model.source).kind}",requireNotNull(model.sourceId)))
+                    } else {
+                        val formItems: LazyListScope.() -> Unit = {
+                            when {
+                                owner == null -> item { Text(model.error ?: "正在读取生活账号…") }
+                                model.viewingSource -> item {
+                                    val row = model.sourceRecord
+                                    when {
+                                        model.error != null -> JournalError(requireNotNull(model.error),model::checkOwner)
+                                        row == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                                        else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            PersonalRecordReading(requireNotNull(model.source).capability, row, ZoneId.systemDefault(), heading = false)
+                                            if (model.source == PersonalSource.Clip) LifeClipPlayback(application as com.shadow.life.ShadowApp,owner,row)
+                                            TextButton(onClick = model::useSource) { Text("使用这条记录") }
+                                            LifeRecordDiscussion(this@LifePersonalActivity,owner,ResourceRef("life.${requireNotNull(model.source).kind}",requireNotNull(model.sourceId)))
+                                        }
                                     }
                                 }
-                            }
-                            group == null -> itemsIndexed(model.groups) { index,item ->
-                                ShadowCard(padding = 12.dp) {
-                                    ShadowRow(lifeFeatureMark(item.title), item.title, item.actions.take(3).joinToString(" · ") { it.title },
-                                        titleMaxLines = 3, open = { model.openGroup(index) })
-                                }
-                            }
-                            step == null -> {
-                                if (model.pickedTitle.isNotEmpty()) item { Text("已选 · ${model.pickedTitle}") }
-                                itemsIndexed(group.actions) { index,item ->
+                                group == null -> itemsIndexed(model.groups) { index,item ->
                                     ShadowCard(padding = 12.dp) {
-                                        ShadowRow(lifeFeatureMark(group.title), item.title, titleMaxLines = 3,
-                                            open = { model.openAction(index) })
+                                        ShadowRow(lifeFeatureMark(item.title), item.title, item.actions.take(3).joinToString(" · ") { it.title },
+                                            titleMaxLines = 3, open = { model.openGroup(index) })
                                     }
                                 }
-                            }
-                            else -> {
-                                val frozen = model.busy || model.receiptId != null
-                                val browse = step.path != null
-                                val hasFilters = browse && step.fields.isNotEmpty()
-                                if (hasFilters) item {
-                                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                        Column(Modifier.weight(1f)) {
+                                step == null -> {
+                                    if (model.pickedTitle.isNotEmpty()) item { Text("已选 · ${model.pickedTitle}") }
+                                    itemsIndexed(group.actions) { index,item ->
+                                        ShadowCard(padding = 12.dp) {
+                                            ShadowRow(lifeFeatureMark(group.title), item.title, titleMaxLines = 3,
+                                                open = { model.openAction(index) })
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    val frozen = model.busy || model.receiptId != null
+                                    val browse = step.path != null
+                                    val hasFilters = browse && step.fields.isNotEmpty()
+                                    if (hasFilters) item {
+                                        Column {
                                             val sources = step.fields.mapNotNull { model.referenceNames[it.key] }
                                             if (!filtersOpen && sources.isNotEmpty()) DataCaption(sources.joinToString(" · "))
                                             ShadowFilterChip(selected = filtersOpen, onClick = { filtersOpen = !filtersOpen },
                                                 label = { Text(if (filtersOpen) "收起查询条件" else "调整查询条件") })
                                         }
-                                        if (!filtersOpen && model.queried) IconButton(enabled = !model.busy, onClick = { model.run() }) {
-                                            Icon(Icons.Outlined.Refresh, "刷新记录")
+                                    }
+                                    val fieldList = if (browse && !filtersOpen) emptyList() else step.fields
+                                    // Revision and existing-object identifiers are an optional pair on create-or-update commands.
+                                    val manual = fieldList.filter { field ->
+                                        !browse && (revisionOnly && field.key == "expected_revision" ||
+                                            step.fields.any { it.key == "id" || it.key == "case_id" } && field.key in setOf("id", "case_id", "expected_revision"))
+                                    }
+                                    items(fieldList.filterNot { it in manual }, key = { "field/" + it.key }) { field ->
+                                        val value = model.values[field.key].orEmpty()
+                                        if (group.referenceSource(field.key) != null) {
+                                            var manualId by rememberSaveable { mutableStateOf(false) }
+                                            Column {
+                                                DataCaption(field.title)
+                                                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !frozen, onClick = { picking = field.key }) {
+                                                    Text(model.referenceNames[field.key] ?: value.ifBlank { "从记录中选择" + field.title })
+                                                }
+                                                TextButton(enabled = !frozen, onClick = { manualId = !manualId }) {
+                                                    Text(if (manualId) "收起编号" else "手动填写编号")
+                                                }
+                                                if (manualId) PersonalInput(field, value, !frozen) { model.edit(field.key, it) }
+                                            }
+                                        } else PersonalInput(field, value, !frozen) { model.edit(field.key, it) }
+                                    }
+                                    if (manual.isNotEmpty()) item {
+                                        TextButton(onClick = { optionalFieldsOpen = !optionalFieldsOpen }) {
+                                            Text(if (optionalFieldsOpen) "收起修订信息" else if (manual.any { model.values[it.key].orEmpty().isNotBlank() }) "当前记录与修订" else if (revisionOnly) "修订信息（选填）" else "编辑已有记录")
                                         }
                                     }
-                                }
-                                val fieldList = if (browse && !filtersOpen) emptyList() else step.fields
-                                // Revision and existing-object identifiers are an optional pair on create-or-update commands.
-                                val manual = fieldList.filter { field ->
-                                    !browse && (revisionOnly && field.key == "expected_revision" ||
-                                        step.fields.any { it.key == "id" || it.key == "case_id" } && field.key in setOf("id", "case_id", "expected_revision"))
-                                }
-                                items(fieldList.filterNot { it in manual }, key = { "field/" + it.key }) { field ->
-                                    val value = model.values[field.key].orEmpty()
-                                    if (group.referenceSource(field.key) != null) {
-                                        var manualId by rememberSaveable { mutableStateOf(false) }
-                                        Column {
-                                            DataCaption(field.title)
-                                            OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !frozen, onClick = { picking = field.key }) {
-                                                Text(model.referenceNames[field.key] ?: value.ifBlank { "从记录中选择" + field.title })
-                                            }
-                                            TextButton(enabled = !frozen, onClick = { manualId = !manualId }) {
-                                                Text(if (manualId) "收起编号" else "手动填写编号")
-                                            }
-                                            if (manualId) PersonalInput(field, value, !frozen) { model.edit(field.key, it) }
-                                        }
-                                    } else PersonalInput(field, value, !frozen) { model.edit(field.key, it) }
-                                }
-                                if (manual.isNotEmpty()) item {
-                                    TextButton(onClick = { optionalFieldsOpen = !optionalFieldsOpen }) {
-                                        Text(if (optionalFieldsOpen) "收起修订信息" else if (manual.any { model.values[it.key].orEmpty().isNotBlank() }) "当前记录与修订" else if (revisionOnly) "修订信息（选填）" else "编辑已有记录")
+                                    if (optionalFieldsOpen) items(manual, key = { "field/" + it.key }) { field ->
+                                        PersonalInput(field, model.values[field.key].orEmpty(), !frozen) { model.edit(field.key, it) }
                                     }
-                                }
-                                if (optionalFieldsOpen) items(manual, key = { "field/" + it.key }) { field ->
-                                    PersonalInput(field, model.values[field.key].orEmpty(), !frozen) { model.edit(field.key, it) }
-                                }
-                                if (model.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                                model.error?.let { item { Text(it,color = MaterialTheme.colorScheme.error) } }
-                                if (model.receiptId == null) item {
-                                    if (!browse || filtersOpen || model.error != null) {
-                                        Button(enabled = !model.busy && (!browse || step.canOpenWithResults(model.values)), onClick = {
-                                            if (browse) filtersOpen = false
-                                            model.run()
-                                        }) { Text(if (browse) "查询" else "保存") }
-                                    } else if (!hasFilters) TextButton(enabled = !model.busy, onClick = { model.run() }) { Text("刷新记录") }
-                                } else item {
-                                    Text(model.receipt?.message ?: "正在读取提交回执…")
-                                    if (model.receipt?.status == JournalStatus.COMMITTED) TextButton(onClick = {
-                                        scope.launch {
-                                            try {
-                                                val target = model.committed()
-                                                if (target != null) launch(LifeDayDetailActivity.intent(this@LifePersonalActivity,owner,target))
-                                                else model.openAction(-1)
-                                            } catch (cancel: CancellationException) { throw cancel }
-                                            catch (e:Exception) { model.error = e.message }
+                                    if (model.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                                    model.error?.let { item { Text(it,color = MaterialTheme.colorScheme.error) } }
+                                    if (model.receiptId == null) item {
+                                        if (!browse || filtersOpen || model.error != null) {
+                                            Button(enabled = !model.busy && (!browse || step.canOpenWithResults(model.values)), onClick = {
+                                                if (browse) filtersOpen = false
+                                                model.run()
+                                            }) { Text(if (browse) "查询" else "保存") }
                                         }
-                                    }) { Text("查看已保存的记录") }
-                                    TextButton(onClick = { model.openAction(-1) }) { Text("返回${group.title}") }
-                                }
-                                if (model.summary.isNotEmpty()) item { ShadowCard {
-                                    LifeMetricGrid(model.summary)
-                                    if (step.capability == "money.reconcile_expenses") DataCaption("已确认支出包含下方同额记录。")
-                                } }
-                                if (model.queried && !model.busy && model.error == null && model.rows.isEmpty()) item { ShadowEmptyState(lifeDomainMark(step.capability.substringBefore('.')), if (step.capability == "money.reconcile_expenses") "当前期间没有同额候选。" else "当前条件下没有记录。") }
-                                items(model.rows) { row ->
-                                    ShadowCard { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        val zone = model.values["time_zone"]?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneId.systemDefault()
-                                        PersonalRecordReading(step.capability, row, zone)
-                                        val openRecord: (DayRecordTarget) -> Unit = { target ->
-                                            launch(LifeDayDetailActivity.intent(this@LifePersonalActivity, owner, target))
-                                        }
-                                        if (step.capability == "library.saved_filters") TextButton(onClick = { model.browseSavedFilter(row) }) { Text("用这个条件查看资料") }
-                                        PersonalEvidenceLinks(step.capability, row, openRecord)
-                                        val target = step.target(row,model.values)
-                                        if (target != null) {
-                                            TextButton(onClick = { openRecord(target) }) { Text("打开原记录") }
-                                            target.cardRef()?.let { LifeRecordDiscussion(this@LifePersonalActivity,owner,it) }
-                                        }
-                                        val editable = step.capability != "life.offline_day" || row.optBoolean("editable")
-                                        if (step.pick.isNotEmpty() && editable) TextButton(onClick = { model.pick(row) }) {
-                                            Text(step.edit?.let { cap -> group.actions.find { it.capability == cap && it.path == null }?.title } ?: "选用这条记录")
-                                        }
-                                        if (step.capability == "health.lab_results") {
-                                            val report = row.reviewText("report_id")
-                                            val page = row.optInt("page")
-                                            val rev = row.optLong("report_revision")
-                                            if (report != null && page > 0 && rev > 0) TextButton(onClick = {
-                                                launch(LifeReferenceActivity.forAccount(this@LifePersonalActivity, report, owner.accountId, owner.subjectId, rev, page))
-                                            }) { Text("在原报告中查看") }
-                                        }
-                                        if (step.capability == "health.lab_results") Row {
-                                            TextButton(onClick = { model.choose("left_id",row.getString("id")) }) { Text("选为第一项") }
-                                            TextButton(onClick = { model.choose("right_id",row.getString("id")) }) { Text("选为第二项") }
-                                        }
+                                    } else item {
+                                        Text(model.receipt?.message ?: "正在读取提交回执…")
+                                        if (model.receipt?.status == JournalStatus.COMMITTED) TextButton(onClick = {
+                                            scope.launch {
+                                                try {
+                                                    val target = model.committed()
+                                                    if (target != null) launch(LifeDayDetailActivity.intent(this@LifePersonalActivity,owner,target))
+                                                    else model.openAction(-1)
+                                                } catch (cancel: CancellationException) { throw cancel }
+                                                catch (e:Exception) { model.error = e.message }
+                                            }
+                                        }) { Text("查看已保存的记录") }
+                                        TextButton(onClick = { model.openAction(-1) }) { Text("返回${group.title}") }
+                                    }
+                                    if (model.summary.isNotEmpty()) item { ShadowCard {
+                                        LifeMetricGrid(model.summary)
+                                        if (step.capability == "money.reconcile_expenses") DataCaption("已确认支出包含下方同额记录。")
                                     } }
+                                    if (model.queried && !model.busy && model.error == null && model.rows.isEmpty()) item { ShadowEmptyState(lifeDomainMark(step.capability.substringBefore('.')), if (step.capability == "money.reconcile_expenses") "当前期间没有同额候选。" else "当前条件下没有记录。") }
+                                    items(model.rows) { row ->
+                                        ShadowCard(highlight = Mark.Travel.takeIf { step.capability == "travel.rail_ticket" }) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                val zone = model.values["time_zone"]?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneId.systemDefault()
+                                                PersonalRecordReading(step.capability, row, zone)
+                                                val openRecord: (DayRecordTarget) -> Unit = { target ->
+                                                    launch(LifeDayDetailActivity.intent(this@LifePersonalActivity, owner, target))
+                                                }
+                                                if (step.capability == "library.saved_filters") TextButton(onClick = { model.browseSavedFilter(row) }) { Text("用这个条件查看资料") }
+                                                PersonalEvidenceLinks(step.capability, row, openRecord)
+                                                val target = step.target(row,model.values)
+                                                if (target != null) {
+                                                    TextButton(onClick = { openRecord(target) }) { Text("打开原记录") }
+                                                    target.cardRef()?.let { LifeRecordDiscussion(this@LifePersonalActivity,owner,it) }
+                                                }
+                                                val editable = step.capability != "life.offline_day" || row.optBoolean("editable")
+                                                if (step.pick.isNotEmpty() && editable) TextButton(onClick = { model.pick(row) }) {
+                                                    Text(step.edit?.let { cap -> group.actions.find { it.capability == cap && it.path == null }?.title } ?: "选用这条记录")
+                                                }
+                                                if (step.capability == "health.lab_results") {
+                                                    val report = row.reviewText("report_id")
+                                                    val page = row.optInt("page")
+                                                    val rev = row.optLong("report_revision")
+                                                    if (report != null && page > 0 && rev > 0) TextButton(onClick = {
+                                                        launch(LifeReferenceActivity.forAccount(this@LifePersonalActivity, report, owner.accountId, owner.subjectId, rev, page))
+                                                    }) { Text("在原报告中查看") }
+                                                }
+                                                if (step.capability == "health.lab_results") Row {
+                                                    TextButton(onClick = { model.choose("left_id",row.getString("id")) }) { Text("选为第一项") }
+                                                    TextButton(onClick = { model.choose("right_id",row.getString("id")) }) { Text("选为第二项") }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (model.next.isNotEmpty()) item { OutlinedButton(enabled = !model.busy,onClick = { model.run(true) }) { Text("下一页") } }
                                 }
-                                if (model.next.isNotEmpty()) item { OutlinedButton(enabled = !model.busy,onClick = { model.run(true) }) { Text("下一页") } }
                             }
+                        }
+                        val list: @Composable () -> Unit = {
+                            LazyColumn(Modifier.fillMaxSize(), state = formList, contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp), content = formItems)
+                        }
+                        val canRefresh = owner != null && !model.viewingSource && model.receiptId == null &&
+                            model.queried && !filtersOpen && step?.canOpenWithResults(model.values) == true
+                        Box(Modifier.padding(padding).fillMaxSize().consumeWindowInsets(padding)) {
+                            if (canRefresh) ShadowRefresh(model.busy, { model.run() }, "刷新记录", Modifier.fillMaxSize()) { list() }
+                            else list()
                         }
                     }
                 }

@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -9,6 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -16,6 +19,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.shadow.app.Mark
 import com.shadow.app.RecordAmount
+import com.shadow.app.ShadowSplitRow
 import org.json.JSONObject
 import java.math.BigDecimal
 import java.math.MathContext
@@ -37,7 +41,7 @@ internal fun PersonalAction.canOpenWithResults(values: Map<String, String>): Boo
 
 @Composable internal fun PersonalRecordReading(capability: String, row: JSONObject, zone: ZoneId, heading: Boolean = true) {
     val title = personalRowTitle(row)
-    if (heading) Text(title, style = MaterialTheme.typography.titleLarge)
+    if (heading && capability != "travel.rail_ticket") Text(title, style = MaterialTheme.typography.titleLarge)
     val shown: Set<String> = when (capability) {
         "library.records" -> {
             val preview = row.optJSONObject("library_preview")
@@ -83,12 +87,25 @@ internal fun PersonalAction.canOpenWithResults(values: Map<String, String>): Boo
         "travel.rail_ticket" -> {
             val from = row.reviewText("origin") ?: row.reviewText("station_from")
             val to = row.reviewText("destination") ?: row.reviewText("station_to")
+            val service = row.reviewText("service_number")
+            val fare = railTicketFareText(row)
+            ShadowSplitRow(leading = {
+                val name = service ?: if (title == "记录") "铁路确认单" else title
+                Text(name, style = MaterialTheme.typography.headlineSmall, color = Mark.Travel.ink)
+                if (service != null && title != service) DataCaption(title)
+            }, trailing = if (fare == null) null else ({
+                Text(fare, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
+                DataCaption("票面价格")
+            }))
             if (from != null || to != null) {
-                HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                val line = MaterialTheme.colorScheme.outlineVariant
+                Canvas(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp)) {
+                    drawLine(line, Offset(0f, center.y), Offset(size.width, center.y), strokeWidth = 1.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
+                }
                 RailTicketRoute(from, to)
             }
-            railTicketFareText(row)?.let { RecordAmount("票面价格", it, Mark.Travel) }
-            setOf("origin", "destination", "station_from", "station_to", "printed_fare")
+            setOf("origin", "destination", "station_from", "station_to", "service_number", "printed_fare")
         }
         "travel.diary" -> {
             row.reviewText("body")?.let { SelectionContainer { Text(it, style = MaterialTheme.typography.bodyLarge) } }
@@ -190,7 +207,7 @@ private val recordLabels = mapOf(
         return
     }
     val measurer = rememberTextMeasurer()
-    val stationStyle = MaterialTheme.typography.titleMedium
+    val stationStyle = MaterialTheme.typography.titleLarge
     val labelStyle = MaterialTheme.typography.labelMedium
     val arrowSize = 20.dp
     val gap = 12.dp
@@ -213,7 +230,7 @@ private val recordLabels = mapOf(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
                 RailTicketStation("出发站", from, Modifier.weight(1f))
                 arrow()
-                RailTicketStation("到达站", to, Modifier.weight(1f))
+                RailTicketStation("到达站", to, Modifier.weight(1f), Alignment.End)
             }
         } else {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -225,10 +242,10 @@ private val recordLabels = mapOf(
     }
 }
 
-@Composable private fun RailTicketStation(label: String, station: String, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+@Composable private fun RailTicketStation(label: String, station: String, modifier: Modifier = Modifier, alignment: Alignment.Horizontal = Alignment.Start) {
+    Column(modifier, horizontalAlignment = alignment, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         DataCaption(label)
-        Text(station, style = MaterialTheme.typography.titleMedium)
+        Text(station, style = MaterialTheme.typography.titleLarge)
     }
 }
 

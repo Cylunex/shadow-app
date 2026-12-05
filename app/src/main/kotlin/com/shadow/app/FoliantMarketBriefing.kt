@@ -14,6 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.ApiFailure
 import org.json.JSONObject
@@ -77,10 +79,12 @@ private fun JSONObject.quotePercent(): String {
                             val rows = data.quoteRows("indices")
                             if (rows.size > 1) item { IndexBreadth(rows) }
                             if (rows.isEmpty()) item { ShadowEmptyState(Mark.Investment, "这份晨报没有指数行情。") }
-                            items(rows) { row ->
-                                QuoteCard(row.quoteLabel("name").orEmpty()) {
-                                    Text(row.folioNumber("value").investmentText(), style = MaterialTheme.typography.headlineSmall)
-                                    Text("涨跌幅 ${row.quotePercent()}", color = investmentChangeColor(row.folioNumber("change_pct")), style = MaterialTheme.typography.labelLarge)
+                            if (rows.isNotEmpty()) item {
+                                ShadowCard(padding = 14.dp) {
+                                    rows.forEachIndexed { index, row ->
+                                        if (index > 0) HorizontalDivider(thickness = .5.dp)
+                                        IndexQuote(row)
+                                    }
                                 }
                             }
                         }
@@ -165,11 +169,19 @@ private fun LazyListScope.sectorQuotes(title: String, rows: List<JSONObject>, ma
     }
 }
 
-@Composable private fun QuoteCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    ShadowCard(padding = 14.dp) {
-        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            content()
+@Composable private fun IndexQuote(row: JSONObject) {
+    val change = row.folioNumber("change_pct")
+    val ink = investmentChangeColor(change)
+    val percent = row.quotePercent()
+    ShadowSplitRow(leading = {
+        Text(row.quoteLabel("name").orEmpty(), style = MaterialTheme.typography.titleMedium)
+    }, trailing = {
+        Text(row.folioNumber("value").investmentText(),
+            style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
+        Surface(shape = CircleShape, color = ink.copy(alpha = .09f), contentColor = ink) {
+            Text(percent, Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                .clearAndSetSemantics { contentDescription = "涨跌幅 $percent" },
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
         }
-    }
+    })
 }

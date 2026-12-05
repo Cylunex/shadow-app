@@ -47,7 +47,7 @@ import androidx.compose.ui.unit.dp
         browser.error?.let { error -> item { Text(error, color = MaterialTheme.colorScheme.error); TextButton(onClick = vm::reloadMemories, enabled = !browser.loading) { Text("重新读取") } } }
         if (detail != null) {
             item {
-                ShadowCard(padding = 16.dp) {
+                ShadowCard(Modifier.shadowExpansion(), padding = 16.dp) {
                     Text(kinds[detail.item.kind] ?: "记忆", style = MaterialTheme.typography.labelLarge, color = Mark.Assistant.ink)
                     SelectionContainer { Text(detail.item.text, style = MaterialTheme.typography.titleLarge) }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -45,7 +45,7 @@ class FoliantMarketBriefingTest {
         for (label in listOf("上涨 1", "下跌 1", "持平 1")) ui.onNodeWithText(label).assertIsDisplayed()
         capture("晨报指数分布")
         list.performScrollToNode(hasText("上证指数"))
-        ui.onNodeWithText("涨跌幅 +1.2%").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("涨跌幅 +1.2%").performScrollTo().assertIsDisplayed()
         list.performScrollToNode(hasText("板块"))
         ui.onNodeWithText("板块").performClick()
         ui.onNodeWithText("银行").assertIsDisplayed()

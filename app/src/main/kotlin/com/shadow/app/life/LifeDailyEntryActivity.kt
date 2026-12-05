@@ -15,17 +15,26 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
+import com.shadow.app.Mark
+import com.shadow.app.ShadowCard
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.CancellationException
@@ -180,7 +189,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
             }
             else -> {
                 if (form == DailyEntry.Trip) item { Text("起止日期", style = MaterialTheme.typography.labelLarge) }
-                if (form != DailyEntry.Library) item { JournalDateSelector(LocalDate.parse(date), { selected ->
+                if (form !in setOf(DailyEntry.Library, DailyEntry.Purchase)) item { JournalDateSelector(LocalDate.parse(date), { selected ->
                     if (form == DailyEntry.Trip && LocalDate.parse(end) < selected) end = selected.toString()
                     date = selected.toString()
                 }, step = false) }
@@ -200,9 +209,8 @@ class LifeDailyEntryActivity : ComponentActivity() {
                     }
                     item { DailyField("吃了整份食谱的百分之几（%）", amount, { amount = it }, KeyboardType.Decimal) }
                 }
-                if (form !in setOf(DailyEntry.Refund, DailyEntry.Measurement, DailyEntry.RecipeMeal)) item {
+                if (form !in setOf(DailyEntry.Purchase, DailyEntry.Refund, DailyEntry.Measurement, DailyEntry.RecipeMeal)) item {
                     DailyField(when (form) {
-                        DailyEntry.Purchase -> "商户（选填）"
                         DailyEntry.Workout -> "训练名称"
                         DailyEntry.Trip -> "旅程名称"
                         DailyEntry.Library -> "资料标题"
@@ -210,22 +218,18 @@ class LifeDailyEntryActivity : ComponentActivity() {
                     }, name, { name = it })
                 }
                 if (form == DailyEntry.Purchase) {
+                    item { PurchaseAmount(amount, { amount = it }, !busy) }
+                    item { PurchaseContext(LocalDate.parse(date), { date = it.toString() }, choice, { choice = it }) }
                     item {
-                        var expanded by remember { mutableStateOf(false) }
-                        Box {
-                            OutlinedButton(onClick = { expanded = true }) { Text("购买场景 · " + purchaseScenes.getValue(choice)) }
-                            DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-                                purchaseScenes.forEach { (key, label) ->
-                                    DropdownMenuItem(text = { Text(label) }, onClick = { choice = key; expanded = false })
-                                }
-                            }
+                        ShadowCard(padding = 16.dp) {
+                            PurchaseField("商户（选填）", name, { name = it })
+                            PurchaseField("商品名称，每行一种", lines, { lines = it }, multiline = true)
+                            PurchaseField("备注（选填）", note, { note = it }, multiline = true)
                         }
                     }
-                    item { DailyField("商品名称，每行一种", lines, { lines = it }, multiline = true) }
                 }
-                if (form == DailyEntry.Purchase || form == DailyEntry.Refund) item {
-                    DailyField(if (form == DailyEntry.Refund) "到账退款金额（$currency）" else "实付金额（人民币，选填）",
-                        amount, { amount = it }, KeyboardType.Decimal)
+                if (form == DailyEntry.Refund) item {
+                    DailyField("到账退款金额（$currency）", amount, { amount = it }, KeyboardType.Decimal)
                 }
                 if (form == DailyEntry.Measurement) {
                     item {
@@ -253,7 +257,9 @@ class LifeDailyEntryActivity : ComponentActivity() {
                 if (form == DailyEntry.Workout) {
                     item { DailyField("训练时长（分钟，选填）", minutes, { minutes = it }, KeyboardType.Number) }
                     item { DailyField("距离（公里，选填）", distance, { distance = it }, KeyboardType.Decimal) }
-                } else item { DailyField(if (form == DailyEntry.Library) "正文" else "备注（选填）", note, { note = it }, multiline = true) }
+                } else if (form != DailyEntry.Purchase) item {
+                    DailyField(if (form == DailyEntry.Library) "正文" else "备注（选填）", note, { note = it }, multiline = true)
+                }
                 item {
                     Button(enabled = !busy, onClick = {
                         val input = DailyEntryInput(LocalDate.parse(date), zone, name, note, amount, lines, choice, minutes, distance, LocalDate.parse(end), metric, unit, url, recipeRevision)
@@ -270,6 +276,55 @@ class LifeDailyEntryActivity : ComponentActivity() {
             }
         }
         error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+    }
+}
+
+@Composable private fun PurchaseAmount(value: String, change: (String) -> Unit, enabled: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val digits = MaterialTheme.typography.displayMedium.copy(color = colors.onSurface, fontFeatureSettings = "tnum")
+    ShadowCard(padding = 16.dp) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("实付金额（选填）", style = MaterialTheme.typography.labelLarge, color = Mark.Money.ink)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("¥", style = MaterialTheme.typography.headlineSmall, color = Mark.Money.ink)
+                BasicTextField(value, change, Modifier.width(IntrinsicSize.Min).widthIn(min = 92.dp).heightIn(min = 48.dp)
+                    .semantics { contentDescription = "实付金额（人民币，选填）" },
+                    enabled = enabled, singleLine = true, textStyle = digits, cursorBrush = SolidColor(colors.primary),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), decorationBox = { field ->
+                        Box {
+                            if (value.isEmpty()) Text("0.00", style = digits, color = colors.onSurfaceVariant)
+                            field()
+                        }
+                    })
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun PurchaseContext(date: LocalDate, onDate: (LocalDate) -> Unit, scene: String, onScene: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), modifier = Modifier.fillMaxWidth()) {
+        JournalDateSelector(date, onDate, step = false, compact = true)
+        Box {
+            OutlinedButton(onClick = { expanded = true }, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                Text("购买场景 · " + purchaseScenes.getValue(scene))
+                Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp))
+            }
+            DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                purchaseScenes.forEach { (key, label) ->
+                    DropdownMenuItem(text = { Text(label) }, onClick = { onScene(key); expanded = false })
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun PurchaseField(label: String, value: String, change: (String) -> Unit, multiline: Boolean = false) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(label, Modifier.clearAndSetSemantics { }, style = MaterialTheme.typography.labelMedium)
+        ShadowTextField(value, change, Modifier.fillMaxWidth().semantics { contentDescription = label }, singleLine = !multiline)
     }
 }
 

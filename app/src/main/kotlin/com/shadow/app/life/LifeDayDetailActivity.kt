@@ -156,7 +156,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                     error = (failed as? IllegalStateException)?.message ?: "暂时无法读取这条记录。"
                 }
             }
-            Scaffold(topBar = {
+            Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = {
                 ShadowTopAppBar(title = { Text("记录详情") }, navigationIcon = {
                     IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
                 })
@@ -169,7 +169,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                         }
                     }
             }) { padding ->
-                LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(20.dp),
+                LazyColumn(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentPadding = PaddingValues(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     error?.let { message -> item { JournalError(message) { attempt++ } } }
                     if (error == null && detail == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }

@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.BusyMark
+
 import com.shadow.app.MarkIcon
 
 import android.content.Intent
@@ -38,10 +40,7 @@ import kotlinx.coroutines.flow.catch
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (measuring) Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.fillMaxSize(), strokeWidth = 2.dp, color = Mark.Scale.ink, trackColor = Mark.Scale.wash)
-                    MarkIcon(Mark.Scale, Modifier.size(19.dp))
-                } else MarkTile(Mark.Scale, 34.dp)
+                if (measuring) BusyMark(Mark.Scale, 34.dp) else MarkTile(Mark.Scale, 34.dp)
                 Column(Modifier.weight(1f)) {
                     Text("小米体脂秤", style = MaterialTheme.typography.titleMedium)
                     DataCaption(caption)

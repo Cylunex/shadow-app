@@ -71,7 +71,7 @@ import java.time.ZoneId
                     }
                     val ordered = if (scheduledDay == null) group else group.sortedBy { it.nextCheckAt }
                     items(ordered, key = { it.id }) { item ->
-                        ShadowCard(padding = 16.dp) {
+                        ShadowCard(Modifier.shadowExpansion(), padding = 16.dp) {
                             WorkStatusPill(when (item.state) { "active" -> "跟进中"; "waiting" -> "等待条件"; "paused" -> "已暂停"; "completed" -> "已完成"; "cancelled" -> "已停止"; else -> item.state })
                             if (item.match.isNotBlank()) Text(item.match, color = MaterialTheme.colorScheme.primary)
                             Text(item.goal, style = MaterialTheme.typography.titleMedium)

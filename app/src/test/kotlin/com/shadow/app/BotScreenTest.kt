@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import com.shadow.bot.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -295,7 +296,14 @@ class BotScreenTest {
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi") fun mobileDevicesRemainReadableAtNarrowWidth() {
         val vm = model()
         val device = BotDevice("synthetic", "合成的手机设备", true, true, now, now, now + 86400000, 1, "ready")
-        compose.setContent { BotTheme { androidx.compose.material3.Surface { androidx.compose.foundation.layout.Column { MobileSettings(ScreenState(bot = bot.copy(capabilities = bot.capabilities + setOf("deviceSessions", "realtimePush")), deviceManaged = true, devices = listOf(device)), vm) } } } }
+        compose.setContent { BotTheme {
+            androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
+                androidx.compose.foundation.lazy.LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(24.dp)) {
+                    item { MobileSettings(ScreenState(bot = bot.copy(capabilities = bot.capabilities + setOf("deviceSessions", "realtimePush")),
+                        deviceManaged = true, devices = listOf(device)), vm) }
+                }
+            }
+        } }
         compose.onNodeWithText("设备与实时通知").assertIsDisplayed()
         compose.onNodeWithText("合成的手机设备 · 本机").assertIsDisplayed()
         compose.onNodeWithText("撤销").assertIsDisplayed()
@@ -645,14 +653,16 @@ class BotScreenTest {
             listOf(PersonaCard("default", "默认", "小影", "自然交流", true)))
         val draft = mutableStateOf(original)
         var saved: PersonaSettings? = null
-        compose.setContent { BotTheme { androidx.compose.material3.Surface {
+        compose.setContent { BotTheme { androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
             PersonaForm(draft.value, false, { draft.value = it }, { saved = it }, {}, {}, {})
         } } }
+        compose.onNodeWithContentDescription("管理人设卡").performClick()
         compose.onNodeWithText("导入人设").assertIsDisplayed()
         compose.onNodeWithText("移除").assertIsNotEnabled()
         compose.onNodeWithText("复制当前卡").performClick()
         compose.onNode(hasText("默认 (2)") and !hasSetTextAction()).assertIsDisplayed()
         screenshot("persona-cards-320")
+        compose.onNodeWithContentDescription("管理人设卡").performClick()
         compose.onNodeWithText("移除").performClick()
         assertEquals(original, draft.value)
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存人设"))

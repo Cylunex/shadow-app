@@ -1,6 +1,9 @@
 package com.shadow.app
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
@@ -19,6 +22,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -43,6 +48,12 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -110,8 +121,20 @@ internal enum class Mark(private val tone: DomainTone, val path: String) {
         contentAlignment = Alignment.Center) { MarkIcon(mark, Modifier.size(size * .54f)) }
 }
 
+@Composable internal fun BusyMark(mark: Mark, size: Dp) {
+    Box(Modifier.size(size).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(Modifier.fillMaxSize(), strokeWidth = if (size < 24.dp) 1.5.dp else 2.dp,
+            color = mark.ink, trackColor = mark.wash)
+        MarkIcon(mark, Modifier.size(size * .56f))
+    }
+}
+
+internal fun Modifier.shadowExpansion() = animateContentSize(
+    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
+
 @Composable internal fun ShadowCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, padding: Dp = 20.dp,
-    color: Color = MaterialTheme.colorScheme.surface, onClickLabel: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    color: Color = MaterialTheme.colorScheme.surface, onClickLabel: String? = null, highlight: Mark? = null,
+    content: @Composable ColumnScope.() -> Unit) {
     val source = if (onClick != null) remember { MutableInteractionSource() } else null
     val feedback = if (source != null) {
         val pressed by source.collectIsPressedAsState()
@@ -122,7 +145,48 @@ internal enum class Mark(private val tone: DomainTone, val path: String) {
         border = shadowCardBorder()) {
         val action = if (onClick != null) Modifier.clickable(interactionSource = source, indication = LocalIndication.current,
             role = Role.Button, onClickLabel = onClickLabel, onClick = onClick) else Modifier
-        Column(Modifier.fillMaxWidth().then(action).padding(padding), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+        val panel = if (highlight != null) Modifier.background(shadowCardHighlight(highlight)) else Modifier
+        Column(Modifier.fillMaxWidth().then(panel).then(action).padding(padding),
+            verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    }
+}
+
+@Composable internal fun shadowCardHighlight(mark: Mark): Brush {
+    val ink = mark.ink
+    val opacity = if (MaterialTheme.colorScheme.surface.luminance() < .4f) .06f else .045f
+    return Brush.verticalGradient(0f to ink.copy(alpha = opacity), .8f to ink.copy(alpha = 0f))
+}
+
+@Composable internal fun amountWithFraction(value: String): AnnotatedString {
+    val colors = MaterialTheme.colorScheme
+    val dot = value.lastIndexOf('.')
+    return buildAnnotatedString {
+        if (dot > 0 && dot < value.lastIndex && value.substring(dot + 1).all(Char::isDigit)) {
+            append(value.substring(0, dot))
+            withStyle(SpanStyle(fontSize = 22.sp, color = colors.onSurfaceVariant)) { append(value.substring(dot)) }
+        } else append(value)
+    }
+}
+
+@Composable internal fun ShadowSplitRow(
+    leading: @Composable ColumnScope.() -> Unit,
+    trailing: (@Composable ColumnScope.() -> Unit)?,
+) {
+    if (trailing == null) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp), content = leading)
+        return
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth >= 236.dp && LocalDensity.current.fontScale <= 1.55f) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1.2f), verticalArrangement = Arrangement.spacedBy(4.dp), content = leading)
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp), content = trailing)
+            }
+        } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            leading()
+            trailing()
+        }
     }
 }
 

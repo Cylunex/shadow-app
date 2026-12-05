@@ -2,6 +2,8 @@ package com.shadow.app.life
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Surface
@@ -51,7 +53,7 @@ class LifeEventReadingTest {
         val target = DayRecordTarget("money","purchase","purchase_reading",null)
         val detail = target.readDetail(JSONObject("""{"record_id":"purchase_reading","purchase":{"record_id":"purchase_reading","id":"purchase_lineid","merchant":"社区食品店","currency":"CNY","amount":"26.30","occurred_on":"2026-11-24"},"purchase_items":[{"raw_name":"酸奶 · 原味","quantity":"2","unit":"瓶","line_amount":"16.30"},{"raw_name":"本地时蔬","quantity":"1","unit":"袋"}]}"""))
         assertNull(detail.goods[1].amount)
-        ui.setContent { BotTheme { Surface { LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ui.setContent { BotTheme { Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.background) { LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             dayDetailFacts(target, detail) {}
         } } } }
         ui.onNodeWithText("商品明细 · 2 项").assertIsDisplayed()

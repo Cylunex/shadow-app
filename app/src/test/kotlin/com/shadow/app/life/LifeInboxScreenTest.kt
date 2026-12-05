@@ -48,6 +48,7 @@ class LifeInboxScreenTest {
         compose.onNodeWithContentDescription("返回").performClick()
         compose.onNodeWithText("查看资料").performClick()
         assertEquals("library_original" to owner.accountId, opened)
+        compose.onNodeWithContentDescription("更多提醒操作").performClick()
         compose.onNodeWithText("标为已读").performClick()
         compose.onNodeWithText("已保存在本机，等待同步", substring = true).assertIsDisplayed()
         compose.runOnIdle { receipt.value = "committed" }
@@ -55,5 +56,39 @@ class LifeInboxScreenTest {
         compose.onNodeWithText("标为已读").assertDoesNotExist()
         compose.onNodeWithText("未读 · 0").performClick()
         compose.onNodeWithText("已载入的提醒都已读。").assertIsDisplayed()
+    }
+
+    @Test fun swipesQueueReadAndSnoozeWithoutRemovingTheNoticeBeforeSync() {
+        val owner = ProductSession("account", "subject", "https://life.example.com", "{}")
+        val actions = mutableListOf<NoticeAction>()
+        val read = MutableStateFlow<String?>("pending")
+        val snooze = MutableStateFlow<String?>("pending")
+        val store = object : LifeNoticeStore {
+            override fun active() = owner
+            override suspend fun page(owner: ProductSession, cursor: String?) = LifeNoticePage(listOf(
+                LifeNotice("notice_one", "核对明细", "", "11-28 10:00", false,
+                    NoticeDestination("library_item", "library_original", null))),
+                null, InboxPreferences(true, "22:00", "07:00", "Asia/Shanghai"))
+            override suspend fun preferences(owner: ProductSession, value: InboxPreferences) = "cmd_preferences"
+            override suspend fun update(owner: ProductSession, item: String, action: NoticeAction): String {
+                actions += action
+                return action.wire
+            }
+            override fun observe(owner: ProductSession, commandId: String) =
+                if (commandId == NoticeAction.Read.wire) read else snooze
+        }
+        val inbox = LifeInboxController(store, CoroutineScope(Dispatchers.Unconfined))
+        inbox.open(owner.accountId)
+        compose.setContent { BotTheme { InboxContent(inbox, {}, inbox::refresh, {}, { _, _ -> }) } }
+        val card = compose.onNode(hasClickAction() and hasText("核对明细"))
+        card.performTouchInput { swipeRight() }
+        compose.onNodeWithText("已保存在本机，等待同步", substring = true).assertIsDisplayed()
+        compose.runOnIdle { read.value = "committed" }
+        compose.onNodeWithText("11-28 10:00 · 已读").assertIsDisplayed()
+        card.performTouchInput { swipeLeft() }
+        compose.onNodeWithText("已保存在本机，等待同步", substring = true).assertIsDisplayed()
+        compose.runOnIdle { snooze.value = "committed" }
+        compose.onNodeWithText("11-28 10:00 · 已推迟").assertIsDisplayed()
+        assertEquals(listOf(NoticeAction.Read, NoticeAction.Snooze), actions)
     }
 }

@@ -60,14 +60,16 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
 }
 
 @Composable internal fun FolioBanner(label: String, value: String?, details: List<String>, emptyLabel: String = "暂无",
+    emphasizedAmount: Boolean = false, highlight: Boolean = false,
     metrics: @Composable ColumnScope.() -> Unit = {}) {
-    ShadowCard {
+    ShadowCard(highlight = Mark.Investment.takeIf { highlight }) {
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MarkTile(Mark.Investment, 30.dp)
                 Text(label, style = MaterialTheme.typography.labelLarge, color = Mark.Investment.ink)
             }
-            if (value != null) Text(value, style = MaterialTheme.typography.displaySmall)
+            if (value != null) Text(if (emphasizedAmount) amountWithFraction(value) else androidx.compose.ui.text.AnnotatedString(value),
+                style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"))
             else Text(emptyLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             details.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
@@ -89,8 +91,10 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
             }
         }
     }
-    FolioBanner("股票组合市值", valuation?.folioNumber("total_mv")?.let { "¥" + it.moneyText() }, listOfNotNull(
-        valuation?.folioText("snap_date")?.let { "估值截至 ${shortDay(it)}" }, costLabel), emptyLabel = "暂无估值")
+    val value = valuation?.folioNumber("total_mv")?.let { "¥" + it.investmentAmount() }
+    FolioBanner("股票组合市值", value, listOfNotNull(
+        valuation?.folioText("snap_date")?.let { "估值截至 ${shortDay(it)}" }, costLabel),
+        emptyLabel = "暂无估值", emphasizedAmount = true, highlight = value != null)
 }
 
 @Composable internal fun PortfolioOverview(data: JSONObject, available: Set<String>, go: (String) -> Unit, openStock: (String) -> Unit,
@@ -356,7 +360,8 @@ private fun BigDecimal.signedHoldingValue() = (if (signum() > 0) "+" else "") + 
         item {
             FolioBanner("已估值基金市值", data.folioNumber("total_mv")?.let { "¥" + it.investmentAmount() }, listOfNotNull(
                 shortDay(data.folioText("as_of"))?.let { "核算日期 · $it" },
-                "有估值 ${data.folioValue("valuation_count")} / ${data.folioValue("total_count")} 只"), emptyLabel = "暂无估值") {
+                "有估值 ${data.folioValue("valuation_count")} / ${data.folioValue("total_count")} 只"),
+                emptyLabel = "暂无估值", emphasizedAmount = true) {
                 HorizontalDivider(thickness = .5.dp)
                 FolioMetrics("当日盈亏" to data.fundPnl("confirmed_daily_pnl"),
                     "披露覆盖" to "${data.folioValue("fresh_count")} / ${data.folioValue("total_count")} 只",

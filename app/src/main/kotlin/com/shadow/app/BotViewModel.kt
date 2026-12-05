@@ -58,7 +58,7 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
     val commitmentDrafts: Map<String, String> = emptyMap(), val workOrigin: Destination = Destination.Progress,
     val persona: PersonaSettings? = null, val personaDraft: PersonaSettings? = null, val storageError: Boolean = false,
     val attachmentDrafts: Map<String, List<AttachmentDraft>> = emptyMap(), val sharedUris: List<String> = emptyList(),
-    val attachmentPreview: AttachmentPreviewData? = null, val attachmentLoading: Boolean = false, val speaking: Boolean = false, val devices: List<BotDevice> = emptyList(), val deviceManaged: Boolean = false, val deviceBusy: Boolean = false,
+    val attachmentPreview: AttachmentPreviewData? = null, val attachmentLoading: Boolean = false, val speaking: Boolean = false, val devices: List<BotDevice> = emptyList(), val deviceManaged: Boolean = false, val deviceBusy: Boolean = false, val deviceLoading: Boolean = false,
     val investmentOrigin: Destination = Destination.Ecosystem, val chatOrigin: Destination = Destination.Conversations, val settingsOrigin: Destination = Destination.Ecosystem, val libraryIncomingText: String? = null, val systemShare: Boolean = false,
     val confirmingDraftRemoval: Boolean = false, val resourceDrafts: Map<String, ResourceDraft> = emptyMap(),
     val sharedResource: ResourceDraft? = null)
@@ -353,15 +353,23 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         } catch (_: Exception) { if (store.read().session?.id == session.id) shareError("未能确认其他设备的播放状态，请稍后重试。") } }
     }
     fun loadDevices() {
-        if (mutable.value.deviceBusy) return
+        if (mutable.value.deviceBusy || mutable.value.deviceLoading) return
         val session = store.read().session ?: return
-        viewModelScope.launch { try {
-            val devices = authenticatedApi(getApplication(), store, session).devices()
-            if (store.read().session?.id == session.id) mutable.value = mutable.value.copy(devices = devices)
-        } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { if (store.read().session?.id == session.id) shareError((error as? ApiFailure)?.message ?: "暂时无法读取设备。") } }
+        mutable.value = mutable.value.copy(deviceLoading = true)
+        viewModelScope.launch {
+            try {
+                val devices = authenticatedApi(getApplication(), store, session).devices()
+                if (store.read().session?.id == session.id) mutable.value = mutable.value.copy(devices = devices)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (error: Exception) {
+                if (store.read().session?.id == session.id) shareError((error as? ApiFailure)?.message ?: "暂时无法读取设备，下拉重试。")
+            } finally {
+                if (store.read().session?.id == session.id) mutable.value = mutable.value.copy(deviceLoading = false)
+            }
+        }
     }
     fun revokeDevice(device: BotDevice) {
-        if (mutable.value.deviceBusy || mutable.value.connecting) return
+        if (mutable.value.deviceBusy || mutable.value.deviceLoading || mutable.value.connecting) return
         val session = store.read().session ?: return
         mutable.value = mutable.value.copy(deviceBusy = true)
         viewModelScope.launch { try {

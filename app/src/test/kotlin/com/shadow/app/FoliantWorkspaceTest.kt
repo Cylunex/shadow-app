@@ -189,7 +189,7 @@ class FoliantWorkspaceTest {
     @Test fun pendingInstallmentWithNoMatchingPlanRetainsItsOwnCode() {
         val data = JSONObject("""{"plans":[{"id":2,"code":"000002","name":"另一只基金","enabled":1}],
             "pending":[{"plan_id":2,"code":"000009","execution_date":"2026-11-23","amount":35}]}""")
-        ui.setContent { BotTheme { FundPlanPages("", data, {}, { fail(it) }, {}) } }
+        ui.setContent { BotTheme { FundPlanPages("", data, { fail(it) }, {}) } }
         ui.onNodeWithText("待确认").performClick()
         ui.onNodeWithText("000009").assertIsDisplayed()
         ui.onNodeWithText("另一只基金").assertDoesNotExist()
@@ -254,14 +254,15 @@ class FoliantWorkspaceTest {
         } })
         scroll("数据不全")
         ui.onNodeWithText("投资账本").assertIsDisplayed()
-        scroll("2 只")
-        ui.onNodeWithText("2 只").assertIsDisplayed()
+        scroll("观察 · 2 只")
+        ui.onNodeWithText("观察 · 2 只").assertIsDisplayed()
         scroll("报价条件未满足")
+        ui.onNodeWithText("盘中观察").assertIsDisplayed()
         capture("盘中观察分组")
         scroll("报价条件未满足 · 1")
         ui.onNodeWithText("报价条件未满足 · 1").performClick()
-        scroll("1 只")
-        ui.onNodeWithText("2 只").assertDoesNotExist()
+        scroll("观察 · 1 只")
+        ui.onNodeWithText("观察 · 2 只").assertDoesNotExist()
         scroll("观察名单")
         ui.onNodeWithText("观察名单").performClick()
         scroll("这份快照没有观察名单记录。")

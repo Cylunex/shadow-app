@@ -3,6 +3,8 @@ package com.shadow.app
 import com.shadow.app.life.DataCaption
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -31,22 +33,20 @@ private fun JSONObject.scheduleLabel(): String {
 
 private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true")
 
-@Composable internal fun FundPlanPages(id: String, data: JSONObject, refresh: () -> Unit, open: (String) -> Unit, back: () -> Unit) {
+@Composable internal fun FundPlanPages(id: String, data: JSONObject, open: (String) -> Unit, back: () -> Unit) {
     val plans = remember(data) { data.folioRows("plans") }
     val plansById = remember(plans) { plans.associateBy { it.getString("id") } }
     val due = remember(data) { data.folioRows("pending") }
     var filter by rememberSaveable { mutableStateOf("全部") }
     val selected = if (id.isBlank()) null else plans.find { it.folioText("id") == id }
     LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        item { FolioHeading(if (id.isBlank()) "基金定投" else "定投详情", refresh) }
+        item { Text(if (id.isBlank()) "基金定投" else "定投详情", style = MaterialTheme.typography.headlineSmall) }
         when {
             id.isNotBlank() && selected == null -> item {
                 Text("这项计划已不存在。")
                 TextButton(onClick = back) { Text("返回") }
             }
             selected != null -> {
-                item { FolioBanner(selected.folioText("name") ?: selected.getString("code"), selected.folioValue("amount", " 元").takeUnless { it == "暂无" },
-                    listOf(selected.getString("code"), selected.scheduleLabel(), if (selected.planEnabled()) "执行中" else "已停用")) }
                 item {
                     val calendar = when (selected.folioText("schedule_status")) {
                         "ready" -> "已就绪"
@@ -54,7 +54,18 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
                         "pending_calendar", "needs_calendar" -> "待交易日历"
                         else -> "待核对"
                     }
-                    FolioMetrics("起始日期" to (selected.folioText("anchor_date") ?: "待补"), "计划日历" to calendar)
+                    val enabled = selected.planEnabled()
+                    ShadowCard(padding = 16.dp) {
+                        ShadowSplitRow(leading = {
+                            FundPlanIdentity(selected.folioText("name"), selected.folioText("code"))
+                            Text(selected.scheduleLabel(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }, trailing = {
+                            Text(selected.folioValue("amount", " 元"), style = MaterialTheme.typography.headlineSmall)
+                            FolioBadge(if (enabled) "执行中" else "已停用", enabled)
+                        })
+                        HorizontalDivider(thickness = .5.dp)
+                        FolioMetrics("起始日期" to (selected.folioText("anchor_date") ?: "待补"), "计划日历" to calendar)
+                    }
                 }
                 item { Text("待确认期次", style = MaterialTheme.typography.titleLarge) }
                 val rows = due.filter { it.folioText("plan_id") == id }
@@ -83,14 +94,14 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
                         if (filter == "全部") "暂无定投计划。" else "暂无执行中的计划。") }
                     items(rows, key = { it.getLong("id") }) { row ->
                         ShadowCard(onClick = { open("plan/" + row.getLong("id")) }, padding = 16.dp) {
-                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FolioBadge(row.scheduleLabel(), row.planEnabled())
-                                    Text(if (row.planEnabled()) "执行中" else "已停用", style = MaterialTheme.typography.labelLarge)
-                                }
+                            val enabled = row.planEnabled()
+                            ShadowSplitRow(leading = {
                                 FundPlanIdentity(row.folioText("name"), row.folioText("code"))
-                                Text("每期 " + row.folioValue("amount", " 元"), style = MaterialTheme.typography.titleLarge)
-                            }
+                                Text(row.scheduleLabel(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }, trailing = {
+                                Text("每期 " + row.folioValue("amount", " 元"), style = MaterialTheme.typography.titleMedium)
+                                FolioBadge(if (enabled) "执行中" else "已停用", enabled)
+                            })
                         }
                     }
                 }
@@ -139,15 +150,22 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<S
     }
 }
 
-@Composable internal fun IntradayPage(data: JSONObject, refresh: () -> Unit) {
+@OptIn(ExperimentalFoundationApi::class)
+@Composable internal fun IntradayPage(data: JSONObject) {
     val groups = linkedMapOf("holdings" to "持仓股", "formal_top5" to "正式候选", "formal_top15_watch" to "观察名单")
     var group by rememberSaveable { mutableStateOf("holdings") }
     val rows = remember(data, group) { data.folioRows(group) }
     var unpricedOnly by rememberSaveable(group) { mutableStateOf(false) }
     val unpriced = remember(rows) { rows.filter { it.opt("price_actionable") == false } }
     val visible = if (unpricedOnly && unpriced.isNotEmpty()) unpriced else rows
-    LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        item { FolioHeading("盘中观察", refresh) }
+    LazyColumn(contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        stickyHeader("intraday-title") {
+            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
+                Text("盘中观察", Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.headlineSmall)
+                HorizontalDivider(thickness = .5.dp)
+            }
+        }
         item {
             val status = when (data.folioText("status")) {
                 "complete" -> "已生成"; "degraded","partial" -> "数据不全"; "missing" -> "暂无快照"; else -> "快照暂不可用"
@@ -169,8 +187,9 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<S
                     for ((key, label) in groups) ShadowFilterChip(group == key, { group = key },
                         label = { Text(label, style = MaterialTheme.typography.labelMedium) })
                 }
-                if (unpriced.isNotEmpty()) ShadowFilterChip(unpricedOnly, { unpricedOnly = !unpricedOnly },
-                    label = { Text("报价条件未满足 · ${unpriced.size}") })
+                if (unpriced.isNotEmpty()) TextButton(onClick = { unpricedOnly = !unpricedOnly }) {
+                    Text(if (unpricedOnly) "显示全部 · ${rows.size}" else "报价条件未满足 · ${unpriced.size}")
+                }
             }
         }
         if (rows.isEmpty()) item { ShadowEmptyState(Mark.Investment, "这份快照没有${groups[group]}记录。") }
@@ -179,8 +198,7 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<S
             item {
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FolioBadge(action, accent = true, mark = Mark.Money)
-                    Text("${section.size} 只", style = MaterialTheme.typography.labelLarge)
+                    Text("$action · ${section.size} 只", style = MaterialTheme.typography.titleSmall)
                 }
             }
             items(section) { row ->
@@ -191,7 +209,9 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<S
                             color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                     row.folioText("reason")?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                    if (row.opt("price_actionable") == false) FolioBadge("报价条件未满足")
+                    if (row.opt("price_actionable") == false && !unpricedOnly) {
+                        Text("报价条件未满足", color = Mark.Money.ink, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
         }

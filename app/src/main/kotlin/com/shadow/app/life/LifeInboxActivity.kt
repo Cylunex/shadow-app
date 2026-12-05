@@ -8,6 +8,7 @@ import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowCard
 import com.shadow.app.Mark
 import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowRefresh
 
 import android.content.Intent
 import android.Manifest
@@ -24,14 +25,21 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.shadow.app.BotTheme
@@ -93,6 +101,13 @@ internal class LifeInboxController(private val store: LifeNoticeStore, private v
         if (runCatching { store.active().matchesInboxOwner(owner) }.getOrDefault(false)) return true
         changed()
         return false
+    }
+
+    fun refresh() {
+        val owner = state.session ?: return
+        if (state.busy || !current(owner)) return
+        usedCursors.clear()
+        fetch(owner, null)
     }
 
     fun more() {
@@ -239,7 +254,7 @@ class LifeInboxActivity : ComponentActivity() {
                     launchChild(target.intent(this@LifeInboxActivity, owner))
                 }
             }
-            InboxContent(inbox, onExit = ::finish, onRefresh = ::openInbox,
+            InboxContent(inbox, onExit = ::finish, onRefresh = ::refreshInbox,
                 onLogin = { startActivity(Intent(this, LifeWorkspaceActivity::class.java)) },
                 onTarget = { target, owner -> launchChild(target.intent(this, owner)) }, onPermission = ::openPermission,
                 deviceEnabled = NotificationSyncScheduler.authorized(this))
@@ -258,6 +273,10 @@ class LifeInboxActivity : ComponentActivity() {
 
     private fun openInbox() {
         inbox.open(intent.getStringExtra(OWNER), intent.getStringExtra(SUBJECT))
+        inbox.state.session?.let { (application as ShadowApp).refreshNotificationDevice(it) }
+    }
+    private fun refreshInbox() {
+        inbox.refresh()
         inbox.state.session?.let { (application as ShadowApp).refreshNotificationDevice(it) }
     }
     override fun onResume() { super.onResume(); openInbox() }
@@ -292,11 +311,9 @@ class LifeInboxActivity : ComponentActivity() {
         IconButton(onClick = { if (settingsVisible) showSettings = false else onExit() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
     }, actions = {
         if (!showSettings && state.preferences != null) TextButton(onClick = { showSettings = true }) { Text("设置") }
-        if (state.session != null) TextButton(onClick = onRefresh, enabled = !state.busy) { Text("刷新") }
     }) }) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        val entries: LazyListScope.() -> Unit = {
+            if (state.busy && account == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             if (state.signedOut) item {
                 Text("登录生活账号后即可查看提醒。")
                 Button(onClick = onLogin) { Text("打开生活工作区") }
@@ -333,53 +350,96 @@ class LifeInboxActivity : ComponentActivity() {
                 for ((day, notices) in noticesToShow.groupBy { it.day }) {
                     if (day != null) item(key = "day-$day") { LifeSectionTitle(day.toString()) }
                     items(notices, key = { it.id }) { item ->
-                        ShadowCard(padding = 0.dp) {
-                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                val readStatus = when {
-                                    item.receipt == ReadReceipt.Waiting -> "已保存在本机，等待同步"
-                                    item.receipt == ReadReceipt.Failed -> "同步失败 · ${item.action.label}"
-                                    item.snoozed -> "已推迟"
-                                    item.isRead -> "已读"
-                                    else -> "未读"
-                                }
-                                Text("${if (item.day == null) item.scheduled else item.scheduled.substringAfterLast(' ')} · $readStatus", style = MaterialTheme.typography.labelMedium,
-                                    color = when {
-                                        item.receipt == ReadReceipt.Failed -> MaterialTheme.colorScheme.error
-                                        !item.isRead -> Mark.Money.ink
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    })
-                                Text(item.title, style = MaterialTheme.typography.titleMedium)
-                                if (item.body.isNotBlank()) Text(item.body)
-                                item.target?.let { target ->
-                                    OutlinedButton(onClick = { inbox.openTarget(item, onTarget) }) { Text(target.label) }
-                                }
-                                if (item.receipt == ReadReceipt.Failed) {
-                                    TextButton(onClick = { inbox.update(item.id, item.action) }, enabled = !state.busy) { Text("重新同步") }
-                                } else if (item.receipt == null) {
-                                    val readAction = if (item.isRead) NoticeAction.Unread else NoticeAction.Read
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        TextButton(onClick = { inbox.update(item.id, readAction) }, enabled = !state.busy) { Text(readAction.label) }
-                                        var menu by rememberSaveable(item.id) { mutableStateOf(false) }
-                                        Box {
-                                            TextButton(onClick = { menu = true }, enabled = !state.busy) { Text("更多操作") }
-                                            DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                                                for (action in listOf(NoticeAction.Snooze, NoticeAction.Dismiss)) {
-                                                    DropdownMenuItem(text = { Text(action.label) }, onClick = {
-                                                        menu = false
-                                                        inbox.update(item.id, action)
-                                                    })
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        InboxNoticeCard(item, state.busy, { inbox.openTarget(item, onTarget) }) { action ->
+                            inbox.update(item.id, action)
                         }
                     }
                 }
                 if (state.next != null && state.error == null) item {
                     OutlinedButton(onClick = inbox::more, enabled = !state.busy) { Text("更多提醒") }
                 }
+            }
+        }
+        ShadowRefresh(state.busy && account != null, onRefresh, "刷新提醒", Modifier.fillMaxSize().padding(padding),
+            enabled = account != null) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp), content = entries)
+        }
+    }
+}
+
+@Composable private fun InboxNoticeCard(item: LifeNotice, busy: Boolean, open: () -> Unit, update: (NoticeAction) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val swipe = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled) { distance -> distance * .45f } }
+    val canUpdate = !busy && item.receipt == null
+    val readAction = if (item.isRead) NoticeAction.Unread else NoticeAction.Read
+    val commands = listOf(readAction, NoticeAction.Snooze, NoticeAction.Dismiss)
+    val actionModifier = Modifier.semantics {
+        if (canUpdate) customActions = commands.map { command ->
+            CustomAccessibilityAction(command.label) { update(command); true }
+        }
+    }
+    SwipeToDismissBox(swipe, modifier = actionModifier,
+        enableDismissFromStartToEnd = canUpdate && !item.isRead,
+        enableDismissFromEndToStart = canUpdate && !item.snoozed, gesturesEnabled = canUpdate,
+        onDismiss = { direction ->
+            if (canUpdate && direction != SwipeToDismissBoxValue.Settled) {
+                update(if (direction == SwipeToDismissBoxValue.StartToEnd) NoticeAction.Read else NoticeAction.Snooze)
+            }
+            scope.launch { swipe.reset() }
+        },
+        backgroundContent = {
+            val reading = swipe.dismissDirection == SwipeToDismissBoxValue.StartToEnd
+            Box(Modifier.fillMaxSize().background(
+                if (reading) MaterialTheme.colorScheme.primaryContainer else Mark.Money.wash, MaterialTheme.shapes.extraLarge)
+                .padding(horizontal = 18.dp), contentAlignment = if (reading) Alignment.CenterStart else Alignment.CenterEnd) {
+                Text(if (reading) NoticeAction.Read.label else NoticeAction.Snooze.label,
+                    color = if (reading) MaterialTheme.colorScheme.onPrimaryContainer else Mark.Money.ink,
+                    style = MaterialTheme.typography.labelLarge)
+            }
+        }) {
+        ShadowCard(onClick = open.takeIf { item.target != null }, onClickLabel = item.target?.label, padding = 14.dp) {
+            val readStatus = when {
+                item.receipt == ReadReceipt.Waiting -> "已保存在本机，等待同步"
+                item.receipt == ReadReceipt.Failed -> "同步失败 · ${item.action.label}"
+                item.snoozed -> "已推迟"
+                item.isRead -> "已读"
+                else -> "未读"
+            }
+            val hasMenu = item.receipt == null
+            Box(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(end = if (hasMenu) 48.dp else 0.dp, top = 3.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("${if (item.day == null) item.scheduled else item.scheduled.substringAfterLast(' ')} · $readStatus",
+                        style = MaterialTheme.typography.labelMedium, color = when {
+                            item.receipt == ReadReceipt.Failed -> MaterialTheme.colorScheme.error
+                            !item.isRead -> Mark.Money.ink
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        })
+                    Text(item.title, style = MaterialTheme.typography.titleMedium)
+                }
+                if (hasMenu) {
+                    var menu by remember { mutableStateOf(false) }
+                    Box(Modifier.align(Alignment.TopEnd)) {
+                        IconButton(onClick = { menu = true }, enabled = canUpdate) { Icon(Icons.Outlined.MoreVert, "更多提醒操作") }
+                        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                            for (command in commands) DropdownMenuItem(text = { Text(command.label) }, onClick = {
+                                menu = false
+                                update(command)
+                            })
+                        }
+                    }
+                }
+            }
+            if (item.body.isNotBlank()) Text(item.body)
+            item.target?.let { target ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(target.label, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+            if (item.receipt == ReadReceipt.Failed) {
+                TextButton(onClick = { update(item.action) }, enabled = !busy) { Text("重新同步") }
             }
         }
     }

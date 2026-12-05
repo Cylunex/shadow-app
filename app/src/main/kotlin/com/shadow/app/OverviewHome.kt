@@ -308,7 +308,10 @@ private fun Reading.tileNote(kind: Indicator): String =
         }
         open()
     }, shape = MaterialTheme.shapes.extraLarge, color = colors.surface, border = shadowCardBorder()) {
-        Row(Modifier.fillMaxWidth()
+        val highlight = if (kind == Indicator.Steps && !reading?.value.isNullOrBlank()) {
+            Modifier.background(shadowCardHighlight(Mark.Health))
+        } else Modifier
+        Row(Modifier.fillMaxWidth().then(highlight)
             .padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

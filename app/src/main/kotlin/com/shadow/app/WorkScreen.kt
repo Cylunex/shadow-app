@@ -116,7 +116,11 @@ import com.shadow.bot.BotState
 @Composable internal fun WorkStatusPill(label: String) {
     val (foreground, background) = workStatusColors(label)
     Surface(color = background, contentColor = foreground, shape = RoundedCornerShape(50)) {
-        Text(label, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            if (label == "正在处理") BusyMark(Mark.Assistant, 16.dp)
+            Text(label, style = MaterialTheme.typography.labelMedium)
+        }
     }
 }
 

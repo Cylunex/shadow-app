@@ -330,7 +330,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                 }
             }
             Text(if (expanded) "收起明细" else "查看逐笔明细", style = MaterialTheme.typography.labelLarge,
-                color = Mark.Investment.ink)
+                color = MaterialTheme.colorScheme.primary)
         }
     }
 }

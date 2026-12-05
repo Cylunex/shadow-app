@@ -62,10 +62,10 @@ class LifeDailyEntryActivityTest {
         val day = LocalDate.parse("2026-08-12")
         val store = AndroidLifeJournalStore(app)
         ActivityScenario.launch<LifeDailyEntryActivity>(LifeDailyEntryActivity.intent(app, owner, DailyEntry.Purchase, date = day)).use { scene ->
-            awaitText("商户（选填）")
-            compose.onNodeWithText("商户（选填）").performTextInput("文具店")
-            compose.onNodeWithText("商品名称，每行一种").performTextInput("铅笔\n橡皮")
-            compose.onNodeWithText("实付金额（人民币，选填）").performTextInput("23.50")
+            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("商户（选填）").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription("商户（选填）").performTextInput("文具店")
+            compose.onNodeWithContentDescription("商品名称，每行一种").performTextInput("铅笔\n橡皮")
+            compose.onNodeWithContentDescription("实付金额（人民币，选填）").performTextInput("23.50")
             scene.recreate()
             awaitText("文具店")
             compose.onNodeWithText("23.50").assertExists()
@@ -79,7 +79,7 @@ class LifeDailyEntryActivityTest {
                     bitmap.recycle()
                 }
             }
-            compose.onNode(hasScrollAction()).performScrollToNode(hasText("保存记录"))
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存记录"))
             compose.onNodeWithText("保存记录").performClick()
             val row = runBlocking {
                 val submission = store.submissions(owner).first { it.isNotEmpty() }.single()

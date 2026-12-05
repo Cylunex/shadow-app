@@ -407,7 +407,7 @@ class MainActivity : ComponentActivity() {
     var legacy by remember(direct) { mutableStateOf(false) }
     var address by remember(state.baseUrl, direct) { mutableStateOf(if (direct == state.directGateway) state.baseUrl else "") }
     var token by remember(direct) { mutableStateOf("") }
-    LazyColumn(contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    val settingsItems: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
         if (state.shadowAssistant) {
             item { Text("助手服务", style = MaterialTheme.typography.headlineSmall) }
             item { Text(if (state.bot.needsLogin) "当前设备的助手连接已失效。" else "已通过 Shadow 账号连接 Losna。") }
@@ -471,6 +471,13 @@ class MainActivity : ComponentActivity() {
         }
         if (state.bot.pending.isNotEmpty()) item { Text("移除本机记录不会撤回服务端已接收的消息。", style = MaterialTheme.typography.bodySmall) }
     }
+    val list: @Composable () -> Unit = {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp), content = settingsItems)
+    }
+    if ("deviceSessions" in state.bot.capabilities && !state.connecting && !state.bot.needsLogin) {
+        ShadowRefresh(state.deviceLoading, vm::loadDevices, "刷新设备列表", Modifier.fillMaxSize(), enabled = !state.deviceBusy) { list() }
+    } else list()
 }
 
 @Composable private fun Empty(text: String) { Text(text, Modifier.fillMaxWidth().padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }

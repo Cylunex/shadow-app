@@ -49,7 +49,8 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
     isGroupingUsed = false
 }.format(this)
 
-@Composable internal fun JournalDateSelector(date: LocalDate, onDate: (LocalDate) -> Unit, step: Boolean = true, monthOnly: Boolean = false) {
+@Composable internal fun JournalDateSelector(date: LocalDate, onDate: (LocalDate) -> Unit, step: Boolean = true,
+    monthOnly: Boolean = false, compact: Boolean = false) {
     var choosing by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -89,7 +90,11 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
             Text("${date.year}年${date.monthValue}月", textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     } else OutlinedButton(onClick = { choosing = true }) {
-        Text(date.format(calendarDate))
+        MarkIcon(Mark.Calendar, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(6.dp))
+        val format = if (compact) DateTimeFormatter.ofPattern(
+            if (date.year == LocalDate.now().year) "M月d日 E" else "yyyy.M.d E", Locale.CHINA) else calendarDate
+        Text(date.format(format))
     }
 }
 

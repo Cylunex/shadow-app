@@ -2,11 +2,15 @@ package com.shadow.app
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.AssistChip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -15,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,7 +47,8 @@ internal data class OverviewRow(
 @Composable private fun <T> SourceRows(
     query: String, source: Any?, label: String, noResults: String,
     retained: RecentReading<List<T>>? = null, scope: kotlinx.coroutines.CoroutineScope? = null,
-    status: @Composable () -> Unit = {}, refresh: Boolean = true, inset: Boolean = false, render: @Composable (T) -> Unit, read: suspend () -> List<T>,
+    status: @Composable () -> Unit = {}, refresh: Boolean = true, inset: Boolean = false,
+    empty: @Composable () -> Unit = { Text(noResults) }, render: @Composable (T) -> Unit, read: suspend () -> List<T>,
 ) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     if (!lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return
@@ -68,7 +74,7 @@ internal data class OverviewRow(
             grantMessage != null -> Text(grantMessage)
             failure != null -> TextButton(onClick = { retry++ }) { Text("暂时无法读取，点击重试") }
             result == null -> ReadingSkeleton()
-            result.isEmpty() -> Text(noResults)
+            result.isEmpty() -> empty()
             else -> result.forEachIndexed { index, row ->
                 if (index > 0) {
                     if (inset) ShadowRowDivider() else HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -94,6 +100,7 @@ internal data class OverviewRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun LocalLifeOverview(query: String, vm: BotViewModel, state: ScreenState, day: LocalDate = LocalDate.now(), refresh: Boolean = true, fallback: @Composable () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as? ShadowApp
@@ -120,8 +127,21 @@ internal data class OverviewRow(
         return
     }
     var cachedAt by remember(query, current) { mutableStateOf<Long?>(null) }
-    SourceRows(query, current to day, "生活", if (query.isEmpty()) "今天暂无生活记录" else "没有找到生活记录",
-        status = { LifeOfflineLabel(cachedAt) }, refresh = refresh, render = { row: CollectionRow ->
+    val emptyLabel = if (query.isEmpty()) "今天暂无生活记录" else "没有找到生活记录"
+    SourceRows(query, current to day, "生活", emptyLabel,
+        status = { LifeOfflineLabel(cachedAt) }, refresh = refresh, empty = {
+            Text(emptyLabel)
+            if (query.isEmpty() && cachedAt == null) {
+                val entries = listOf(
+                    "记一餐" to { LifeMealItemsActivity.intent(context, current.accountId, current.subjectId, current.generation, day) },
+                    "记一笔" to { LifeMoneyEntryActivity.intent(context, current, day) },
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((label, intent) in entries) AssistChip(onClick = { launch.value(intent()) },
+                        label = { Text(label) }, leadingIcon = { Icon(Icons.Outlined.Add, null, Modifier.size(15.dp)) })
+                }
+            }
+        }, render = { row: CollectionRow ->
             CollectionRecord(row, preview = null, open = {
                 val target = if (row.library) LifeReferenceActivity.forAccount(context, row.id, current.accountId, current.subjectId)
                     else LifeDayDetailActivity.intent(context, current, requireNotNull(row.target))
