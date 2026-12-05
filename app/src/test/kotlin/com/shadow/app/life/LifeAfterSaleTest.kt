@@ -3,6 +3,7 @@ package com.shadow.app.life
 import android.os.Looper
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
 import com.shadow.app.TestLifeMasterKeys
@@ -120,6 +121,12 @@ class LifeAfterSaleTest {
                 compose.onNodeWithText("预计退款（USD）").performTextReplacement("16.123456")
                 scenario.recreate()
                 awaitText("16.123456")
+                scenario.moveToState(Lifecycle.State.CREATED)
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                awaitText("16.123456")
+                compose.onNodeWithContentDescription("返回").performClick()
+                compose.onNodeWithText("放弃未保存的更改？").assertIsDisplayed()
+                compose.onNodeWithText("继续编辑").performClick()
                 compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存售后"))
                 compose.onNodeWithText("保存售后").performClick()
                 awaitText("重新同步")

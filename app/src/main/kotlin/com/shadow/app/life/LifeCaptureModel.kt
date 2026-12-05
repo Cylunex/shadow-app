@@ -59,7 +59,7 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
         error("原始采集已不存在或当前账号不可见。")
     }
     fun resume() {
-        if (refreshing || busy) return
+        if (loadingInitial || refreshing || busy) return
         load(showProgress = true)
     }
 
@@ -69,10 +69,12 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
 
     fun ownerChanged() = load(showProgress = false)
 
+    var loadingInitial by mutableStateOf(false); private set
     var refreshing by mutableStateOf(false); private set
     private fun load(showProgress: Boolean) {
         reading?.cancel()
-        refreshing = showProgress
+        loadingInitial = if (target == null) workspace == null else record == null && !removed
+        refreshing = showProgress && !loadingInitial
         val initialLoad = owner == null
         if (showProgress || initialLoad) issue = null
         reading=viewModelScope.launch{
@@ -98,7 +100,12 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
                 withContext(Dispatchers.IO){app.checkLifeAccount(account)};owner=account
                 if (watch?.isActive != true) observe(account)
             }catch(e:CancellationException){throw e}catch(e:Exception){issue=captureIssue(e)}
-            finally { if (isActive) refreshing = false }
+            finally {
+                if (isActive) {
+                    loadingInitial = false
+                    refreshing = false
+                }
+            }
         }
     }
     private suspend fun readDaily(account:ProductSession)=coroutineScope{
@@ -116,7 +123,7 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
         partial=extra.mapNotNull{(k,_,e)->e?.let{k to it}}.toMap()
     }
     fun chooseDay(date:LocalDate) {
-        if (command != null || edit != null || refreshing || paging?.isActive == true || day == date) return
+        if (command != null || edit != null || loadingInitial || refreshing || busy || day == date) return
         saved.remove<Int>("recordingPages")
         saved.remove<Int>("activityPages")
         day = date

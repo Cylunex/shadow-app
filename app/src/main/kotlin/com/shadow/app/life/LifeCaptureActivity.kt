@@ -122,14 +122,15 @@ class LifeCaptureActivity:ComponentActivity(){
                         if (section != "search" && allowSearch) IconButton(onClick = { selectSection("search") }) {
                             Icon(Icons.Outlined.Search, "搜索来源")
                         }
-                    } else if (model.owner != null && model.edit == null && !sourceSettings) IconButton(onClick = model::resume, enabled = !model.busy && !model.refreshing) {
+                    } else if (model.owner != null && model.edit == null && !sourceSettings) IconButton(onClick = model::resume, enabled = !model.busy && !model.loadingInitial && !model.refreshing) {
                         Icon(Icons.Outlined.Refresh, "刷新采集")
                     }
                 })
                 val owner = model.owner
                 if (showSections && section !in setOf("sources", "search")) CaptureSectionSelector(section, ::selectSection)
                 if (!sourceSettings || owner == null) {
-                    if (model.busy || owner == null && model.issue == null || model.refreshing && (model.target != null || section == "search")) {
+                    if (model.busy || model.loadingInitial || owner == null && model.issue == null ||
+                        model.refreshing && (model.target != null || section == "search")) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                     model.issue?.let { issue ->
@@ -227,7 +228,8 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
     tabPages.SaveableStateProvider(section) {
       key(model.day) {
         if (section == "search" && "life.capture_search" in caps) CaptureSearchPanel(model, owner, open)
-        else ShadowRefresh(model.refreshing, model::resume, "刷新采集记录", Modifier.fillMaxSize()) {
+        else ShadowRefresh(model.refreshing, model::resume, "刷新采集记录", Modifier.fillMaxSize(),
+            enabled = !model.loadingInitial && !model.busy) {
         LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         if (section != "archive") item(key="day"){JournalDateSelector(model.day,model::chooseDay);model.message?.let{Text(it)}}
         if (w == null) return@LazyColumn

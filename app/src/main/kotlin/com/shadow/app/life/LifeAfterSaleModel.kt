@@ -145,13 +145,19 @@ internal class LifeAfterSaleModel(application: Application, private val saved: S
         val account = owner ?: return
         val selected = product ?: return
         if (!ready || busy || draft != null) return
-        saveForm(afterSaleDraft(selected,detail?.case))
+        saveForm(afterSaleDraft(selected, detail?.case), initial = true)
         makeCommand()
         verified = false
         observe(account)
     }
     private fun makeCommand() { command = journalCommandId(UUID.randomUUID().toString()); saved["command"] = command }
-    private fun saveForm(value: JSONObject) { draft = value; saved["form"] = value.toString(); error = null }
+    private fun saveForm(value: JSONObject, initial: Boolean = false) {
+        val serialized = value.toString()
+        if (initial) saved["initialForm"] = serialized
+        saved["form"] = serialized
+        draft = value
+        error = null
+    }
     fun change(key: String, value: String) {
         if (!ready || busy || receipt != null) return
         val base = draft ?: return
@@ -166,14 +172,19 @@ internal class LifeAfterSaleModel(application: Application, private val saved: S
         saveForm(form)
     }
     val draftChanged: Boolean
-        get() = product?.let { selected ->
-            draft?.toString()?.let { it != afterSaleDraft(selected, detail?.case).toString() }
-        } == true
+        get() {
+            if (draft == null) return false
+            val current = saved.get<String>("form") ?: return false
+            val initial = saved.get<String>("initialForm")
+            if (initial != null) return current != initial
+            val selected = product ?: return true
+            return current != afterSaleDraft(selected, detail?.case).toString()
+        }
 
     fun cancelDraft() {
         observation?.cancel()
         draft = null; command = null
-        saved.remove<String>("form"); saved.remove<String>("command")
+        saved.remove<String>("form"); saved.remove<String>("initialForm"); saved.remove<String>("command")
         resume()
     }
     private fun observe(account: ProductSession) {
@@ -187,8 +198,11 @@ internal class LifeAfterSaleModel(application: Application, private val saved: S
                 receipt = row
                 try {
                     if (row?.status == JournalStatus.COMMITTED) verify(account,id,form)
-                    else if (row == null && detail == null && form.has("case")) detail = readCase(account,form.getString("case"))
-                    else if (row == null && product == null && !form.has("case")) product = readItem(account,form.getString("item"))
+                    else if (row == null && form.has("case")) {
+                        val current = detail ?: readCase(account, form.getString("case"))
+                        detail = current
+                        product = current.case.product
+                    } else if (row == null && product == null) product = readItem(account, form.getString("item"))
                     ready = true
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (e: Exception) { ready = row != null; error = describe(e) }
@@ -221,7 +235,7 @@ internal class LifeAfterSaleModel(application: Application, private val saved: S
         if (owner != account || command != id) return
         caseId = target; saved["case"] = target; detail = found; product = found.case.product; verified = true
         command = null; draft = null; receipt = null; error = null
-        saved.remove<String>("command"); saved.remove<String>("form")
+        saved.remove<String>("command"); saved.remove<String>("form"); saved.remove<String>("initialForm")
     }
     fun retry() {
         val row = receipt ?: return resume()
@@ -237,7 +251,7 @@ internal class LifeAfterSaleModel(application: Application, private val saved: S
             if (form.has("case")) {
                 val latest = readCase(account,form.getString("case"))
                 detail = latest; product = latest.case.product
-                saveForm(afterSaleDraft(latest.case.product,latest.case))
+                saveForm(afterSaleDraft(latest.case.product, latest.case), initial = true)
             } else product = readItem(account,form.getString("item"))
             makeCommand()
             observe(account)

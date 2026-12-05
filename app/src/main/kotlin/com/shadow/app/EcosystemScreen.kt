@@ -362,10 +362,10 @@ internal data class DomainRead<T>(
 @Composable internal fun <T> readDomainData(directory: ProjectDirectory?, target: Any, revision: Int,
     readable: Boolean, load: suspend () -> T): DomainRead<T> {
     val result = remember(directory, target) { mutableStateOf(DomainRead<T>()) }
-    var completed by remember(directory, target) { mutableIntStateOf(-1) }
+    var loading by remember(directory, target, revision, readable) { mutableStateOf(readable) }
     LaunchedEffect(directory, target, revision, readable) {
         if (!readable) return@LaunchedEffect
-        result.value = DomainRead(value = result.value.value, loading = true)
+        result.value = DomainRead(value = result.value.value)
         try {
             result.value = DomainRead(value = load())
         } catch (cancel: CancellationException) { throw cancel }
@@ -373,9 +373,9 @@ internal data class DomainRead<T>(
             val status = (failure as? ApiFailure)?.status
             result.value = DomainRead(result.value.value.takeUnless { status in setOf(401, 403, 404, 410) }, domainReadError(failure), status)
         }
-        completed = revision
+        loading = false
     }
-    return if (readable && completed != revision) DomainRead(value = result.value.value, loading = true) else result.value
+    return if (loading) DomainRead(value = result.value.value, loading = true) else result.value
 }
 
 internal fun domainReadError(failure: Exception) = when ((failure as? ApiFailure)?.status) {

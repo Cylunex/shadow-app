@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.net.Uri
 import android.os.Looper
 import android.provider.Settings
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
@@ -23,6 +24,8 @@ import java.net.ServerSocket
 import java.net.SocketException
 import java.time.Duration
 import java.time.LocalDate
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import org.json.JSONArray
@@ -122,6 +125,8 @@ class LifeCaptureBrowseTest {
         val day = LocalDate.of(2026, 11, 30)
         val reads = AtomicInteger()
         val thirdAttempts = AtomicInteger()
+        val allowRecordingRead = CountDownLatch(1)
+        val recordingPath = "/api/life/capture-records/recording/recording_fixture"
         ServerSocket(0, 8, InetAddress.getByName("127.0.0.1")).use { server ->
             val owner = testLifeSession(app, "fixture-capture").copy(apiBase = "http://127.0.0.1:${server.localPort}")
             app.sessions.save(owner)
@@ -150,10 +155,13 @@ class LifeCaptureBrowseTest {
                                 .put("title","第二段阅读").put("source_id","recording_fixture").put("consumption_record_id","record_fixture")
                                 .put("started_at","2026-11-30T01:10:00Z").put("ended_at","2026-11-30T01:11:00Z")
                                 .put("text","来自书店的原文")
-                            "/api/life/capture-records/recording/recording_fixture" -> JSONObject().put("kind","recording")
-                                .put("record", JSONObject().put("id","recording_fixture").put("title","书店的录音")
-                                    .put("started_at","2026-11-30T01:10:00Z").put("ended_at","2026-11-30T01:11:00Z")
-                                    .put("state","completed").put("audio_available",false).put("spans", JSONArray()))
+                            recordingPath -> {
+                                check(allowRecordingRead.await(10, TimeUnit.SECONDS))
+                                JSONObject().put("kind","recording")
+                                    .put("record", JSONObject().put("id","recording_fixture").put("title","书店的录音")
+                                        .put("started_at","2026-11-30T01:10:00Z").put("ended_at","2026-11-30T01:11:00Z")
+                                        .put("state","completed").put("audio_available",false).put("spans", JSONArray()))
+                            }
                             "/api/life/records/record_fixture" -> {
                                 check(uri.getQueryParameter("sections") == "money")
                                 JSONObject().put("record_id","record_fixture").put("money_entry", JSONObject()
@@ -246,7 +254,22 @@ class LifeCaptureBrowseTest {
                         }
                         activity.moveToState(Lifecycle.State.CREATED)
                         if (type == "recording") ActivityScenario.launch<LifeCaptureActivity>(linked).use {
+                            val progress = SemanticsMatcher.expectValue(
+                                SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo.Indeterminate,
+                            )
+                            try {
+                                ui.waitUntil(5_000) {
+                                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(24))
+                                    lastRead == recordingPath
+                                }
+                                ui.onNode(progress).assertIsDisplayed()
+                                ui.onNodeWithContentDescription("刷新采集").assertIsNotEnabled()
+                            } finally {
+                                allowRecordingRead.countDown()
+                            }
                             awaitText("书店的录音")
+                            ui.onNode(progress).assertDoesNotExist()
+                            ui.onNodeWithContentDescription("刷新采集").assertIsEnabled()
                             ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("原音已过保留期。"))
                             ui.onNodeWithContentDescription("返回").performClick()
                         } else ActivityScenario.launch<LifeDayDetailActivity>(linked).use {

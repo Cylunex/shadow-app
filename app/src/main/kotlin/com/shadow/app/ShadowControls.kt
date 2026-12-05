@@ -373,13 +373,14 @@ private class PageFrames(private val first: GraphicsLayer, private val second: G
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun InlineConfirmation(
     label: String, confirmLabel: String, enabled: Boolean = true, run: () -> Unit,
 ) {
     var confirming by remember(enabled) { mutableStateOf(false) }
     if (!confirming) TextButton(onClick = { confirming = true }, enabled = enabled) {
         Text(label, color = if (enabled) MaterialTheme.colorScheme.error else LocalContentColor.current)
-    } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    } else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = { confirming = false }) { Text("取消") }
         TextButton(onClick = { confirming = false; run() }, enabled = enabled) {
             Text(confirmLabel, color = MaterialTheme.colorScheme.error)

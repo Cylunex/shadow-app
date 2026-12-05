@@ -89,7 +89,7 @@ internal class VoidModel(application:Application,private val saved:SavedStateHan
             } catch (cancel: CancellationException) { throw cancel }
             catch (failure: Exception) {
                 if (failure is LifeHttpFailure && failure.status in setOf(401, 403, 404, 410)) clearRead()
-                error = failure.message
+                error = failure.message ?: "无法读取原记录，请重试。"
                 ready = true
             }
         }
@@ -137,7 +137,8 @@ internal class VoidModel(application:Application,private val saved:SavedStateHan
         }catch(c:CancellationException){throw c}catch(e:Exception){error=e.message}
     }
     fun submit(){
-        val session=owner?:return;if(!ready||receipt!=null)return
+        val session = owner ?: return
+        if (!ready || receipt != null || !frozen && base == null) return
         val cmd=try{saved.get<String>("payload")?.let{JournalCommand(kind.capability,JSONObject(it).getJSONObject("input"))}
             ?:voidCommand(kind,requireNotNull(base),reason,retained).also{saved["payload"]=it.envelope(command).toString()}}
             catch(e:Exception){error=e.message;return}
@@ -146,7 +147,25 @@ internal class VoidModel(application:Application,private val saved:SavedStateHan
             catch(c:CancellationException){throw c}catch(e:Exception){ready=true;error=e.message}}
     }
     fun retry(){val s=owner?:return;if(!ready)return;val status=receipt?:return load()
-        if(status.conflict||status.canCorrect){observer?.cancel();verification?.cancel();receipt=null;result=false;ready=false;command=newId();saved.remove<String>("payload");saved.remove<Int>("seenRevision");reason="";saved["reason"]="";retained=null;saved.remove<String>("retained");load();return}
+        if (status.conflict || status.canCorrect) {
+            observer?.cancel()
+            verification?.cancel()
+            receipt = null
+            result = false
+            ready = false
+            base = null
+            meals = emptyList()
+            error = null
+            command = newId()
+            saved.remove<String>("payload")
+            saved.remove<Int>("seenRevision")
+            reason = ""
+            saved["reason"] = ""
+            retained = null
+            saved.remove<String>("retained")
+            load()
+            return
+        }
         ready=false;task=viewModelScope.launch{try{queue.retry(s,command);observe(s)}catch(c:CancellationException){throw c}catch(e:Exception){error=e.message;ready=true}}
     }
 }

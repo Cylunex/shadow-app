@@ -47,6 +47,7 @@ import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -126,12 +127,14 @@ class LifeProjectDirectoryActivity:ComponentActivity() {
             var identity by remember { mutableIntStateOf(0) }
             WatchLifeBrowseOwner(app) { identity++ }
             var page by remember(identity, gardenId, slug, articleId, site) { mutableStateOf<LifeDirectoryPage?>(null) }
+            var loading by remember(identity, gardenId, slug, articleId, site) { mutableStateOf(true) }
             val scope=rememberCoroutineScope()
             fun back(){ when { postSlug!=null->{postSlug=null;postId=-1};garden!=null->{garden=null;origin=null};else->finish() } }
             fun showError(message: String) { page = (page ?: LifeDirectoryPage()).copy(error = message) }
             BackHandler { back() }
             LifecycleResumeEffect(identity, reload, gardenId, slug, articleId, site) {
                 val load = lifecycleScope.launch {
+                    loading = page == null || page?.error != null
                     var validOwner = false
                     try {
                         val session = withContext(Dispatchers.IO) { app.sessions.active() }
@@ -161,6 +164,8 @@ class LifeProjectDirectoryActivity:ComponentActivity() {
                         if (!validOwner || failure is NoSuchElementException ||
                             failure is LifeHttpFailure && failure.status in setOf(401, 403, 404, 410)) page = null
                         showError(failure.message ?: "暂时无法读取项目内容。")
+                    } finally {
+                        if (isActive) loading = false
                     }
                 }
                 onPauseOrDispose { load.cancel() }
@@ -187,8 +192,17 @@ class LifeProjectDirectoryActivity:ComponentActivity() {
                 retained.SaveableStateProvider(garden.orEmpty()+"/"+postId) { LazyColumn(
                     Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentPadding = PaddingValues(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    currentPage?.error?.let{item{JournalError(it){reload++}}}
-                    if(currentPage==null)item{ LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    else currentPage?.error?.let { message ->
+                        item {
+                            JournalError(message) {
+                                if (!loading) {
+                                    loading = true
+                                    reload++
+                                }
+                            }
+                        }
+                    }
                     if(garden==null) {
                         if(directory?.isEmpty()==true)item{ShadowEmptyState(Mark.Life, "生活服务尚未配置关联项目。")}
                         items(directory.orEmpty(),key={it.id}){ row->

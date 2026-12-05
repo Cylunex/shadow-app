@@ -48,6 +48,7 @@ import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import kotlin.math.roundToInt
@@ -84,8 +85,16 @@ class LifeAmountEvidenceActivity : ComponentActivity() {
             var owner by remember { mutableStateOf<ProductSession?>(null) }
             var rows by remember { mutableStateOf<List<JSONObject>?>(null) }
             var failure by remember { mutableStateOf<String?>(null) }
-            WatchLifeBrowseOwner(app) { owner = null; rows = null; revision++ }
-            LaunchedEffect(revision){
+            var loading by remember { mutableStateOf(true) }
+            WatchLifeBrowseOwner(app) {
+                owner = null
+                rows = null
+                failure = null
+                loading = true
+                revision++
+            }
+            LaunchedEffect(revision) {
+                loading = rows == null || failure != null
                 try {
                     val active = withContext(Dispatchers.IO) { app.sessions.active() }
                     if (active == null || active.accountId != intent.getStringExtra("owner") ||
@@ -105,6 +114,8 @@ class LifeAmountEvidenceActivity : ComponentActivity() {
                         rows = null
                     }
                     failure = e.message ?: "无法读取金额依据。"
+                } finally {
+                    if (isActive) loading = false
                 }
             }
             val scroll = TopAppBarDefaults.pinnedScrollBehavior()
@@ -114,8 +125,17 @@ class LifeAmountEvidenceActivity : ComponentActivity() {
                 }, scrollBehavior = scroll)
             }) { pad ->
                 LazyColumn(Modifier.padding(pad),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                    failure?.let{item{JournalError(it){revision++}}}
-                    if(rows==null && failure==null)item{LinearProgressIndicator(Modifier.fillMaxWidth())}
+                    if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    else failure?.let { message ->
+                        item {
+                            JournalError(message) {
+                                if (!loading) {
+                                    loading = true
+                                    revision++
+                                }
+                            }
+                        }
+                    }
                     if(rows?.isEmpty()==true)item{ShadowEmptyState(Mark.Money, "这笔消费没有可核对的金额依据。")}
                     val active=owner ?: return@LazyColumn
                     items(rows.orEmpty()){row->

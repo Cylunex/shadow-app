@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
 import org.junit.Assert.*
 import org.junit.Rule
@@ -54,6 +56,30 @@ class LifeTravelMapInteractionTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("查看 · 海湾"))
         compose.onNodeWithText("查看 · 海湾").performClick()
         compose.runOnIdle { assertEquals(bay, opened) }
+    }
+
+    @Test fun fitAllUsesTheLatestVisiblePinsWithoutResettingTheCurrentCameraOnFilter() {
+        val bay = TravelPin("place", "place_bay", "海湾", TravelPoint(29.0, 120.0), null)
+        val village = TravelPin("place", "place_village", "山村", TravelPoint(41.0, 100.0), null)
+        val layer = mutableStateOf(TravelLayer(listOf(bay), emptyList(), emptyList()))
+        lateinit var mapState: TravelOfflineMapState
+        compose.setContent {
+            BotTheme {
+                val visible = layer.value
+                mapState = rememberTravelOfflineMap(visible, loadLand = false)
+                TravelOfflineMap(mapState, visible, {}, null, height = 290.dp, expanded = false)
+            }
+        }
+        compose.onNodeWithText("放大").performClick()
+        val oldCamera = compose.runOnIdle { mapState.camera }
+        compose.runOnIdle { layer.value = layer.value.copy(pins = listOf(village)) }
+        compose.runOnIdle { assertEquals(oldCamera, mapState.camera) }
+
+        compose.onNodeWithText("全览").performClick()
+        compose.runOnIdle { assertEquals(TravelCamera.fit(listOf(village.point)), mapState.camera) }
+        val map = compose.onNodeWithContentDescription("旅行地图，可缩放、移动和选择地点")
+        map.performTouchInput { click(center) }
+        map.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已选中 山村"))
     }
 
     @Test fun embeddedMapHandsOffVerticalDragsAndRetainsTheNativeViewWhenMoved() {

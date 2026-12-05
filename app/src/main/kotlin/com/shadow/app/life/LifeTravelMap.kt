@@ -138,7 +138,8 @@ internal data class TravelCamera(val x: Double,val y: Double,val span: Double) {
         }
     }
 }
-internal class TravelOfflineMapState(val fit: TravelCamera) {
+internal class TravelOfflineMapState(fit: TravelCamera) {
+    var fit = fit
     var camera by mutableStateOf(fit)
     var selectedKey by mutableStateOf<String?>(null)
     var focusSequence = 0
@@ -174,7 +175,10 @@ internal class TravelOfflineMapState(val fit: TravelCamera) {
             }
         }
     }
-    SideEffect { state.rings = rings }
+    SideEffect {
+        state.fit = fit
+        state.rings = rings
+    }
     return state
 }
 

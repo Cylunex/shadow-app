@@ -205,7 +205,7 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
         error = null; busy = false
     }
     val draftChanged: Boolean
-        get() = draft?.let { it != saved.get<String>("initialDraft")?.let(KitchenDraft::restore) } == true
+        get() = draft != null && saved.get<String>("draft") != saved.get<String>("initialDraft")
 
     fun backFromForm() { if (!busy) { clearForm(); foreground() } }
     fun begin(action: KitchenAction, item: JSONObject? = null, state: String? = null) {

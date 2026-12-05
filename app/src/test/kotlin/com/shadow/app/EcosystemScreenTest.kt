@@ -3,7 +3,9 @@ package com.shadow.app
 import android.app.Application
 import android.content.Intent
 import androidx.activity.ComponentActivity
+import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.CompletableDeferred
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
@@ -27,6 +29,26 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class EcosystemScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun interruptingADomainReadClearsProgressAndAllowsAReadAfterReconnect() {
+        val readable = mutableStateOf(true)
+        val response = CompletableDeferred<String>()
+        compose.setContent {
+            BotTheme {
+                val result = readDomainData(null, "test-record", 0, readable.value) { response.await() }
+                Text(if (result.loading) "正在读取" else result.value ?: "等待连接")
+            }
+        }
+        compose.onNodeWithText("正在读取").assertIsDisplayed()
+        compose.runOnIdle { readable.value = false }
+        compose.onNodeWithText("等待连接").assertIsDisplayed()
+        compose.onNodeWithText("正在读取").assertDoesNotExist()
+
+        compose.runOnIdle { readable.value = true }
+        compose.onNodeWithText("正在读取").assertIsDisplayed()
+        compose.runOnIdle { response.complete("已读取") }
+        compose.onNodeWithText("已读取").assertIsDisplayed()
+    }
 
     @Test fun overviewSearchIsSeparateAndWorksWithoutConnectingTheAssistant() {
         val vm = BotViewModel(compose.activity.application)

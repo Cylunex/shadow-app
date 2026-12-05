@@ -166,35 +166,38 @@ internal fun attachmentMark(mediaType: String) = if (mediaType.startsWith("image
     }
 }
 
-@Composable internal fun rememberPreviewZoom(content: Any): Modifier = key(content) {
-    var zoom by remember { mutableFloatStateOf(1f) }
-    var pan by remember { mutableStateOf(Offset.Zero) }
+@Composable internal fun rememberPreviewZoom(content: Any): Modifier {
     var viewport by remember { mutableStateOf(IntSize.Zero) }
-    val scope = rememberCoroutineScope()
-    val transform = rememberTransformableState { factor, movement, _ ->
-        zoom = (zoom * factor).coerceIn(1f, 5f)
-        val maxX = viewport.width * (zoom - 1f) / 2
-        val maxY = viewport.height * (zoom - 1f) / 2
-        pan = Offset((pan.x + movement.x).coerceIn(-maxX, maxX), (pan.y + movement.y).coerceIn(-maxY, maxY))
-    }
-    Modifier.clipToBounds().onSizeChanged { viewport = it }
-        .transformable(transform, canPan = { zoom > 1f })
-        .pointerInput(transform) {
-            detectTapGestures(onDoubleTap = {
-                scope.launch {
-                    transform.transform {
-                        val startZoom = zoom
-                        val startPan = pan
-                        val endZoom = if (startZoom > 1f) 1f else 2f
-                        animate(0f, 1f) { fraction, _ ->
-                            zoom = startZoom + (endZoom - startZoom) * fraction
-                            pan = startPan * (1f - fraction)
+    val measured = Modifier.clipToBounds().onSizeChanged { viewport = it }
+    return key(content) {
+        var zoom by remember { mutableFloatStateOf(1f) }
+        var pan by remember { mutableStateOf(Offset.Zero) }
+        val scope = rememberCoroutineScope()
+        val transform = rememberTransformableState { factor, movement, _ ->
+            zoom = (zoom * factor).coerceIn(1f, 5f)
+            val maxX = viewport.width * (zoom - 1f) / 2
+            val maxY = viewport.height * (zoom - 1f) / 2
+            pan = Offset((pan.x + movement.x).coerceIn(-maxX, maxX), (pan.y + movement.y).coerceIn(-maxY, maxY))
+        }
+        measured
+            .transformable(transform, canPan = { zoom > 1f })
+            .pointerInput(transform) {
+                detectTapGestures(onDoubleTap = {
+                    scope.launch {
+                        transform.transform {
+                            val startZoom = zoom
+                            val startPan = pan
+                            val endZoom = if (startZoom > 1f) 1f else 2f
+                            animate(0f, 1f) { fraction, _ ->
+                                zoom = startZoom + (endZoom - startZoom) * fraction
+                                pan = startPan * (1f - fraction)
+                            }
                         }
                     }
-                }
-            })
-        }
-        .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y }
+                })
+            }
+            .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y }
+    }
 }
 
 @Composable private fun AttachmentInfo(attachment: Attachment) {

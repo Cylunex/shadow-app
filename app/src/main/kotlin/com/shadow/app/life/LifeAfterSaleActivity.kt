@@ -66,7 +66,9 @@ class LifeAfterSaleActivity : ComponentActivity() {
             val launch = rememberLifeChildLauncher(this@LifeAfterSaleActivity)
             val owner = model.owner
             var pendingOnly by rememberSaveable { mutableStateOf(false) }
-            val back = com.shadow.app.rememberDraftBack(owner != null && model.draftChanged && model.receipt == null, model.busy) {
+            val back = com.shadow.app.rememberDraftBack(
+                owner != null && model.draftChanged && model.receipt == null, model.draft != null && model.busy,
+            ) {
                 if (model.draft != null && model.receipt == null && owner != null) model.cancelDraft() else finish()
             }
             BackHandler(onBack = back)
