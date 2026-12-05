@@ -89,7 +89,7 @@ import java.text.NumberFormat
         }
         ResourcePageContent(page, canShare = !state.directGateway || "chat" in state.bot.capabilities,
             onShare = { if (vm.state.value.bot.projectDirectory == directory && !vm.state.value.connecting) vm.shareResource(ref, page.title) },
-            reader = if (ref.kind == "novel.book" && "novelReader" in state.bot.capabilities) ({ NovelReaderEntry(state, vm, ref) }) else null,
+            reader = if (ref.kind == "novel.book" && "novelReader" in state.bot.capabilities) ({ NovelReaderEntry(state, vm, ref, page.title) }) else null,
             onOpenLife = openLife.takeIf { supportsLife },
             openingLife = opening, openError = openError, onBack = onBack,
             onRefresh = { revision++ }, onCollect = { summary ->

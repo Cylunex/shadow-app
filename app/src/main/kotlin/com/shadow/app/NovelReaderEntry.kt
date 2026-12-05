@@ -1,19 +1,36 @@
 package com.shadow.app
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.shadow.bot.NovelContents
@@ -22,7 +39,7 @@ import com.shadow.bot.ProjectDirectory
 import com.shadow.bot.ResourceRef
 import com.shadow.bot.provides
 
-@Composable internal fun NovelReaderEntry(state: ScreenState, vm: BotViewModel, ref: ResourceRef) {
+@Composable internal fun NovelReaderEntry(state: ScreenState, vm: BotViewModel, ref: ResourceRef, title: String) {
     val directory = state.bot.projectDirectory ?: return
     if ("novelReader" !in state.bot.capabilities || !directory.nativeResources || ref.kind != "novel.book" ||
         directory.projects.none { it.provides(ref) }) return
@@ -33,13 +50,16 @@ import com.shadow.bot.provides
         FilledTonalButton(onClick = { open = true }, enabled = online) { Text("阅读章节") }
         if (open) NovelReaderDialog(directory, online && lifecycle.isAtLeast(Lifecycle.State.STARTED), { open = false },
             { version, offset -> vm.novelContents(directory, ref, version, offset) },
-            { version, chapter, part, hash -> vm.novelText(directory, ref, version, chapter, part, hash) })
+            { version, chapter, part, hash -> vm.novelText(directory, ref, version, chapter, part, hash) }, bookTitle = title)
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun NovelReaderDialog(directory: ProjectDirectory, readable: Boolean, close: () -> Unit,
     contents: suspend (String?, Int) -> NovelContents,
-    body: suspend (String, String, Int, String?) -> NovelText) {
+    body: suspend (String, String, Int, String?) -> NovelText,
+    bookTitle: String = "",
+) {
     var version by rememberSaveable { mutableStateOf<String?>(null) }
     var offset by rememberSaveable { mutableIntStateOf(0) }
     var chapter by rememberSaveable { mutableStateOf<String?>(null) }
@@ -47,65 +67,166 @@ import com.shadow.bot.provides
     var hash by rememberSaveable { mutableStateOf<String?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     val directoryScroll = key(offset) { rememberLazyListState() }
-    fun select(id: String?) { chapter = id; part = 0; hash = null }
-    fun back() { if (chapter == null) close() else select(null) }
+    val bodyScroll = key(chapter, part) { rememberLazyListState() }
+    fun select(id: String?) {
+        chapter = id
+        part = 0
+        hash = null
+    }
+    fun back() {
+        if (chapter == null) close() else select(null)
+    }
+    val selected = chapter
+    val edition = version
+    val catalogOffset = offset
+    val readingPart = part
+    val expectedHash = hash
+    val inDirectory = selected == null || edition == null
+    val index = if (inDirectory && readable) {
+        readDomainData(directory, listOf(edition, catalogOffset), revision, true) { contents(edition, catalogOffset) }
+    } else null
+    val chapterRead = if (selected != null && edition != null && readable) {
+        readDomainData(directory, listOf(edition, selected, readingPart, expectedHash), revision, true) {
+            body(edition, selected, readingPart, expectedHash)
+        }
+    } else null
+    val current = chapterRead?.value
+    val scroll = key(inDirectory) { TopAppBarDefaults.pinnedScrollBehavior() }
+
     Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false,
         decorFitsSystemWindows = false, securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) {
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = ::back) { Text(if (chapter == null) "返回书籍" else "返回目录") }
-                }
-                if (!readable) { Text("连接恢复后可继续阅读。"); return@Column }
-                val selected = chapter
-                val edition = version
-                if (selected == null || edition == null) {
-                    val read = readDomainData(directory, listOf(version, offset), revision, true) { contents(version, offset) }
-                    Text("章节目录", style = MaterialTheme.typography.headlineSmall)
-                    val page = read.value
-                    if (page == null) { ReaderStatus(read) { revision++ }; return@Column }
-                    if (page.items.isEmpty()) Text("当前版本暂无章节。", Modifier.padding(vertical = 16.dp))
-                    LazyColumn(Modifier.weight(1f), state = directoryScroll) {
-                        items(page.items, key = { it.id }) { item ->
-                            TextButton(onClick = { version = page.version; select(item.id) }, enabled = item.readable,
-                                modifier = Modifier.fillMaxWidth()) {
-                                Text(item.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                                if (!item.readable) Text("卷名")
+        val view = LocalView.current
+        val window = (view.parent as? DialogWindowProvider)?.window
+        val lightBars = MaterialTheme.colorScheme.background.luminance() > .5f
+        SideEffect {
+            if (window != null) WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = lightBars
+                isAppearanceLightNavigationBars = lightBars
+            }
+        }
+        Scaffold(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection),
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                ShadowTopAppBar(title = {
+                    Text(if (inDirectory) "章节目录" else bookTitle.ifBlank { "阅读章节" },
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }, navigationIcon = {
+                    IconButton(onClick = ::back) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, if (inDirectory) "返回书籍" else "返回目录")
+                    }
+                }, scrollBehavior = scroll, actions = {
+                    if (current != null && current.parts > 1 && (current.previous != null || current.next != null)) {
+                        var menu by remember(current.title, current.hash) { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "跳转章节") }
+                            DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                                current.previous?.let { id ->
+                                    DropdownMenuItem(text = { Text("上一章") }, onClick = { menu = false; select(id) })
+                                }
+                                current.next?.let { id ->
+                                    DropdownMenuItem(text = { Text("下一章") }, onClick = { menu = false; select(id) })
+                                }
                             }
-                            HorizontalDivider()
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(enabled = offset > 0, onClick = { version = page.version; offset = (offset - 40).coerceAtLeast(0) }) { Text("上一页目录") }
-                        Text("共 ${page.total} 项")
-                        TextButton(enabled = page.next != null, onClick = { version = page.version; offset = requireNotNull(page.next) }) { Text("下一页目录") }
+                })
+            },
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
+                Column(Modifier.widthIn(max = 680.dp).fillMaxSize()) {
+                    when {
+                        !readable -> Text("连接恢复后可继续阅读。", Modifier.padding(20.dp))
+                        index != null -> {
+                            val entries = index.value
+                            if (entries == null) Box(Modifier.padding(20.dp)) { ReaderStatus(index) { revision++ } }
+                            else if (entries.items.isEmpty()) {
+                                Box(Modifier.padding(20.dp)) { ShadowEmptyState(Mark.Library, "当前版本暂无章节。") }
+                            } else {
+                                LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = directoryScroll,
+                                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)) {
+                                    if (bookTitle.isNotBlank()) item {
+                                        Text(bookTitle, Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.headlineSmall)
+                                    }
+                                    items(entries.items, key = { it.id }) { item ->
+                                        if (item.readable) {
+                                            ReaderChapterRow(item.title) { version = entries.version; select(item.id) }
+                                            HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                        } else {
+                                            Text(item.title, Modifier.padding(top = 16.dp, bottom = 8.dp).semantics { heading() },
+                                                style = MaterialTheme.typography.titleSmall, color = Mark.Library.ink)
+                                        }
+                                    }
+                                }
+                                ReaderPager("${entries.offset + 1}–${entries.offset + entries.items.size} / ${entries.total} 项",
+                                    previousLabel = "上一页目录", nextLabel = "下一页目录",
+                                    previous = if (offset > 0) ({ version = entries.version; offset = (offset - 40).coerceAtLeast(0) }) else null,
+                                    next = entries.next?.let { next -> { version = entries.version; offset = next } })
+                            }
+                        }
+                        current != null -> {
+                            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = bodyScroll,
+                                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 28.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                item { Text(current.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall) }
+                                item {
+                                    SelectionContainer {
+                                        Text(current.text.ifEmpty { "本章暂无正文。" },
+                                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp, lineHeight = 32.sp))
+                                    }
+                                }
+                            }
+                            val hasEarlierPart = part > 0
+                            val hasLaterPart = part + 1 < current.parts
+                            if (current.parts > 1 || current.previous != null || current.next != null) {
+                                ReaderPager(if (current.parts > 1) "正文 ${part + 1} / ${current.parts}" else "",
+                                    previousLabel = if (hasEarlierPart) "上页正文" else "上一章",
+                                    nextLabel = if (hasLaterPart) "下页正文" else "下一章",
+                                    previous = if (hasEarlierPart) ({ hash = current.hash; part-- })
+                                        else current.previous?.let { previous -> { select(previous) } },
+                                    next = if (hasLaterPart) ({ hash = current.hash; part++ })
+                                        else current.next?.let { next -> { select(next) } })
+                            }
+                        }
+                        chapterRead != null -> Box(Modifier.padding(20.dp)) {
+                            ReaderStatus(chapterRead) {
+                                if (chapterRead.status == 409) {
+                                    part = 0
+                                    hash = null
+                                }
+                                revision++
+                            }
+                        }
                     }
-                } else {
-                    val read = readDomainData(directory, listOf(edition, selected, part, hash), revision, true) {
-                        body(edition, selected, part, hash)
-                    }
-                    val page = read.value
-                    if (page == null) {
-                        ReaderStatus(read) { if (read.status == 409) { part = 0; hash = null }; revision++ }
-                        return@Column
-                    }
-                    val scroll = key(selected, part) { rememberLazyListState() }
-                    LazyColumn(Modifier.weight(1f), state = scroll, contentPadding = PaddingValues(vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        item { Text(page.title, style = MaterialTheme.typography.headlineSmall) }
-                        item { SelectionContainer { Text(page.text.ifEmpty { "本章暂无正文。" }, fontSize = 19.sp, lineHeight = 32.sp) } }
-                    }
-                    if (page.parts > 1) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(enabled = part > 0, onClick = { hash = page.hash; part-- }) { Text("上页正文") }
-                        Text("${part + 1} / ${page.parts}")
-                        TextButton(enabled = part + 1 < page.parts, onClick = { hash = page.hash; part++ }) { Text("下页正文") }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(enabled = page.previous != null, onClick = { select(page.previous) }) { Text("上一章") }
-                        TextButton(enabled = page.next != null, onClick = { select(page.next) }) { Text("下一章") }
-                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun ReaderChapterRow(title: String, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+        .clickable(role = Role.Button, onClick = open).heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
+    }
+}
+
+@Composable private fun ReaderPager(progress: String, previousLabel: String, nextLabel: String,
+    previous: (() -> Unit)?, next: (() -> Unit)?,
+) {
+    Surface(color = MaterialTheme.colorScheme.surface) {
+        Column {
+            HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { previous?.invoke() }, enabled = previous != null) {
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, previousLabel)
+                }
+                Text(progress, Modifier.weight(1f), textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                IconButton(onClick = { next?.invoke() }, enabled = next != null) {
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, nextLabel)
                 }
             }
         }
@@ -114,7 +235,7 @@ import com.shadow.bot.provides
 
 @Composable private fun ReaderStatus(read: DomainRead<*>, retry: () -> Unit) {
     if (read.error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-    else {
+    else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(if (read.status == 413) "本章超过 4 MiB 阅读上限。" else read.error, color = MaterialTheme.colorScheme.error)
         TextButton(onClick = retry) { Text("重新读取") }
     }

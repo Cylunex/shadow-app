@@ -198,6 +198,9 @@ class MainActivity : ComponentActivity() {
         is Destination.Resource -> current.ref.kind == "foliant.trade" && FoliantClient.configured
         else -> false
     }
+    val investmentIdentity by FoliantClient.identityChanges.collectAsState()
+    val frameScope = listOf(vm.overviewSessionKey, investmentIdentity, state.bot.selected, state.bot.projectDirectory,
+        state.connecting, state.bot.connected, state.bot.offline, state.bot.needsLogin, state.bot.syncIssue)
     val resource = state.destination as? Destination.Resource
     val nativeResource = resource != null &&
         !(resource.ref.kind == "foliant.trade" && '_' in resource.ref.id && FoliantClient.configured)
@@ -291,7 +294,7 @@ class MainActivity : ComponentActivity() {
             NoticeBanner(error, state.bot.needsLogin) {
                 if (state.bot.needsLogin) vm.navigate(Destination.Settings) else vm.refresh()
             }
-            ShadowPageTransition(state.destination, direction, Modifier.weight(1f).fillMaxWidth()) {
+            ShadowPageTransition(state.destination, direction, Modifier.weight(1f).fillMaxWidth(), frameScope) {
                 when (val destination = state.destination) {
                     Destination.Ecosystem -> overviewPages.SaveableStateProvider("overview-" + vm.overviewSessionKey) { EcosystemScreen(state, vm, projectBrowser) }
                     Destination.Profile -> overviewPages.SaveableStateProvider("profile") { ProfileScreen(state, vm) }

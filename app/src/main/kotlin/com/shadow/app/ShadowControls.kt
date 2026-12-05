@@ -44,10 +44,18 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.Modifier
@@ -238,21 +246,83 @@ import androidx.compose.ui.text.input.VisualTransformation
         })
 }
 
+private class PageFrames(private val first: GraphicsLayer, private val second: GraphicsLayer, page: Any) {
+    private var currentPage = page
+    var current = first
+        private set
+    var outgoing: GraphicsLayer? = null
+        private set
+    var captured = false
+
+    fun show(page: Any) {
+        if (currentPage == page) return
+        outgoing = current.takeIf { captured }
+        current = if (current === first) second else first
+        current.alpha = 1f
+        current.translationX = 0f
+        currentPage = page
+        captured = false
+    }
+
+    fun owns(page: Any, layer: GraphicsLayer): Boolean = page == currentPage && layer === current
+
+    fun releaseOutgoing(scope: DrawScope) {
+        // Replace the display list so an inactive layer no longer retains draw resources.
+        outgoing?.record(scope, scope.layoutDirection, IntSize(1, 1)) {}
+        outgoing = null
+    }
+}
+
 @Composable internal fun ShadowPageTransition(
-    page: Any, direction: Int?, modifier: Modifier = Modifier,
+    page: Any, direction: Int?, modifier: Modifier = Modifier, frameScope: Any? = null,
     content: @Composable () -> Unit,
 ) {
     val initialDirection = remember(page) { direction }
     val progress = remember(page) { Animatable(if (initialDirection == null) 1f else 0f) }
     val layoutSign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
+    val sign = (initialDirection ?: 0) * layoutSign
+    val background = MaterialTheme.colorScheme.background
+    val frames = key(frameScope) {
+        val first = rememberGraphicsLayer()
+        val second = rememberGraphicsLayer()
+        remember { PageFrames(first, second, page) }
+    }
     LaunchedEffect(progress) {
         if (progress.value < 1f) progress.animateTo(1f, tween(if (initialDirection == 0) 180 else 220))
     }
-    Box(modifier.clipToBounds()) {
-        Box(Modifier.fillMaxSize().graphicsLayer {
-            alpha = .65f + .35f * progress.value
-            translationX = size.width * (initialDirection ?: 0) * layoutSign * (1f - progress.value) / 6f
-        }) { content() }
+    Box(modifier.clipToBounds().drawWithContent {
+        if (drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
+            frames.show(page)
+            val previous = frames.outgoing
+            val fraction = progress.value
+            if (previous != null && fraction < 1f) {
+                previous.alpha = if (sign == 0) 1f else 1f - fraction
+                previous.translationX = -size.width * sign * fraction / 6f
+                drawLayer(previous)
+            } else if (previous != null) frames.releaseOutgoing(this)
+        }
+        drawContent()
+    }) {
+        // Only the active page keeps its composition, input handlers and lifecycle effects.
+        key(page) {
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                alpha = progress.value
+                translationX = size.width * sign * (1f - progress.value) / 6f
+            }.drawWithContent {
+                if (drawContext.canvas.nativeCanvas.isHardwareAccelerated && size.width > 0f && size.height > 0f) {
+                    frames.show(page)
+                    val layer = frames.current
+                    layer.record {
+                        if (frames.owns(page, layer)) {
+                            drawRect(background)
+                            this@drawWithContent.drawContent()
+                        }
+                    }
+                    frames.captured = true
+                    drawLayer(layer)
+                } else drawContent()
+            }) { content() }
+        }
     }
 }
 
