@@ -25,6 +25,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -282,14 +285,26 @@ class LifeDailyEntryActivity : ComponentActivity() {
 @Composable private fun PurchaseAmount(value: String, change: (String) -> Unit, enabled: Boolean) {
     val colors = MaterialTheme.colorScheme
     val digits = MaterialTheme.typography.displayMedium.copy(color = colors.onSurface, fontFeatureSettings = "tnum")
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var focusedOnEntry by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(enabled) {
+        if (enabled && !focusedOnEntry) {
+            withFrameNanos { }
+            focus.requestFocus()
+            keyboard?.show()
+            focusedOnEntry = true
+        }
+    }
     ShadowCard(padding = 16.dp) {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("实付金额（选填）", style = MaterialTheme.typography.labelLarge, color = Mark.Money.ink)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("¥", style = MaterialTheme.typography.headlineSmall, color = Mark.Money.ink)
                 BasicTextField(value, change, Modifier.width(IntrinsicSize.Min).widthIn(min = 92.dp).heightIn(min = 48.dp)
-                    .semantics { contentDescription = "实付金额（人民币，选填）" },
+                    .focusRequester(focus).semantics { contentDescription = "实付金额（人民币，选填）" },
                     enabled = enabled, singleLine = true, textStyle = digits, cursorBrush = SolidColor(colors.primary),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), decorationBox = { field ->
                         Box {

@@ -54,6 +54,8 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
         private set
     var mode by mutableStateOf(saved.get<String>("edit")?.let(ManagedEdit::valueOf))
         private set
+    var inlineMilestone by mutableStateOf(saved.get<String>("inlineMilestone"))
+        private set
     private var base = saved.get<String>("base")?.let(::JSONObject)
     private var child = saved.get<String>("child")?.let(::JSONObject)
     var fields by mutableStateOf(saved.get<Bundle>("fields")?.let { b -> b.keySet().associateWith { b.getString(it).orEmpty() } } ?: emptyMap())
@@ -91,7 +93,10 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
                     "生活账号已切换，请从当前账号重新打开。"
                 }
                 owner = session
-                if (mode != null && draftId != null) observe(session)
+                if (mode != null && draftId != null) {
+                    if (inlineMilestone != null && row == null) row = base
+                    observe(session)
+                }
                 else if (recordId != null) refresh()
                 else begin(if (collection == LifeCollection.Items) ManagedEdit.Item else ManagedEdit.Project)
             } catch (cancel: CancellationException) { throw cancel }
@@ -135,7 +140,8 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
         perform { session -> row = read(session, id); ready = true }
     }
 
-    private fun openEditor(edit: ManagedEdit, source: JSONObject?, selected: JSONObject?, session: ProductSession) {
+    private fun openEditor(edit: ManagedEdit, source: JSONObject?, selected: JSONObject?, session: ProductSession,
+        completeInline: Boolean = false) {
         val packed = if (source == null) null else JSONObject().apply {
             // Large event logs, document bodies and other actions never enter the saved draft.
             val keys = if (collection == LifeCollection.Items) listOf("id","revision","name","location","location_path","ownership_state","started_on","return_by","warranty_ends_on","documents")
@@ -145,6 +151,9 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
         base = packed; saved["base"] = packed?.toString()
         child = selected; saved["child"] = selected?.toString()
         fields = managedFields(edit, packed, selected, LocalDate.now())
+        if (completeInline) fields = fields + ("state" to "completed")
+        inlineMilestone = if (completeInline) requireNotNull(selected).getString("id") else null
+        saved["inlineMilestone"] = inlineMilestone
         persistFields()
         mode = edit; saved["edit"] = edit.name
         draftId = newCommand()
@@ -156,20 +165,37 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
 
     fun begin(edit: ManagedEdit, selected: JSONObject? = null) {
         perform { session ->
-            val capabilityFlag = when {
-                row != null && (edit == ManagedEdit.Project || edit == ManagedEdit.Milestone) -> "preserve_links"
-                selected != null && edit == ManagedEdit.Action -> "preserve_sources"
-                else -> null
-            }
-            if (capabilityFlag != null && capabilityFlag !in supported) {
-                val schema = readLifeApi(life, session, "/api/capabilities/${edit.capability}") { it.readLifeJson() }
-                check(schema.getJSONObject("input_schema").getJSONObject("properties").has(capabilityFlag)) {
-                    "此生活服务尚未支持保留已有项目关联的编辑，请更新服务后重试。"
-                }
-                supported += capabilityFlag
-            }
+            checkPreservation(session, edit, selected)
             openEditor(edit, row, selected, session)
         }
+    }
+
+    fun completeMilestone(id: String) {
+        if (mode != null) return
+        perform { session ->
+            val source = row ?: return@perform
+            val selected = source.children("milestones").singleOrNull {
+                it.getString("id") == id && it.getString("state") == "planned"
+            } ?: return@perform
+            val edit = ManagedEdit.Milestone
+            checkPreservation(session, edit, selected)
+            openEditor(edit, source, selected, session, completeInline = true)
+            store.enqueue(session, requireNotNull(draftId), managedCommand(edit, base, child, fields, ZoneId.systemDefault()))
+        }
+    }
+
+    private suspend fun checkPreservation(session: ProductSession, edit: ManagedEdit, selected: JSONObject?) {
+        val flag = when {
+            row != null && (edit == ManagedEdit.Project || edit == ManagedEdit.Milestone) -> "preserve_links"
+            selected != null && edit == ManagedEdit.Action -> "preserve_sources"
+            else -> return
+        }
+        if (flag in supported) return
+        val schema = readLifeApi(life, session, "/api/capabilities/${edit.capability}") { it.readLifeJson() }
+        check(schema.getJSONObject("input_schema").getJSONObject("properties").has(flag)) {
+            "此生活服务尚未支持保留已有项目关联的编辑，请更新服务后重试。"
+        }
+        supported += flag
     }
 
     private fun persistFields() { saved["fields"] = Bundle().apply { for ((key, value) in fields) putString(key, value) } }
@@ -248,6 +274,12 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
         perform { session ->
             if (previous.conflict) {
                 val latest = read(session, requireNotNull(recordId))
+                if (inlineMilestone != null) {
+                    row = latest
+                    resetEditor()
+                    ready = true
+                    return@perform
+                }
                 val selected = child?.let { old ->
                     val group = if (edit == ManagedEdit.Milestone) "milestones" else "actions"
                     latest.children(group).singleOrNull { it.getString("id") == old.getString("id") } ?: error("这条子记录已无法编辑。")
@@ -255,6 +287,8 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
                 row = latest
                 openEditor(edit, latest, selected, session)
             } else if (previous.canCorrect) {
+                inlineMilestone = null
+                saved.remove<String>("inlineMilestone")
                 draftId = newCommand()
                 observe(session)
             }
@@ -272,6 +306,7 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
     private fun resetEditor() {
         observation?.cancel()
         mode = null; base = null; child = null; draftId = null; receipt = null; fields = emptyMap(); error = null
-        for (key in listOf("edit","base","child","cmd","fields")) saved.remove<Any>(key)
+        inlineMilestone = null
+        for (key in listOf("edit","base","child","cmd","fields","inlineMilestone")) saved.remove<Any>(key)
     }
 }

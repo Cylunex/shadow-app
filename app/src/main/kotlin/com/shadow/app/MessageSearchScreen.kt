@@ -1,15 +1,20 @@
 package com.shadow.app
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -47,12 +52,21 @@ internal fun highlightedMessage(text: String, query: String, style: SpanStyle): 
         LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (state.bot.searchDone && state.bot.searchResults.isEmpty()) item { ShadowEmptyState(Mark.Assistant, "没有找到相关消息，试试其他关键词。") }
             items(state.bot.searchResults, key = { "${it.role}:${it.id}" }) { message ->
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${if (message.role == "user") "你" else message.personaName.ifBlank { "伙伴" }} · ${time(message.at)}",
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    SearchMessageText(message.text, state.bot.searchQuery)
+                val contextAvailable = "messageContext" in state.bot.capabilities
+                val openContext = if (contextAvailable) Modifier.clickable(enabled = !state.bot.busy, role = Role.Button,
+                    onClickLabel = "查看前后文") { keyboard?.hide(); vm.openMessageContext(message) } else Modifier
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth().then(openContext).padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("${if (message.role == "user") "你" else message.personaName.ifBlank { "伙伴" }} · ${time(message.at)}",
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            SearchMessageText(message.text, state.bot.searchQuery)
+                        }
+                        if (contextAvailable) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.outline)
+                    }
                     message.resourceRef?.let { ChatResourceCard(it, message.resourceTitle, vm::openResource) }
-                    if ("messageContext" in state.bot.capabilities) TextButton(onClick = { keyboard?.hide(); vm.openMessageContext(message) }, enabled = !state.bot.busy) { Text("查看前后文") }
                     HorizontalDivider()
                 }
             }

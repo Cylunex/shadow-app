@@ -225,7 +225,7 @@ internal fun LazyListScope.mealDetail(meal: JournalMeal, date: LocalDate, onDisc
         items(meal.foods) { food -> MealFoodRow(food) }
     }
     meal.note?.takeIf(String::isNotBlank)?.let { note ->
-        item { Text("备注", style = MaterialTheme.typography.titleMedium); SelectionContainer { Text(note) } }
+        item { ShadowCard(padding = 14.dp) { DataCaption("备注"); SelectionContainer { Text(note) } } }
     }
     val ref = runCatching { ResourceRef("life.meal", meal.id) }.getOrNull()
     if (onDiscuss != null && ref != null) item {

@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import java.time.Instant
@@ -55,9 +57,11 @@ internal fun MealSnapshot.recordedTime(viewerZone: ZoneId = ZoneId.systemDefault
 @Composable internal fun MealFoodRow(food: JournalFood, actions: (@Composable () -> Unit)? = null) {
     ShadowCard(padding = 0.dp) {
         Column(Modifier.padding(14.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            SelectionContainer { Text(food.name,style = MaterialTheme.typography.titleMedium) }
             val portion = listOfNotNull(food.quantity,food.unit).joinToString(" ")
-            if (portion.isNotBlank()) Text(portion,style = MaterialTheme.typography.titleLarge)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                SelectionContainer(Modifier.weight(1f)) { Text(food.name, style = MaterialTheme.typography.titleMedium) }
+                if (portion.isNotBlank()) Text(portion, Modifier.widthIn(max = 112.dp), style = MaterialTheme.typography.titleMedium)
+            }
             val portionFraction = food.metric("consumed_fraction")
             portionFraction?.let { fraction ->
                 Text("食用 ${fraction.movePointRight(2).stripTrailingZeros().toPlainString()}%",style = MaterialTheme.typography.labelLarge)
@@ -66,19 +70,41 @@ internal fun MealSnapshot.recordedTime(viewerZone: ZoneId = ZoneId.systemDefault
             val measures = food.nutrients.filter { it.first != nutrientFields["consumed_fraction"] }
             if (measures.isNotEmpty()) {
                 var consumed by rememberSaveable(food.name, portionFraction?.toPlainString()) { mutableStateOf(false) }
-                if (portionFraction != null && portionFraction >= BigDecimal.ZERO && portionFraction < BigDecimal.ONE) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val basis = if (consumed) "按食用比例折算" else "原份量计量"
+                val facts = measures.map { (label,value) ->
+                    val unit = label.substringAfter("（","").substringBefore("）")
+                    val actual = if (consumed && portionFraction != null) value.toBigDecimalOrNull()?.multiply(portionFraction)?.stripTrailingZeros()?.toPlainString() else null
+                    label.substringBefore("（") to listOf(actual ?: value,unit).filter(String::isNotBlank).joinToString(" ")
+                }
+                val energyLabel = requireNotNull(nutrientFields["energy_kcal"]).substringBefore("（")
+                val energy = facts.firstOrNull { it.first == energyLabel }?.second
+                val canSwitch = portionFraction != null && portionFraction >= BigDecimal.ZERO && portionFraction < BigDecimal.ONE
+                val controls: @Composable () -> Unit = {
+                    if (canSwitch) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         ShadowFilterChip(!consumed, { consumed = false }, { Text("原份量") })
                         ShadowFilterChip(consumed, { consumed = true }, { Text("实际食用") })
                     }
                 }
-                val basis = if (consumed) "按食用比例折算" else "原份量计量"
-                Text(if (food.estimated) "$basis · 估算" else basis, style = MaterialTheme.typography.labelMedium)
-                ValueFacts(measures.map { (label,value) ->
-                    val unit = label.substringAfter("（","").substringBefore("）")
-                    val actual = if (consumed && portionFraction != null) value.toBigDecimalOrNull()?.multiply(portionFraction)?.stripTrailingZeros()?.toPlainString() else null
-                    label.substringBefore("（") to listOf(actual ?: value,unit).filter(String::isNotBlank).joinToString(" ")
-                })
+                val basisLabel = if (food.estimated) "$basis · 估算" else basis
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (energy != null && maxWidth >= 260.dp && LocalDensity.current.fontScale <= 1.35f) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Box(Modifier.weight(1f)) {
+                                    if (canSwitch) controls() else DataCaption(basisLabel)
+                                }
+                                Text(energy, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+                            }
+                            if (canSwitch) DataCaption(basisLabel)
+                        }
+                    } else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        controls()
+                        DataCaption(basisLabel)
+                        if (energy != null) Text(energy, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+                    }
+                }
+                val otherFacts = facts.filter { it.first != energyLabel }
+                if (otherFacts.isNotEmpty()) ValueFacts(otherFacts)
             }
             food.evidence?.let { Text("依据 · $it",style = MaterialTheme.typography.bodySmall) }
             actions?.invoke()

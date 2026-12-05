@@ -258,6 +258,7 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("观察 · 2 只").assertIsDisplayed()
         scroll("报价条件未满足")
         ui.onNodeWithText("盘中观察").assertIsDisplayed()
+        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
         capture("盘中观察分组")
         scroll("报价条件未满足 · 1")
         ui.onNodeWithText("报价条件未满足 · 1").performClick()

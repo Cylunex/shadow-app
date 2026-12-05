@@ -63,6 +63,7 @@ class LifeDailyEntryActivityTest {
         val store = AndroidLifeJournalStore(app)
         ActivityScenario.launch<LifeDailyEntryActivity>(LifeDailyEntryActivity.intent(app, owner, DailyEntry.Purchase, date = day)).use { scene ->
             compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("商户（选填）").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription("实付金额（人民币，选填）").assertIsFocused()
             compose.onNodeWithContentDescription("商户（选填）").performTextInput("文具店")
             compose.onNodeWithContentDescription("商品名称，每行一种").performTextInput("铅笔\n橡皮")
             compose.onNodeWithContentDescription("实付金额（人民币，选填）").performTextInput("23.50")

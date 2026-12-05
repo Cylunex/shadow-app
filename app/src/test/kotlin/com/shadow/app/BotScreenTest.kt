@@ -542,7 +542,8 @@ class BotScreenTest {
         val vm = model()
         val original = Attachment("upload-file-001", "阅读材料.pdf", "application/pdf", 18400, "a".repeat(64), "assetv_original")
         val ready = AttachmentDraft(original.id, "content://synthetic/file", original.name, "ready", uploaded = original)
-        val failed = AttachmentDraft("upload-file-002", "content://synthetic/image", "周末照片.png", "failed", "网络中断，请重试。")
+        val failed = AttachmentDraft("upload-file-002", "content://synthetic/image", "周末照片.png", "failed", "网络中断，请重试。",
+            mediaType = "image/png")
         val state = mutableStateOf(ScreenState(bot = bot.copy(selected = "assistant", messages = listOf(
             Message("attachment-message", "user", "这份材料可以一起参考。", now, attachments = listOf(original))
         )), destination = Destination.Chat, attachmentDrafts = mapOf("assistant" to listOf(ready, failed))))
@@ -695,6 +696,8 @@ class BotScreenTest {
         compose.setContent { BotTheme { BotScreen(state.value, vm) } }
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(20)
         compose.onNodeWithText(rows[20].text).assertIsDisplayed()
+        compose.onNode(hasText(rows[20].text) and hasClickAction()).assertIsDisplayed()
+        compose.onNodeWithText("查看前后文").assertDoesNotExist()
         screenshot("history-search-context-393")
         compose.runOnIdle { state.value = state.value.copy(destination = Destination.MessageContext, bot = state.value.bot.copy(
             messageContext = MessageContextPage("host", "assistant", 0, MessageRef("21", "user"), rows, null, null))) }

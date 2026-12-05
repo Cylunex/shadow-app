@@ -1,11 +1,16 @@
 package com.shadow.app.life
 
 import com.shadow.app.ShadowFilterChip
+import com.shadow.app.ShadowCard
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
@@ -35,24 +40,41 @@ internal fun outcome(value:String?)=when(value) { "completed"->"已完成"; "not
             for ((key, title) in available) {
                 val covered = coverage.optJSONObject(key)
                 val label = covered?.let { "$title ${it.getInt("days_recorded")}/${it.getInt("period_days")} 天" } ?: title
-                ShadowFilterChip(domain == key, { selected = key }, { Text(label) })
+                ShadowFilterChip(domain == key, { selected = key }, {
+                    Column(Modifier.padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(label)
+                        if (covered?.optInt("period_days") == 7) {
+                            val recorded = covered.getInt("days_recorded").coerceIn(0, 7)
+                            val mark = lifeDomainMark(key)
+                            Row(Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                repeat(7) { index ->
+                                    Spacer(Modifier.size(5.dp).background(
+                                        if (index < recorded) mark.ink else MaterialTheme.colorScheme.outlineVariant, CircleShape))
+                                }
+                            }
+                        }
+                    }
+                })
             }
         }
         val fact = metrics.optJSONObject(domain)
         val c=coverage.optJSONObject(domain)
-        c?.reviewText("records")?.let { Text("本期记录 $it 条") }
-        if (fact != null) when(domain) {
-            "money" -> for (totals in fact.reviewRows("totals")) {
-                val currency=totals.getString("currency")
-                LifeMetricGrid(totals.readings(Triple("gross_expense","支出",currency),Triple("refund","退款",currency),Triple("income","收入",currency)))
-            }
-            "health" -> LifeMetricGrid(fact.readings(Triple("measurements","测量","次"),Triple("workouts","训练","次")))
-            "meals" -> fact.reviewText("records")?.let { Text("共 $it 餐") }
-            "items" -> fact.reviewText("idle_owned")?.let { Text("闲置持有物品 $it 件") }
-            "library" -> {
-                val detail = listOfNotNull(fact.reviewText("captured")?.let { "收录 $it 项" },
-                    fact.reviewText("reading_activity")?.let { "阅读活动 $it 次" })
-                if (detail.isNotEmpty()) Text(detail.joinToString(" · "))
+        if (c != null || fact != null) ShadowCard(padding = 14.dp) {
+            c?.reviewText("records")?.let { DataCaption("本期记录 $it 条") }
+            if (fact != null) when(domain) {
+                "money" -> for (totals in fact.reviewRows("totals")) {
+                    val currency=totals.getString("currency")
+                    LifeMetricGrid(totals.readings(Triple("gross_expense","支出",currency),Triple("refund","退款",currency),Triple("income","收入",currency)))
+                }
+                "health" -> LifeMetricGrid(fact.readings(Triple("measurements","测量","次"),Triple("workouts","训练","次")))
+                "meals" -> fact.reviewText("records")?.let { Text("共 $it 餐") }
+                "items" -> fact.reviewText("idle_owned")?.let { Text("闲置持有物品 $it 件") }
+                "library" -> {
+                    val detail = listOfNotNull(fact.reviewText("captured")?.let { "收录 $it 项" },
+                        fact.reviewText("reading_activity")?.let { "阅读活动 $it 次" })
+                    if (detail.isNotEmpty()) Text(detail.joinToString(" · "))
+                }
             }
         }
     }

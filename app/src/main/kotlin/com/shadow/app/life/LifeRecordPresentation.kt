@@ -1,10 +1,15 @@
 package com.shadow.app.life
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 
 import com.shadow.app.Mark
 import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowSplitRow
+import com.shadow.app.warningInk
+import java.time.LocalDate
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -76,9 +81,15 @@ internal fun recordKindTitle(kind: String) = when (kind) {
     if (value.total == 0) return
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text("$label  ${value.completed} / ${value.total}", style = MaterialTheme.typography.labelLarge)
-        LinearProgressIndicator(progress = { value.completed.toFloat() / value.total }, modifier = Modifier.fillMaxWidth(),
-            color = MaterialTheme.colorScheme.primary, trackColor = MaterialTheme.colorScheme.primaryContainer, drawStopIndicator = {})
+        LifeProgressBar(value)
     }
+}
+
+@Composable internal fun LifeProgressBar(value: LifeProgress) {
+    val fraction by animateFloatAsState(value.completed.toFloat() / value.total,
+        ProgressIndicatorDefaults.ProgressAnimationSpec, label = "完成进度")
+    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.primary, trackColor = MaterialTheme.colorScheme.primaryContainer, drawStopIndicator = {})
 }
 
 @Composable internal fun CollectionRecord(row: CollectionRow, preview: (@Composable () -> Unit)?, open: (() -> Unit)?,
@@ -108,16 +119,23 @@ internal fun recordKindTitle(kind: String) = when (kind) {
                     row.date?.let { DataCaption("截止 $it") }
                 }
                 is CollectionPreview.Item -> {
-                    RecordTitle(row.title)
                     val location = listOfNotNull(row.state, data.location).joinToString(" · ")
-                    if (location.isNotEmpty()) DataCaption(location)
-                    data.returnBy?.let { Text("可退至 $it", style = MaterialTheme.typography.bodyMedium) }
-                    data.warranty?.let { DataCaption("保修至 $it") }
+                    val bothDates = data.returnBy != null && data.warranty != null
                     val due = listOfNotNull(
-                        deadlineLabel(data.returnStatus, "退货期限"), deadlineLabel(data.warrantyStatus, "保修期限"),
+                        deadlineLabel(data.returnStatus, "退货".takeIf { bothDates || data.returnBy == null }),
+                        deadlineLabel(data.warrantyStatus, "保修".takeIf { bothDates || data.warranty == null }),
                     )
-                    if (due.isNotEmpty()) Text(due.joinToString(" · "), style = MaterialTheme.typography.labelMedium,
-                        color = Mark.Money.ink)
+                    ShadowSplitRow(leading = {
+                        RecordTitle(row.title)
+                        if (location.isNotEmpty()) DataCaption(location)
+                        data.returnBy?.let { DataCaption("可退至 " + itemDeadlineDate(it)) }
+                        data.warranty?.let { DataCaption("保修至 " + itemDeadlineDate(it)) }
+                    }, trailing = if (due.isEmpty()) null else ({
+                        for (label in due) Surface(shape = MaterialTheme.shapes.small, color = Mark.Money.wash) {
+                            Text(label, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                color = warningInk, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }))
                 }
                 is CollectionPreview.Library -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (preview != null) preview() else com.shadow.app.MarkTile(Mark.Library, 36.dp)
@@ -150,11 +168,13 @@ internal fun recordKindTitle(kind: String) = when (kind) {
     }
 }
 
-private fun deadlineLabel(status: String?, period: String) = when (status) {
-    "today" -> "${period}今天截止"
-    "soon" -> "${period}即将截止"
-    else -> null
+private fun deadlineLabel(status: String?, period: String?): String? {
+    val timing = when (status) { "today" -> "今天截止"; "soon" -> "即将截止"; else -> return null }
+    return listOfNotNull(period, timing).joinToString(" · ")
 }
+
+private fun itemDeadlineDate(raw: String): String = runCatching { LocalDate.parse(raw) }.getOrNull()
+    ?.takeIf { it.year == LocalDate.now().year }?.let { "${it.monthValue}月${it.dayOfMonth}日" } ?: raw
 
 private val androidPackage = Regex("""[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+""")
 

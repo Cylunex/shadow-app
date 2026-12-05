@@ -215,6 +215,7 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
                         "overview" -> "刷新账本概览"
                         "stocks" -> "刷新股票持仓"
                         "funds" -> "刷新基金持仓"
+                        "fund-history" -> "刷新基金历史"
                         "plans", "plan" -> "刷新基金定投"
                         "intraday" -> "刷新盘中观察"
                         else -> null
@@ -223,7 +224,7 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
                         when (kind) {
                             "overview" -> PortfolioOverview(result, available.keys, ::selectPage, { symbol -> navigate("stock/" + Uri.encode(symbol)) }, onDisconnect)
                             "stocks", "stock", "funds", "fund" -> HoldingPages(kind, argument, result, refresh, ::navigate, ::back)
-                            "fund-history" -> FundHistoryPage(result, argument, refresh)
+                            "fund-history" -> FundHistoryPage(result, argument)
                             "plans", "plan" -> FundPlanPages(argument, result, ::navigate, ::back)
                             "intraday" -> IntradayPage(result)
                         }

@@ -6,6 +6,7 @@ import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowFilterChip
 import com.shadow.app.Mark
 import com.shadow.app.ShadowCard
+import com.shadow.app.BusyMark
 
 import android.app.DatePickerDialog
 import android.content.Context
@@ -30,7 +31,12 @@ import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
 import com.shadow.life.ProductSession
@@ -67,7 +73,8 @@ class LifeManagedActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun ManagedScreen(model: LifeManagedModel, exit: () -> Unit, openSource:(String,String,Int)->Unit, detail: (DayRecordTarget) -> Unit) {
-    val edit = model.mode
+    val pendingMilestone = model.inlineMilestone
+    val edit = model.mode.takeIf { pendingMilestone == null }
     val item = model.collection == LifeCollection.Items
     val title = when {
         model.owner == null -> if (item) "我的物品" else "生活项目"
@@ -111,7 +118,28 @@ class LifeManagedActivity : ComponentActivity() {
                 }
             } else {
                 if (model.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                model.error?.let { e -> item { JournalError(e, model::refresh) } }
+                if (pendingMilestone == null) model.error?.let { e -> item { JournalError(e, model::refresh) } }
+                else item {
+                    val receipt = model.receipt
+                    val error = model.error
+                    when {
+                        error != null -> JournalError(error, when {
+                            receipt != null -> model::retry
+                            model.ready -> model::save
+                            else -> model::foreground
+                        })
+                        receipt != null -> DataCaption(receipt.message)
+                        model.busy || !model.ready -> DataCaption("正在提交里程碑…")
+                        else -> TextButton(onClick = model::save) { Text("继续提交里程碑") }
+                    }
+                    if (receipt != null && receipt.status != JournalStatus.COMMITTED) {
+                        when {
+                            receipt.conflict -> TextButton(onClick = model::revise, enabled = !model.busy) { Text("读取最新项目") }
+                            receipt.canCorrect -> TextButton(onClick = model::revise, enabled = !model.busy) { Text("修改后重新提交") }
+                            error == null -> TextButton(onClick = model::retry, enabled = !model.busy) { Text("重新同步") }
+                        }
+                    }
+                }
                 model.message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary) } }
                 model.row?.let { source ->
                     item { Text(source.getString(if (item) "name" else "title"), style = MaterialTheme.typography.headlineSmall) }
@@ -129,7 +157,8 @@ class LifeManagedActivity : ComponentActivity() {
                             }
                         }
                     } else {
-                        managedProject(source, model::begin, model.busy)
+                        managedProject(source, model::begin, model.busy || pendingMilestone != null,
+                            complete = model::completeMilestone, pendingMilestone = pendingMilestone)
                         for (link in source.reviewRows("links")) item {
                             val kind=link.getString("ref_kind")
                             val names=mapOf("library_item" to "资料","meal" to "餐食","money_entry" to "收支","recurring_plan" to "周期计划",
@@ -182,7 +211,8 @@ internal fun LazyListScope.managedItem(row: JSONObject, begin: (ManagedEdit, JSO
     }
 }
 
-internal fun LazyListScope.managedProject(row: JSONObject, begin: (ManagedEdit, JSONObject?) -> Unit, busy: Boolean) {
+internal fun LazyListScope.managedProject(row: JSONObject, begin: (ManagedEdit, JSONObject?) -> Unit, busy: Boolean,
+    complete: ((String) -> Unit)? = null, pendingMilestone: String? = null) {
     item {
         ShadowCard(padding = 16.dp) {
             val status = projectStates[row.getString("state")]
@@ -201,24 +231,43 @@ internal fun LazyListScope.managedProject(row: JSONObject, begin: (ManagedEdit, 
         val children = row.children(group)
         item {
             val progress = row.lifeProgress(group)
-            if (progress != null && progress.total > 0) LifeProgressMeter(edit.label, progress)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                if (progress == null || progress.total == 0) Text(edit.label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                else Spacer(Modifier.weight(1f))
+            val counted = progress?.takeIf { it.total > 0 }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(counted?.let { "${edit.label} ${it.completed} / ${it.total}" } ?: edit.label,
+                    Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 TextButton(onClick = { begin(edit, null) },enabled = !busy) { Text("新增${edit.label}") }
             }
+            if (counted != null) LifeProgressBar(counted)
         }
         itemsIndexed(children, key = { _, entry -> group + entry.getString("id") }) { index, entry ->
             val state = entry.getString("state")
             val mark = when(state) { "completed" -> Mark.Health; "cancelled" -> Mark.Overview; else -> Mark.Life }
+            val milestone = edit == ManagedEdit.Milestone
+            val title = entry.getString("title")
+            val id = entry.getString("id")
+            val haptics = LocalHapticFeedback.current
             ShadowCard(onClick = if (busy) null else ({ begin(edit, entry) }), padding = 14.dp) {
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.size(32.dp).background(mark.wash, CircleShape), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                        Text(if (state == "completed") "✓" else if (edit == ManagedEdit.Milestone) "${index + 1}" else "•",
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val badge: @Composable () -> Unit = {
+                        Box(Modifier.size(32.dp).background(mark.wash, CircleShape), contentAlignment = Alignment.Center) {
+                            Text(if (state == "completed") "✓" else if (milestone) "${index + 1}" else "•",
                             color = mark.ink, style = MaterialTheme.typography.titleSmall)
+                        }
+                    }
+                    if (milestone && complete != null) {
+                        if (state == "planned" && id != pendingMilestone) {
+                            IconButton(onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                complete(id)
+                            }, enabled = !busy, modifier = Modifier.semantics { contentDescription = "完成里程碑 · $title" }) { badge() }
+                        } else Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                            if (id == pendingMilestone) BusyMark(Mark.Life, 30.dp) else badge()
+                        }
+                    } else {
+                        badge()
                     }
                     Column(Modifier.weight(1f)) {
-                        Text(entry.getString("title"), style = MaterialTheme.typography.titleSmall)
+                        Text(title, style = MaterialTheme.typography.titleSmall)
                         val date = entry.reviewText("due_on")
                         val stamp = entry.reviewText("scheduled_at")
                         val zone = entry.reviewText("scheduled_time_zone")

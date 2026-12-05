@@ -93,6 +93,8 @@ internal enum class Mark(private val tone: DomainTone, val path: String) {
     Assistant(DomainTone.Assistant, "M10 3Q11 10 17 12Q11 13 10 21Q9 14 3 12Q9 10 10 3Z M19 2L20 5L23 6L20 7L19 10L18 7L15 6L18 5Z"),
     Profile(DomainTone.Neutral, "M16 7A4 4 0 1 1 8 7A4 4 0 1 1 16 7Z M4 21V19Q4 14 12 14Q20 14 20 19V21"),
     Library(DomainTone.Neutral, "M3 4H7V20H3Z M10 4H14V20H10Z M16 6L19 5L23 19L20 20Z"),
+    Document(DomainTone.Neutral, "M6 3H14L19 8V21H5V4Q5 3 6 3Z M14 3V8H19 M8 12H16 M8 16H16"),
+    Photo(DomainTone.Neutral, "M5 4H19Q21 4 21 6V18Q21 20 19 20H5Q3 20 3 18V6Q3 4 5 4Z M3 17L9 11L13 15L16 12L21 17 M17 8H17.1"),
     Meal(DomainTone.Meal, "M5 3V8Q5 12 9 12Q13 12 13 8V3 M9 3V21 M19 21V3Q15 7 16 13H19"),
     Travel(DomainTone.Investment, "M19 10Q19 14 12 21Q5 14 5 10A7 7 0 1 1 19 10Z M14 9A2 2 0 1 1 10 9A2 2 0 1 1 14 9Z"),
     Quick(DomainTone.Neutral, "M5 16L16 5L20 9L9 20L4 21Z M14 7L18 11"),
@@ -153,7 +155,7 @@ internal fun Modifier.shadowExpansion() = animateContentSize(
 
 @Composable internal fun shadowCardHighlight(mark: Mark): Brush {
     val ink = mark.ink
-    val opacity = if (MaterialTheme.colorScheme.surface.luminance() < .4f) .06f else .045f
+    val opacity = if (MaterialTheme.colorScheme.surface.luminance() < .4f) .06f else .07f
     return Brush.verticalGradient(0f to ink.copy(alpha = opacity), .8f to ink.copy(alpha = 0f))
 }
 

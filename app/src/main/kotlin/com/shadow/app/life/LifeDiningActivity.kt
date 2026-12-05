@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -119,6 +120,9 @@ class LifeDiningActivity : ComponentActivity() {
                 IconButton(onClick=::finish){ Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
             }, actions = {
                 if (page == "menu" && active != null) {
+                    IconButton(onClick = { open("edit", shop = data?.diningText("merchant").orEmpty().ifBlank { merchant }) }) {
+                        Icon(Icons.Outlined.Add, "收录一道菜", tint = MaterialTheme.colorScheme.primary)
+                    }
                     var more by remember { mutableStateOf(false) }
                     IconButton(onClick = { more = true }) { Icon(Icons.Outlined.MoreVert, "更多饮食功能") }
                     DropdownMenu(more, onDismissRequest = { more = false }) {
@@ -137,11 +141,6 @@ class LifeDiningActivity : ComponentActivity() {
                         if (page!="prefs") item { JournalDateSelector(date,{ day=it.toString() }) }
                         item {
                             DiningBrowseForm(merchant,merchants,applied,showQuery=page!="prefs",enabled=!loading) { m,q -> merchant=m; applied=q; refresh++ }
-                        }
-                        if (page=="menu") item {
-                            Button(onClick = { open("edit", shop = body?.diningText("merchant").orEmpty().ifBlank { merchant }) }) {
-                                Text("收录一道菜")
-                            }
                         }
                         if (page=="prefs") item { OutlinedButton(onClick={open("prefEdit")}) { Text("记一项偏好") } }
                         val directory = body?.optJSONObject("directory")?.takeIf { page == "menu" && merchant.isBlank() && applied.isBlank() }

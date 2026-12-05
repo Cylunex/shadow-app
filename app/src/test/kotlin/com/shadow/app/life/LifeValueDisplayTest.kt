@@ -13,6 +13,9 @@ import com.shadow.app.TestLifeMasterKeys
 import com.shadow.app.appearancePreferences
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -77,6 +80,55 @@ class LifeValueDisplayTest {
                 } } catch (e: SocketException) { if (!server.isClosed) throw e }
             }
             try { run(owner) } finally { server.close(); worker.join(2000) }
+        }
+    }
+
+    @Test
+    @Config(instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
+        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    fun milestoneShortcutKeepsTheProjectOpenAndWaitsForVerifiedProgress() {
+        val projectId = "life_project_shelf"
+        val milestoneId = "milestone_delivery"
+        val state = AtomicReference("planned")
+        withLife({ uri ->
+            when (uri.path) {
+                "/api/life/projects" -> JSONObject().put("items", JSONArray().put(JSONObject()
+                    .put("id", projectId).put("revision", if (state.get() == "planned") 5 else 6)
+                    .put("title", "整理书房").put("goal", "归整旧书").put("state", "active")
+                    .put("milestones", JSONArray().put(JSONObject()
+                        .put("id", milestoneId).put("title", "调整书架").put("state", state.get())))
+                    .put("actions", JSONArray())))
+                "/api/capabilities/life.save_project" -> JSONObject("""{"input_schema":{"properties":{"preserve_links":{}}}}""")
+                else -> null
+            }
+        }) { owner ->
+            ActivityScenario.launch<LifeManagedActivity>(LifeManagedActivity.intent(app, owner, LifeCollection.Plans, projectId)).use { scene ->
+                waitForText("里程碑 0 / 1")
+                ui.onNodeWithContentDescription("完成里程碑 · 调整书架").performClick()
+                waitForText("重新同步")
+                val command = runBlocking {
+                    withTimeout(5_000) {
+                        val submission = AndroidLifeJournalStore(app).submissions(owner).first { it.isNotEmpty() }.single()
+                        requireNotNull(app.database.commands().command(submission.commandId))
+                    }
+                }
+                val input = JSONObject(app.queue.commandBody(command)).getJSONObject("input")
+                assertEquals(5, input.getInt("expected_revision"))
+                assertTrue(input.getBoolean("preserve_links"))
+                assertEquals("completed", input.children("milestones").single().getString("state"))
+                scene.recreate()
+                waitForText("里程碑 0 / 1")
+                ui.onNodeWithText("管理项目").assertIsDisplayed()
+                ui.onNodeWithText("里程碑 1 / 1").assertDoesNotExist()
+                state.set("completed")
+                val receipt = JSONObject().put("protocol", "shadow.execution-result").put("status", "committed")
+                    .put("command_id", command.commandId).put("capability", command.capability)
+                    .put("actual_values", JSONObject().put("project_id", projectId))
+                    .put("resources", JSONArray().put(JSONObject().put("type", "life_project").put("id", projectId).put("revision", 6)))
+                runBlocking { app.queue.commit(command, receipt.toString()) }
+                waitForText("里程碑 1 / 1")
+                ui.onNodeWithContentDescription("完成里程碑 · 调整书架").assertDoesNotExist()
+            }
         }
     }
 
@@ -598,6 +650,11 @@ class LifeValueDisplayTest {
                 ui.onNodeWithText("小碗面").performClick()
                 waitForText("40 千卡")
                 ui.onNodeWithText("按食用比例 · 1/1 项有能量记录").assertIsDisplayed()
+                val toggle = ui.onNodeWithText("原份量").getUnclippedBoundsInRoot()
+                val energy = ui.onNodeWithText("80 千卡").getUnclippedBoundsInRoot()
+                val basis = ui.onNodeWithText("原份量计量").getUnclippedBoundsInRoot()
+                assertTrue(energy.left > toggle.right)
+                assertTrue(basis.top >= toggle.bottom)
                 screenshot(scene,"life-journal-meal.png")
                 ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("菜品、营养与付款"))
                 ui.onNodeWithText("菜品、营养与付款").performClick()

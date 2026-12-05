@@ -3,11 +3,11 @@ package com.shadow.app
 import com.shadow.app.life.DataCaption
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -150,7 +150,6 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<S
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable internal fun IntradayPage(data: JSONObject) {
     val groups = linkedMapOf("holdings" to "持仓股", "formal_top5" to "正式候选", "formal_top15_watch" to "观察名单")
     var group by rememberSaveable { mutableStateOf("holdings") }
@@ -158,59 +157,60 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<S
     var unpricedOnly by rememberSaveable(group) { mutableStateOf(false) }
     val unpriced = remember(rows) { rows.filter { it.opt("price_actionable") == false } }
     val visible = if (unpricedOnly && unpriced.isNotEmpty()) unpriced else rows
-    LazyColumn(contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        stickyHeader("intraday-title") {
-            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
-                Text("盘中观察", Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.headlineSmall)
-                HorizontalDivider(thickness = .5.dp)
-            }
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
+            Text("盘中观察", Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.headlineSmall)
+            HorizontalDivider(thickness = .5.dp)
         }
-        item {
-            val status = when (data.folioText("status")) {
-                "complete" -> "已生成"; "degraded","partial" -> "数据不全"; "missing" -> "暂无快照"; else -> "快照暂不可用"
-            }
-            ShadowCard {
-                Text("最近一次盘中快照", style = MaterialTheme.typography.titleMedium)
-                val date = data.folioText("trade_date")
-                if (date != null) Text(date, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
-                Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                data.folioText("generated_at")?.let { stamp ->
-                    Text("生成于 " + TradeTime.parse(stamp).overviewTime(fallback = stamp),
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                ShadowChipRow {
-                    for ((key, label) in groups) ShadowFilterChip(group == key, { group = key },
-                        label = { Text(label, style = MaterialTheme.typography.labelMedium) })
-                }
-                if (unpriced.isNotEmpty()) TextButton(onClick = { unpricedOnly = !unpricedOnly }) {
-                    Text(if (unpricedOnly) "显示全部 · ${rows.size}" else "报价条件未满足 · ${unpriced.size}")
-                }
-            }
-        }
-        if (rows.isEmpty()) item { ShadowEmptyState(Mark.Investment, "这份快照没有${groups[group]}记录。") }
-        val observations = visible.groupBy { it.folioText("action_cn") ?: "状态未提供" }
-        for ((action, section) in observations) {
+        LazyColumn(Modifier.weight(1f).padding(top = 8.dp),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
-                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("$action · ${section.size} 只", style = MaterialTheme.typography.titleSmall)
+                val status = when (data.folioText("status")) {
+                    "complete" -> "已生成"; "degraded","partial" -> "数据不全"; "missing" -> "暂无快照"; else -> "快照暂不可用"
+                }
+                ShadowCard {
+                    Text("最近一次盘中快照", style = MaterialTheme.typography.titleMedium)
+                    val date = data.folioText("trade_date")
+                    if (date != null) Text(date, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
+                    Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    data.folioText("generated_at")?.let { stamp ->
+                        Text("生成于 " + TradeTime.parse(stamp).overviewTime(fallback = stamp),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
-            items(section) { row ->
-                ShadowCard(padding = 14.dp) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        row.folioText("name")?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
-                        row.folioText("symbol")?.let { Text(it, style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ShadowChipRow {
+                        for ((key, label) in groups) ShadowFilterChip(group == key, { group = key },
+                            label = { Text(label, style = MaterialTheme.typography.labelMedium) })
                     }
-                    row.folioText("reason")?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                    if (row.opt("price_actionable") == false && !unpricedOnly) {
-                        Text("报价条件未满足", color = Mark.Money.ink, style = MaterialTheme.typography.labelMedium)
+                    if (unpriced.isNotEmpty()) TextButton(onClick = { unpricedOnly = !unpricedOnly }) {
+                        Text(if (unpricedOnly) "显示全部 · ${rows.size}" else "报价条件未满足 · ${unpriced.size}")
+                    }
+                }
+            }
+            if (rows.isEmpty()) item { ShadowEmptyState(Mark.Investment, "这份快照没有${groups[group]}记录。") }
+            val observations = visible.groupBy { it.folioText("action_cn") ?: "状态未提供" }
+            for ((action, section) in observations) {
+                item {
+                    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("$action · ${section.size} 只", style = MaterialTheme.typography.titleSmall)
+                    }
+                }
+                items(section) { row ->
+                    ShadowCard(padding = 14.dp) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.folioText("name")?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
+                            row.folioText("symbol")?.let { Text(it, style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
+                        row.folioText("reason")?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                        if (row.opt("price_actionable") == false && !unpricedOnly) {
+                            Text("报价条件未满足", color = Mark.Money.ink, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }
@@ -277,55 +277,66 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
 
 @Composable private fun FundDisclosureRow(row: JSONObject) {
     val numberStyle = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum")
-    Text(row.folioText("nav_date") ?: "日期待核对", style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val unitNav = row.disclosureText("unit_nav")
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val ink = MaterialTheme.colorScheme.onSurface
+    val navColor = if (row.disclosedNumber("unit_nav") == null) muted else ink
+    val inset = Modifier.padding(horizontal = 16.dp)
+    Text(row.folioText("nav_date") ?: "日期待核对", inset, style = MaterialTheme.typography.labelMedium,
+        color = muted)
     if (row.folioText("unit_nav_kind") == "accounting_reference") {
-        FolioMetrics("每万份收益（元）" to row.disclosureText("income_per_10000"),
+        val readings = listOf("每万份收益（元）" to row.disclosureText("income_per_10000"),
             "七日年化收益率" to row.disclosureText("yield_7d", "%"))
-        Text("会计参考值 " + row.disclosureText("unit_nav"), style = MaterialTheme.typography.bodySmall)
+        MetricGrid(readings, numberStyle, valueColors = readings.filter { it.second == "未披露" }.associate { it.first to muted })
+        Text("会计参考值 $unitNav", inset, color = navColor, style = MaterialTheme.typography.bodySmall)
     } else if (row.folioText("unit_nav_kind") == "confirmed") {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().then(inset), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(row.navLabel(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            Text(row.disclosureText("unit_nav"), style = numberStyle)
+            Text(unitNav, color = navColor, style = numberStyle)
         }
     } else {
-        Text(row.navLabel() + " " + row.disclosureText("unit_nav"), style = numberStyle)
+        Text(row.navLabel() + " " + unitNav, inset, color = navColor, style = numberStyle)
     }
     if (row.disclosedNumber("acc_nav") != null) {
         val label = if (row.folioText("unit_nav_kind") == "confirmed") "累计净值" else "累计栏原值"
-        Text(label + " " + row.disclosureText("acc_nav"), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+        Text(label + " " + row.disclosureText("acc_nav"), inset, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
     }
-    HorizontalDivider()
 }
 
-@Composable internal fun FundHistoryPage(result: JSONObject, code: String, refresh: () -> Unit) {
+@Composable internal fun FundHistoryPage(result: JSONObject, code: String) {
     if (result.folioText("code") != code) {
         Text("基金代码已变化，请返回持仓重新选择。", Modifier.padding(18.dp))
         return
     }
     var values by rememberSaveable { mutableStateOf(true) }
     val rows = remember(result, values) { result.folioRows(if (values) "navs" else "transactions") }
-    LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyColumn(contentPadding = PaddingValues(18.dp)) {
         item {
-            FolioHeading("基金历史", refresh)
-            DataCaption(code)
-        }
-        item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ShadowFilterChip(values, { values = true }, label = { Text("历史披露") })
-                ShadowFilterChip(!values, { values = false }, label = { Text("基金流水") })
+            Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("基金历史", style = MaterialTheme.typography.headlineSmall)
+                DataCaption(code)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ShadowFilterChip(values, { values = true }, label = { Text("历史披露") })
+                    ShadowFilterChip(!values, { values = false }, label = { Text("基金流水") })
+                }
+                Text(if (values) "最近 ${rows.size} 次已存披露" else
+                    "最近 ${rows.size} 笔 · 共 ${result.folioValue("transaction_count")} 笔", style = MaterialTheme.typography.labelLarge)
             }
         }
-        item { Text(if (values) "最近 ${rows.size} 次已存披露" else
-            "最近 ${rows.size} 笔 · 共 ${result.folioValue("transaction_count")} 笔", style = MaterialTheme.typography.labelLarge) }
-        if (values && rows.isNotEmpty()) item { Column { FundChart(rows) } }
+        if (values && rows.isNotEmpty()) item { Column(Modifier.padding(bottom = 8.dp)) { FundChart(rows) } }
         if (rows.isEmpty()) item { ShadowEmptyState(Mark.Investment, if (values) "尚无已保存的披露。" else "这只基金暂无流水。") }
-        items(rows) { row ->
+        itemsIndexed(rows) { index, row ->
             if (values) {
-                FundDisclosureRow(row)
+                val top = if (index == 0) 20.dp else 0.dp
+                val bottom = if (index == rows.lastIndex) 20.dp else 0.dp
+                Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, border = shadowCardBorder(),
+                    shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)) {
+                    Column(Modifier.padding(vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) { FundDisclosureRow(row) }
+                }
             } else {
                 val day = row.folioText("confirmation_date") ?: row.folioText("trade_date")
-                ShadowCard(padding = 16.dp) {
+                ShadowCard(Modifier.padding(bottom = 6.dp), padding = 16.dp) {
                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.folioText("txn_type")?.let { FolioBadge(it) }

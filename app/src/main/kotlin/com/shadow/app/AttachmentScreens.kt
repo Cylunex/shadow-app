@@ -12,7 +12,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,13 +29,10 @@ import kotlinx.coroutines.withContext
 internal fun attachmentSize(bytes: Long) = if (bytes < 1024 * 1024) "${(bytes + 1023) / 1024} KB" else String.format(java.util.Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024))
 
 @Composable internal fun AttachmentCard(attachment: Attachment, onClick: () -> Unit) {
-    Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+    Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp),
+        border = shadowCardBorder(), modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Surface(shape = MaterialTheme.shapes.small, color = Mark.Library.wash, contentColor = Mark.Library.ink) {
-                Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
-                    Icon(if (attachment.mediaType.startsWith("image/")) Icons.Outlined.AccountBox else Icons.AutoMirrored.Outlined.List, null, Modifier.size(20.dp))
-                }
-            }
+            AttachmentIcon(attachment.mediaType, 38.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(attachment.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text("${attachmentSize(attachment.bytes)} · ${if (attachment.mediaType.startsWith("image/")) "查看图片" else "查看文件"}",
@@ -46,19 +42,28 @@ internal fun attachmentSize(bytes: Long) = if (bytes < 1024 * 1024) "${(bytes + 
     }
 }
 
+@Composable private fun AttachmentIcon(mediaType: String, size: androidx.compose.ui.unit.Dp) {
+    MarkTile(if (mediaType.startsWith("image/")) Mark.Photo else Mark.Document, size)
+}
+
 @Composable internal fun AttachmentDrafts(attachments: List<AttachmentDraft>, vm: BotViewModel) {
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 160.dp).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         items(attachments, key = { it.id }) { draft ->
-            Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(16.dp)) {
+            Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(16.dp), border = shadowCardBorder()) {
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).clickable(enabled = draft.uploaded != null) { draft.uploaded?.let(vm::previewAttachment) }.padding(vertical = 10.dp)) {
-                        Text(draft.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(when (draft.status) {
-                            "ready" -> "${attachmentSize(draft.uploaded?.bytes ?: 0)} · 已上传，待发送"
-                            "failed" -> draft.error ?: "上传失败，请重试"
-                            "uploading" -> "正在上传…"
-                            else -> "等待上传…"
-                        }, style = MaterialTheme.typography.labelSmall, color = if (draft.status == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.weight(1f).clickable(enabled = draft.uploaded != null) { draft.uploaded?.let(vm::previewAttachment) }
+                        .padding(vertical = 8.dp, horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AttachmentIcon(draft.uploaded?.mediaType ?: draft.mediaType, 30.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(draft.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(when (draft.status) {
+                                "ready" -> "${attachmentSize(draft.uploaded?.bytes ?: 0)} · 已上传，待发送"
+                                "failed" -> draft.error ?: "上传失败，请重试"
+                                "uploading" -> "正在上传…"
+                                else -> "等待上传…"
+                            }, style = MaterialTheme.typography.labelSmall, color = if (draft.status == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                     if (draft.status == "failed") IconButton(onClick = { vm.retryAttachment(draft.id) }) { Icon(Icons.Outlined.Refresh, "重试上传 ${draft.name}", Modifier.size(20.dp)) }
                     if (draft.status == "uploading") CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)

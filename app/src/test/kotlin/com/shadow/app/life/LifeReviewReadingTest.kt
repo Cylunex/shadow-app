@@ -76,8 +76,9 @@ class LifeReviewReadingTest {
             {"id":"phase_two","title":"调整书架","state":"planned","due_on":"2026-12-06"}],"actions":[]}""")
         var opened: String? = null
         present { LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            managedProject(project, { _, entry -> opened = entry?.getString("id") }, false)
+            managedProject(project, { _, entry -> opened = entry?.getString("id") }, false, complete = {})
         } }
+        ui.onNodeWithContentDescription("完成里程碑 · 调整书架").assertHasClickAction()
         ui.onNodeWithText("调整书架").performClick()
         assertEquals("phase_two", opened)
         ui.captureUiPage("life-project-milestones")
