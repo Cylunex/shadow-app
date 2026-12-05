@@ -252,6 +252,24 @@ class MainActivity : ComponentActivity() {
                         if ("growth" in state.bot.capabilities) DropdownMenuItem(text = { Text("成长手记") }, onClick = { menuOpen = false; vm.navigate(Destination.Growth) })
                     }
                 }
+            } else {
+                val canRead = !state.connecting && !state.bot.needsLogin && !state.bot.busy
+                when (state.destination) {
+                    Destination.Progress -> if ("workBrowse" in state.bot.capabilities) {
+                        ShadowRefreshButton("刷新事项", canRead && !state.bot.workBrowser.loading, vm::reloadWorks)
+                    }
+                    Destination.Commitments -> if ("commitmentDetails" in state.bot.capabilities) {
+                        ShadowRefreshButton("刷新持续事项", canRead && !state.bot.commitments.loading, vm::reloadCommitments)
+                    }
+                    Destination.Memories -> if ("memoryBrowse" in state.bot.capabilities && state.bot.memoryBrowser.detail == null) {
+                        ShadowRefreshButton("刷新记忆", canRead && !state.bot.memoryBrowser.loading, vm::reloadMemories)
+                    }
+                    Destination.Browser -> if ("browserHandoff" in state.bot.capabilities &&
+                        state.bot.browser.view?.takeIf { it.entryId == state.bot.selected } == null) {
+                        ShadowRefreshButton("刷新接手列表", canRead && !state.bot.browser.loading, vm::reloadBrowser)
+                    }
+                    else -> Unit
+                }
             }
         })
     }) { insets ->
@@ -275,7 +293,7 @@ class MainActivity : ComponentActivity() {
                 Destination.Chat -> key(state.bot.selected) { Chat(state, vm, chatListState) }
                 Destination.Settings -> Settings(state, vm)
                 Destination.CreateRole -> CreateRole(state, vm)
-                Destination.Progress -> Progress(state.bot, vm, workListState)
+                Destination.Progress -> Progress(state.bot, vm, workListState, connecting = state.connecting)
                 Destination.WorkDetail -> WorkDetailScreen(state, vm)
                 Destination.ArtifactPreview -> ArtifactScreen(state)
                 Destination.Search -> MessageSearchScreen(state, vm, searchListState)

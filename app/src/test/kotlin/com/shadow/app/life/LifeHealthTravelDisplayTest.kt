@@ -178,6 +178,7 @@ class LifeHealthTravelDisplayTest {
                 await("08:15")
                 ui.onNodeWithText("海岸列车").assertIsDisplayed()
                 ui.onNodeWithText("港口步道").assertIsDisplayed()
+                listOf("行程", "地图", "行李", "旅记", "账目票据", "离线").forEach { ui.onNodeWithText(it).assertIsDisplayed() }
                 shot(scenario,"life-trip-itinerary.png")
                 val itinerary = ui.onNode(hasScrollToIndexAction() and
                     SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange))
@@ -221,8 +222,13 @@ class LifeHealthTravelDisplayTest {
             val intent = LifeReferenceActivity.forAccount(app,id,owner.accountId,owner.subjectId)
             ActivityScenario.launch<LifeReferenceActivity>(intent).use { view ->
                 await("样本基金甲")
+                ui.onNodeWithContentDescription("返回").assertIsDisplayed()
                 ui.onNodeWithText("第 1 行").assertIsDisplayed()
                 shot(view,"life-library-investment.png")
+                ui.onNodeWithText("查看正文、笔记与原始来源").performClick()
+                await("按投资列表查看")
+                ui.onNodeWithContentDescription("返回").performClick()
+                await("样本基金甲")
                 ui.onNodeWithText("查看正文、笔记与原始来源").performClick()
                 await("按投资列表查看")
                 ui.onNodeWithText("按投资列表查看").performClick()

@@ -182,8 +182,8 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<S
             }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ShadowChipRow {
-                        for ((key, label) in groups) ShadowFilterChip(group == key, { group = key },
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for ((key, label) in groups) ShadowFilterChip(group == key, { group = key }, compact = true,
                             label = { Text(label, style = MaterialTheme.typography.labelMedium) })
                     }
                     if (unpriced.isNotEmpty()) TextButton(onClick = { unpricedOnly = !unpricedOnly }) {

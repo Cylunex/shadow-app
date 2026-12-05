@@ -23,7 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.BotState
 
-@Composable internal fun Progress(bot: BotState, vm: BotViewModel, listState: LazyListState = rememberLazyListState()) {
+@Composable internal fun Progress(bot: BotState, vm: BotViewModel, listState: LazyListState = rememberLazyListState(), connecting: Boolean = false) {
     var filter by rememberSaveable { mutableIntStateOf(0) }
     val browser = bot.workBrowser
     val browsing = "workBrowse" in bot.capabilities
@@ -101,7 +101,7 @@ import com.shadow.bot.BotState
             }
         }
         ShadowRefresh(browsing && browser.loading, vm::reloadWorks, "刷新事项", Modifier.weight(1f).fillMaxWidth(),
-            enabled = browsing && !bot.needsLogin && !bot.busy) {
+            enabled = browsing && !bot.needsLogin && !bot.busy && !connecting) {
             LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp), content = workItems)
         }

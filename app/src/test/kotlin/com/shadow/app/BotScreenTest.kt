@@ -416,6 +416,7 @@ class BotScreenTest {
         compose.onNodeWithText("已结束", substring = false).assertIsDisplayed()
         compose.onNodeWithText(work.match).assertIsDisplayed()
         compose.onNode(hasRefreshAction("刷新事项")).assertExists()
+        compose.onNodeWithContentDescription("刷新事项").assertIsDisplayed().assertIsEnabled()
         screenshot("works-search-320")
         compose.onNodeWithText("加载更多事项").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("已显示 1 / 127 项").assertIsDisplayed()
@@ -448,6 +449,7 @@ class BotScreenTest {
         compose.onNodeWithContentDescription("清除搜索").assertIsDisplayed()
         compose.onNodeWithText("没有找到相关事项，试试其他关键词或状态。").assertIsDisplayed()
         assertTrue(compose.onNodeWithText("已结束").getUnclippedBoundsInRoot().right <= 300.dp)
+        compose.onNodeWithContentDescription("刷新事项").assertIsDisplayed().assertIsEnabled()
         screenshot("works-large-type-320")
     }
 
@@ -500,6 +502,7 @@ class BotScreenTest {
         assertTrue(compose.onNodeWithText("全部").getUnclippedBoundsInRoot().right <= 300.dp)
         screenshot("commitments-empty-large-type-320")
         compose.onNode(hasRefreshAction("刷新持续事项")).assertExists()
+        compose.onNodeWithContentDescription("刷新持续事项").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithText("重新读取持续事项").assertDoesNotExist()
     }
 
@@ -611,9 +614,13 @@ class BotScreenTest {
         compose.onNodeWithText("周末读书时喜欢喝红茶。").assertIsDisplayed()
         compose.onNodeWithText("加载更多记忆").performScrollTo().assertIsDisplayed()
         compose.onNode(hasRefreshAction("刷新记忆")).assertExists()
+        compose.onNodeWithContentDescription("刷新记忆").assertIsDisplayed().assertIsEnabled()
         screenshot("memory-search-320")
-        compose.onAllNodesWithText("偏好")[0].performClick()
+        compose.onNodeWithText("类型 · 偏好").performClick()
         compose.onNodeWithText("虚构情境").assertIsDisplayed()
+        compose.onNodeWithText("虚构情境").performClick()
+        compose.onNodeWithText("清除类型").performClick()
+        compose.onNode(hasSetTextAction() and hasText("茶")).assertExists()
     }
     @Test fun memoryEmptyAndLegacyStatesAreExplicit() {
         val vm = model()
@@ -810,9 +817,11 @@ class BotScreenTest {
         compose.onNodeWithText("填写选中控件").performScrollTo().assertIsDisplayed()
         screenshot("browser-controls-320")
         compose.onNodeWithText("交回伙伴").assertIsDisplayed()
+        compose.onNodeWithContentDescription("刷新接手列表").assertDoesNotExist()
         compose.runOnIdle { state.value = handoffState(false) }
         compose.onNodeWithText("填写内容（不保存）").assertDoesNotExist()
         compose.onNodeWithText("查看并接手").assertIsDisplayed()
+        compose.onNodeWithContentDescription("刷新接手列表").assertIsDisplayed()
         screenshot("browser-list-320")
     }
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi") fun browserHandoffDoubleFontKeepsActionsAccessible() {

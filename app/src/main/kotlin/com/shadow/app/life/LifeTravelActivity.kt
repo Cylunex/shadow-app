@@ -134,6 +134,7 @@ class LifeTravelActivity:ComponentActivity(){
     @OptIn(ExperimentalLayoutApi::class)
     FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)){for((key,label)in choices)ShadowFilterChip(selected==key,{select(key)},label={Text(label)})}
 }
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun TravelOverview(model:LifeTravelModel,data:TravelData,mapTab:Boolean,open:(TravelTarget)->Unit,
     fact:(String,String,String?)->Unit,library:(String)->Unit,book:(String?)->Unit,visit:(LocalDate?)->Unit,export:()->Unit,discussion:@Composable ()->Unit){
     val trip=data.trip;val id=data.target.tripId
@@ -157,7 +158,16 @@ class LifeTravelActivity:ComponentActivity(){
                     discussion()
                 }
             }
-            ShadowTabs(choices, tab, { tab = it })
+            if (trip == null) ShadowTabs(choices, tab, { tab = it })
+            else {
+                FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    choices.forEach { (key, label) ->
+                        ShadowFilterChip(tab == key, { tab = key }, compact = true,
+                            label = { Text(label, style = MaterialTheme.typography.labelMedium) })
+                    }
+                }
+                HorizontalDivider(Modifier.padding(top = 4.dp), thickness = .5.dp)
+            }
         }
         when(tab){
             "trips"->{

@@ -50,7 +50,7 @@ private fun JSONObject.quotePercent(): String {
 ) {
     var section by rememberSaveable { mutableStateOf("指数") }
     val holder = rememberSaveableStateHolder()
-    FoliantReadPage("market-briefing", read, onDenied, pullRefreshLabel = "刷新市场晨报") { data, _ ->
+    FoliantReadPage("market-briefing", read, onDenied, pullRefreshLabel = "刷新市场晨报") { data, _, _ ->
         val stamp = remember(data) {
             val seconds = data.optLong("saved_at", Long.MIN_VALUE)
             if (seconds == Long.MIN_VALUE) null else runCatching { briefingStamp.format(Instant.ofEpochSecond(seconds)) }.getOrNull()

@@ -3,6 +3,7 @@ package com.shadow.app
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -33,14 +34,17 @@ import androidx.compose.ui.unit.dp
         if (detail == null && browsing) Column(Modifier.padding(horizontal = 20.dp)) {
             ShadowSearchBar(query, { query = it.take(200) }, "搜索全部有效记忆",
                 onSubmit = { vm.searchMemories(query, browser.kind) }, onClear = { query = ""; vm.searchMemories("", browser.kind) })
-            Row {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Box {
-                    TextButton(onClick = { kindMenu = true }) { Text(kinds[browser.kind] ?: "全部类型") }
+                    TextButton(onClick = { kindMenu = true }) {
+                        Text(kinds[browser.kind]?.takeIf { browser.kind.isNotEmpty() }?.let { "类型 · $it" } ?: "全部类型")
+                        Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
                     DropdownMenu(expanded = kindMenu, onDismissRequest = { kindMenu = false }) {
                         kinds.forEach { (kind, label) -> DropdownMenuItem(text = { Text(label) }, onClick = { kindMenu = false; keyboard?.hide(); vm.searchMemories(query, kind) }) }
                     }
                 }
-                if (browser.kind.isNotEmpty()) TextButton(onClick = { query = ""; vm.searchMemories("", "") }) { Text("清除") }
+                if (browser.kind.isNotEmpty()) TextButton(onClick = { keyboard?.hide(); vm.searchMemories(query, "") }) { Text("清除类型") }
             }
         }
         val memoryItems: LazyListScope.() -> Unit = {

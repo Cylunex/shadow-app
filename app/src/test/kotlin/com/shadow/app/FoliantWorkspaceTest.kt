@@ -76,6 +76,10 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("成本").assertIsDisplayed()
         scroll("证券乙")
         capture("股票持仓大字号")
+        scroll("排序 · 按成本金额")
+        ui.onNodeWithText("排序 · 按成本金额").assertIsDisplayed().performClick()
+        ui.onNodeWithText("按代码").assertIsDisplayed().performClick()
+        ui.onNodeWithText("排序 · 按代码").assertIsDisplayed()
         ui.onNode(hasText("证券乙") and !hasSetTextAction()).performClick()
         scroll("查看这只证券的成交")
         ui.onNodeWithText("查看这只证券的成交").performClick()
@@ -259,6 +263,7 @@ class FoliantWorkspaceTest {
         scroll("报价条件未满足")
         ui.onNodeWithText("盘中观察").assertIsDisplayed()
         ui.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        listOf("持仓股", "正式候选", "观察名单").forEach { ui.onNodeWithText(it).assertIsDisplayed() }
         capture("盘中观察分组")
         scroll("报价条件未满足 · 1")
         ui.onNodeWithText("报价条件未满足 · 1").performClick()

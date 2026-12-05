@@ -109,7 +109,7 @@ class LifeReferenceActivity : ComponentActivity() {
                 catch (e: IllegalStateException) { error = e.message ?: "无法读取生活资料。" }
                 catch (_: Exception) { error = "无法读取生活资料，请重新打开。" }
             }
-            Surface(Modifier.fillMaxSize()) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 val original = article?.takeIf { it.revision == originalRevision }?.originals?.find { it.id == openOriginal }
                 val owner = session
                 if (original != null && owner != null) {

@@ -221,10 +221,10 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
                         "intraday" -> "刷新盘中观察"
                         else -> null
                     }
-                    FoliantDataset(endpoint, data, reader::read, onDenied, refreshLabel) { result, refresh ->
+                    FoliantDataset(endpoint, data, reader::read, onDenied, refreshLabel) { result, refresh, canRefresh ->
                         when (kind) {
                             "overview" -> PortfolioOverview(result, available.keys, ::selectPage, { symbol -> navigate("stock/" + Uri.encode(symbol)) }, onDisconnect)
-                            "stocks", "stock", "funds", "fund" -> HoldingPages(kind, argument, result, refresh, ::navigate, ::back)
+                            "stocks", "stock", "funds", "fund" -> HoldingPages(kind, argument, result, refresh, ::navigate, ::back, canRefresh)
                             "fund-history" -> FundHistoryPage(result, argument)
                             "plans", "plan" -> FundPlanPages(argument, result, ::navigate, ::back)
                             "intraday" -> IntradayPage(result)
@@ -237,7 +237,7 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
 }
 
 @Composable private fun FoliantDataset(path: String, cache: MutableMap<String, JSONObject>, read: FoliantRead,
-    onDenied: (ApiFailure) -> Unit, refreshLabel: String?, body: @Composable (JSONObject, () -> Unit) -> Unit) {
+    onDenied: (ApiFailure) -> Unit, refreshLabel: String?, body: @Composable (JSONObject, () -> Unit, Boolean) -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(cache[path] == null) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -256,13 +256,18 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
         } catch (_: Exception) { message = "暂时无法读取投资数据。" }
         finally { loading = false }
     }
+    val refresh: () -> Unit = {
+        if (!loading) {
+            loading = true
+            attempt++
+        }
+    }
     Column {
         if (loading && (refreshLabel == null || cache[path] == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
-        message?.let { TextButton(onClick = { attempt++ }) { Text("$it  重试") } }
+        message?.let { TextButton(onClick = refresh, enabled = !loading) { Text("$it  重试") } }
         cache[path]?.let { result ->
-            val refresh = { if (!loading) attempt++; Unit }
-            if (refreshLabel != null) ShadowRefresh(loading, refresh, refreshLabel, Modifier.fillMaxSize()) { body(result, refresh) }
-            else body(result, refresh)
+            if (refreshLabel != null) ShadowRefresh(loading, refresh, refreshLabel, Modifier.fillMaxSize()) { body(result, refresh, !loading) }
+            else body(result, refresh, !loading)
         }
     }
 }

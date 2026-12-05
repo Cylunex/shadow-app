@@ -4,6 +4,7 @@ import com.shadow.app.Mark
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowFilterChip
+import com.shadow.app.ShadowTopAppBar
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -13,6 +14,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -111,19 +114,22 @@ internal fun LifeLibraryPage(
     var readBody by rememberSaveable(id, article.revision, focus) { mutableStateOf(focus != null) }
     if (investment != null && !readBody) {
         val evidence = investment.evidence
-        LazyColumn(Modifier.safeDrawingPadding().fillMaxSize(), contentPadding = PaddingValues(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item {
-                TextButton(onClick = host::finish) { Text("返回") }
-                Text(article.title, style = MaterialTheme.typography.headlineSmall)
-                Text("${evidence.date} · ${investment.screens.size} 屏 · ${evidence.rows.size} 行", style = MaterialTheme.typography.titleSmall)
-                TextButton(onClick = { readBody = true }) { Text("查看正文、笔记与原始来源") }
-                LifeRecordDiscussion(host, owner, ResourceRef("life.library_item", id))
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            LifeLibraryHeading(article.title, host::finish)
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item {
+                    DataCaption("${evidence.date} · ${investment.screens.size} 屏 · ${evidence.rows.size} 行")
+                    TextButton(onClick = { readBody = true }) { Text("查看正文、笔记与原始来源") }
+                    LifeRecordDiscussion(host, owner, ResourceRef("life.library_item", id))
+                }
+                itemsIndexed(evidence.rows) { index, row -> InvestmentEvidenceRow(evidence.scene, evidence.columns.zip(row), index) }
             }
-            itemsIndexed(evidence.rows) { index, row -> InvestmentEvidenceRow(evidence.scene, evidence.columns.zip(row), index) }
         }
         return
     }
+    val returnToInvestmentList = investment != null && focus == null
+    BackHandler(returnToInvestmentList) { readBody = false }
     var requestedPart by rememberSaveable(ownerKey, article.revision) { mutableStateOf<Int?>(null) }
     fun showPart(index: Int) { requestedPart = index; section = "body" }
     LaunchedEffect(section, requestedPart) {
@@ -145,6 +151,7 @@ internal fun LifeLibraryPage(
         }
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        LifeLibraryHeading("生活资料") { if (returnToInvestmentList) readBody = false else host.finish() }
         FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for ((key, label) in listOf("body" to "正文", "notes" to "阅读笔记 ${article.notes.size}", "sources" to "原件与来源")) {
                 ShadowFilterChip(section == key, { section = key; uiScope.launch { list.scrollToItem(0) } }, label = { Text(label) })
@@ -154,8 +161,7 @@ internal fun LifeLibraryPage(
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item(key = "heading") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = host::finish) { Text("返回") }
-                    Text("生活资料 · 修订 ${article.revision}", style = MaterialTheme.typography.labelLarge)
+                    DataCaption("修订 ${article.revision}")
                     Text(article.title, style = MaterialTheme.typography.headlineMedium)
                     if(investment!=null) TextButton(onClick = { readBody = false }) { Text("按投资列表查看") }
                     if(focus!=null && section == "body") {
@@ -275,6 +281,13 @@ internal fun LifeLibraryPage(
             }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun LifeLibraryHeading(title: String, back: () -> Unit) {
+    ShadowTopAppBar(title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
+        windowInsets = WindowInsets(0, 0, 0, 0))
 }
 
 @Composable

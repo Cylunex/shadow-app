@@ -88,11 +88,17 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val list = key(days) { rememberLazyListState() }
     BackHandler(selected != null) { selected = null }
-    FoliantReadPage("snapshots", read, onDenied, pullRefreshLabel = "刷新估值") { data, _ ->
+    FoliantReadPage("snapshots", read, onDenied, pullRefreshLabel = "刷新估值") { data, refresh, canRefresh ->
+        val heading: @Composable () -> Unit = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("估值走势", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                ShadowRefreshButton("刷新估值", canRefresh, refresh)
+            }
+        }
         val history = remember(data) { runCatching { snapshotHistory(data) }.getOrNull() }
         if (history == null || history.isEmpty()) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item { Text("估值走势", style = MaterialTheme.typography.headlineSmall) }
+                item { heading() }
                 if (history == null) item { Text("暂时无法解析这份估值记录。") }
                 else item { ShadowEmptyState(Mark.Investment, "还没有股票组合估值记录。") }
             }
@@ -101,7 +107,8 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item { Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { selected = null }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回估值历史") }
-                    Text("单日估值", style = MaterialTheme.typography.headlineSmall)
+                    Text("单日估值", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                    ShadowRefreshButton("刷新估值", canRefresh, refresh)
                 } }
                 if (index < 0) item { Text("所选日期已不在当前估值历史中。") }
                 else {
@@ -122,7 +129,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
             }
             LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item(key = "heading") { Text("估值走势", style = MaterialTheme.typography.headlineSmall) }
+                item(key = "heading") { heading() }
                 item(key = "latest") { SnapshotHeader(history.last()) }
                 item(key = "range") {
                     val choices = listOf("市值", "持仓成本", "持仓盈亏率")

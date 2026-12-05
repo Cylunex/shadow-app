@@ -9,8 +9,11 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.input.KeyboardType
@@ -46,7 +49,7 @@ import com.shadow.bot.*
             if (view == null) items(data.sessions, key = { it.id }) { session ->
                 ShadowCard(padding = 16.dp) {
                     Text(session.goal.ifBlank { "等待你接手的网页" }, style = MaterialTheme.typography.titleMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Button(onClick = { vm.inspectBrowser(session) }, enabled = enabled) { Text("查看并接手") }
                         AssistantAction("打开原事项", { vm.openWork(session.workId) }, enabled = enabled)
                     }
@@ -81,7 +84,7 @@ import com.shadow.bot.*
                 item { ShadowCard(padding = 16.dp) { BrowserControls(view, enabled, vm) } }
                 item {
                     val session = data.sessions.find { it.id == view.sessionId }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         AssistantAction("重新查看页面", { session?.let(vm::inspectBrowser) }, enabled = enabled && session != null)
                         AssistantAction("打开原事项", { vm.openWork(view.workId) }, enabled = enabled)
                     }
@@ -115,7 +118,11 @@ import com.shadow.bot.*
         var choosing by remember(view.sessionId, view.version) { mutableStateOf(false) }
         Box {
             OutlinedButton(onClick = { choosing = true }, enabled = enabled && view.controls.any { !it.disabled }, modifier = Modifier.fillMaxWidth()) {
-                Text(view.controls.find { it.ref == selected }?.label?.ifBlank { "选中的控件" } ?: "选择页面控件")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(view.controls.find { it.ref == selected }?.label?.ifBlank { "选中的控件" } ?: "选择页面控件",
+                        Modifier.weight(1f, fill = false))
+                    Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
             }
             DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
                 view.controls.forEach { control ->
@@ -128,7 +135,7 @@ import com.shadow.bot.*
             if (control.fillable) ShadowTextField(value, { if (it.length <= 10000) value = it }, enabled = enabled, modifier = Modifier.fillMaxWidth(),
                 label = { Text("填写内容（不保存）") }, visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (control.fillable) Button(onClick = { val text = value; value = ""; vm.actBrowser(view, "fill", control.ref, text) }, enabled = enabled) { Text("填写选中控件") }
                 OutlinedButton(onClick = { value = ""; vm.actBrowser(view, "click", control.ref) }, enabled = enabled) { Text("点击选中控件") }
             }

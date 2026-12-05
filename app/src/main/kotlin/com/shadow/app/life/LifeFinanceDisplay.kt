@@ -263,7 +263,7 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
                     LedgerLegendKey(MaterialTheme.colorScheme.primaryContainer, "已选日期")
                     LedgerLegendKey(MaterialTheme.colorScheme.surfaceContainerHigh, "有收支记录")
                 }
-                DataCaption("底部短线表示净支出或净退款的相对金额")
+                DataCaption("琥珀短线表示净支出，灰色表示净退款。短线越长，金额越大。")
             }
         }
         HorizontalDivider()

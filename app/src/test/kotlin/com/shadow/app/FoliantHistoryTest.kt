@@ -80,6 +80,7 @@ class FoliantHistoryTest {
         list.performScrollToNode(hasText("示例股票 33"))
         ui.onNodeWithText("示例股票 33").performClick()
         ui.onNodeWithText("成交详情").assertIsDisplayed()
+        ui.onNodeWithContentDescription("刷新成交详情").assertIsDisplayed().performClick()
         capture("foliant-trade-detail-large")
         ui.onNodeWithText("问助手").assertIsDisplayed()
         assertNull(asked)
@@ -88,7 +89,7 @@ class FoliantHistoryTest {
         ui.onNodeWithContentDescription("返回成交记录").performClick()
         ui.waitUntil(5_000) { ui.onAllNodesWithText("示例股票 33").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("示例股票 33").assertIsDisplayed()
-        assertEquals(listOf("trades","trades?cursor=$cursor","trades/33"), calls.map { it.first })
+        assertEquals(listOf("trades","trades?cursor=$cursor","trades/33","trades/33"), calls.map { it.first })
         assertTrue(calls.filter { !it.first.startsWith("trades/") }.all { it.second == "000001" })
     }
 
@@ -190,6 +191,8 @@ class FoliantHistoryTest {
         ui.onNodeWithText("估值记录 · 2 份").assertIsDisplayed()
         list.performScrollToNode(hasText("全部"))
         capture("foliant-valuations-large")
+        list.performScrollToIndex(0)
+        ui.onNodeWithContentDescription("刷新估值").assertIsDisplayed().assertIsEnabled()
         list.performScrollToNode(hasText("记录不足，暂不绘图"))
         list.performScrollToNode(hasText("市值 1,450.00 元"))
         ui.onNodeWithText("市值 1,450.00 元").assertExists()

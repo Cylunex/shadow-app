@@ -15,8 +15,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalTextStyle
@@ -107,6 +111,10 @@ import androidx.compose.ui.text.input.VisualTransformation
         if (enabled || refreshing) PullToRefreshDefaults.Indicator(state = state, isRefreshing = refreshing,
             modifier = Modifier.align(Alignment.TopCenter))
     }
+}
+
+@Composable internal fun ShadowRefreshButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick, enabled = enabled) { Icon(Icons.Outlined.Refresh, contentDescription = label) }
 }
 
 @Composable internal fun ShadowChipRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
