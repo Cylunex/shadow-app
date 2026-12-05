@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+
 import com.shadow.app.ShadowFilterChip
 import com.shadow.life.HealthRecordResultDtoWorkoutSessionFactRoutePointsEntry
 import com.shadow.life.HealthRecordResultDtoWorkoutSessionFactExerciseSamplesEntry
@@ -170,6 +172,23 @@ private fun routePlot(record:WorkoutRecording):List<SessionPoint>{
   var picked by rememberSaveable(view.name,points.first().at,points.size){mutableIntStateOf(0)}
   val index=picked.coerceIn(points.indices)
   val current=points[index]
+  fun plot(point: SessionPoint, canvasWidth: Float, canvasHeight: Float, padding: Float): Offset {
+    val width = (canvasWidth - padding * 2).coerceAtLeast(1f)
+    val height = (canvasHeight - padding * 2).coerceAtLeast(1f)
+    val dx = bounds[1] - bounds[0]
+    val dy = bounds[3] - bounds[2]
+    val scale = min(if (dx > 0) width / dx else Double.POSITIVE_INFINITY,
+      if (dy > 0) height / dy else Double.POSITIVE_INFINITY).takeIf { it.isFinite() } ?: 1.0
+    val x = (point.x - (bounds[0] + dx / 2)) * if (route) scale else if (dx > 0) width / dx else 0.0
+    val y = (point.y - (bounds[2] + dy / 2)) * if (route) scale else if (dy > 0) height / dy else 0.0
+    return Offset(canvasWidth / 2 + x.toFloat(), canvasHeight / 2 - y.toFloat())
+  }
+  fun select(offset: Offset, width: Float, height: Float, padding: Float) {
+    picked = points.indices.minBy { i ->
+      val point = plot(points[i], width, height, padding)
+      if (route) (point - offset).getDistanceSquared() else kotlin.math.abs(point.x - offset.x)
+    }
+  }
   val color=MaterialTheme.colorScheme.primary
   val grid=MaterialTheme.colorScheme.outlineVariant
   val unit=if(view==WorkoutView.Heart)"次/分" else "km/h"
@@ -180,17 +199,22 @@ private fun routePlot(record:WorkoutRecording):List<SessionPoint>{
     }
     val subtitle=if(route)"GPS 轨迹 · 北向上" else "${chartNumber(bounds[2])}–${chartNumber(bounds[3])} $unit"
     Text(subtitle,style=MaterialTheme.typography.labelMedium)
-    Canvas(Modifier.fillMaxWidth().height(170.dp).semantics{contentDescription=subtitle}){
-      val pad=9.dp.toPx()
-      val width=(size.width-pad*2).coerceAtLeast(1f)
-      val height=(size.height-pad*2).coerceAtLeast(1f)
-      val dx=bounds[1]-bounds[0];val dy=bounds[3]-bounds[2]
-      val scale=min(if(dx>0)width/dx else Double.POSITIVE_INFINITY,if(dy>0)height/dy else Double.POSITIVE_INFINITY).takeIf{it.isFinite()}?:1.0
-      fun position(point:SessionPoint):Offset{
-        val x=point.x-(bounds[0]+dx/2);val y=point.y-(bounds[2]+dy/2)
-        return Offset(size.width/2+(x*(if(route)scale else if(dx>0)width/dx else 0.0)).toFloat(),
-          size.height/2-(y*(if(route)scale else if(dy>0)height/dy else 0.0)).toFloat())
+    Canvas(Modifier.fillMaxWidth().height(170.dp).semantics { contentDescription = subtitle }
+      .pointerInput(points, route) {
+        detectTapGestures { select(it, size.width.toFloat(), size.height.toFloat(), 9.dp.toPx()) }
       }
+      .pointerInput(points, route) {
+        detectHorizontalDragGestures(
+          onDragStart = { select(it, size.width.toFloat(), size.height.toFloat(), 9.dp.toPx()) },
+          onHorizontalDrag = { change, _ ->
+            change.consume()
+            select(change.position, size.width.toFloat(), size.height.toFloat(), 9.dp.toPx())
+          },
+        )
+      }) {
+      val pad = 9.dp.toPx()
+      val height = (size.height - pad * 2).coerceAtLeast(1f)
+      fun position(point: SessionPoint) = plot(point, size.width, size.height, pad)
       if(!route)repeat(3){val y=pad+height*it/2;drawLine(grid,Offset(pad,y),Offset(size.width-pad,y))}
       points.forEachIndexed{i,point->
         val pos=position(point)

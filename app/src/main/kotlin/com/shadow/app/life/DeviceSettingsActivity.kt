@@ -427,7 +427,7 @@ class DeviceSettingsActivity : ComponentActivity() {
         LifePageHeading("设备与采集", onBack, "返回生活")
         if (notice != null) Text(notice, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)
+            Modifier.imePadding(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
                 ShadowCard(padding = 12.dp) {

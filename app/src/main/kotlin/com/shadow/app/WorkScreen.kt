@@ -33,7 +33,7 @@ import com.shadow.bot.BotState
     val ongoing = bot.works.count { it.isOngoing() }
     val works = if (browsing) browser.items else bot.works.filter { when (filter) { 1 -> it.isOngoing(); 2 -> !it.isOngoing(); else -> true } }
     Column(Modifier.fillMaxSize()) {
-        if (browsing) Column(Modifier.padding(horizontal = 20.dp)) {
+        if (browsing) Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp)) {
             ShadowSearchBar(query, { query = it.take(200) }, "搜索全部事项",
                 onSubmit = { vm.searchWorks(query, browser.status) },
                 onClear = { query = ""; vm.searchWorks("", browser.status) })
@@ -87,7 +87,7 @@ import com.shadow.bot.BotState
                             Text(if (next) "下一步" else "工作结果", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
                             Text(summary, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         }
-                        if (browsing && work.match.isNotBlank()) SearchMessageText(work.match, browser.query)
+                        if (browsing && work.match.isNotBlank()) SearchMessageText(work.match, browser.query, selectable = open == null, maxLines = 4)
                     }
                 }
             }
@@ -200,7 +200,7 @@ import com.shadow.bot.BotState
             val step = detail.plan[index]
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                 Surface(shape = RoundedCornerShape(8.dp),
-                    color = if (step.status == "completed") Mark.Health.wash else MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = if (step.status == "completed") Mark.Health.wash else MaterialTheme.colorScheme.surfaceContainer,
                     contentColor = if (step.status == "completed") Mark.Health.ink else MaterialTheme.colorScheme.onSurface) {
                     Box(Modifier.sizeIn(minWidth = 28.dp, minHeight = 28.dp), contentAlignment = Alignment.Center) {
                         if (step.status == "completed") Icon(Icons.Outlined.Check, "已完成", Modifier.size(16.dp))
@@ -216,7 +216,7 @@ import com.shadow.bot.BotState
         if (detail.planTruncated) item { Text("仅显示前 100 项计划。", style = MaterialTheme.typography.labelSmall) }
         if (pending.isNotEmpty()) item { SectionTitle("等待确认的操作") }
         items(pending, key = { it.id }) { command ->
-            Column {
+            ShadowCard(padding = 14.dp) {
                 Text(command.label + command.text.takeIf(String::isNotBlank)?.let { "：$it" }.orEmpty())
                 Row {
                     TextButton(onClick = { vm.retry(command.id) }, enabled = !state.bot.busy && !state.bot.needsLogin) { Text("重试原操作") }
@@ -236,7 +236,8 @@ import com.shadow.bot.BotState
             }
         }
         if ("work.cancel" in detail.allowedActions) item {
-            AssistantAction("停止后续执行", { vm.submitWork("work.cancel") }, enabled = !state.bot.busy && !state.bot.needsLogin && pending.isEmpty(), destructive = true)
+            AssistantAction("停止后续执行", { vm.submitWork("work.cancel") }, enabled = !state.bot.busy && !state.bot.needsLogin && pending.isEmpty(),
+                destructive = true, modifier = Modifier.fillMaxWidth())
             Text("已产生的结果和外部操作会保留。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (detail.runs.isNotEmpty()) item {

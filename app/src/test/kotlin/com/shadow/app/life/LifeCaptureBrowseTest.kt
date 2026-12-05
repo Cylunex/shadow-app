@@ -215,6 +215,8 @@ class LifeCaptureBrowseTest {
                 ui.onNodeWithContentDescription("返回").performClick()
                 ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("当天没有符合筛选条件的订单。"))
                 ui.onNodeWithContentDescription("搜索来源").performClick()
+                ui.onNodeWithText("搜索来源").assertIsDisplayed()
+                ui.onNodeWithText("原音").assertDoesNotExist()
                 ui.onNodeWithContentDescription("原文或标题").performTextInput("书店")
                 ui.onNodeWithText("搜索采集来源").performClick()
                 awaitItem("activity_first")
@@ -273,7 +275,8 @@ class LifeCaptureBrowseTest {
                 awaitText("这个范围内没有匹配的来源。")
                 assertEquals(2, thirdAttempts.get())
                 assertEquals(7, reads.get())
-                ui.onNodeWithText("资料与餐食").performClick()
+                ui.onNodeWithContentDescription("返回").performClick()
+                ui.onNodeWithText("资料与餐食").performScrollTo().performClick()
                 ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("当天没有可见的截图资料。"))
                 ui.onNodeWithText("当天没有可见的截图资料。").assertIsDisplayed()
             }

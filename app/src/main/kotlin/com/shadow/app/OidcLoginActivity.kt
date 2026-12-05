@@ -2,6 +2,8 @@ package com.shadow.app
 import com.shadow.auth.OidcConnections
 import com.shadow.auth.strictAuthConfiguration
 
+import androidx.activity.enableEdgeToEdge
+
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -40,19 +42,26 @@ class OidcLoginActivity : ComponentActivity() {
         applyShadowTheme()
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        enableEdgeToEdge()
         store = SecureStateStore(this); service = AuthorizationService(this, strictAuthConfiguration())
         setContent {
             BotTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp)) {
-                        ShadowCard {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                MarkTile(if (foliant) Mark.Investment else Mark.Assistant)
-                                Text("统一登录", style = MaterialTheme.typography.titleLarge)
+                    Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(20.dp), contentAlignment = Alignment.Center) {
+                        Column(Modifier.widthIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+                            ShadowCard {
+                                val mark = if (foliant) Mark.Investment else Mark.Assistant
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (loginFailed) MarkTile(mark) else BusyMark(mark, 36.dp)
+                                    Text("统一登录", style = MaterialTheme.typography.titleLarge)
+                                }
+                                Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                    color = if (loginFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (loginFailed) Button(onClick = ::beginLogin) { Text("重试") }
+                                    FilledTonalButton(onClick = { cancelAttempt(); finish() }) { Text("返回") }
+                                }
                             }
-                            Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                                color = if (loginFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-                            FilledTonalButton(onClick = { cancelAttempt(); finish() }) { Text("返回") }
                         }
                     }
                 }
@@ -64,11 +73,19 @@ class OidcLoginActivity : ComponentActivity() {
             else message = "请在浏览器完成登录，完成后会自动返回。"
             return
         }
-        attemptId = UUID.randomUUID().toString()
-        if (!com.shadow.auth.BrowserLogin.begin(this, domain, attemptId)) {
+        beginLogin()
+    }
+
+    private fun beginLogin() {
+        val nextAttempt = UUID.randomUUID().toString()
+        if (!com.shadow.auth.BrowserLogin.begin(this, domain, nextAttempt)) {
+            loginFailed = true
             message = "请先完成或取消正在进行的统一登录。"
             return
         }
+        attemptId = nextAttempt
+        loginFailed = false
+        message = "正在打开统一登录…"
         scope.launch {
             try {
                 val config = if (foliant) FoliantClient.config() else {

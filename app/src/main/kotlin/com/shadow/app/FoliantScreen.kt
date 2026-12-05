@@ -182,13 +182,14 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
     val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     val goBack = { if (dispatcher != null) dispatcher.onBackPressed() else back() }
     val scroll = key(route) { TopAppBarDefaults.pinnedScrollBehavior() }
-    val primaryPage = kind in setOf("overview", "stocks", "funds", "trades") && argument.isEmpty()
+    val primaryRoutes = setOf("overview", "stocks", "funds", "trades")
+    val primaryPage = route in primaryRoutes
     var previousStack by remember { mutableStateOf<List<String>?>(null) }
     val direction = remember(route) {
         previousStack?.let { previous ->
             when {
+                primaryPage && previous.last() in primaryRoutes -> 0
                 route in previous.dropLast(1) -> -1
-                primaryPage && previous.last() in setOf("overview", "stocks", "funds", "trades") -> 0
                 else -> 1
             }
         }

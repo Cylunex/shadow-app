@@ -1,5 +1,10 @@
 package com.shadow.app
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.semantics.Role
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -18,7 +23,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
@@ -58,24 +63,35 @@ private val timeLabel = DateTimeFormatter.ofPattern("HH:mm")
             dismiss()
         }, enabled = state.selectedDateMillis != null) { Text("确定") }
     }, dismissButton = { TextButton(onClick = dismiss) { Text("取消") } }) {
-        if (today != null) TextButton(onClick = { onDate(today()); dismiss() }) { Text("今天") }
+        if (today != null) TextButton(onClick = { onDate(today()); dismiss() }, modifier = Modifier.padding(start = 12.dp)) {
+            Text("今天")
+        }
         DatePicker(state, title = null, headline = null, showModeToggle = false)
     }
 }
 
-@Composable private fun PickerField(label: String, display: String, enabled: Boolean,
-    clear: (() -> Unit)? = null, icon: @Composable (() -> Unit)? = null, open: () -> Unit,
+@Composable private fun PickerField(label: String, display: String, hint: String, enabled: Boolean,
+    clear: (() -> Unit)? = null, icon: @Composable () -> Unit, open: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedButton(onClick = open, enabled = enabled, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.labelMedium)
-                Text(display, style = MaterialTheme.typography.bodyLarge)
+    val colors = MaterialTheme.colorScheme
+    val labelColor = colors.onSurfaceVariant
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small, color = colors.surfaceContainer,
+        border = BorderStroke(.7.dp, colors.outlineVariant)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).heightIn(min = 56.dp)
+                .clickable(enabled = enabled, role = Role.Button, onClick = open)
+                .padding(start = 16.dp, end = if (clear == null) 16.dp else 4.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(label, color = labelColor, style = MaterialTheme.typography.labelMedium)
+                    Text(display.ifBlank { hint }, style = MaterialTheme.typography.bodyLarge,
+                        color = if (enabled && display.isNotBlank()) colors.onSurface else labelColor)
+                }
+                icon()
             }
-            icon?.invoke()
-        }
-        if (clear != null) IconButton(onClick = clear, enabled = enabled) {
-            Icon(Icons.Outlined.Close, "清除$label")
+            if (clear != null) IconButton(onClick = clear, enabled = enabled) {
+                Icon(Icons.Outlined.Close, "清除$label", modifier = Modifier.size(18.dp), tint = labelColor)
+            }
         }
     }
 }
@@ -86,8 +102,8 @@ private val timeLabel = DateTimeFormatter.ofPattern("HH:mm")
     val date = runCatching { LocalDate.parse(value) }.getOrNull()
     var open by rememberSaveable { mutableStateOf(false) }
     val clear: (() -> Unit)? = if (clearable && value.isNotBlank()) ({ change("") }) else null
-    PickerField(label, date?.format(dateLabel) ?: value.ifBlank { "选择日期" }, enabled, clear,
-        icon = { Icon(Icons.Outlined.DateRange, null, Modifier.size(18.dp)) }) { open = true }
+    PickerField(label, date?.format(dateLabel) ?: value, "选择日期", enabled, clear,
+        icon = { Icon(Icons.Outlined.DateRange, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }) { open = true }
     if (open) ShadowDatePicker(date ?: initialDate, { open = false }) { change(it.toString()) }
 }
 
@@ -98,7 +114,8 @@ private val timeLabel = DateTimeFormatter.ofPattern("HH:mm")
     val time = runCatching { LocalTime.parse(value) }.getOrNull()
     var open by rememberSaveable { mutableStateOf(false) }
     val clear: (() -> Unit)? = if (clearable && value.isNotBlank()) ({ change("") }) else null
-    PickerField(label, time?.format(timeLabel) ?: value.ifBlank { "选择时间" }, enabled, clear) { open = true }
+    PickerField(label, time?.format(timeLabel) ?: value, "选择时间", enabled, clear,
+        icon = { MarkIcon(Mark.Clock, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }) { open = true }
     if (open) {
         val initial = time ?: LocalTime.now()
         val state = rememberTimePickerState(initialHour = initial.hour, initialMinute = initial.minute, is24Hour = true)
@@ -114,7 +131,7 @@ private val timeLabel = DateTimeFormatter.ofPattern("HH:mm")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun ShadowLocalDateTimeField(value: String, label: String, enabled: Boolean = true,
     zone: ZoneId = ZoneId.systemDefault(), fallbackDate: LocalDate = LocalDate.now(zone),
-    chooseOffset: Boolean = false, change: (String) -> Unit,
+    chooseOffset: Boolean = false, dateFieldLabel: String = "${label}日期", change: (String) -> Unit,
 ) {
     val savedOffset = runCatching { OffsetDateTime.parse(value) }.getOrNull()
     val stamp = runCatching { LocalDateTime.parse(value.replace(' ', 'T')) }.getOrNull()
@@ -125,7 +142,7 @@ private val timeLabel = DateTimeFormatter.ofPattern("HH:mm")
     val date = stamp?.toLocalDate()
     val time = stamp?.toLocalTime()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        ShadowDateField(date?.toString() ?: value, "${label}日期", enabled, initialDate = fallbackDate) { picked ->
+        ShadowDateField(date?.toString() ?: value, dateFieldLabel, enabled, initialDate = fallbackDate) { picked ->
             if (picked.isEmpty()) change("")
             else update(LocalDate.parse(picked).atTime(time ?: LocalTime.now(zone).withSecond(0).withNano(0)))
         }

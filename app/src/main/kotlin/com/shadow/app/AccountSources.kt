@@ -1,5 +1,10 @@
 package com.shadow.app
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -45,7 +50,7 @@ import kotlinx.coroutines.withContext
     val gateway = directory?.projects?.find { it.id == "foliant" && (it.preview != null || directory.projectActivity) }
         ?.takeUnless { FoliantClient.configured }
     var confirming by remember { mutableStateOf(false) }
-    Column {
+    Column(Modifier.shadowExpansion()) {
         ShadowRow(Mark.Life, "生活", note = "Life", status = lifeStatus, statusActive = lifeStatus == "已连接", open = { life(LifeWorkspacePage.Today) })
         ShadowRowDivider()
         ShadowRow(Mark.Investment, "投资", note = "Foliant", status = if (gateway != null) "通过助手连接" else foliantStatus,
@@ -64,8 +69,8 @@ import kotlinx.coroutines.withContext
             open = { if (shadowAccountConfigured) vm.enterAssistant() else vm.navigate(Destination.Settings) })
         if (state.baseUrl.isNotEmpty() || lifeStatus == "已连接" || foliantConnected) {
             if (confirming) {
-                Column(androidx.compose.ui.Modifier.shadowExpansion()) {
-                    Text("退出此手机上的三个来源？原账号的待发记录将在重新登录后恢复。")
+                Text("退出此手机上的三个来源？原账号的待发记录将在重新登录后恢复。")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { confirming = false; vm.signOutAll() }) {
                         Text("确认退出本机账号", color = MaterialTheme.colorScheme.error)
                     }

@@ -1,5 +1,12 @@
 package com.shadow.app.life
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextAlign
+
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -18,7 +25,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
@@ -164,6 +170,7 @@ private fun renderOriginal(file: OriginalFile, mime: String, page: Int): Origina
     return OriginalPage(image ?: error("无法预览这张图片。"), 1)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun LifeOriginalReader(app: ShadowApp, owner: ProductSession, asset: LifeOriginal,
     cache: OriginalCache, onExport: () -> Unit, onBack: () -> Unit, initialPage: Int = 1,
     onReadPage: ((LibraryAction, Int, Int) -> Unit)? = null) {
@@ -184,41 +191,53 @@ private fun renderOriginal(file: OriginalFile, mime: String, page: Int): Origina
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (e: Exception) { error = (e as? IllegalStateException)?.message ?: "无法预览原件，可尝试保存。" }
     }
-    Column(Modifier.safeDrawingPadding().padding(16.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = onBack) { Text("返回资料") }
-            OutlinedButton(onClick = onExport) { Text("保存原件") }
+    Column(Modifier.safeDrawingPadding().fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LifePageHeading("资料原件", onBack, "返回资料", scroll = null) {
+            TextButton(onClick = onExport) { Text("保存原件") }
         }
-        Text("${asset.mime} · ${(asset.bytes + 1023) / 1024} KB")
-        val current = output
-        when {
-            error != null -> { Text(error.orEmpty()); TextButton(onClick = { attempt++ }) { Text("重试") } }
-            !canPreview -> Text("可保存原件后使用对应应用打开。")
-            current == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            else -> {
-                var zoom by remember(asset.id, page) { mutableFloatStateOf(1f) }
-                var offset by remember(asset.id, page) { mutableStateOf(Offset.Zero) }
-                var viewport by remember { mutableStateOf(IntSize.Zero) }
-                val gesture = rememberTransformableState { factor, move, _ ->
-                    zoom = (zoom * factor).coerceIn(1f, 5f)
-                    val maxX = viewport.width * (zoom - 1f) / 2
-                    val maxY = viewport.height * (zoom - 1f) / 2
-                    offset = Offset((offset.x + move.x).coerceIn(-maxX, maxX), (offset.y + move.y).coerceIn(-maxY, maxY))
-                }
-                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().onSizeChanged { viewport = it }.transformable(gesture)) {
-                    Image(current.bitmap.asImageBitmap(), "原件第 ${page + 1} 页", Modifier.fillMaxSize().graphicsLayer {
-                        scaleX = zoom; scaleY = zoom
-                        translationX = offset.x; translationY = offset.y
-                    })
-                }
-                if (asset.mime == "application/pdf" && onReadPage != null) Row {
-                    TextButton(onClick = { onReadPage(LibraryAction.Position, page + 1, current.pages) }) { Text("保存阅读位置") }
-                    TextButton(onClick = { onReadPage(LibraryAction.Note, page + 1, current.pages) }) { Text("写本页笔记") }
-                }
-                if (current.pages > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { page-- }, enabled = page > 0) { Text("上一页") }
-                    Text("${page + 1} / ${current.pages}")
-                    TextButton(onClick = { page++ }, enabled = page + 1 < current.pages) { Text("下一页") }
+        Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("${asset.mime} · ${(asset.bytes + 1023) / 1024} KB")
+            val current = output
+            when {
+                error != null -> { Text(error.orEmpty()); TextButton(onClick = { attempt++ }) { Text("重试") } }
+                !canPreview -> Text("可保存原件后使用对应应用打开。")
+                current == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                else -> {
+                    var zoom by remember(asset.id, page) { mutableFloatStateOf(1f) }
+                    var offset by remember(asset.id, page) { mutableStateOf(Offset.Zero) }
+                    var viewport by remember { mutableStateOf(IntSize.Zero) }
+                    val gesture = rememberTransformableState { factor, move, _ ->
+                        zoom = (zoom * factor).coerceIn(1f, 5f)
+                        val maxX = viewport.width * (zoom - 1f) / 2
+                        val maxY = viewport.height * (zoom - 1f) / 2
+                        offset = Offset((offset.x + move.x).coerceIn(-maxX, maxX), (offset.y + move.y).coerceIn(-maxY, maxY))
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth().clip(MaterialTheme.shapes.medium)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .onSizeChanged { viewport = it }
+                        .transformable(gesture, canPan = { zoom > 1f })
+                        .pointerInput(asset.id, page) {
+                            detectTapGestures(onDoubleTap = {
+                                zoom = if (zoom > 1f) 1f else 2f
+                                offset = Offset.Zero
+                            })
+                        }) {
+                        Image(current.bitmap.asImageBitmap(), "原件第 ${page + 1} 页", Modifier.fillMaxSize().graphicsLayer {
+                            scaleX = zoom; scaleY = zoom
+                            translationX = offset.x; translationY = offset.y
+                        })
+                    }
+                    if (asset.mime == "application/pdf" && onReadPage != null) Row {
+                        TextButton(onClick = { onReadPage(LibraryAction.Position, page + 1, current.pages) }) { Text("保存阅读位置") }
+                        TextButton(onClick = { onReadPage(LibraryAction.Note, page + 1, current.pages) }) { Text("写本页笔记") }
+                    }
+                    if (current.pages > 1) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { page-- }, enabled = page > 0) { Text("上一页") }
+                        Text("${page + 1} / ${current.pages}", Modifier.weight(1f), textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                        TextButton(onClick = { page++ }, enabled = page + 1 < current.pages) { Text("下一页") }
+                    }
                 }
             }
         }

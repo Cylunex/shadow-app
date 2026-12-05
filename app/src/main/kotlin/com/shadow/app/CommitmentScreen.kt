@@ -1,5 +1,7 @@
 package com.shadow.app
 
+import com.shadow.app.life.DataCaption
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Alignment
 import java.time.LocalDate
@@ -79,7 +81,7 @@ import java.time.ZoneId
                     }
                     val ordered = if (scheduledDay == null) group else group.sortedBy { it.nextCheckAt }
                     items(ordered, key = { it.id }) { item ->
-                        ShadowCard(Modifier.shadowExpansion(), padding = 16.dp) {
+                        ShadowCard(Modifier.shadowExpansion(), onClick = { actionId = item.id }, padding = 16.dp, onClickLabel = "查看事项操作") {
                             WorkStatusPill(when (item.state) { "active" -> "跟进中"; "waiting" -> "等待条件"; "paused" -> "已暂停"; "completed" -> "已完成"; "cancelled" -> "已停止"; else -> item.state })
                             if (item.match.isNotBlank()) Text(item.match, color = MaterialTheme.colorScheme.primary)
                             Text(item.goal, style = MaterialTheme.typography.titleMedium)
@@ -91,7 +93,7 @@ import java.time.ZoneId
                             }
                             if (item.result.isNotBlank()) Text(item.result)
                             if (item.resultTruncated) Text("结果仅显示前 1000 字，可打开关联工作查看。", style = MaterialTheme.typography.bodySmall)
-                            TextButton(onClick = { actionId = item.id }) { Text("查看事项操作") }
+                            DataCaption("查看事项操作")
                         }
                     }
                 }
@@ -123,7 +125,7 @@ import java.time.ZoneId
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("事项操作", style = MaterialTheme.typography.titleLarge)
             Text(when { item.kind == "page_watch" -> "按约定跟踪页面；到期后需在聊天中重新委托。"; item.completion == "user_judgment" -> "是否完成由你判断。"; item.completion == "ongoing" -> "持续跟进，一次工作结束不代表目标完成。"; else -> "完成状态以实际工作交付为准。" }, style = MaterialTheme.typography.bodySmall)
@@ -135,7 +137,9 @@ import java.time.ZoneId
             }
             val actions = item.allowedActions.filter { it in commitmentActions }
             @Composable fun Action(action: String, modifier: Modifier) {
-                AssistantAction(commitmentActionLabel(action), { vm.submitCommitment(item, action) },
+                AssistantAction(commitmentActionLabel(action), {
+                    vm.submitCommitment(item, action) { if (actionId == item.id) actionId = null }
+                },
                     enabled = enabled && pending.none { it.commitmentId == item.id } && (!commitmentNeedsText(action) || text.isNotBlank() && text.length <= 4000),
                     destructive = action == "commitment.cancel", primary = action == "commitment.resume", modifier = modifier)
             }

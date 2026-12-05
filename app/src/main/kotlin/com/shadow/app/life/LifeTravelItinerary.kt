@@ -73,25 +73,29 @@ internal fun travelItinerary(data: TravelData): List<ItineraryEvent> = buildList
 }.sortedWith(compareBy<ItineraryEvent>({ it.day == null }, { it.day }, { it.time == null }, { it.time }))
 
 @Composable internal fun ItineraryLine(time: String?, category: String, title: String, detail: String?, open: (() -> Unit)? = null) {
+    ShadowCard(onClick = open, padding = 12.dp) {
+        ItineraryLineContent(time, category, title, detail)
+    }
+}
+
+@Composable internal fun ItineraryLineContent(time: String?, category: String, title: String, detail: String?) {
     val mark = when (category) {
         "交通", "衔接" -> Mark.Travel
         "预订", "入住", "退房" -> Mark.Investment
         "实际到访", "目的地" -> Mark.Health
         else -> Mark.Life
     }
-    ShadowCard(onClick = open, padding = 12.dp) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            val timeColumn = (64.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale).coerceIn(64.dp, 88.dp)
-            Column(Modifier.width(timeColumn), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                time?.let { Text(it, style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum")) }
-                Surface(color = mark.wash, contentColor = mark.ink, shape = MaterialTheme.shapes.small) {
-                    Text(category, Modifier.padding(horizontal = 7.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium)
-                }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val timeColumn = (64.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale).coerceIn(64.dp, 88.dp)
+        Column(Modifier.width(timeColumn), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            time?.let { Text(it, style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum")) }
+            Surface(color = mark.wash, contentColor = mark.ink, shape = MaterialTheme.shapes.small) {
+                Text(category, Modifier.padding(horizontal = 7.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium)
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                detail?.takeIf(String::isNotBlank)?.let { DataCaption(it) }
-            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            detail?.takeIf(String::isNotBlank)?.let { DataCaption(it) }
         }
     }
 }

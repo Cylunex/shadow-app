@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.sp
 private val light = lightColorScheme(
     background = Color(0xFFF7F6F2), onBackground = Color(0xFF1C1B18),
     surface = Color.White, onSurface = Color(0xFF1C1B18),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF7F6F2),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF9F8F5),
     surfaceContainer = Color(0xFFF2F0EB), surfaceContainerHigh = Color(0xFFEEECE7),
     surfaceContainerHighest = Color(0xFFE7E4DE), surfaceVariant = Color(0xFFEEECE7),
     onSurfaceVariant = Color(0xFF6E6A63), outline = Color(0xFF777269),
@@ -58,7 +58,7 @@ private val light = lightColorScheme(
 private val dark = darkColorScheme(
     background = Color(0xFF111110), onBackground = Color(0xFFECEAE5),
     surface = Color(0xFF1A1917), onSurface = Color(0xFFECEAE5),
-    surfaceContainerLowest = Color(0xFF111110), surfaceContainerLow = Color(0xFF1A1917),
+    surfaceContainerLowest = Color(0xFF111110), surfaceContainerLow = Color(0xFF1E1D1B),
     surfaceContainer = Color(0xFF21201E), surfaceContainerHigh = Color(0xFF262523),
     surfaceContainerHighest = Color(0xFF302E2A), surfaceVariant = Color(0xFF262523),
     onSurfaceVariant = Color(0xFFA39F97), outline = Color(0xFF928D84),

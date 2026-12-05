@@ -25,7 +25,7 @@ private val captureSections = linkedMapOf(
 
 @Composable internal fun CaptureSectionSelector(section: String, select: (String) -> Unit) {
     val main = remember { captureSections.filterKeys { it != "sources" && it != "search" } }
-    ShadowTabs(main, section.takeIf(main::containsKey), select, Modifier.padding(horizontal = 16.dp))
+    ShadowTabs(main, section, select, Modifier.padding(horizontal = 16.dp))
 }
 
 @Composable internal fun CaptureSourceRow(title: String, subtitle: String, icon: ImageVector, open: () -> Unit) {

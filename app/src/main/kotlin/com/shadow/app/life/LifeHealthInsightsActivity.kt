@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+
 import com.shadow.app.ShadowTopAppBar
 
 import com.shadow.app.ShadowEmptyState
@@ -182,6 +184,13 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
             val span = last.toEpochDay() - first.toEpochDay()
             val day = first.plusDays((span * (position.x / size.width).toDouble()).roundToLong().coerceIn(0L, span))
             if (observed.any { it.first == day }) inspect(day)
+        }
+    }.pointerInput(observed, first, last, haptics) {
+        detectHorizontalDragGestures { change, _ ->
+            change.consume()
+            val fraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+            val target = first.toEpochDay() + fraction * (last.toEpochDay() - first.toEpochDay()).toDouble()
+            inspect(observed.minBy { kotlin.math.abs(it.first.toEpochDay() - target) }.first)
         }
     } else Modifier
     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {

@@ -133,7 +133,7 @@ class LifeDiningActivity : ComponentActivity() {
             }) }) { padding ->
                 val body=data
                 val row=rows.firstOrNull()
-                LazyColumn(Modifier.fillMaxSize().padding(padding),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                LazyColumn(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     failure?.let { item { JournalError(it) { refresh++ } } }
                     if(active == null) return@LazyColumn

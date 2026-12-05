@@ -70,8 +70,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
         if (text.length <= 4000) onDiscuss(text) else excerpt = text
     }
     var confirmDiscard by remember(draft?.note?.id) { mutableStateOf(false) }
+    fun leaveEditor() {
+        if (vm.busy || draft == null) return
+        val dirty = draft.original?.let { it != draft.note }
+            ?: (draft.note.title.isNotBlank() || draft.note.body.isNotBlank())
+        if (dirty) confirmDiscard = true else vm.discard()
+    }
     val goBack: (() -> Unit)? = when {
-        draft != null -> ({ if (!vm.busy) confirmDiscard = true })
+        draft != null -> ::leaveEditor
         showSites -> ({
             sites = false
             vm.load()
@@ -129,7 +135,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
                             DropdownMenu(editorMenu, { editorMenu = false }) {
                                 DropdownMenuItem(text = { Text("放弃编辑") }, enabled = !vm.busy, onClick = {
                                     editorMenu = false
-                                    vm.discard()
+                                    leaveEditor()
                                 })
                             }
                         }

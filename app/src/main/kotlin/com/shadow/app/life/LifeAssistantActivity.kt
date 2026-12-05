@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowDateField
+
 import com.shadow.app.ShadowTopAppBar
 
 import com.shadow.app.ShadowEmptyState
@@ -75,7 +77,15 @@ class LifeAssistantActivity:ComponentActivity() {
                     val receipt=m.selectedReceipt
                     val history = rememberLazyListState()
                     val scope = rememberCoroutineScope()
-                    Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+                    var followLatest by rememberSaveable(m.thread) { mutableStateOf(intent.getStringExtra("focusMessage") == null) }
+                    LaunchedEffect(m.thread, m.busy, receipt, followLatest) {
+                        if (m.section == "threads" && m.thread != null && receipt == null && !m.busy && followLatest && m.error == null) {
+                            withFrameNanos { }
+                            history.scrollToItem((history.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+                            followLatest = false
+                        }
+                    }
+                    Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = history, contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                             if(m.busy)item{LinearProgressIndicator(Modifier.fillMaxWidth())}
                             m.error?.let{item{JournalError(it,m::resume)}}
@@ -179,7 +189,7 @@ class LifeAssistantActivity:ComponentActivity() {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ShadowTextField(prompt, { prompt = it }, Modifier.weight(1f), label = { Text("给生活助手发消息") }, maxLines = 3)
-                                Button(onClick = { m.send(prompt) { prompt = "" } },
+                                Button(onClick = { m.send(prompt) { prompt = ""; followLatest = true } },
                                     enabled = prompt.isNotBlank() && !m.busy && !m.uncertain && m.run?.status != "running") { Text("发送") }
                             }
                         }
@@ -200,7 +210,7 @@ private fun assistantResourceName(k:String)=mapOf("meal" to "餐食","purchase" 
     var day by rememberSaveable(m.on){mutableStateOf(m.on)}
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
         if(m.section!="tasks") {
-            ShadowTextField(day,{day=it},Modifier.fillMaxWidth(),label={Text("查看日期")},singleLine=true)
+            ShadowDateField(day, "查看日期", !m.busy, clearable = false) { day = it }
             TextButton(onClick={m.filter(day,m.all)},enabled=!m.busy){Text("按日期查看")}
         }
         ShadowFilterChip(selected = m.all, enabled = !m.busy, onClick = { m.filter(day, !m.all) },

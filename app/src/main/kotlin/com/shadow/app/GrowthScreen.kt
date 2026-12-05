@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,9 +17,18 @@ import androidx.compose.ui.unit.dp
     val growth = state.bot.growth
     val page = growth.page?.takeIf { it.entryId == state.bot.selected }
     // The initial tab follows available material. Selections are scoped to the current persona.
-    var readingChoice by rememberSaveable(state.bot.selected, page?.personaId) { mutableStateOf<Boolean?>(null) }
+    var readingChoice by rememberSaveable(state.bot.selected) { mutableStateOf<Boolean?>(null) }
+    var lastPersona by rememberSaveable(state.bot.selected) { mutableStateOf<String?>(null) }
+    LaunchedEffect(page?.personaId) {
+        if (page != null && lastPersona != page.personaId) {
+            if (lastPersona != null) readingChoice = null
+            lastPersona = page.personaId
+        }
+    }
     val reading = readingChoice ?: (page != null && page.habits.isEmpty() && page.views.isNotEmpty())
-    val list = remember(page, reading) { LazyListState() }
+    val habitsList = key(state.bot.selected, lastPersona) { rememberLazyListState() }
+    val readingList = key(state.bot.selected, lastPersona) { rememberLazyListState() }
+    val list = if (reading) readingList else habitsList
     var expanded by remember(page) { mutableStateOf<Set<Int>>(emptySet()) }
     val canRead = "growth" in state.bot.capabilities && !state.bot.needsLogin && !state.connecting
     val growthItems: LazyListScope.() -> Unit = {
@@ -29,6 +38,7 @@ import androidx.compose.ui.unit.dp
                 Text(error, color = MaterialTheme.colorScheme.error)
                 TextButton(onClick = vm::reloadGrowth, enabled = canRead && !growth.loading) { Text("重试") }
             } }
+            if (page == null && growth.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             if (page == null && growth.error == null && state.bot.syncIssue != null) item { Text("连接暂时不可用，恢复后会重新读取手记。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (page != null) {
                 item {
@@ -55,7 +65,7 @@ import androidx.compose.ui.unit.dp
                         items(group.size, key = { "habit:${group[it].index}" }) { offset ->
                             val (index, habit) = group[offset]
                             ShadowCard(padding = 16.dp) {
-                                Text(habit.text, style = MaterialTheme.typography.titleLarge)
+                                Text(habit.text, style = MaterialTheme.typography.bodyLarge)
                                 if (habit.quote.isNotBlank()) EvidenceExcerpt("你当时说", habit.quote)
                                 AssistantAction("带回聊天补充", { vm.discussGrowth(page, "habit", index) })
                             }
@@ -64,7 +74,7 @@ import androidx.compose.ui.unit.dp
                 } else {
                     if (page.views.isEmpty()) item { ShadowEmptyState(Mark.Library, "暂时没有可回查材料的阅读看法。") }
                     itemsIndexed(page.views, key = { index, _ -> "view:$index" }) { index, view ->
-                        ShadowCard(padding = 16.dp) {
+                        ShadowCard(Modifier.shadowExpansion(), padding = 16.dp) {
                             Text(if (view.maturity == "established") "有多份材料支持" else "初步看法",
                                 style = MaterialTheme.typography.labelMedium, color = Mark.Library.ink)
                             Text(view.topic, style = MaterialTheme.typography.titleLarge)

@@ -1,5 +1,14 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTopAppBar
+import com.shadow.app.BusyMark
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
+
 import com.shadow.app.ShadowDateField
 
 import com.shadow.app.Mark
@@ -196,6 +205,7 @@ class InvestmentCaptureActivity : ComponentActivity() {
         super.onPause()
     }
 
+    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         submissionId = savedInstanceState?.getString("submission")
@@ -206,7 +216,7 @@ class InvestmentCaptureActivity : ComponentActivity() {
         setContent { BotTheme {
             val active = owner
             val capture = pages
-            Surface(Modifier.fillMaxSize()) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 var confirmDiscard by remember(active, capture) { mutableStateOf(false) }
                 if (confirmDiscard && active != null && capture != null) AlertDialog(
                     onDismissRequest = { confirmDiscard = false },
@@ -221,13 +231,24 @@ class InvestmentCaptureActivity : ComponentActivity() {
                 )
                 Column(Modifier.safeDrawingPadding().fillMaxSize().padding(horizontal = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = ::finish, enabled = !saving) { Text(if (page == null) "返回" else "返回来源应用") }
-                        if (active != null && draftVersion != null && submissionId == null && capture != null) {
-                            TextButton(enabled = !saving, onClick = { confirmDiscard = true }) { Text("取消整次采集") }
-                        }
-                    }
-                    Text(scene?.title ?: "投资列表", style = MaterialTheme.typography.headlineSmall)
+                    ShadowTopAppBar(title = {
+                        Text(scene?.title ?: "投资列表", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            autoSize = TextAutoSize.StepBased(12.sp, 20.sp))
+                    },
+                        navigationIcon = {
+                            IconButton(onClick = ::finish, enabled = !saving) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, if (page == null) "返回" else "返回来源应用")
+                            }
+                        },
+                        actions = {
+                            if (active != null && draftVersion != null && submissionId == null && capture != null) {
+                                IconButton(enabled = !saving, onClick = { confirmDiscard = true }) {
+                                    Icon(Icons.Outlined.Delete, "取消整次采集", tint = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        },
+                        windowInsets = WindowInsets(0, 0, 0, 0))
+                    if (capture == null && error == null) BusyMark(Mark.Investment, 28.dp)
                     if (active != null && capture != null) {
                         val key = remember(active, capture) { capture.evidence.command(active).first }
                         val state by remember(active, key) { journal.submission(active, key) }.collectAsState(null)

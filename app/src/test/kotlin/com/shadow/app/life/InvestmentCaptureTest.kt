@@ -167,10 +167,10 @@ class InvestmentCaptureTest {
         val recovered = InvestmentDraftStore(app, reopened, InvestmentScene.Trades)
         ActivityScenario.launch<InvestmentCaptureActivity>(InvestmentCaptureActivity.forDraft(app, reopened, InvestmentScene.Trades)).use {
             await("收存这 2 行")
-            compose.onNodeWithText("取消整次采集").performClick()
+            compose.onNodeWithContentDescription("取消整次采集").performClick()
             compose.onNodeWithText("保留采集").performClick()
             assertNotNull(runBlocking { recovered.read() })
-            compose.onNodeWithText("取消整次采集").performClick()
+            compose.onNodeWithContentDescription("取消整次采集").performClick()
             compose.onNodeWithText("确认取消采集").performClick()
             compose.waitUntil(10000) { runBlocking { recovered.read() } == null }
             assertTrue(runBlocking { AndroidLifeJournalStore(app).submissions(reopened).first() }.isEmpty())

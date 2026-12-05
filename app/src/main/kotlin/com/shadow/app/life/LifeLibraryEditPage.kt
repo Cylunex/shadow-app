@@ -1,5 +1,9 @@
 package com.shadow.app.life
 
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+
 import com.shadow.app.ShadowDateField
 import com.shadow.app.ShadowTabs
 import com.shadow.app.shadowExpansion
@@ -210,15 +214,23 @@ internal fun LifeLibraryPage(
                 Text("这条资料没有正文。", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (article.originals.isNotEmpty()) TextButton(onClick = { section = "sources" }) { Text("查看原件") }
             }
+            if (section == "body" && parts.isNotEmpty() && (canNote || canMark)) item("paragraph-actions-hint") {
+                DataCaption("轻点段落可${when {
+                    canNote && canMark -> "写笔记或标记阅读位置"
+                    canNote -> "写笔记"
+                    else -> "标记阅读位置"
+                }}")
+            }
             if (section == "body") itemsIndexed(parts, key = { _, part -> "text-${part.offset}" }) { index, part ->
                 val selected = actionPart == part.offset
-                val open = if (canNote || canMark) Modifier.clickable(role = Role.Button,
+                val open = if (canNote || canMark) Modifier.clip(MaterialTheme.shapes.small)
+                    .background(if (selected) Mark.Library.wash else Color.Transparent).clickable(role = Role.Button,
                     onClickLabel = if (selected) "收起段落操作" else "段落操作") {
                     actionPart = if (selected) null else part.offset
                 } else Modifier
                 Column(Modifier.shadowExpansion(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     SelectionContainer {
-                        Text(part.text.trimEnd('\r','\n'), open.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge)
+                        Text(part.text.trimEnd('\r','\n'), open.fillMaxWidth().padding(vertical = 4.dp), style = MaterialTheme.typography.bodyLarge)
                     }
                     val end = part.offset + part.text.length
                     if (selected) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

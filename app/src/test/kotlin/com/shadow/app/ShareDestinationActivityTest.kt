@@ -1,37 +1,38 @@
 package com.shadow.app
 
-import android.app.AlertDialog
 import android.app.Application
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
-import android.view.View
-import android.widget.Button
-import android.widget.TextView
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
 import org.junit.Assert.*
+import org.junit.Rule
+import org.robolectric.annotation.GraphicsMode
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowAlertDialog
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w320dp-h640dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ShareDestinationActivityTest {
+    @get:Rule val compose = createEmptyComposeRule()
     @Test fun sharedPageWithCommentaryIsStoredAsANote() {
         assertTrue(isLifeShareLink("https://example.com/生活?q=1"))
         assertFalse(isLifeShareLink("https://example.com/article\n这段文字也要保存。"))
         assertFalse(isLifeShareLink("https://"))
     }
 
-    private fun open(intent: Intent) = Robolectric.buildActivity(ShareDestinationActivity::class.java, intent).setup()
-    private fun dialog(): AlertDialog = ShadowAlertDialog.getLatestAlertDialog()
-    private fun choice(label: String): Button {
-        val matches = ArrayList<View>()
-        dialog().window!!.decorView.findViewsWithText(matches, label, View.FIND_VIEWS_WITH_TEXT)
-        return matches.filterIsInstance<Button>().single { it.text == label }
+    private fun open(intent: Intent) = ActivityScenario.launch<ShareDestinationActivity>(intent)
+
+    private fun ActivityScenario<ShareDestinationActivity>.activity(): ShareDestinationActivity {
+        lateinit var activity: ShareDestinationActivity
+        onActivity { activity = it }
+        return activity
     }
 
     @Test fun selectedTextSurvivesRecreationAndRoutesOnlyAfterSelection() {
@@ -39,38 +40,42 @@ class ShareDestinationActivityTest {
         val incoming = Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
             .putExtra(Intent.EXTRA_PROCESS_TEXT, original).putExtra("bot-entry", "untrusted")
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        val controller = open(incoming).recreate()
-        val activity = controller.get()
-        assertNull(shadowOf(activity).nextStartedActivity)
-        choice("存入我的资料").performClick()
-        val outgoing = shadowOf(activity).nextStartedActivity
-        assertEquals(MainActivity::class.java.name, outgoing.component?.className)
-        assertEquals(activity.packageName, outgoing.component?.packageName)
-        assertEquals(ACTION_COLLECT_TEXT, outgoing.action)
-        assertEquals(original, outgoing.getStringExtra(Intent.EXTRA_TEXT))
-        assertEquals(setOf(Intent.EXTRA_TEXT), outgoing.extras!!.keySet())
-        assertEquals(0, outgoing.flags)
-        assertTrue(activity.isFinishing)
+        open(incoming).use { scenario ->
+            scenario.recreate()
+            val activity = scenario.activity()
+            assertNull(shadowOf(activity).nextStartedActivity)
+            compose.onNodeWithText("存入我的资料").performClick()
+            val outgoing = shadowOf(activity).nextStartedActivity
+            assertEquals(MainActivity::class.java.name, outgoing.component?.className)
+            assertEquals(activity.packageName, outgoing.component?.packageName)
+            assertEquals(ACTION_COLLECT_TEXT, outgoing.action)
+            assertEquals(original, outgoing.getStringExtra(Intent.EXTRA_TEXT))
+            assertEquals(setOf(Intent.EXTRA_TEXT), outgoing.extras!!.keySet())
+            assertEquals(0, outgoing.flags)
+            assertTrue(activity.isFinishing)
+        }
     }
 
     @Test fun longTextKeepsLifeAvailableWithoutTruncatingItAndCancelSendsNothing() {
         val text = "文".repeat(PersonalLibraryFile.maxBody + 1)
         val incoming = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-        val first = open(incoming).get()
-        assertFalse(choice("发给助手").isEnabled)
-        assertFalse(choice("存入我的资料").isEnabled)
-        dialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
-        org.robolectric.shadows.ShadowLooper.idleMainLooper()
-        assertTrue(first.isFinishing)
-        assertNull(shadowOf(first).nextStartedActivity)
-
-        val second = open(incoming).get()
-        choice("收录到 Life").performClick()
-        val outgoing = shadowOf(second).nextStartedActivity
-        assertEquals(LifeShareActivity::class.java.name, outgoing.component?.className)
-        assertEquals(second.packageName, outgoing.component?.packageName)
-        assertEquals(Intent.ACTION_SEND, outgoing.action)
-        assertEquals(text, outgoing.getStringExtra(Intent.EXTRA_TEXT))
+        open(incoming).use { scenario ->
+            val activity = scenario.activity()
+            compose.onNodeWithText("发给助手").assertIsNotEnabled()
+            compose.onNodeWithText("存入我的资料").assertIsNotEnabled()
+            compose.onNodeWithText("取消").performClick()
+            assertTrue(activity.isFinishing)
+            assertNull(shadowOf(activity).nextStartedActivity)
+        }
+        open(incoming).use { scenario ->
+            val activity = scenario.activity()
+            compose.onNodeWithText("收录到 Life").performClick()
+            val outgoing = shadowOf(activity).nextStartedActivity
+            assertEquals(LifeShareActivity::class.java.name, outgoing.component?.className)
+            assertEquals(activity.packageName, outgoing.component?.packageName)
+            assertEquals(Intent.ACTION_SEND, outgoing.action)
+            assertEquals(text, outgoing.getStringExtra(Intent.EXTRA_TEXT))
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -87,38 +92,41 @@ class ShareDestinationActivityTest {
         }
         val granted = setOf(first, second)
         val share = ReceivedShare.read(incoming, granted::contains)
-        val activity = open(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "文")).get()
-        for (target in listOf(ShareTarget.LIFE, ShareTarget.ASSISTANT)) {
-            val outgoing = share.intentFor(activity, target)
-            val expected = if (target == ShareTarget.LIFE) LifeShareActivity::class.java.name else MainActivity::class.java.name
-            assertEquals(expected, outgoing.component?.className)
-            assertEquals(Intent.ACTION_SEND_MULTIPLE, outgoing.action)
-            assertEquals("image/*", outgoing.type)
-            assertEquals("配图说明", outgoing.getStringExtra(Intent.EXTRA_TEXT))
-            assertEquals(listOf(first, second), outgoing.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM))
-            assertEquals(listOf(first, second), (0 until outgoing.clipData!!.itemCount).map { outgoing.clipData!!.getItemAt(it).uri })
-            assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, outgoing.flags)
-            val keys = setOf(Intent.EXTRA_TEXT, Intent.EXTRA_STREAM)
-            if (target == ShareTarget.LIFE) {
-                assertTrue(outgoing.getStringExtra(EXTRA_LIFE_SHARE_BATCH).orEmpty().matches(Regex("[a-f0-9]{32}")))
-                assertEquals(keys + EXTRA_LIFE_SHARE_BATCH, outgoing.extras!!.keySet())
-            } else assertEquals(keys, outgoing.extras!!.keySet())
+        open(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "文")).use { scenario ->
+            val targetActivity = scenario.activity()
+            for (target in listOf(ShareTarget.LIFE, ShareTarget.ASSISTANT)) {
+                val outgoing = share.intentFor(targetActivity, target)
+                val expected = if (target == ShareTarget.LIFE) LifeShareActivity::class.java.name else MainActivity::class.java.name
+                assertEquals(expected, outgoing.component?.className)
+                assertEquals(Intent.ACTION_SEND_MULTIPLE, outgoing.action)
+                assertEquals("image/*", outgoing.type)
+                assertEquals("配图说明", outgoing.getStringExtra(Intent.EXTRA_TEXT))
+                assertEquals(listOf(first, second), outgoing.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM))
+                assertEquals(listOf(first, second), (0 until outgoing.clipData!!.itemCount).map { outgoing.clipData!!.getItemAt(it).uri })
+                assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, outgoing.flags)
+                val keys = setOf(Intent.EXTRA_TEXT, Intent.EXTRA_STREAM)
+                if (target == ShareTarget.LIFE) {
+                    assertTrue(outgoing.getStringExtra(EXTRA_LIFE_SHARE_BATCH).orEmpty().matches(Regex("[a-f0-9]{32}")))
+                    assertEquals(keys + EXTRA_LIFE_SHARE_BATCH, outgoing.extras!!.keySet())
+                } else assertEquals(keys, outgoing.extras!!.keySet())
+            }
+            incoming.removeExtra(Intent.EXTRA_STREAM)
+            incoming.clipData = ClipData.newRawUri("photos", first)
+            val single = ReceivedShare.read(incoming, granted::contains).intentFor(targetActivity, ShareTarget.ASSISTANT)
+            assertEquals(Intent.ACTION_SEND, single.action)
+            assertEquals(first, single.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+            assertThrows(IllegalArgumentException::class.java) { ReceivedShare.read(incoming) { false } }
+            incoming.flags = 0
+            assertThrows(IllegalArgumentException::class.java) { ReceivedShare.read(incoming) { true } }
         }
-        incoming.removeExtra(Intent.EXTRA_STREAM)
-        incoming.clipData = ClipData.newRawUri("photos", first)
-        val single = ReceivedShare.read(incoming, granted::contains).intentFor(activity, ShareTarget.ASSISTANT)
-        assertEquals(Intent.ACTION_SEND, single.action)
-        assertEquals(first, single.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
-        assertThrows(IllegalArgumentException::class.java) { ReceivedShare.read(incoming) { false } }
-        incoming.flags = 0
-        assertThrows(IllegalArgumentException::class.java) { ReceivedShare.read(incoming) { true } }
     }
 
     @Test fun malformedTextTypeOrPrivateFileIsRejectedBeforeChoosing() {
         val wrong = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_TEXT, "文字")
-        val activity = open(wrong).get()
-        assertEquals("文字分享需要文本类型。", dialog().findViewById<TextView>(android.R.id.message).text)
-        assertNull(shadowOf(activity).nextStartedActivity)
+        open(wrong).use { scenario ->
+            compose.onNodeWithText("文字分享需要文本类型。").assertIsDisplayed()
+            assertNull(shadowOf(scenario.activity()).nextStartedActivity)
+        }
 
         wrong.putExtra(Intent.EXTRA_STREAM, Uri.parse("file:///private/item"))
         assertThrows(IllegalArgumentException::class.java) { ReceivedShare.read(wrong) { true } }

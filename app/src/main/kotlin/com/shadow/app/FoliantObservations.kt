@@ -270,7 +270,7 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
         }
     }
     Text(active.label + "走势", style = MaterialTheme.typography.titleMedium)
-    DatedInvestmentChart(history.getValue(active), active.label, active.suffix) {
+    DatedInvestmentChart(history.getValue(active), active.label, active.suffix, skipWeekends = active == FundSeries.Nav) {
         if (active == FundSeries.Nav) it.unitNavText() else it.toPlainString()
     }
 }

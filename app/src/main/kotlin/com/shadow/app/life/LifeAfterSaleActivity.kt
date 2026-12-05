@@ -7,10 +7,11 @@ import com.shadow.app.ShadowEmptyState
 import com.shadow.app.ShadowFilterChip
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.shadow.app.Mark
+import com.shadow.app.ShadowDateField
+import com.shadow.app.shortDay
 
 import com.shadow.app.ShadowTextField
 
-import android.app.DatePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -100,7 +102,7 @@ class LifeAfterSaleActivity : ComponentActivity() {
                             if (model.verified) item { Text("已保存到 Life",color = MaterialTheme.colorScheme.primary) }
                             item { Text(c.product.name,style = MaterialTheme.typography.headlineSmall); Text(c.progress,style = MaterialTheme.typography.titleMedium) }
                             item { MoneySummary(c) }
-                            if (c.returned.isNotEmpty()) item { Text("寄回日期  ${c.returned}") }
+                            if (c.returned.isNotEmpty()) item { Text("寄回日期 · ${shortDay(c.returned) ?: c.returned}") }
                             if (c.note.isNotEmpty()) item { Text(c.note) }
                             item { Button(onClick = model::edit, enabled = !model.busy) { Text("编辑售后与到账分摊") } }
                             item { OutlinedButton(onClick = { launch(LifeDayDetailActivity.intent(this@LifeAfterSaleActivity,owner,
@@ -119,8 +121,8 @@ class LifeAfterSaleActivity : ComponentActivity() {
                                     DayRecordTarget("money","money_entry",refund.id,null))) }) { Text("查看这笔退款") }
                             }
                             if (c.inactive.isNotEmpty()) item { Text("已失效退款的历史分摊",style = MaterialTheme.typography.titleMedium) }
-                            items(c.inactive,key = { "inactive_${it.first}" }) { (id,amount) ->
-                                Text("${lifeMoneyText(amount,c.product.currency)} · $id")
+                            items(c.inactive,key = { "inactive_${it.first}" }) { (_, amount) ->
+                                Text("历史分摊 ${lifeMoneyText(amount, c.product.currency)}")
                             }
                             item { Text("修订记录",style = MaterialTheme.typography.titleMedium) }
                             if (detail.history.isEmpty()) item { Text("服务端暂无修订回执。") }
@@ -209,25 +211,16 @@ private fun LazyListScope.afterSaleForm(model: LifeAfterSaleModel, form: JSONObj
     if (stale) item { JournalError("售后已有新版本，请按最新金额重新填写。",model::reloadDraft) }
     item { ShadowTextField(form.getString("expected"),{ if (it.length <= 25) model.change("expected",it) },Modifier.fillMaxWidth(),enabled = enabled,
         singleLine = true,label = { Text("预计退款（$currency）") },keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)) }
-    item {
-        val context = LocalContext.current
-        val date = form.getString("returned")
-        Text("寄回日期",style = MaterialTheme.typography.labelLarge)
-        OutlinedButton(onClick = {
-            val d = date.takeIf(String::isNotBlank)?.let(LocalDate::parse) ?: LocalDate.now()
-            DatePickerDialog(context,{ _,y,m,day -> model.change("returned",LocalDate.of(y,m+1,day).toString()) },d.year,d.monthValue-1,d.dayOfMonth).show()
-        },enabled = enabled) { Text(date.ifBlank { "选择日期" }) }
-        if (date.isNotBlank()) TextButton(onClick = { model.change("returned","") },enabled = enabled) { Text("清除寄回日期") }
-    }
+    item { ShadowDateField(form.getString("returned"), "寄回日期", enabled) { model.change("returned", it) } }
     item { ShadowTextField(form.getString("note"),{ if (it.length <= 2000) model.change("note",it) },Modifier.fillMaxWidth(),
         enabled = enabled,label = { Text("售后备注") }) }
     if (source == null) item { Text("保存售后单后，可分配这笔购买已到账的退款。") }
     else {
         item { Text("分配已到账退款",style = MaterialTheme.typography.titleMedium) }
         if (source.refunds.isEmpty()) item { Text("原购买暂无已关联的到账退款。") }
-        items(source.refunds,key = { it.id }) { row ->
+        itemsIndexed(source.refunds, key = { _, row -> row.id }) { index, row ->
             val delta = form.getJSONObject("changes")
-            Text("到账 ${lifeMoneyText(row.total,currency)} · ${row.id}")
+            Text("第 ${index + 1} 笔 · 到账 ${lifeMoneyText(row.total, currency)}")
             ShadowTextField(if (delta.has(row.id)) delta.getString(row.id) else row.allocated.toBigDecimal().stripTrailingZeros().toPlainString(),
                 { if (it.length <= 25) model.allocate(row.id,it) },Modifier.fillMaxWidth(),enabled = enabled,singleLine = true,
                 label = { Text("分给本案的金额") },supportingText = { Text("本案最多可用 ${lifeMoneyText(row.available.toBigDecimal().max(java.math.BigDecimal.ZERO).toPlainString(),currency)}") },

@@ -48,7 +48,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.Modifier
@@ -214,11 +213,7 @@ import androidx.compose.ui.text.input.VisualTransformation
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
     val shape = MaterialTheme.shapes.small
-    val fill = when {
-        isError -> colors.errorContainer
-        colors.surface.luminance() < .4f -> colors.background
-        else -> colors.surfaceContainerLow
-    }
+    val fill = if (isError) colors.errorContainer else colors.surfaceContainer
     val edge by animateColorAsState(when {
         isError -> colors.error
         focused -> colors.primary

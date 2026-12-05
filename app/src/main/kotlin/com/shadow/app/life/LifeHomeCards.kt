@@ -92,7 +92,9 @@ internal fun homeTodayCards(data:JSONObject,day:LocalDate):Map<HomeSection,HomeC
                     energy?.let { value -> (if (complete) "有依据的能量" else "已知能量 · 部分缺失") to "$value kcal" }))
         } ?: denied),
         HomeSection.Devices to (health?.let{h->
-            val issues=h.getJSONArray("sync_issues").mealRows().map{r->HomeLine(r.getString("source_type")+" · "+r.getString("permission_state"))}
+            val issues = h.getJSONArray("sync_issues").mealRows().map { row ->
+                HomeLine(syncLabel(row.getString("source_type")) + " · " + syncLabel(row.getString("permission_state")))
+            }
             HomeCard(if(issues.isEmpty())"服务端没有报告设备同步问题。" else "有 "+issues.size+" 个数据源需要检查。",issues)
         } ?: denied))
 }

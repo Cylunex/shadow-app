@@ -225,8 +225,10 @@ internal fun LifeWorkspaceContent(
             }
             val scroll = key(title) { TopAppBarDefaults.pinnedScrollBehavior() }
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column(Modifier.fillMaxSize().safeDrawingPadding().nestedScroll(scroll.nestedScrollConnection)) {
-                    LifePageHeading(title, ::back, scroll = scroll) {
+                val insets = WindowInsets.safeDrawing
+                Column(Modifier.fillMaxSize().windowInsetsPadding(insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                    .nestedScroll(scroll.nestedScrollConnection)) {
+                    LifePageHeading(title, ::back, scroll = scroll, windowInsets = insets.only(WindowInsetsSides.Top)) {
                         if (onHome && onSearch != null) IconButton(onClick = onSearch) {
                             Icon(Icons.Outlined.Search, "搜索生活记录")
                         }

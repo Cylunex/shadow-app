@@ -29,7 +29,7 @@ import java.time.LocalDate
     }
     val adding = draft.action == KitchenAction.Build || draft.action == KitchenAction.Recipe
     var choices by remember { mutableStateOf(false) }
-    LazyColumn(contentPadding = PaddingValues(16.dp),verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.imePadding(), contentPadding = PaddingValues(16.dp),verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text(draft.action.label,style = MaterialTheme.typography.headlineSmall) }
         when (draft.action) {
             KitchenAction.Plan -> {

@@ -162,7 +162,7 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                     ShadowCard(padding = 12.dp) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f)) {
-                                ItineraryLine(stop.travelText("starts_at")?.let { java.time.Instant.parse(it).atZone(data.zone).format(itineraryTime) },
+                                ItineraryLineContent(stop.travelText("starts_at")?.let { java.time.Instant.parse(it).atZone(data.zone).format(itineraryTime) },
                                     "停留 ${index + 1}", stop.getString("title"), stop.travelText("note"))
                             }
                             if (place != null || canVisit || editable || canConnect) Box {
@@ -313,11 +313,11 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
             }
         }
     }
-    LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
+    LazyColumn(Modifier.imePadding(), contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
         item{Text(edit.title,style=MaterialTheme.typography.headlineSmall)}
         if(!form.has("editStop") && edit in setOf(TravelEdit.Trip,TravelEdit.CorrectTrip,TravelEdit.Day,TravelEdit.Diary,TravelEdit.Segment,TravelEdit.Destination))item{
-            JournalDateSelector(LocalDate.parse(form.getString("date")),{date->
-                val d=date.toString()
+            val label = if (edit in setOf(TravelEdit.Trip, TravelEdit.CorrectTrip)) "开始日期" else "日期"
+            ShadowDateField(form.getString("date"), label, clearable = false) { d ->
                 if(edit==TravelEdit.CorrectTrip || data.trip==null || d>=data.trip!!.getString("starts_on") && d<=data.trip!!.getString("ends_on")){
                     val f=JSONObject(form.toString()).put("date",d)
                     if(edit==TravelEdit.Day){val base=data.day(d);f.put("base",base?.getString("id")).put("revision",base?.getInt("revision"))}
@@ -325,7 +325,7 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                     if(edit==TravelEdit.Destination)f.put("revision",data.rows("destinations").find{it.getString("on_date")==d}?.travelText("revision"))
                     model.set(f)
                 }
-            },false)
+            }
         }
         when(edit){
             TravelEdit.Ticket->item{val t=form.getJSONObject("ticket");Text(t.getString("quote"));Text("将登记为私人预订。票面金额仅作为凭证内容。")}

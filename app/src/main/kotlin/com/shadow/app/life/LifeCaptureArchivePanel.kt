@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowDateField
+import com.shadow.app.ShadowCheckRow
+
 import com.shadow.app.ShadowTextField
 
 import android.app.Application
@@ -77,9 +80,9 @@ internal data class CaptureFilePickers(val out:(String)->Unit,val open:()->Unit)
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
         if("life.capture_export" in caps){
             TravelHeading("导出采集材料")
-            ShadowTextField(from,{from=it},label={Text("开始日期 YYYY-MM-DD")},singleLine=true)
-            ShadowTextField(until,{until=it},label={Text("结束日期（含当天）")},singleLine=true)
-            Row(verticalAlignment=Alignment.CenterVertically){Checkbox(originals,{originals=it});Text("包含可见的原音与截图")}
+            ShadowDateField(from, "开始日期", !model.busy, clearable = false) { from = it }
+            ShadowDateField(until, "结束日期（含当天）", !model.busy, clearable = false) { until = it }
+            ShadowCheckRow("包含可见的原音与截图", originals, { originals = it }, enabled = !model.busy)
             Button(enabled=!model.busy&&valid,onClick={model.range(requireNotNull(start),requireNotNull(end),originals);pickers.out("shadow-capture-$from.zip")}){Text("选择归档保存位置")}
         }
         if(caps.any{it in setOf("life.restore_activities","life.restore_recording","life.restore_screenshot")}){

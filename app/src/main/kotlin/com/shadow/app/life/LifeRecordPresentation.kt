@@ -74,11 +74,12 @@ internal fun recordKindTitle(kind: String) = when (kind) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun LifePageHeading(title: String, back: () -> Unit, backLabel: String = "返回",
-    scroll: TopAppBarScrollBehavior?, actions: @Composable RowScope.() -> Unit = {},
+    scroll: TopAppBarScrollBehavior?, windowInsets: WindowInsets = WindowInsets(0, 0, 0, 0),
+    actions: @Composable RowScope.() -> Unit = {},
 ) {
     ShadowTopAppBar(title = { Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, backLabel) } },
-        actions = actions, windowInsets = WindowInsets(0, 0, 0, 0), scrollBehavior = scroll)
+        actions = actions, windowInsets = windowInsets, scrollBehavior = scroll)
 }
 
 @Composable internal fun DataCaption(text: String) {

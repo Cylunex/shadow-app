@@ -121,13 +121,13 @@ import java.time.format.DateTimeFormatter
                 val zone=ZoneId.of(d.getString("time_zone"))
                 var time by rememberSaveable {mutableStateOf(LocalDateTime.now(zone).format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")))}
                 var score by rememberSaveable {mutableStateOf("")};var note by rememberSaveable {mutableStateOf("")};var err by remember {mutableStateOf<String?>(null)}
-                ShadowLocalDateTimeField(time, "进展", zone = zone) { time = it }
+                ShadowLocalDateTimeField(time, "进展", enabled = editable, zone = zone) { time = it }
                 ReviewScore("程度", score, editable) { score = it }
-                ShadowTextField(note,{note=it.take(200)},Modifier.fillMaxWidth(),label={Text("进展说明（可选）")})
+                ShadowTextField(note,{note=it.take(200)},Modifier.fillMaxWidth(),enabled = editable,label={Text("进展说明（可选）")})
                 err?.let { Text(it,color=MaterialTheme.colorScheme.error) }
-                Row {
-                    TextButton(onClick={adding=false}) {Text("取消")}
-                    OutlinedButton(onClick={
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick={adding=false}, enabled = editable) {Text("取消")}
+                    OutlinedButton(enabled = editable, onClick={
                         try {val added=episodePoint(time,zone,score,note);model.change{it.getJSONArray("points").put(added)}; adding=false}
                         catch(e:Exception){err=e.message}
                     }){Text("加入进展")}

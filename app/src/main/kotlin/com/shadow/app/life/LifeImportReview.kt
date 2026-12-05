@@ -1,5 +1,13 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCheckRow
+import com.shadow.app.ShadowDateField
+import com.shadow.app.ShadowLocalDateTimeField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import java.time.LocalDate
+import java.time.ZoneId
+
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 
@@ -125,17 +133,36 @@ internal fun ImportCandidatePage(m: LifeImportModel,b: ImportBatch,r: ImportCand
         TextButton(onClick={ editing=!editing }) { Text(if(editing) "收起更正" else "更正候选字段") }
         if(editing) {
             ImportChoice("收支类型",value("entry_type"),importKinds) { set("entry_type",it) }
-            for ((k,label) in listOf("amount" to "人民币金额","occurred_on" to "交易日期（年-月-日）","time_zone" to "交易时区","occurred_at" to "交易时刻（可空）","category" to "分类","counterparty" to "交易对方","note" to "交易备注")) {
-                ShadowTextField(value(k),{ set(k,it) },Modifier.fillMaxWidth(),label={ Text(label) },singleLine=k!="note")
+            ShadowTextField(value("amount"), { set("amount", it) }, Modifier.fillMaxWidth(), label = { Text("人民币金额") },
+                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), enabled = !m.busy)
+            ShadowDateField(value("occurred_on"), "交易日期", !m.busy, clearable = false) { set("occurred_on", it) }
+            ShadowTextField(value("time_zone"), { set("time_zone", it) }, Modifier.fillMaxWidth(), label = { Text("交易时区") },
+                singleLine = true, enabled = !m.busy)
+            val zone = runCatching { ZoneId.of(value("time_zone")) }.getOrNull()
+            if (zone != null) {
+                ShadowLocalDateTimeField(value("occurred_at"), "交易", !m.busy, zone,
+                    fallbackDate = runCatching { LocalDate.parse(value("occurred_on")) }.getOrDefault(LocalDate.now(zone)),
+                    chooseOffset = true, dateFieldLabel = "交易时刻所属日期") { stamp ->
+                    if (stamp.isEmpty()) set("occurred_at", "")
+                    else {
+                        val time = runCatching { personalTime(stamp, zone) }.getOrNull()
+                        set("occurred_at", time ?: stamp)
+                    }
+                }
+            }
+            for ((key, label) in listOf("category" to "分类", "counterparty" to "交易对方", "note" to "交易备注")) {
+                ShadowTextField(value(key), { set(key, it) }, Modifier.fillMaxWidth(), label = { Text(label) },
+                    singleLine = key != "note", enabled = !m.busy)
             }
             if(value("currency")!="CNY" || "unsupported_currency" in r.issues) {
-                Row { Checkbox(checked=edits.importText("currency")=="CNY",onCheckedChange={ c -> if(c) set("currency","CNY") else changes=JSONObject(changes).also { it.remove("currency") }.toString() })
-                    Text("我已核对人民币折算金额",Modifier.padding(top=12.dp)) }
+                ShadowCheckRow("我已核对人民币折算金额", edits.importText("currency") == "CNY", { checked ->
+                    if (checked) set("currency", "CNY")
+                    else changes = JSONObject(changes).also { it.remove("currency") }.toString()
+                }, enabled = !m.busy)
             }
             ImportChoice("支付方式",value("payment_method"),importPayments) { set("payment_method",it) }
-            if(value("entry_type") in setOf("expense","income")) Row {
-                Checkbox(checked=rememberRule,onCheckedChange={ rememberRule=it })
-                Text("记住适用于同一交易对方的更正规则",Modifier.padding(top=12.dp))
+            if (value("entry_type") in setOf("expense", "income")) {
+                ShadowCheckRow("记住适用于同一交易对方的更正规则", rememberRule, { rememberRule = it }, enabled = !m.busy)
             }
         }
         if(value("entry_type")=="refund") {

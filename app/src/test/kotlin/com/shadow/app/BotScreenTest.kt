@@ -617,10 +617,9 @@ class BotScreenTest {
         compose.onNode(hasRefreshAction("刷新记忆")).assertExists()
         compose.onNodeWithContentDescription("刷新记忆").assertIsDisplayed().assertIsEnabled()
         screenshot("memory-search-320")
-        compose.onNodeWithText("类型 · 偏好").performClick()
-        compose.onNodeWithText("虚构情境").assertIsDisplayed()
-        compose.onNodeWithText("虚构情境").performClick()
-        compose.onNodeWithText("清除类型").performClick()
+        compose.onNode(hasText("偏好") and isSelected()).assertIsDisplayed()
+        compose.onNodeWithText("虚构情境").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("全部类型").performScrollTo().assertIsDisplayed().performClick()
         compose.onNode(hasSetTextAction() and hasText("茶")).assertExists()
     }
     @Test fun memoryEmptyAndLegacyStatesAreExplicit() {

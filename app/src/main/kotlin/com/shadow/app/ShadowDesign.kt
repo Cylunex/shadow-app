@@ -100,6 +100,8 @@ internal enum class Mark(private val tone: DomainTone, val path: String) {
     Travel(DomainTone.Investment, "M19 10Q19 14 12 21Q5 14 5 10A7 7 0 1 1 19 10Z M14 9A2 2 0 1 1 10 9A2 2 0 1 1 14 9Z"),
     Quick(DomainTone.Neutral, "M5 16L16 5L20 9L9 20L4 21Z M14 7L18 11"),
     More(DomainTone.Neutral, "M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z"),
+    Clock(DomainTone.Neutral, "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12Z M12 7V12L15 14"),
+    Archive(DomainTone.Neutral, "M3 4H21V8H3Z M5 8V20H19V8 M10 12H14"),
     Calendar(DomainTone.Neutral, "M5 4H19Q21 4 21 6V19Q21 21 19 21H5Q3 21 3 19V6Q3 4 5 4Z M7.5 2V6 M16.5 2V6 M3 9H21 M8 14H16"),
     List(DomainTone.Neutral, "M8 5H21 M8 12H21 M8 19H21 M3 5H3.4 M3 12H3.4 M3 19H3.4"),
     Settings(DomainTone.Neutral, "M10 3H14L14.7 5.6L16.3 6.6L19 5.9L21 9.4L19.1 11.3V12.7L21 14.6L19 18.1L16.3 17.4L14.7 18.4L14 21H10L9.3 18.4L7.7 17.4L5 18.1L3 14.6L4.9 12.7V11.3L3 9.4L5 5.9L7.7 6.6L9.3 5.6Z M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z");
@@ -194,7 +196,7 @@ internal fun Modifier.shadowExpansion() = animateContentSize(
 }
 
 @Composable internal fun ShadowRow(mark: Mark, title: String, note: String = "", value: String = "", status: String? = null,
-    titleMaxLines: Int = 1, statusActive: Boolean = true, open: (() -> Unit)? = null) {
+    titleMaxLines: Int = 1, statusActive: Boolean = true, disclose: Boolean = true, open: (() -> Unit)? = null) {
     val action = if (open != null) Modifier.clip(MaterialTheme.shapes.medium)
         .clickable(role = Role.Button, onClick = open) else Modifier
     Row(Modifier.fillMaxWidth().then(action).heightIn(min = 48.dp).padding(vertical = 5.dp),
@@ -213,7 +215,7 @@ internal fun Modifier.shadowExpansion() = animateContentSize(
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
         }
-        if (open != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
+        if (open != null && disclose) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
     }
 }
 

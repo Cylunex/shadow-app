@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTimeField
+import com.shadow.app.ShadowSwitchRow
+
 import com.shadow.app.ShadowTopAppBar
 
 import com.shadow.app.ShadowEmptyState
@@ -360,8 +363,9 @@ class LifeInboxActivity : ComponentActivity() {
                 }
             }
         }
-        ShadowRefresh(state.busy && account != null, onRefresh, "刷新提醒", Modifier.fillMaxSize().padding(padding),
-            enabled = account != null) {
+        ShadowRefresh(state.busy && account != null && !settingsVisible, onRefresh, "刷新提醒",
+            Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(),
+            enabled = account != null && !settingsVisible) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp), content = entries)
         }
@@ -455,20 +459,13 @@ class LifeInboxActivity : ComponentActivity() {
             var start by rememberSaveable(shown.start) { mutableStateOf(shown.start.orEmpty()) }
             var end by rememberSaveable(shown.end) { mutableStateOf(shown.end.orEmpty()) }
             val editable = pending == null && !busy
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("生活提醒", Modifier.weight(1f))
-                Switch(enabled, onCheckedChange = { enabled = it }, enabled = editable)
-            }
+            ShadowSwitchRow("生活提醒", enabled, { enabled = it }, enabled = editable)
             Text("静默时段 · ${shown.zone}", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ShadowTextField(start, { start = it }, Modifier.weight(1f), enabled = editable,
-                    singleLine = true, label = { Text("开始") }, placeholder = { Text("22:30") })
-                ShadowTextField(end, { end = it }, Modifier.weight(1f), enabled = editable,
-                    singleLine = true, label = { Text("结束") }, placeholder = { Text("07:00") })
-            }
+            ShadowTimeField(start, "开始", enabled = editable) { start = it }
+            ShadowTimeField(end, "结束", enabled = editable) { end = it }
             val next = shown.copy(enabled = enabled, start = start.trim().ifEmpty { null }, end = end.trim().ifEmpty { null })
             val valid = runCatching { next.input() }.isSuccess
-            if (!valid) Text("请填写两个 HH:mm 时间，或同时留空。", color = MaterialTheme.colorScheme.error)
+            if (!valid) Text("请选择开始和结束时间，或清除两项以关闭静默时段。", color = MaterialTheme.colorScheme.error)
             when (pending?.receipt) {
                 null -> Button(onClick = { save(next) }, enabled = editable && valid && next != value) { Text("保存设置") }
                 ReadReceipt.Waiting -> Text("提醒设置已保存在本机，等待同步")

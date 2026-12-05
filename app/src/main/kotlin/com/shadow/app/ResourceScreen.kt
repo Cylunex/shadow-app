@@ -1,5 +1,7 @@
 package com.shadow.app
 
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+
 import com.shadow.app.life.decimalText
 
 import androidx.compose.foundation.Canvas
@@ -41,6 +43,7 @@ import android.content.Intent
 import java.time.LocalDate
 import java.text.NumberFormat
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun ResourceScreen(state: ScreenState, vm: BotViewModel, ref: ResourceRef, onBack: () -> Unit, invalidateList: () -> Unit = {}) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val directory = state.bot.projectDirectory
@@ -143,13 +146,15 @@ internal fun ResourcePage.librarySummary(): String = buildList {
 }.joinToString("\n")
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun ResourceHeader(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
+@Composable private fun ResourceHeader(title: String, onBack: () -> Unit,
+    scroll: TopAppBarScrollBehavior? = null, actions: @Composable RowScope.() -> Unit = {},
+) {
     ShadowTopAppBar(title = { Text(title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
-        actions = actions, windowInsets = WindowInsets(0))
+        actions = actions, windowInsets = WindowInsets(0), scrollBehavior = scroll)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable internal fun ResourcePageContent(page: ResourcePage, canShare: Boolean, onShare: () -> Unit,
     onRefresh: () -> Unit, onCollect: (String) -> Unit, onOpenLife: (() -> Unit)? = null,
     openingLife: Boolean = false, openError: String? = null, reader: (@Composable () -> Unit)? = null, onBack: () -> Unit) {
@@ -162,8 +167,9 @@ internal fun ResourcePage.librarySummary(): String = buildList {
     }
     val tradeTime = page.fields.firstOrNull { page.ref.kind == "foliant.trade" && it.label == "成交时间" }
     val amount = page.fields.firstOrNull { it.label in setOf("成交金额", "金额", "实际支付", "总额") }
-    Column(Modifier.fillMaxSize()) {
-        ResourceHeader(page.ref.label, onBack) {
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
+        ResourceHeader(page.ref.label, onBack, scroll = scroll) {
             Box {
                 IconButton(onClick = { actions = true }) { Icon(Icons.Outlined.MoreVert, "更多操作") }
                 DropdownMenu(actions, { actions = false }) {
@@ -221,15 +227,13 @@ internal fun ResourcePage.librarySummary(): String = buildList {
             if (page.foods.isNotEmpty()) {
                 item { Text("食物明细 · ${page.foods.size}", style = MaterialTheme.typography.titleMedium) }
                 items(page.foods) { food ->
-                    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ShadowCard(padding = 14.dp) {
                             SelectionContainer { Text(food.name, style = MaterialTheme.typography.titleMedium) }
                             if (food.detail.isNotBlank()) SelectionContainer {
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     food.detail.split(" · ").forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
                                 }
                             }
-                        }
                     }
                 }
             }
@@ -238,7 +242,8 @@ internal fun ResourcePage.librarySummary(): String = buildList {
                     Text("每日测量", style = MaterialTheme.typography.titleMedium)
                     page.points.asReversed().forEachIndexed { index, point ->
                         if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(shortDay(point.date.toString()).orEmpty(), Modifier.weight(1f))
                             Text("${point.weightText()} kg", style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"))
                         }
@@ -313,8 +318,8 @@ private fun ResourcePoint.weightText(): String = NumberFormat.getNumberInstance(
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(first.date.toString(), style = MaterialTheme.typography.labelSmall)
-            if (first != last) Text(last.date.toString(), style = MaterialTheme.typography.labelSmall)
+            Text(shortDay(first.date.toString()) ?: first.date.toString(), style = MaterialTheme.typography.labelSmall)
+            if (first != last) Text(shortDay(last.date.toString()) ?: last.date.toString(), style = MaterialTheme.typography.labelSmall)
         }
     }
 }

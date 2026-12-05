@@ -1,7 +1,12 @@
 package com.shadow.app.life
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.shadow.app.ShadowCard
+
 import android.media.MediaPlayer
-import android.os.Build
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.lifecycle.Lifecycle
@@ -46,15 +51,16 @@ internal suspend fun <T> useLifeOriginal(app:ShadowApp, owner:ProductSession, as
     val asset = row.opt("asset_version_id") as? String
     if (asset == null) { Text("原录音已不可用"); return }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var playing by remember(row) { mutableStateOf(false) }
-    var error by remember(row) { mutableStateOf<String?>(null) }
+    var request by remember(row, owner) { mutableStateOf<Long?>(null) }
+    var progress by remember(row, owner) { mutableStateOf<Float?>(null) }
+    var error by remember(row, owner) { mutableStateOf<String?>(null) }
     DisposableEffect(lifecycle,row) {
-        val stop = LifecycleEventObserver { _,event -> if (event == Lifecycle.Event.ON_PAUSE) playing = false }
+        val stop = LifecycleEventObserver { _,event -> if (event == Lifecycle.Event.ON_PAUSE) request = null }
         lifecycle.addObserver(stop)
         onDispose { lifecycle.removeObserver(stop) }
     }
-    LaunchedEffect(playing,owner,row) {
-        if (!playing) return@LaunchedEffect
+    LaunchedEffect(request, owner, row) {
+        val started = request ?: return@LaunchedEffect
         val player = MediaPlayer()
         try {
             useLifeOriginal(app,owner,asset,512L*1024*1024) { tmp -> player.setDataSource(tmp.contents.fd); player.prepare() }
@@ -64,19 +70,44 @@ internal suspend fun <T> useLifeOriginal(app:ShadowApp, owner:ProductSession, as
             val ready = CompletableDeferred<Unit>()
             player.setOnSeekCompleteListener { ready.complete(Unit) }
             if (start > 0) {
-                if (Build.VERSION.SDK_INT >= 26) player.seekTo(start.toLong(),MediaPlayer.SEEK_CLOSEST) else player.seekTo(start)
+                player.seekTo(start.toLong(), MediaPlayer.SEEK_CLOSEST)
                 withTimeout(8000) { ready.await() }
             }
             app.checkLifeAccount(owner)
+            val stopAt = minOf(end, player.duration)
             player.start()
-            while (player.isPlaying && player.currentPosition < end) {
-                delay((end-player.currentPosition).toLong().coerceIn(1,200))
+            progress = 0f
+            while (player.isPlaying && player.currentPosition < stopAt) {
+                val position = player.currentPosition
+                progress = ((position - start).toFloat() / (stopAt - start)).coerceIn(0f, 1f)
+                delay((stopAt - position).toLong().coerceIn(1, 200))
                 app.checkLifeAccount(owner)
             }
         } catch (cancel:CancellationException) { throw cancel }
         catch (e:Exception) { error = e.message ?: "无法播放精选录音。" }
-        finally { player.release(); playing = false }
+        finally {
+            player.release()
+            if (request == started) request = null
+        }
     }
-    OutlinedButton(onClick = { error = null; playing = !playing }) { Text(if (playing) "停止播放" else "播放选段") }
+    ShadowCard(padding = 12.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(when {
+                request == null -> "原音选段"
+                progress == null -> "正在校验原音…"
+                else -> "正在播放"
+            }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            TextButton(onClick = {
+                error = null
+                progress = null
+                request = if (request == null) System.nanoTime() else null
+            }) { Text(if (request == null) "播放选段" else "停止播放") }
+        }
+        if (request != null) {
+            val position = progress
+            if (position == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else LinearProgressIndicator(progress = { position }, modifier = Modifier.fillMaxWidth())
+        }
+    }
     error?.let { Text(it,color = MaterialTheme.colorScheme.error) }
 }

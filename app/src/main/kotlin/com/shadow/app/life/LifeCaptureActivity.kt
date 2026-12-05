@@ -1,5 +1,9 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowTimeField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+
 import com.shadow.app.ShadowSwitchRow
 
 import com.shadow.app.ShadowEmptyState
@@ -92,7 +96,14 @@ class LifeCaptureActivity:ComponentActivity(){
                 Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
                     Text(model.edit?.label ?: when (model.target?.kind) {
-                        "recording" -> "录音详情"; "activity_capture" -> "活动来源"; "capture_order" -> "订单来源"; else -> "采集工作区"
+                        "recording" -> "录音详情"
+                        "activity_capture" -> "活动来源"
+                        "capture_order" -> "订单来源"
+                        else -> when (section.takeIf { showSections }) {
+                            "sources" -> "采集来源"
+                            "search" -> "搜索来源"
+                            else -> "采集工作区"
+                        }
                     }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     if (showSections) {
                         if (section != "sources") IconButton(onClick = { selectSection("sources") }) {
@@ -106,7 +117,7 @@ class LifeCaptureActivity:ComponentActivity(){
                     }
                 }
                 val owner = model.owner
-                if (showSections) CaptureSectionSelector(section, ::selectSection)
+                if (showSections && section !in setOf("sources", "search")) CaptureSectionSelector(section, ::selectSection)
                 if (!sourceSettings || owner == null) {
                     if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     model.issue?.let { issue ->
@@ -436,7 +447,10 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
     val f=model.fields
     fun set(key:String,value:Any){model.set(JSONObject(f.toString()).put(key,value))}
     @Composable fun field(key:String,label:String,enabled:Boolean=true){
-        ShadowTextField(f.travelText(key).orEmpty(),{set(key,it)},Modifier.fillMaxWidth(),enabled=enabled,label={Text(label)})
+        ShadowTextField(if (f.isNull(key)) "" else f.optString(key), { set(key, it) }, Modifier.fillMaxWidth(),
+            enabled = enabled, label = { Text(label) },
+            keyboardOptions = KeyboardOptions(keyboardType = if (key in setOf("minutes", "daily_audio_minutes",
+                "daily_screenshots", "audio_keep_days", "screen_keep_days")) KeyboardType.Number else KeyboardType.Text))
     }
     @Composable fun toggle(key:String,label:String,enabled:Boolean=true){
         ShadowSwitchRow(label, f.optBoolean(key), { value ->
@@ -481,7 +495,13 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                 model.owner?.let{CaptureProjectPicker(model,it,f.travelText("project_id").orEmpty()){id->set("project_id",id)}}
                 if(f.has("id"))toggle("active","启用目标")
             }
-            CaptureEdit.Manual->item{field("title","活动名称");field("time","结束时间 HH:mm");field("minutes","持续分钟数")}
+            CaptureEdit.Manual -> item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    field("title", "活动名称")
+                    ShadowTimeField(f.optString("time"), "结束时间", clearable = false) { set("time", it) }
+                    field("minutes", "持续分钟数")
+                }
+            }
             CaptureEdit.Expense->item{Text("将按当前账号可核对的付款金额、时间与交易身份补记消费。同一付款已有记录时会复用。")}
             CaptureEdit.Policy->item{
                 toggle("process_recordings","处理录音");toggle("process_screenshots","处理截图")

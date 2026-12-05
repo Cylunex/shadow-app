@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.shortDay
+
 import com.shadow.app.ShadowEmptyState
 
 import com.shadow.app.ShadowCard
@@ -87,13 +89,15 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
                         for (nap in main.reviewRows("naps")) {
                             val duration = asleepMinutes(nap)?.let { "入睡时长" to "$it 分钟" }
                                 ?: ("记录时段" to "${nap.getInt("total_minutes")} 分钟")
-                            InsightFactCard("小睡", nap.getString("source_type"), listOf(duration)) { record("sleep_session", nap.getString("id")) }
+                            InsightFactCard("小睡", syncLabel(nap.getString("source_type")), listOf(duration)) { record("sleep_session", nap.getString("id")) }
                         }
                     }else{
                         val activity=data?.optJSONObject("activity")
                         val summary=activity?.readings(Triple("steps","步数","步"),Triple("active_minutes","活跃","分钟"),Triple("calories_kcal","活动消耗","kcal")).orEmpty()
                         if (summary.isEmpty()) Text("没有活动汇总") else LifeMetricGrid(summary)
-                        activity?.optJSONObject("steps_reconciliation")?.reviewText("selected_origin")?.let{Text("步数来源 $it")}
+                        activity?.optJSONObject("steps_reconciliation")?.reviewText("selected_origin")?.let {
+                            Text("步数来源 · ${syncLabel(it)}")
+                        }
                         activity?.reviewText("calories_source")?.let{Text("能量来源 "+mapOf("device_summary" to "设备汇总","workout_sum" to "训练合计","equal" to "设备与训练合计一致").getOrDefault(it,it))}
                         data?.optJSONObject("sleep")?.let { main ->
                             val duration = asleepMinutes(main)?.let { "入睡时长" to "$it 分钟" }
@@ -171,17 +175,40 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
         val curr=wellness.getJSONObject("current");val nutrients=curr.getJSONObject("nutrients")
         val weight=r.optJSONObject("weight")
         LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(start=20.dp, end=20.dp, bottom=18.dp)){
-            item{Text("${curr.getString("from")} 至 ${curr.getString("to")}",style=MaterialTheme.typography.titleMedium)
-                LifeMetricGrid(listOf("餐食记录" to "${curr.getInt("meals")} 餐", "本人确认记全" to "${r.getInt("recorded_complete_days")} 天",
-                    "热量可比" to "${r.getInt("complete_energy_days")} 天"))}
+            item {
+                ShadowCard(padding = 14.dp) {
+                    val from = curr.getString("from")
+                    val to = curr.getString("to")
+                    Text("${shortDay(from) ?: from} 至 ${shortDay(to) ?: to}", style = MaterialTheme.typography.titleMedium)
+                    LifeMetricGrid(listOf("餐食记录" to "${curr.getInt("meals")} 餐", "本人确认记全" to "${r.getInt("recorded_complete_days")} 天",
+                        "热量可比" to "${r.getInt("complete_energy_days")} 天"))
+                }
+            }
             item { diary(DietDiaryBase.read(day,zone,r)){refresh++} }
-            for((k,_) in dietNutrients)nutrients.optJSONObject(k)?.let{n->item{NutrientReading(k,n)}}
-            items(r.reviewRows("micronutrients")){n->NutrientReading(n.getString("nutrient"),n)}
-            item{Text("食物组",style=MaterialTheme.typography.titleMedium)}
-            items(r.reviewRows("food_groups")) { group ->
-                val key = group.getString("group")
-                Text(dietGroups[key] ?: key, style = MaterialTheme.typography.titleSmall)
-                LifeMetricGrid(group.readings(Triple("days", "有记录天数", "天"), Triple("lunches", "覆盖午餐", "顿")))
+            val mainNutrients = dietNutrients.keys.mapNotNull { key -> nutrients.optJSONObject(key)?.let { key to it } }
+            val traceNutrients = r.reviewRows("micronutrients")
+            if (mainNutrients.isNotEmpty()) item {
+                ShadowCard(padding = 14.dp) {
+                    Text("营养摄入", style = MaterialTheme.typography.titleMedium)
+                    mainNutrients.forEach { (key, entry) -> NutrientReading(key, entry) }
+                }
+            }
+            if (traceNutrients.isNotEmpty()) item {
+                ShadowCard(padding = 14.dp) {
+                    Text("微量营养素", style = MaterialTheme.typography.titleMedium)
+                    traceNutrients.forEach { entry -> NutrientReading(entry.getString("nutrient"), entry) }
+                }
+            }
+            val foodGroups = r.reviewRows("food_groups")
+            if (foodGroups.isNotEmpty()) item {
+                ShadowCard(padding = 14.dp) {
+                    Text("食物组", style = MaterialTheme.typography.titleMedium)
+                    foodGroups.forEach { group ->
+                        val key = group.getString("group")
+                        Text(dietGroups[key] ?: key, style = MaterialTheme.typography.titleSmall)
+                        LifeMetricGrid(group.readings(Triple("days", "有记录天数", "天"), Triple("lunches", "覆盖午餐", "顿")))
+                    }
+                }
             }
             r.optJSONObject("next_meal")?.let{n->item{Text(n.getString("text"));n.optJSONObject("meal")?.let{x->TextButton(onClick={meal(x.getString("id"))}){Text("查看参考午餐")}}}}
             items(r.reviewRows("lunches").asReversed()) { lunch ->

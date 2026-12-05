@@ -1,6 +1,10 @@
 package com.shadow.app.life
 
 import com.shadow.app.ShadowTextField
+import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowCheckRow
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -73,7 +77,7 @@ internal fun recipeFromJsonLd(raw:String,url:String):KitchenDraft {
     var error by remember{mutableStateOf<String?>(null)}
     val fields=JSONObject(edit)
     fun update(k:String,v:Any?){val copy=JSONObject(edit);if(v==null || v=="")copy.remove(k)else copy.put(k,v);edit=copy.toString();error=null}
-    OutlinedCard(modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+    ShadowCard(padding = 12.dp) {
         Text(listOf(ingredient.name,ingredient.quantity,ingredient.unit).filter(String::isNotBlank).joinToString(" · "),style=MaterialTheme.typography.titleMedium)
         Row{
             TextButton(onClick={expanded=!expanded}){Text(if(expanded)"收起" else "编辑食材")}
@@ -83,10 +87,12 @@ internal fun recipeFromJsonLd(raw:String,url:String):KitchenDraft {
         if(expanded){
             val labels=linkedMapOf("name" to "名称","quantity" to "数量","unit" to "单位","free_text" to "来源写法")
             labels.putAll(nutrientFields);labels["evidence_note"]="称量或估算依据"
-            for((k,l) in labels)ShadowTextField(fields.importText(k).orEmpty(),{update(k,it)},Modifier.fillMaxWidth(),label={Text(l)})
+            for ((k, l) in labels) ShadowTextField(if (fields.isNull(k)) "" else fields.optString(k),
+                { update(k, it) }, Modifier.fillMaxWidth(), label = { Text(l) },
+                keyboardOptions = KeyboardOptions(keyboardType = if (k == "quantity" || k in nutrientFields) KeyboardType.Decimal else KeyboardType.Text))
             ImportChoice("净重依据",fields.optString("weight_basis"),mapOf("" to "未指定","measured_net" to "实际称量","payment_derived" to "按付款推算")){update("weight_basis",it)}
-            Row{Checkbox(checked=fields.optBoolean("estimate"),onCheckedChange={update("estimate",it)});Text("估算值",Modifier.padding(top=12.dp))}
-            fields.importText("food_ref_id")?.let{Text("食物资料  $it")}
+            ShadowCheckRow("估算值", fields.optBoolean("estimate"), { update("estimate", it) })
+            if (fields.importText("food_ref_id") != null) DataCaption("已关联食物资料")
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             Button(onClick={try{
                 mealFoodInput(fields)
@@ -95,7 +101,7 @@ internal fun recipeFromJsonLd(raw:String,url:String):KitchenDraft {
                 expanded=false
             }catch(e:Exception){error=e.message ?: "请核对食材。"}}){Text("应用食材更改")}
         }
-    }}
+    }
 }
 @Composable internal fun RecipeCooking(row:JSONObject){
     val key=row.getString("id")+":"+row.getInt("revision")
@@ -110,7 +116,7 @@ internal fun recipeFromJsonLd(raw:String,url:String):KitchenDraft {
             Text("第 ${step+1} 步 / 共 ${steps.size} 步",style=MaterialTheme.typography.titleMedium);Text(steps[step],style=MaterialTheme.typography.headlineSmall)
             Row{TextButton(onClick={step--}){Text(if(step==0)"食材" else "上一步")};Button(onClick={step=if(step==steps.lastIndex)-1 else step+1}){Text(if(step==steps.lastIndex)"完成烹饪" else "下一步")}}
         }else{
-            ShadowTextField(servings,{servings=it.take(25)},Modifier.fillMaxWidth(),label={Text("想做几份")},singleLine=true)
+            ShadowTextField(servings,{servings=it.take(25)},Modifier.fillMaxWidth(),label={Text("想做几份")},singleLine=true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
             val validScale = recipePortion("1",original,servings) != null
             if(!validScale)Text("请输入大于零的份数，最多六位小数。")
             val ingredients = row.kRows("items").sortedBy { it.getInt("position") }

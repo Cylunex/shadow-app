@@ -219,12 +219,14 @@ internal data class OverviewRow(
     var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val query = input.trim()
     val stateOfList = androidx.compose.foundation.lazy.rememberLazyListState()
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp)) {
         ShadowSearchBar(input, { input = it.take(120) }, "搜索记录或事项", autofocus = true)
         androidx.compose.foundation.lazy.LazyColumn(state = stateOfList,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (query.isNotEmpty()) {
+            if (query.isEmpty()) item {
+                ShadowEmptyState(Mark.Overview, "用关键词查找生活记录、投资持仓和助手事项。")
+            } else {
                 item { ShadowCard { Text("生活记录", style = MaterialTheme.typography.titleLarge)
                     LocalLifeOverview(query, vm, state) { DataCaption("连接生活账号后可搜索") } } }
                 if (FoliantClient.configured) item { ShadowCard { Text("持仓与成交", style = MaterialTheme.typography.titleLarge)

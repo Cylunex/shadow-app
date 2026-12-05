@@ -1,5 +1,7 @@
 package com.shadow.app
 
+import androidx.compose.ui.layout.ContentScale
+
 import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.compose.foundation.Image
@@ -106,7 +108,7 @@ internal val BotState.currentBrowserPage: BrowserView?
                         val shape = MaterialTheme.shapes.medium
                         when {
                             bitmap != null -> Image(bitmap, "读取时的浏览器页面",
-                                Modifier.fillMaxWidth().clip(shape).border(shadowCardBorder(), shape))
+                                Modifier.fillMaxWidth().clip(shape).border(shadowCardBorder(), shape), contentScale = ContentScale.FillWidth)
                             complete -> Text("截图未能显示，可重新查看页面。")
                             else -> LinearProgressIndicator(Modifier.fillMaxWidth())
                         }

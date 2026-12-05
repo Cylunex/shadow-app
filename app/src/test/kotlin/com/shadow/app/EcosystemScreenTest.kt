@@ -171,8 +171,7 @@ class EcosystemScreenTest {
         compose.captureUiPage("weight-trend-320")
         val list = compose.onNode(hasScrollToIndexAction())
         list.performScrollToNode(hasText("每日测量"))
-        compose.onNodeWithText(shortDay("2026-11-17")!!).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("62.5 kg").assertIsDisplayed()
+        compose.onNode(hasText(shortDay("2026-11-17")!!) and hasText("62.5 kg")).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("问助手").assertDoesNotExist()
         compose.runOnIdle { page.value = page.value.copy(points = emptyList()) }
         list.performScrollToIndex(0)

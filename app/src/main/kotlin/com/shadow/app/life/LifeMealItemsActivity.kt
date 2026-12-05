@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCheckRow
+
 import com.shadow.app.ShadowTopAppBar
 
 import com.shadow.app.Mark
@@ -164,6 +166,7 @@ class LifeMealItemsActivity : ComponentActivity() {
 @Composable private fun MealItemsEditor(model: MealItemsModel,takePhoto: ()->Unit,pickPhoto: ()->Unit) {
     var picker by rememberSaveable { mutableStateOf<String?>(null) }
     val mode = model.mode ?: return
+    var toggledFoods by rememberSaveable(mode) { mutableStateOf(emptyList<Int>()) }
     val draft = model.draft
     val editable = !model.busy
     val openPicker = picker
@@ -194,14 +197,14 @@ class LifeMealItemsActivity : ComponentActivity() {
         }
         if (mode == MealAction.Create || mode == MealAction.AddFood || mode == MealAction.EditFood) {
             if (mode == MealAction.EditFood) item {
-                Row { Checkbox(draft.optBoolean("fractionOnly"), { model.change("fractionOnly", it) }, enabled = editable); Text("只更正实际食用比例") }
+                ShadowCheckRow("只更正实际食用比例", draft.optBoolean("fractionOnly"), { model.change("fractionOnly", it) }, enabled = editable)
             }
             if(mode==MealAction.Create || mode==MealAction.AddFood && draft.getJSONArray("foods").getJSONObject(0).length()==0)
                 item { OutlinedButton(onClick = { picker="foods" },enabled=editable) { Text("从常吃菜品或门店选择") } }
             val foods = draft.getJSONArray("foods")
             items(foods.length()) { index ->
                 val row = foods.getJSONObject(index)
-                var expanded by rememberSaveable { mutableStateOf(mode != MealAction.Create) }
+                val expanded = (mode != MealAction.Create) != (index in toggledFoods)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (draft.optBoolean("fractionOnly")) {
                         MealField(nutrientFields.getValue("consumed_fraction"), row, "consumed_fraction", editable, true) { model.changeFood(index, "consumed_fraction", it) }
@@ -211,15 +214,21 @@ class LifeMealItemsActivity : ComponentActivity() {
                             Box(Modifier.weight(1f)) { MealField("份量", row, "quantity", editable, true) { model.changeFood(index, "quantity", it) } }
                             Box(Modifier.weight(1f)) { MealField("单位", row, "unit", editable) { model.changeFood(index, "unit", it) } }
                         }
-                        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起营养字段" else "填写营养和食用比例") }
+                        TextButton(onClick = {
+                            toggledFoods = if (index in toggledFoods) toggledFoods - index else toggledFoods + index
+                        }) { Text(if (expanded) "收起营养字段" else "填写营养和食用比例") }
                         if (expanded) {
                             nutrientFields.forEach { (key, label) ->
                                 MealField(label, row, key, editable, true) { model.changeFood(index, key, it) }
                             }
-                            Row { Checkbox(row.optBoolean("estimate"), { model.changeFood(index, "estimate", it) }, enabled = editable); Text("使用估算数据") }
+                            ShadowCheckRow("使用估算数据", row.optBoolean("estimate"),
+                                { model.changeFood(index, "estimate", it) }, enabled = editable)
                             MealField("营养或估算依据", row, "evidence_note", editable) { model.changeFood(index, "evidence_note", it) }
                         }
-                        if (mode == MealAction.Create && foods.length() > 1) TextButton(onClick = { model.removeDraftFood(index) }, enabled = editable) { Text("移除此行") }
+                        if (mode == MealAction.Create && foods.length() > 1) TextButton(onClick = {
+                            model.removeDraftFood(index)
+                            toggledFoods = toggledFoods.filter { it != index }.map { if (it > index) it - 1 else it }
+                        }, enabled = editable) { Text("移除此行") }
                     }
                     HorizontalDivider()
                 }

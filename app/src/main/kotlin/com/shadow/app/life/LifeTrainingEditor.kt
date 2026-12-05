@@ -32,6 +32,7 @@ import java.time.LocalDate
     val base = draft.optJSONObject("base")?.let(::TrainingPlan)
     val frozen = draft.has("frozen")
     val enabled = !model.busy && !frozen
+    val restSeconds = trainingRestRemaining(if (isPlan || frozen) 0L else draft.optLong("restUntil"))
     var picker by rememberSaveable { mutableStateOf(false) }
     var replacing by rememberSaveable { mutableIntStateOf(-1) }
     var equipment by rememberSaveable { mutableStateOf("") }
@@ -133,8 +134,8 @@ import java.time.LocalDate
                 }
             }
             item { TrainingRestOptions(draft, enabled, model::change) }
-            if (draft.has("restUntil")) stickyHeader("rest-timer") {
-                TrainingRestTimer(draft.optLong("restUntil"), enabled, model::change)
+            if (restSeconds > 0) stickyHeader("rest-timer") {
+                TrainingRestTimer(restSeconds, enabled, model::change)
             }
             val rows = draft.getJSONArray("rows").mealRows()
             items(rows,key = { "actual/" + it.getJSONObject("exercise").getString("id") }) { row ->
@@ -151,6 +152,7 @@ import java.time.LocalDate
                         }},enabled=enabled){Text(label)}
                     }
                 }
+                HorizontalDivider()
             }
         }
         if (!frozen && base?.editableMenu != false) {
@@ -246,7 +248,6 @@ import java.time.LocalDate
             TextButton(onClick={edit { require(it.length()<30) {"一个动作最多 30 组。"}; it.put(JSONObject()) }},enabled=enabled) { Text("添加一组") }
             if (sets.none { it.optBoolean("done") }) TextButton(onClick={model.change { it.getJSONArray("rows").remove(index) }},enabled=enabled) { Text("移除动作") }
         }
-        HorizontalDivider()
     }
 }
 @Composable private fun ExerciseHistory(model: TrainingModel, exercise: JSONObject, date: LocalDate, reuse: ((JSONArray)->Unit)?) {

@@ -1,5 +1,9 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCard
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+
 import com.shadow.app.ShadowTopAppBar
 
 import com.shadow.app.ShadowEmptyState
@@ -94,7 +98,7 @@ class LifeAmountEvidenceActivity : ComponentActivity() {
                     if(rows?.isEmpty()==true)item{ShadowEmptyState(Mark.Money, "这笔消费没有可核对的金额依据。")}
                     val active=owner ?: return@LazyColumn
                     items(rows.orEmpty()){row->
-                        OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                        ShadowCard(padding = 14.dp) {
                             Text((mapOf("paid" to "实付","discount" to "优惠","delivery" to "配送费")[row.diningText("field")] ?: "金额")+"　"+row.getString("amount"),
                                 style=MaterialTheme.typography.titleMedium)
                             row.diningText("quote").takeIf(String::isNotEmpty)?.let{Text(it)}
@@ -104,7 +108,7 @@ class LifeAmountEvidenceActivity : ComponentActivity() {
                                 LifeRecordDiscussion(this@LifeAmountEvidenceActivity,active,ResourceRef("life.amount_evidence",key,parentId=parent))
                             }
                             (row.opt("asset_version_id") as? String)?.let{asset->AmountOriginal(app,active,asset,row)}
-                        }}
+                        }
                     }
                 }
             }
@@ -138,18 +142,32 @@ private fun renderEvidence(file:OriginalFile,page:Int):Bitmap {
     LaunchedEffect(asset,row){try {bitmap=useLifeOriginal(app,owner,asset,64L*1024*1024){renderEvidence(it,row.optInt("page",1))}}
         catch(cancel:CancellationException){throw cancel}catch(_:Exception){issue="无法读取或预览此原件。"}}
     issue?.let{Text(it)}
-    val image=bitmap ?: return
-    var zoom by remember{mutableFloatStateOf(1f)};var pan by remember{mutableStateOf(Offset.Zero)}
-    val gestures=rememberTransformableState{z,p,_->zoom=(zoom*z).coerceIn(1f,6f);pan=if(zoom==1f)Offset.Zero else pan+p}
-    Box(Modifier.fillMaxWidth().aspectRatio(image.width.toFloat()/image.height).clipToBounds().transformable(gestures)){
+    val image = bitmap ?: run {
+        if (issue == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        return
+    }
+    val outline = MaterialTheme.colorScheme.error
+    var zoom by remember(image) { mutableFloatStateOf(1f) }
+    var pan by remember(image) { mutableStateOf(Offset.Zero) }
+    var viewport by remember(image) { mutableStateOf(IntSize.Zero) }
+    val gestures = rememberTransformableState { factor, move, _ ->
+        zoom = (zoom * factor).coerceIn(1f, 6f)
+        val x = viewport.width * (zoom - 1f) / 2f
+        val y = viewport.height * (zoom - 1f) / 2f
+        pan = Offset((pan.x + move.x).coerceIn(-x, x), (pan.y + move.y).coerceIn(-y, y))
+    }
+    Box(Modifier.fillMaxWidth().aspectRatio(image.width.toFloat() / image.height).clipToBounds()
+        .onSizeChanged { viewport = it }.transformable(gestures, canPan = { zoom > 1f })) {
         Box(Modifier.fillMaxSize().graphicsLayer{scaleX=zoom;scaleY=zoom;translationX=pan.x;translationY=pan.y}){
             Image(image.asImageBitmap(),"金额来源原件",modifier=Modifier.fillMaxSize())
             row.optJSONObject("region")?.let{r->
                 val w=r.getInt("image_width");val h=r.getInt("image_height")
                 if(w>0 && h>0)Canvas(Modifier.fillMaxSize()){
                     val sx=size.width/w;val sy=size.height/h
-                    drawRect(androidx.compose.ui.graphics.Color.Red,Offset(r.getInt("x")*sx,r.getInt("y")*sy),
-                        Size(r.getInt("width")*sx,r.getInt("height")*sy),style=Stroke(3.dp.toPx()))
+                    val origin = Offset(r.getInt("x") * sx, r.getInt("y") * sy)
+                    val region = Size(r.getInt("width") * sx, r.getInt("height") * sy)
+                    drawRect(outline.copy(alpha = .14f), origin, region)
+                    drawRect(outline, origin, region, style = Stroke(2.dp.toPx()))
                 }
             }
         }

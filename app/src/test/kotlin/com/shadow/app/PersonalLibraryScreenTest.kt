@@ -72,6 +72,10 @@ class PersonalLibraryScreenTest {
         compose.onNodeWithText("加入助手草稿").performClick()
         assertEquals("摘录\n\n分享进来的原文", handoff)
         compose.onNodeWithContentDescription("新建笔记").performClick()
+        compose.onNodeWithContentDescription("返回").performClick()
+        awaitState { model.editor == null && draft.isNullOrEmpty() }
+        compose.onNodeWithText("放弃这次编辑？").assertDoesNotExist()
+        compose.onNodeWithContentDescription("新建笔记").performClick()
         compose.onNodeWithContentDescription("标题").performTextInput("不保存的草稿")
         compose.onNodeWithContentDescription("正文")
             .performTouchInput { click(Offset(width / 2f, height * .75f)) }
@@ -82,6 +86,8 @@ class PersonalLibraryScreenTest {
         compose.onNodeWithText("继续编辑").performClick()
         compose.onNodeWithText("写在空白处").assertExists()
         compose.onNodeWithContentDescription("笔记操作").performClick()
+        compose.onNodeWithText("放弃编辑").performClick()
+        compose.onNodeWithText("放弃这次编辑？").assertIsDisplayed()
         compose.onNodeWithText("放弃编辑").performClick()
         awaitState { model.editor == null && draft.isNullOrEmpty() }
         assertEquals(1, model.notes.size)

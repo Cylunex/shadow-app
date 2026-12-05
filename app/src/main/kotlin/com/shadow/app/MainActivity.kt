@@ -348,7 +348,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class ChatTool(val mark: Mark, val label: String, val available: Boolean, val open: () -> Unit)
+private data class ChatTool(val mark: Mark, val label: String, val available: Boolean, val disclose: Boolean = true, val open: () -> Unit)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun ChatToolsSheet(state: ScreenState, vm: BotViewModel, dismiss: () -> Unit) {
@@ -367,18 +367,18 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
         listOf(
             ChatTool(Mark.Profile, "角色与人设", "personas" in capabilities) { vm.navigate(Destination.Persona) },
             ChatTool(Mark.Assistant, "我的伙伴", true) { vm.navigate(Destination.Conversations) },
-            ChatTool(Mark.Library, if (archived) "移回聊天列表" else "归档聊天", "contactArchive" in capabilities) { vm.archiveContact() },
+            ChatTool(Mark.Archive, if (archived) "移回聊天列表" else "归档聊天", "contactArchive" in capabilities, disclose = false) { vm.archiveContact() },
         ),
     ).map { group -> group.filter { it.available } }.filter { it.isNotEmpty() }
     ModalBottomSheet(onDismissRequest = dismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface) {
-        LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
+        LazyColumn(Modifier.navigationBarsPadding(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
             item { Text("聊天选项", Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.titleLarge) }
             groups.forEachIndexed { index, group ->
                 if (index > 0) item { HorizontalDivider(Modifier.padding(vertical = 6.dp)) }
                 items(group, key = { it.label }) { tool ->
-                    ShadowRow(tool.mark, tool.label, open = { dismiss(); tool.open() })
+                    ShadowRow(tool.mark, tool.label, disclose = tool.disclose, open = { dismiss(); tool.open() })
                 }
             }
         }
@@ -420,7 +420,7 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("从一个名字开始", style = MaterialTheme.typography.headlineSmall)
         Text("创建后可以自由设置性格与表达方式。伙伴共享你的有效记忆，聊天各自延续。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        ShadowTextField(name, { name = it.take(100) }, label = { Text("名字") }, modifier = Modifier.fillMaxWidth())
+        ShadowTextField(name, { name = it.take(100) }, label = { Text("名字") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Button(onClick = { vm.createRole(id, name) }, enabled = name.isNotBlank() && !state.bot.busy, modifier = Modifier.fillMaxWidth()) { Text("开始聊天") }
     }
 }
@@ -488,10 +488,15 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
                 ShadowFilterChip(selected = !direct, onClick = { direct = false }, label = { Text("Losna / DSH") }, enabled = !state.connecting)
                 ShadowFilterChip(selected = direct, onClick = { direct = true }, label = { Text("助手网关") }, enabled = !state.connecting)
             } }
-            item { Text(if (direct) "填写兼容 Shadow Product API v1 的网关地址和网关签发的访问令牌。"
-                else "填写服务地址，通过浏览器登录你的统一账号。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            item { ShadowTextField(address, { address = it }, label = { Text(if (direct) "Product API 根地址" else "服务地址") },
-                placeholder = { Text(if (direct) "https://example.com/shadow/api/" else "https://example.com/dsh/") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
+            item {
+                ShadowCard(padding = 16.dp) {
+                    Text(if (direct) "填写兼容 Shadow Product API v1 的网关地址和网关签发的访问令牌。"
+                        else "填写服务地址，通过浏览器登录你的统一账号。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    ShadowTextField(address, { address = it }, label = { Text(if (direct) "Product API 根地址" else "服务地址") },
+                        placeholder = { Text(if (direct) "https://example.com/shadow/api/" else "https://example.com/dsh/") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            }
             if (!direct) {
             state.loginName?.let { name -> item { Text("统一登录 · $name", style = MaterialTheme.typography.bodyMedium) } }
             item { Button(onClick = {
@@ -505,11 +510,15 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
             item { TextButton(onClick = { legacy = !legacy }, enabled = !state.connecting) { Text(if (legacy) "收起口令连接" else "使用启动口令连接") } }
             }
             if (legacy || direct) {
-                item { ShadowTextField(token, { token = it }, label = { Text(if (direct) "网关访问令牌" else "当前启动口令") },
-                    visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth()) }
-                item { Button(onClick = { vm.connect(address, token, direct); token = "" }, enabled = !state.connecting && !state.storageError && !state.bot.busy && address.isNotBlank() && token.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
-                    Text(if (state.connecting) "正在连接…" else "连接")
-                } }
+                item {
+                    ShadowCard(padding = 16.dp) {
+                        ShadowTextField(token, { token = it }, label = { Text(if (direct) "网关访问令牌" else "当前启动口令") },
+                            visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Button(onClick = { vm.connect(address, token, direct); token = "" },
+                            enabled = !state.connecting && !state.storageError && !state.bot.busy && address.isNotBlank() && token.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth()) { Text(if (state.connecting) "正在连接…" else "连接") }
+                    }
+                }
             }
         }
         item { Text("聊天记录由助手服务保存。个人笔记和站点保存在这台设备上。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }

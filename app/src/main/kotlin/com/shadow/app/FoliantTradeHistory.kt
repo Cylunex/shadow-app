@@ -415,13 +415,15 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                         listOfNotNull(row.folioText("code")), emptyLabel = "金额未提供") }
                     item {
                         ShadowCard {
-                            InvestmentFact("成交方向", side, investmentTradeColor(side))
-                            InvestmentFact("成交时间（北京时间）", "${stamp.day}  ${stamp.time}")
+                            Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                InvestmentFact("成交方向", side, investmentTradeColor(side))
+                                InvestmentFact("成交时间（北京时间）", "${stamp.day}  ${stamp.time}")
+                            }
                             FolioMetrics("成交价（元）" to row.folioNumber("price").investmentText(),
                                 "成交数量" to row.folioNumber("quantity").investmentText())
                             FolioMetrics("佣金（元）" to row.folioNumber("commission").investmentText(),
                                 "税费（元）" to row.folioNumber("tax").investmentText())
-                            InvestmentFact("成交编号", tradeId.toString())
+                            Box(Modifier.padding(horizontal = 12.dp)) { InvestmentFact("成交编号", tradeId.toString()) }
                         }
                     }
                 }

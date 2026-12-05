@@ -83,6 +83,8 @@ internal fun syncLabel(value: String) = when (value) {
     "health_connect" -> "Health Connect"; "samsung", "samsung_health" -> "Samsung Health"
     "scale", "xiaomi_scale" -> "体脂秤"; "money" -> "账本"; "capture" -> "采集"
     "attachment" -> "附件"; "record" -> "记录"; "granted" -> "已授权"; "denied" -> "未授权"
+    "steps" -> "步数"; "heart_rate" -> "心率"; "body", "body_composition" -> "体成分"
+    "sleep" -> "睡眠"; "exercise", "workout" -> "运动"; "weight" -> "体重"; "distance" -> "距离"
     "file_import" -> "文件导入"; "legacy_health" -> "历史健康记录"; "rescan_required" -> "需要重新扫描"
     "revoked" -> "授权已撤销"; "active" -> "有效"; "expired" -> "已过期"; "pending" -> "等待同步"
     "permission" -> "权限不足"; "conflict" -> "版本冲突"; "file_missing" -> "本机文件缺失"
@@ -164,58 +166,56 @@ internal fun deviceSources(data: JSONObject, zone: ZoneId = ZoneId.systemDefault
         confirmButton = { TextButton(onClick = { confirm = false; update(true) }) { Text("确认清理") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } })
 
-    LazyColumn(Modifier.fillMaxSize().safeDrawingPadding(), contentPadding = PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            TextButton(onClick = back) { Text("返回设备") }
-            Text("同步状态与离线队列", style = MaterialTheme.typography.headlineSmall)
-        }
-        item {
-            DeviceSection("本机队列") {
-                val status = summary
-                when {
-                    queueError != null -> JournalError(queueError.orEmpty()) { revision++ }
-                    status == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                    else -> {
-                        if (status.waiting + status.reconciling + status.attachments + status.failed > 0)
-                            OutlinedButton(onClick = { update(false) }, enabled = !busy) { Text("重试同步") }
-                        if (status.terminal > 0) TextButton(onClick = { confirm = true }, enabled = !busy) { Text("清理已结束记录") }
-                        notice?.let { Text(it) }
-                        LifeMetricGrid(listOf("待发送" to "${status.waiting} 项","回执核对" to "${status.reconciling} 项",
-                            "待处理附件" to "${status.attachments} 项","已完成" to "${status.completed} 项","失败" to "${status.failed} 项"))
-                        for ((source, state) in listOf("体脂秤" to status.latestScaleState, "Samsung Health" to status.latestSamsungState)) {
-                            if (state != null) Text("$source 最近提交 · ${syncLabel(state)}", style = MaterialTheme.typography.bodySmall)
-                        }
-                        for (failure in status.failures) Text(listOf(syncLabel(failure.source), syncLabel(failure.reason),
-                            "${failure.count} 项").filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        LifePageHeading("同步状态与离线队列", back, "返回设备")
+        LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                DeviceSection("本机队列") {
+                    val status = summary
+                    when {
+                        queueError != null -> JournalError(queueError.orEmpty()) { revision++ }
+                        status == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        else -> {
+                            if (status.waiting + status.reconciling + status.attachments + status.failed > 0)
+                                OutlinedButton(onClick = { update(false) }, enabled = !busy) { Text("重试同步") }
+                            if (status.terminal > 0) TextButton(onClick = { confirm = true }, enabled = !busy) { Text("清理已结束记录") }
+                            notice?.let { Text(it) }
+                            LifeMetricGrid(listOf("待发送" to "${status.waiting} 项","回执核对" to "${status.reconciling} 项",
+                                "待处理附件" to "${status.attachments} 项","已完成" to "${status.completed} 项","失败" to "${status.failed} 项"))
+                            for ((source, state) in listOf("体脂秤" to status.latestScaleState, "Samsung Health" to status.latestSamsungState)) {
+                                if (state != null) Text("$source 最近提交 · ${syncLabel(state)}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            for (failure in status.failures) Text(listOf(syncLabel(failure.source), syncLabel(failure.reason),
+                                "${failure.count} 项").filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
 
+                        }
                     }
                 }
             }
-        }
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("健康数据来源", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                TextButton(onClick = { revision++ }) { Text("刷新") }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("健康数据来源", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    TextButton(onClick = { revision++ }) { Text("刷新") }
+                }
+                when {
+                    sourceError != null -> JournalError(sourceError.orEmpty()) { revision++ }
+                    sources == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    sources!!.isEmpty() -> ShadowEmptyState(Mark.Health, "尚无已登记的健康来源。")
+                }
             }
-            when {
-                sourceError != null -> JournalError(sourceError.orEmpty()) { revision++ }
-                sources == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                sources!!.isEmpty() -> ShadowEmptyState(Mark.Health, "尚无已登记的健康来源。")
-            }
-        }
-        items(sources.orEmpty(), key = { it.id }) { source ->
-            DeviceSection(source.title) {
-                Text(source.state)
-                if (source.checkpoints.isEmpty()) Text("尚无同步游标。", style = MaterialTheme.typography.bodySmall)
-                source.checkpoints.forEach { checkpoint ->
-                    HorizontalDivider()
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(checkpoint.type, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                        Text(checkpoint.state, style = MaterialTheme.typography.labelLarge)
+            items(sources.orEmpty(), key = { it.id }) { source ->
+                DeviceSection(source.title) {
+                    Text(source.state)
+                    if (source.checkpoints.isEmpty()) Text("尚无同步游标。", style = MaterialTheme.typography.bodySmall)
+                    source.checkpoints.forEach { checkpoint ->
+                        HorizontalDivider()
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(recordKindTitle(checkpoint.type) ?: syncLabel(checkpoint.type), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                            Text(checkpoint.state, style = MaterialTheme.typography.labelLarge)
+                        }
+                        Text("${checkpoint.position} · 第 ${checkpoint.epoch} 轮", style = MaterialTheme.typography.bodyMedium)
+                        Text(checkpoint.updated, style = MaterialTheme.typography.bodySmall)
                     }
-                    Text("${checkpoint.device} · ${checkpoint.position} · 第 ${checkpoint.epoch} 轮",style = MaterialTheme.typography.bodyMedium)
-                    Text(checkpoint.updated, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

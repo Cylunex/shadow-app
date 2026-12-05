@@ -1,25 +1,29 @@
 package com.shadow.app
 
 import android.app.Activity
-import android.app.AlertDialog
-import android.content.ClipData
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
-import android.util.TypedValue
-import androidx.compose.ui.graphics.toArgb
-import kotlin.math.roundToInt
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
 import android.view.WindowManager
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 
 internal const val EXTRA_LIFE_SHARE_BATCH = "com.shadow.app.extra.LIFE_SHARE_BATCH"
 internal const val ACTION_COLLECT_TEXT = "com.shadow.app.action.COLLECT_TEXT"
@@ -29,116 +33,107 @@ internal fun isLifeShareLink(text: String): Boolean {
     return uri.scheme?.lowercase() in setOf("http", "https") && !uri.host.isNullOrBlank()
 }
 
-class ShareDestinationActivity : Activity() {
-    private var dialog: AlertDialog? = null
-
+class ShareDestinationActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         applyShadowTheme()
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        enableEdgeToEdge()
         val share = try {
             ReceivedShare.read(intent) { uri ->
                 checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
                     PackageManager.PERMISSION_GRANTED
             }
         } catch (error: IllegalArgumentException) {
-            showError(error.message ?: "分享内容格式有误。")
+            setContent { BotTheme { ShareReadError(error.message ?: "分享内容格式有误。", ::finish) } }
             return
         } catch (_: RuntimeException) {
-            showError("无法读取这次分享，请从原应用重新分享。")
+            setContent { BotTheme { ShareReadError("无法读取这次分享，请从原应用重新分享。", ::finish) } }
             return
         }
 
-        val choices = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val inset = (20 * resources.displayMetrics.density).toInt()
-            setPadding(inset, inset / 2, inset, 0)
-        }
-        val isLight = TypedValue().also { theme.resolveAttribute(android.R.attr.isLightTheme, it, true) }.data != 0
-        fun option(title: String, destination: ShareTarget, unavailable: String? = null) {
-            choices.addView(Button(this).apply {
-                val mark = when (destination) {
-                    ShareTarget.LIFE -> Mark.Life
-                    ShareTarget.ASSISTANT -> Mark.Assistant
-                    ShareTarget.LIBRARY -> Mark.Library
-                }
-                styleShareChoice(mark, dark = !isLight, enabled = unavailable == null)
-                text = title
-                setOnClickListener {
+        setContent {
+            var failure by remember { mutableStateOf<String?>(null) }
+            BotTheme {
+                val message = failure
+                if (message != null) ShareReadError(message, ::finish)
+                else ShareDestinationSheet(share, ::finish) { destination ->
                     if (!isFinishing) {
                         try {
-                            startActivity(share.intentFor(this@ShareDestinationActivity, destination))
+                            startActivity(share.intentFor(this, destination))
                             finish()
                         } catch (_: SecurityException) {
-                            showError("附件的读取权限已失效，请从原应用重新分享。")
+                            failure = "附件的读取权限已失效，请从原应用重新分享。"
                         } catch (_: ActivityNotFoundException) {
-                            showError("无法打开所选页面。")
+                            failure = "无法打开所选页面。"
                         }
                     }
                 }
-            })
-            if (unavailable != null) choices.addView(TextView(this).apply { text = unavailable })
+            }
         }
-        val lifeText = share.text.orEmpty().trim()
-        val lifeLimit = when {
-            isLifeShareLink(lifeText) && lifeText.length > 2000 ->
-                "Life 收录的链接最多可含 2000 字。"
-            lifeText.length > 100_000 -> "Life 每篇文字最多可含 100000 字。"
-            else -> null
-        }
-        option("收录到 Life", ShareTarget.LIFE, lifeLimit)
-        val assistantLimit = when {
-            share.uris.size > 8 -> "助手一次最多接收 8 个附件。"
-            (share.text?.trim()?.length ?: 0) > 4000 -> "助手一次最多接收 4000 字。"
-            else -> null
-        }
-        option("发给助手", ShareTarget.ASSISTANT, assistantLimit)
-        if (share.uris.isEmpty()) {
-            val reason = if (share.text.orEmpty().length > PersonalLibraryFile.maxBody)
-                "本机资料每篇最多 ${PersonalLibraryFile.maxBody} 字。" else null
-            option("存入我的资料", ShareTarget.LIBRARY, reason)
-        }
-        dialog = AlertDialog.Builder(this)
-            .setTitle("分享到 Shadow")
-            .setView(ScrollView(this).apply { addView(choices) })
-            .setNegativeButton("取消") { _, _ -> finish() }
-            .setOnCancelListener { finish() }
-            .show()
-    }
-
-    private fun showError(message: String) {
-        dialog?.dismiss()
-        dialog = AlertDialog.Builder(this).setTitle("无法接收分享").setMessage(message)
-            .setPositiveButton("关闭") { _, _ -> finish() }.setOnCancelListener { finish() }.show()
-    }
-
-    override fun onDestroy() {
-        dialog?.dismiss()
-        super.onDestroy()
     }
 }
 
-private fun Button.styleShareChoice(mark: Mark, dark: Boolean, enabled: Boolean) {
-    val density = resources.displayMetrics.density
-    fun dp(value: Int) = (value * density).roundToInt()
-    val ink = mark.inkFor(dark)
-    val fill = GradientDrawable().apply {
-        cornerRadius = dp(15).toFloat()
-        setColor(if (enabled) mark.washFor(dark).toArgb() else Mark.Profile.washFor(dark).toArgb())
-        setStroke(dp(2), ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
-            intArrayOf(ink.toArgb(), android.graphics.Color.TRANSPARENT),
-        ))
+@Composable private fun ShareReadError(message: String, close: () -> Unit) {
+    AlertDialog(onDismissRequest = close, title = { Text("无法接收分享") }, text = { Text(message) },
+        confirmButton = { TextButton(onClick = close) { Text("关闭") } })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun ShareDestinationSheet(share: ReceivedShare, close: () -> Unit, choose: (ShareTarget) -> Unit) {
+    val text = share.text.orEmpty().trim()
+    val lifeLimit = when {
+        isLifeShareLink(text) && text.length > 2000 -> "Life 收录的链接最多可含 2000 字。"
+        text.length > 100_000 -> "Life 每篇文字最多可含 100000 字。"
+        else -> null
     }
-    backgroundTintList = null
-    stateListAnimator = null
-    background = RippleDrawable(ColorStateList.valueOf(ink.copy(alpha = .17f).toArgb()), fill, null)
-    setTextColor((if (enabled) ink else Mark.Profile.inkFor(dark).copy(alpha = .6f)).toArgb())
-    isAllCaps = false
-    isEnabled = enabled
-    minHeight = dp(50)
-    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        .apply { bottomMargin = dp(6) }
+    val assistantLimit = when {
+        share.uris.size > 8 -> "助手一次最多接收 8 个附件。"
+        text.length > 4000 -> "助手一次最多接收 4000 字。"
+        else -> null
+    }
+    ModalBottomSheet(onDismissRequest = close, containerColor = MaterialTheme.colorScheme.surface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("分享到 Shadow", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                TextButton(onClick = close) { Text("取消") }
+            }
+            if (text.isNotBlank() || share.uris.isNotEmpty()) {
+                ShadowCard(padding = 12.dp, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    if (text.isNotBlank()) {
+                        Text(text.take(180) + if (text.length > 180) "…" else "",
+                            maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (share.uris.isNotEmpty()) Text("${share.uris.size} 个附件", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            ShareChoice(Mark.Health, "收录到 Life", lifeLimit) { choose(ShareTarget.LIFE) }
+            ShareChoice(Mark.Assistant, "发给助手", assistantLimit) { choose(ShareTarget.ASSISTANT) }
+            if (share.uris.isEmpty()) {
+                val reason = if (share.text.orEmpty().length > PersonalLibraryFile.maxBody)
+                    "本机资料每篇最多 ${PersonalLibraryFile.maxBody} 字。" else null
+                ShareChoice(Mark.Library, "存入我的资料", reason) { choose(ShareTarget.LIBRARY) }
+            }
+        }
+    }
+}
+
+@Composable private fun ShareChoice(mark: Mark, title: String, unavailable: String?, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
+        .clickable(enabled = unavailable == null, role = Role.Button, onClick = onClick)
+        .heightIn(min = 56.dp).padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        MarkTile(if (unavailable == null) mark else Mark.Profile)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium,
+                color = if (unavailable == null) colors.onSurface else colors.onSurfaceVariant)
+            if (unavailable != null) Text(unavailable, style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant)
+        }
+    }
 }
 
 internal enum class ShareTarget { LIFE, ASSISTANT, LIBRARY }

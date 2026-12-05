@@ -3,7 +3,6 @@ package com.shadow.app
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -23,7 +22,6 @@ import androidx.compose.ui.unit.dp
     val browsing = "memoryBrowse" in state.bot.capabilities
     val kinds = linkedMapOf("" to "全部类型", "episode" to "共同经历", "preference" to "偏好", "profile" to "个人资料", "thread" to "持续话题", "relationship" to "相处关系", "play" to "虚构情境")
     var query by remember(browser.query) { mutableStateOf(browser.query) }
-    var kindMenu by remember { mutableStateOf(false) }
     var collapsed by remember(state.bot.selected, browser.query, browser.kind) { mutableStateOf(emptySet<String>()) }
     val keyboard = LocalSoftwareKeyboardController.current
     val listState = remember(browser.query, browser.kind, browser.revision) { LazyListState() }
@@ -34,17 +32,13 @@ import androidx.compose.ui.unit.dp
         if (detail == null && browsing) Column(Modifier.padding(horizontal = 20.dp)) {
             ShadowSearchBar(query, { query = it.take(200) }, "搜索全部有效记忆",
                 onSubmit = { vm.searchMemories(query, browser.kind) }, onClear = { query = ""; vm.searchMemories("", browser.kind) })
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box {
-                    TextButton(onClick = { kindMenu = true }) {
-                        Text(kinds[browser.kind]?.takeIf { browser.kind.isNotEmpty() }?.let { "类型 · $it" } ?: "全部类型")
-                        Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
-                    DropdownMenu(expanded = kindMenu, onDismissRequest = { kindMenu = false }) {
-                        kinds.forEach { (kind, label) -> DropdownMenuItem(text = { Text(label) }, onClick = { kindMenu = false; keyboard?.hide(); vm.searchMemories(query, kind) }) }
-                    }
+            ShadowChipRow(Modifier.padding(top = 6.dp)) {
+                kinds.forEach { (kind, label) ->
+                    ShadowFilterChip(browser.kind == kind, {
+                        keyboard?.hide()
+                        if (browser.kind != kind) vm.searchMemories(query, kind)
+                    }, label = { Text(label) })
                 }
-                if (browser.kind.isNotEmpty()) TextButton(onClick = { keyboard?.hide(); vm.searchMemories(query, "") }) { Text("清除类型") }
             }
         }
         val memoryItems: LazyListScope.() -> Unit = {
@@ -57,7 +51,7 @@ import androidx.compose.ui.unit.dp
                     SelectionContainer { Text(detail.item.text, style = MaterialTheme.typography.titleLarge) }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("correct" to "更正", "quiet" to "少提", "forget" to "遗忘").forEach { (value, label) ->
-                            ShadowFilterChip(action == value, { action = value }, label = { Text(label) })
+                            ShadowFilterChip(action == value, { action = if (action == value) "" else value }, label = { Text(label) })
                         }
                     }
                     if (action == "correct") ShadowTextField(correction, { correction = it.take(2000) }, label = { Text("改成什么") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
@@ -99,12 +93,13 @@ import androidx.compose.ui.unit.dp
                 }
                 items(group, key = { "memory:${it.id}" }) { memory ->
                     val inspect = "memoryActions" in state.bot.capabilities
-                    ShadowCard(padding = 16.dp, onClick = if (inspect) ({ vm.inspectMemory(memory.id) }) else null) {
+                    ShadowCard(padding = 16.dp, onClick = if (inspect) ({ vm.inspectMemory(memory.id) }) else null,
+                        onClickLabel = if (inspect) "查看来源与修改" else null) {
                         if (section == null) Text(kinds[memory.kind] ?: "记忆", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        SearchMessageText(memory.text, browser.query)
-                        if (inspect) Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("来源与修改", style = MaterialTheme.typography.labelMedium, color = Mark.Assistant.ink)
-                            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = Mark.Assistant.ink)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.weight(1f)) { SearchMessageText(memory.text, browser.query, selectable = !inspect) }
+                            if (inspect) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.outline)
                         }
                     }
                 }

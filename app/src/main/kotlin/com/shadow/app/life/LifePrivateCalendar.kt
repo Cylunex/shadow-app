@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.text.style.TextAlign
+
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 
@@ -28,7 +31,7 @@ import java.time.temporal.ChronoUnit
     val truncated = page.info.optBoolean("truncated")
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = { changeDate(date.minusMonths(1)) }) { Text("上个月") }
-        Text("${month.year} 年 ${month.monthValue} 月", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Text("${month.year} 年 ${month.monthValue} 月", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
         TextButton(onClick = { changeDate(minOf(date.plusMonths(1),today)) }, enabled = month < YearMonth.from(today)) { Text("下个月") }
     }
     val count = page.info.getInt("total_count")
@@ -66,12 +69,15 @@ import java.time.temporal.ChronoUnit
                                     .clickable(enabled = on <= today,role = Role.Button) { selected = if (selected == key) null else key }
                                     .semantics { contentDescription = "${on}，${mark.ifEmpty { "没有记录" }}" },
                                 shape = RoundedCornerShape(8.dp),
+                                border = if (on == today) BorderStroke(1.dp, Mark.Health.ink) else null,
                                 color = when { selected == key -> MaterialTheme.colorScheme.secondaryContainer
                                     mark.isNotEmpty() -> MaterialTheme.colorScheme.primaryContainer
                                     else -> MaterialTheme.colorScheme.surfaceContainerLow },
                             ) {
-                                Column(Modifier.heightIn(min = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(day.toString(),style = MaterialTheme.typography.bodyMedium)
+                                Column(Modifier.heightIn(min = 48.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                    Text(day.toString(), style = MaterialTheme.typography.bodyMedium,
+                                        color = if (on > today) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .5f)
+                                        else MaterialTheme.colorScheme.onSurface)
                                     if (mark.isNotEmpty()) Text(mark,style = MaterialTheme.typography.labelSmall)
                                 }
                             }

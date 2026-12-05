@@ -25,16 +25,19 @@ internal val trainingDifficulty = mapOf("easy" to "入门","moderate" to "进阶
     }
 }
 
-@Composable internal fun TrainingRestTimer(until: Long, enabled: Boolean, change: ((JSONObject) -> Unit) -> Unit) {
+@Composable internal fun trainingRestRemaining(until: Long): Long {
     var now by remember(until) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(until) {
         while (now < until) {
-            delay(250)
+            delay(((until - now - 1) % 1000) + 1)
             now = System.currentTimeMillis()
         }
     }
-    val remaining = (until - now + 999) / 1000
-    if (remaining > 0) ShadowCard(padding = 8.dp) {
+    return (until - now).coerceAtLeast(0).let { (it + 999) / 1000 }
+}
+
+@Composable internal fun TrainingRestTimer(remaining: Long, enabled: Boolean, change: ((JSONObject) -> Unit) -> Unit) {
+    ShadowCard(padding = 8.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("组间休息 · $remaining 秒", Modifier.weight(1f),
                 style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))

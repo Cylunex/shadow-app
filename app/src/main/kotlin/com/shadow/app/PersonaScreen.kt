@@ -4,7 +4,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
@@ -91,21 +90,22 @@ import com.shadow.bot.*
                 }
             }
         }
-        item { ShadowTextField(card.name, { value -> update { it.copy(name = value.take(60)) } }, enabled = !busy, label = { Text("人设卡名称") }, modifier = Modifier.fillMaxWidth()) }
-        item { ShadowTextField(card.displayName, { value -> update { it.copy(displayName = value.take(100)) } }, enabled = !busy, label = { Text("显示名字") }, modifier = Modifier.fillMaxWidth()) }
-        item { ShadowTextField(card.instructions, { value -> update { it.copy(instructions = value.take(12000)) } }, enabled = !busy, label = { Text("性格、表达与轻量角色设定") }, supportingText = { Text("${card.instructions.length} / 12000") }, minLines = 6, modifier = Modifier.fillMaxWidth()) }
-        item { PersonaSwitch("沿用原身份设定", card.inheritIdentity, !busy) { value -> update { it.copy(inheritIdentity = value) } } }
-        item { PersonaSwitch("允许主动聊天", draft.contactEnabled, !busy) { onChange(draft.copy(contactEnabled = it)) } }
+        item {
+            ShadowCard(padding = 16.dp) {
+                Text("人设设定", style = MaterialTheme.typography.titleMedium)
+                ShadowTextField(card.name, { value -> update { it.copy(name = value.take(60)) } }, enabled = !busy,
+                    label = { Text("人设卡名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                ShadowTextField(card.displayName, { value -> update { it.copy(displayName = value.take(100)) } }, enabled = !busy,
+                    label = { Text("显示名字") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                ShadowTextField(card.instructions, { value -> update { it.copy(instructions = value.take(12000)) } }, enabled = !busy,
+                    label = { Text("性格、表达与轻量角色设定") }, supportingText = { Text("${card.instructions.length} / 12000") },
+                    minLines = 4, maxLines = 8, modifier = Modifier.fillMaxWidth())
+                ShadowSwitchRow("沿用原身份设定", card.inheritIdentity, { value -> update { it.copy(inheritIdentity = value) } }, enabled = !busy)
+                ShadowSwitchRow("允许主动聊天", draft.contactEnabled, { onChange(draft.copy(contactEnabled = it)) }, enabled = !busy)
+            }
+        }
         if (validation != null) item { Text(validation, color = MaterialTheme.colorScheme.error) }
         item { Button(onClick = { onSave(draft) }, enabled = !busy && validation == null, modifier = Modifier.fillMaxWidth()) { Text("保存人设") } }
         item { TextButton(onClick = onReload, enabled = !busy) { Text("放弃修改并重新读取") } }
-    }
-}
-
-@Composable private fun PersonaSwitch(label: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().toggleable(checked, enabled, role = Role.Switch, onValueChange = change)
-        .heightIn(min = 52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        Switch(checked, onCheckedChange = null, enabled = enabled)
     }
 }

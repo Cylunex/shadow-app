@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowLocalDateTimeField
+
 import com.shadow.app.ShadowTopAppBar
 
 import com.shadow.app.ShadowEmptyState
@@ -165,9 +167,9 @@ class LifePersonalActivity : ComponentActivity() {
                                                 TextButton(enabled = !frozen, onClick = { manualId = !manualId }) {
                                                     Text(if (manualId) "收起编号" else "手动填写编号")
                                                 }
-                                                if (manualId) PersonalInput(field, value, !frozen) { model.edit(field.key, it) }
+                                                if (manualId) PersonalInput(field, value, !frozen, model.values["time_zone"]) { model.edit(field.key, it) }
                                             }
-                                        } else PersonalInput(field, value, !frozen) { model.edit(field.key, it) }
+                                        } else PersonalInput(field, value, !frozen, model.values["time_zone"]) { model.edit(field.key, it) }
                                     }
                                     if (manual.isNotEmpty()) item {
                                         TextButton(onClick = { optionalFieldsOpen = !optionalFieldsOpen }) {
@@ -175,7 +177,7 @@ class LifePersonalActivity : ComponentActivity() {
                                         }
                                     }
                                     if (optionalFieldsOpen) items(manual, key = { "field/" + it.key }) { field ->
-                                        PersonalInput(field, model.values[field.key].orEmpty(), !frozen) { model.edit(field.key, it) }
+                                        PersonalInput(field, model.values[field.key].orEmpty(), !frozen, model.values["time_zone"]) { model.edit(field.key, it) }
                                     }
                                     if (model.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                                     model.error?.let { item { Text(it,color = MaterialTheme.colorScheme.error) } }
@@ -244,7 +246,7 @@ class LifePersonalActivity : ComponentActivity() {
                             }
                         }
                         val list: @Composable () -> Unit = {
-                            LazyColumn(Modifier.fillMaxSize(), state = formList, contentPadding = PaddingValues(16.dp),
+                            LazyColumn(Modifier.fillMaxSize().imePadding(), state = formList, contentPadding = PaddingValues(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp), content = formItems)
                         }
                         val canRefresh = owner != null && !model.viewingSource && model.receiptId == null &&
@@ -261,9 +263,14 @@ class LifePersonalActivity : ComponentActivity() {
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun PersonalInput(field: PersonalField, value: String, enabled:Boolean, change:(String)->Unit) {
+@Composable private fun PersonalInput(field: PersonalField, value: String, enabled: Boolean, zoneName: String?, change: (String) -> Unit) {
     if (field.type == "date") {
         LifeDateField(value, field.title, enabled, change)
+        return
+    }
+    if (field.type == "instant") {
+        val zone = zoneName?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneId.systemDefault()
+        ShadowLocalDateTimeField(value, field.title, enabled, zone, chooseOffset = true, change = change)
         return
     }
     val choices = if (field.type == "bool") mapOf("true" to "是","false" to "否") else field.choices
@@ -276,8 +283,6 @@ class LifePersonalActivity : ComponentActivity() {
     }
     val hint = when (field.type) {
         "id" -> "可从上一页查询并选用记录"
-        "date" -> "年-月-日"
-        "instant" -> "例如 2026-11-30T08:00，可带时差"
         "refs" -> "每行填写来源类型与编号，以空格分开"
         "points" -> "每行填写时刻、程度或备注，以空格分开"
         "allocations" -> "每行填写退款编号和分配金额"

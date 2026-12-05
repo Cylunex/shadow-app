@@ -1,5 +1,8 @@
 package com.shadow.app
 
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeJoin
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
@@ -236,6 +239,12 @@ internal fun investmentDatesAreAdjacent(older: LocalDate, newer: LocalDate, skip
     val zeroLine = MaterialTheme.colorScheme.outline
     val positive = investmentDirectionColor(1)
     val negative = investmentDirectionColor(-1)
+    val neutral = investmentDirectionColor(0)
+    fun pointInk(amount: BigDecimal) = if (!showZero) color else when (amount.setScale(2, RoundingMode.HALF_UP).signum()) {
+        1 -> positive
+        -1 -> negative
+        else -> neutral
+    }
     val (day, value) = samples[selected]
     val reading = "$day · $label ${format(value)}$unit"
     fun select(next: Int): Boolean {
@@ -262,7 +271,7 @@ internal fun investmentDatesAreAdjacent(older: LocalDate, newer: LocalDate, skip
             Column(horizontalAlignment = Alignment.End) {
                 Text(label, style = axisText, color = muted)
                 Text(format(value) + unit, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
-                    color = if (showZero) investmentChangeColor(value) else MaterialTheme.colorScheme.onSurface)
+                    color = if (showZero) pointInk(value) else MaterialTheme.colorScheme.onSurface)
             }
         }
         Box(Modifier.fillMaxWidth()) {
@@ -310,36 +319,61 @@ internal fun investmentDatesAreAdjacent(older: LocalDate, newer: LocalDate, skip
                 val area = Path()
                 val line = Path()
                 val baseline = zeroY ?: bottom
+                var lastIndex = -1
+                fun closeArea() {
+                    val end = positions.getOrNull(lastIndex) ?: return
+                    area.lineTo(end.x, baseline)
+                    area.close()
+                }
                 for ((a, b) in segments) {
                     val left = requireNotNull(positions[a])
                     val right = requireNotNull(positions[b])
-                    area.moveTo(left.x, baseline)
-                    area.lineTo(left.x, left.y)
+                    if (a != lastIndex) {
+                        closeArea()
+                        area.moveTo(left.x, baseline)
+                        area.lineTo(left.x, left.y)
+                        line.moveTo(left.x, left.y)
+                    }
                     area.lineTo(right.x, right.y)
-                    area.lineTo(right.x, baseline)
-                    area.close()
-                    line.moveTo(left.x, left.y)
                     line.lineTo(right.x, right.y)
+                    lastIndex = b
                 }
-                drawPath(area, Brush.verticalGradient(listOf(color.copy(alpha = .20f), color.copy(alpha = .018f)), top, bottom))
-                val stroke = Stroke(width = 2.25.dp.toPx(), cap = StrokeCap.Round)
-                if (zeroY == null) drawPath(line, color, style = stroke)
-                else {
-                    val split = (zeroY / size.height).coerceIn(.001f, .999f)
-                    drawPath(line, Brush.verticalGradient(0f to positive, split to positive, split to negative, 1f to negative), style = stroke)
+                closeArea()
+                val areaFill = if (zeroY == null) {
+                    Brush.verticalGradient(listOf(color.copy(alpha = .20f), color.copy(alpha = .018f)), top, bottom)
+                } else {
+                    val split = ((zeroY - top) / plotHeight).coerceIn(0f, 1f)
+                    Brush.verticalGradient(0f to positive.copy(alpha = .22f), split to neutral.copy(alpha = 0f),
+                        1f to negative.copy(alpha = .22f), startY = top, endY = bottom)
+                }
+                drawPath(area, areaFill)
+                val stroke = Stroke(width = 2.25.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val lineInk = if (zeroY == null) SolidColor(color) else {
+                    val split = (zeroY / size.height).coerceIn(0f, 1f)
+                    Brush.verticalGradient(0f to positive, split to positive, split to negative, 1f to negative)
+                }
+                drawPath(line, lineInk, style = stroke)
+                if (zeroY != null) {
                     drawLine(zeroLine.copy(alpha = .75f), Offset(inset, zeroY), Offset(size.width - inset, zeroY), 1.dp.toPx())
+                    for ((a, b) in segments) {
+                        if (positions[a]?.y == zeroY && positions[b]?.y == zeroY) {
+                            drawLine(neutral, requireNotNull(positions[a]), requireNotNull(positions[b]), stroke.width)
+                        }
+                    }
                 }
                 val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
                 for ((a, b) in bridges) {
-                    drawLine(color.copy(alpha = .65f), requireNotNull(positions[a]), requireNotNull(positions[b]),
-                        1.5.dp.toPx(), pathEffect = dash)
+                    val start = requireNotNull(positions[a])
+                    val end = requireNotNull(positions[b])
+                    val ink = if (start.y == zeroY && end.y == zeroY) SolidColor(neutral) else lineInk
+                    drawLine(ink, start, end, 1.5.dp.toPx(), pathEffect = dash, alpha = .65f)
                 }
                 positions.forEachIndexed { index, position ->
                     if (position != null) {
-                        val dot = if (zeroY == null) color else if (position.y > zeroY) negative else positive
+                        val dot = pointInk(requireNotNull(points[index].second))
                         drawCircle(dot, if (points.size <= 30) 2.8.dp.toPx() else 1.3.dp.toPx(), position)
                         if (points[index].first == day) {
-                            drawLine(color.copy(alpha = .38f), position, Offset(position.x, bottom), 1.dp.toPx(),
+                            drawLine(dot.copy(alpha = .45f), position, Offset(position.x, bottom), 1.dp.toPx(),
                                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())))
                             drawCircle(dot, 4.8.dp.toPx(), position)
                             drawCircle(surface, 2.4.dp.toPx(), position)
@@ -348,8 +382,8 @@ internal fun investmentDatesAreAdjacent(older: LocalDate, newer: LocalDate, skip
                 }
             }
             if (span.signum() != 0) {
-                Text("高 ${format(high)}$unit", Modifier.align(Alignment.TopStart), style = axisText, color = muted)
-                Text("低 ${format(low)}$unit", Modifier.align(Alignment.BottomStart), style = axisText, color = muted)
+                Text("高 ${format(ceiling)}$unit", Modifier.align(Alignment.TopStart), style = axisText, color = muted)
+                Text("低 ${format(floor)}$unit", Modifier.align(Alignment.BottomStart), style = axisText, color = muted)
             }
         }
         if (first != last) {

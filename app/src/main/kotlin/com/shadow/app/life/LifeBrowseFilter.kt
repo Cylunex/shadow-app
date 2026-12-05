@@ -1,5 +1,14 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowFilterChip
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
@@ -77,16 +86,21 @@ internal data class LifeBrowseFilter(val facts: Boolean, val domain: String, val
 @Composable internal fun LifeBrowseControls(facts:Boolean,domain:String,period:BrowsePeriod,
     view:(Boolean)->Unit,category:(String)->Unit,range:(BrowsePeriod)->Unit) {
     FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-        BrowseMenu(if(facts) "全部数据" else "生活事件",listOf("生活事件","全部数据")) { view(it==1) }
-        BrowseMenu(browseDomains.getValue(domain),browseDomains.values.toList()) { category(browseDomains.keys.elementAt(it)) }
-        BrowseMenu(period.title,BrowsePeriod.entries.map { it.title }) { range(BrowsePeriod.entries[it]) }
+        BrowseMenu(if(facts) "全部数据" else "生活事件",listOf("生活事件","全部数据"), facts) { view(it==1) }
+        BrowseMenu(browseDomains.getValue(domain),browseDomains.values.toList(), domain.isNotEmpty()) { category(browseDomains.keys.elementAt(it)) }
+        BrowseMenu(period.title,BrowsePeriod.entries.map { it.title }, period != BrowsePeriod.All) { range(BrowsePeriod.entries[it]) }
     }
 }
 
-@Composable private fun BrowseMenu(label:String,options:List<String>,select:(Int)->Unit) {
+@Composable private fun BrowseMenu(label: String, options: List<String>, active: Boolean, select: (Int) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     androidx.compose.foundation.layout.Box {
-        TextButton(onClick={ expanded=true }) { Text(label) }
+        ShadowFilterChip(selected = active, onClick = { expanded = true }, label = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(label)
+                Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp))
+            }
+        })
         DropdownMenu(expanded=expanded,onDismissRequest={ expanded=false }) {
             options.forEachIndexed { index,title -> DropdownMenuItem(text={ Text(title) }, onClick={ select(index); expanded=false }) }
         }

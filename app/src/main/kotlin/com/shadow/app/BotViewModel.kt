@@ -899,14 +899,18 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     fun commitmentDraft(id: String, text: String) {
         bufferText(DraftField.Commitment, id, text, mutable.value.copy(commitmentDrafts = mutable.value.commitmentDrafts + (id to text)))
     }
-    fun submitCommitment(item: Commitment, action: String) {
+    fun submitCommitment(item: Commitment, action: String, onQueued: () -> Unit = {}) {
         if (mutable.value.connecting || mutation?.isActive == true) return
         val text = mutable.value.commitmentDrafts[item.id] ?: item.goal
         mutation = viewModelScope.launch {
             val owner = attachedSession ?: return@launch
             if (!flushText(owner) || attachedSession !== owner) return@launch
-            if (repository?.submitCommitment(item, action, text) == true && commitmentNeedsText(action) && mutable.value.commitmentDrafts[item.id] == text)
-                mutable.value = mutable.value.copy(commitmentDrafts = mutable.value.commitmentDrafts - item.id)
+            if (repository?.submitCommitment(item, action, text) == true) {
+                if (commitmentNeedsText(action) && mutable.value.commitmentDrafts[item.id] == text) {
+                    mutable.value = mutable.value.copy(commitmentDrafts = mutable.value.commitmentDrafts - item.id)
+                }
+                onQueued()
+            }
             repository?.loadCommitments()
         }
     }
