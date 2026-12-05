@@ -16,14 +16,20 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -210,29 +216,45 @@ private fun JSONObject.matchesHolding(query: String) = listOf("code", "name").an
     folioText(field)?.contains(query, ignoreCase = true) == true
 }
 
-private enum class StockSort(val label: String) {
-    COST("按成本金额"), PNL("按盈亏"), CODE("按代码")
+private enum class StockSort(val title: String, val sortBy: String, val weight: Float) {
+    CODE("名称／代码", "代码", 1.2f),
+    PNL("盈亏", "盈亏金额", 1f),
+    QUANTITY("数量", "持仓数量", .75f),
+    COST("成本金额", "成本金额", 1.05f);
+
+    fun order(ascending: Boolean): Comparator<JSONObject> {
+        val numbers = nullsLast(if (ascending) naturalOrder<BigDecimal>() else reverseOrder())
+        val order: Comparator<JSONObject> = when (this) {
+            CODE -> compareBy<JSONObject, String?>(nullsLast(if (ascending) naturalOrder<String>() else reverseOrder())) { it.folioText("code") }
+            PNL -> compareBy(numbers) { it.folioNumber("pnl") }
+            QUANTITY -> compareBy(numbers) { it.folioNumber("quantity") }
+            COST -> compareBy(numbers) { it.costAmount() }
+        }
+        return order.thenBy { it.folioText("code") }
+    }
 }
 
 @Composable private fun StockHoldingList(data: JSONObject, holdings: List<JSONObject>, navigate: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(StockSort.COST) }
-    var choosingSort by remember { mutableStateOf(false) }
-    val visible = remember(holdings, query, sort) {
-        val matching = holdings.filter { it.matchesHolding(query.trim()) }
-        val order = when (sort) {
-            StockSort.COST -> compareByDescending<JSONObject> { it.costAmount() }
-            StockSort.PNL -> compareByDescending<JSONObject> { it.folioNumber("pnl") }
-            StockSort.CODE -> compareBy<JSONObject> { it.folioText("code") }
+    var ascending by rememberSaveable { mutableStateOf(false) }
+    val list = rememberLazyListState()
+    val visible = remember(holdings, query, sort, ascending) {
+        holdings.filter { it.matchesHolding(query.trim()) }.sortedWith(sort.order(ascending))
+    }
+    val wideValues = remember(holdings) {
+        val sixDigits = BigDecimal("100000")
+        holdings.any { row ->
+            listOfNotNull(row.folioNumber("pnl"), row.folioNumber("quantity"), row.costAmount()).any { it.abs() >= sixDigits }
         }
-        matching.sortedWith(order.thenBy { it.folioText("code") })
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val horizontalScroll = rememberScrollState()
         val viewport = maxWidth - 32.dp
-        val tableWidth = maxOf(viewport, 404.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))
+        val minimumWidth = if (wideValues) 404.dp else 328.dp
+        val tableWidth = maxOf(viewport, minimumWidth * LocalDensity.current.fontScale.coerceAtLeast(1f))
         val table = Modifier.horizontalScroll(horizontalScroll).width(tableWidth)
-        LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+        LazyColumn(state = list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
             item {
                 Text("股票持仓", Modifier.padding(bottom = 10.dp), style = MaterialTheme.typography.headlineSmall)
                 StockHoldingTotals(data, holdings)
@@ -242,25 +264,18 @@ private enum class StockSort(val label: String) {
                     Text("横向滑动查看全部列", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Box {
-                    TextButton(onClick = { choosingSort = true }) {
-                        Text("排序 · ${sort.label}")
-                        Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
-                    DropdownMenu(choosingSort, { choosingSort = false }) {
-                        StockSort.entries.forEach { option ->
-                            DropdownMenuItem(text = { Text(option.label) }, onClick = { sort = option; choosingSort = false })
-                        }
-                    }
-                }
             }
             if (visible.isEmpty()) item {
                 ShadowEmptyState(Mark.Investment, if (query.isBlank()) "暂无持仓。" else "没有匹配的持仓。")
-            } else stickyHeader {
+            } else stickyHeader("stock-table-header") {
                 Surface(color = MaterialTheme.colorScheme.background) {
                     Box {
                         Column(table) {
-                            FolioTableHeader("名称" to 1.2f, "盈亏" to 1f, "数量" to .75f, "成本" to 1.05f)
+                            StockHoldingHeader(sort, ascending) { next ->
+                                ascending = if (next == sort) !ascending else next == StockSort.CODE
+                                sort = next
+                                if (list.firstVisibleItemIndex > 0) list.requestScrollToItem(1)
+                            }
                         }
                         ScrollEdges(horizontalScroll, width = 8.dp)
                     }
@@ -278,6 +293,29 @@ private enum class StockSort(val label: String) {
             }
         }
     }
+}
+
+@Composable private fun StockHoldingHeader(sort: StockSort, ascending: Boolean, change: (StockSort) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        StockSort.entries.forEach { column ->
+            val active = column == sort
+            val ink = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            val direction = if (!active) "未排序" else if (ascending) "升序" else "降序"
+            Row(Modifier.weight(column.weight).heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClickLabel = "按${column.sortBy}排序") { change(column) }
+                .semantics { stateDescription = direction }.padding(vertical = 6.dp),
+                horizontalArrangement = if (column == StockSort.CODE) Arrangement.Start else Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(column.title, style = MaterialTheme.typography.labelMedium, color = ink)
+                if (active) Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(14.dp).rotate(if (ascending) 180f else 0f), tint = ink)
+                else Column(Modifier.width(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Outlined.KeyboardArrowUp, null, Modifier.size(8.dp), tint = ink)
+                    Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(8.dp), tint = ink)
+                }
+            }
+        }
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 @Composable private fun StockHoldingTotals(data: JSONObject, holdings: List<JSONObject>) {
@@ -335,22 +373,24 @@ private enum class StockSort(val label: String) {
     val pnlPercent = row.folioNumber("pnl_pct")?.movePointRight(2)?.setScale(2, RoundingMode.HALF_UP)
     val pnlColor = investmentDirectionColor(pnl?.signum()?.takeUnless { it == 0 } ?: pnlPercent?.signum())
     val quantity = row.folioNumber("quantity")?.display(6) ?: "—"
-    val cost = row.folioNumber("cost_price")?.display(6) ?: "—"
+    val totalCost = row.costAmount()?.investmentAmount() ?: "—"
+    val unitCost = row.folioNumber("cost_price")?.display(6)
     val quote = row.folioNumber("price")?.display(6)
-    val secondaryCost = if (quote != null) {
+    val quoteText = quote?.let {
         val label = if (row.folioText("valuation_basis") == "snapshot") "估" else "现"
-        "$label $quote"
-    } else row.costAmount()?.let { "合计 " + it.moneyText() }
+        "$label $it"
+    }
+    val secondaryCost = listOfNotNull(unitCost?.let { "成本价 $it" }, quoteText).joinToString("\n").takeIf(String::isNotEmpty)
     val name = row.folioText("name")
     val stockSubtitle = listOfNotNull(name?.let { symbol }, row.folioNumber("mv")?.let { "¥" + it.moneyText() })
         .joinToString(" · ").takeIf { it.isNotEmpty() }
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).heightIn(min = 50.dp).padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        FolioTableCell(name ?: symbol, stockSubtitle, Modifier.weight(1.2f), singleLine = true)
+        FolioTableCell(name ?: symbol, stockSubtitle, Modifier.weight(StockSort.CODE.weight), singleLine = true)
         FolioTableCell(pnl?.signedInvestmentAmount() ?: "—", pnlPercent?.let { it.signedInvestmentAmount() + "%" },
-            Modifier.weight(1f), endAligned = true, secondaryColor = pnlColor, primaryColor = pnlColor)
-        FolioTableCell(quantity, null, Modifier.weight(.75f), endAligned = true)
-        FolioTableCell(cost, secondaryCost, Modifier.weight(1.05f), endAligned = true)
+            Modifier.weight(StockSort.PNL.weight), endAligned = true, secondaryColor = pnlColor, primaryColor = pnlColor)
+        FolioTableCell(quantity, null, Modifier.weight(StockSort.QUANTITY.weight), endAligned = true)
+        FolioTableCell(totalCost, secondaryCost, Modifier.weight(StockSort.COST.weight), endAligned = true)
     }
 }
 
