@@ -46,6 +46,8 @@ import com.google.android.gms.maps.model.PolylineOptions
 import com.shadow.life.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 
 internal enum class TravelProvider(val label:String){Offline("离线地图"),Google("Google 地图"),Amap("高德地图")}
 internal fun travelProviders(online:Boolean,google:String,amap:String)=buildList{
@@ -56,21 +58,26 @@ internal fun travelProviders(online:Boolean,google:String,amap:String)=buildList
 internal fun travelFilter(layer:TravelLayer,places:Boolean,visits:Boolean,tracks:Boolean,stops:Boolean)=TravelLayer(
     layer.pins.filter{if(it.kind=="visit")visits else places},if(tracks)layer.tracks else emptyList(),if(stops)layer.plans else emptyList()
 )
+private data class TravelViewport(val day: String?, val focusSequence: Int)
+private data class SavedTravelCamera<T>(val viewport: TravelViewport, val camera: T)
+
 private class TravelMapMemory {
     var roads by mutableStateOf(emptyList<TravelRoad>())
     var roadIndex by mutableIntStateOf(0)
     var section by mutableIntStateOf(0)
     var request by mutableIntStateOf(0)
     var cached: Pair<List<TravelPoint>, Int>? = null
-    var googleCamera: com.google.android.gms.maps.model.CameraPosition? = null
-    var amapCamera: com.amap.api.maps.model.CameraPosition? = null
+    var googleCamera: SavedTravelCamera<com.google.android.gms.maps.model.CameraPosition>? = null
+    var amapCamera: SavedTravelCamera<com.amap.api.maps.model.CameraPosition>? = null
 }
 
 @Composable internal fun LifeTravelMap(
     layer: TravelLayer, onPin: (TravelPin) -> Unit, onPoint: ((TravelPoint) -> Unit)?, online: Boolean = true,
+    day: String? = null, focus: TravelPin? = null, focusSequence: Int = 0,
 ) {
     val context = LocalContext.current
-    val memory = remember(layer) { TravelMapMemory() }
+    val memory = remember { TravelMapMemory() }
+    val viewport = TravelViewport(day, focusSequence)
     val providers = travelProviders(online, BuildConfig.GOOGLE_MAPS_API_KEY, BuildConfig.AMAP_MAPS_API_KEY)
     var expanded by rememberSaveable { mutableStateOf(false) }
     var choice by rememberSaveable { mutableStateOf(TravelProvider.Offline.name) }
@@ -84,15 +91,25 @@ private class TravelMapMemory {
     var issue by remember { mutableStateOf<String?>(null) }
     var consent by remember { mutableStateOf(false) }
     var loadingRoute by remember { mutableStateOf(false) }
-    val filtered = remember(layer, places, visits, tracks, plans) { travelFilter(layer, places, visits, tracks, plans) }
-    val offlineState = if (provider == TravelProvider.Offline) rememberTravelOfflineMap(filtered) else null
+    val filtered = remember(layer, places, visits, tracks, plans, focus) {
+        val visible = travelFilter(layer, places, visits, tracks, plans)
+        if (focus != null && focus !in visible.pins) visible.copy(pins = visible.pins + focus) else visible
+    }
+    val offlineState = rememberTravelOfflineMap(filtered, day, loadLand = provider == TravelProvider.Offline)
+    LaunchedEffect(offlineState, focusSequence) {
+        if (offlineState.focusSequence != focusSequence) {
+            offlineState.camera = TravelCamera.fit(focus?.let { listOf(it.point) } ?: fittingPoints(filtered))
+            offlineState.selectedKey = focus?.let { "${it.kind}/${it.id}" }
+            offlineState.focusSequence = focusSequence
+        }
+    }
     val route = memory.roads.getOrNull(memory.roadIndex)
     var loaded by remember(provider) { mutableStateOf(false) }
     val unavailable = { issue = "${provider.label}暂时不可用，已返回离线地图。"; choice = TravelProvider.Offline.name }
     val onlineView = when (provider) {
         TravelProvider.Offline -> null
-        TravelProvider.Google -> rememberGoogleTravelMap(memory, filtered, satellite, route, onPin, onPoint, { loaded = true }, unavailable)
-        TravelProvider.Amap -> rememberAmapTravelMap(memory, filtered, satellite, onPin, onPoint, { loaded = true }, unavailable,
+        TravelProvider.Google -> rememberGoogleTravelMap(memory, viewport, focus, filtered, satellite, route, onPin, onPoint, { loaded = true }, unavailable)
+        TravelProvider.Amap -> rememberAmapTravelMap(memory, viewport, focus, filtered, satellite, onPin, onPoint, { loaded = true }, unavailable,
             onInvalidCoordinate = { issue = "无法核对这个坐标，请换一个位置长按。" })
     }
     LaunchedEffect(provider, loaded) {
@@ -110,7 +127,8 @@ private class TravelMapMemory {
         memory.roads = emptyList()
     }
     LaunchedEffect(sections) {
-        if (memory.section !in sections.indices) selectSection(0)
+        selectSection(0)
+        memory.cached = null
     }
     val currentSection = sections.getOrNull(memory.section)
     LaunchedEffect(provider, loaded, currentSection, memory.request) {
@@ -164,7 +182,7 @@ private class TravelMapMemory {
                 if (provider != TravelProvider.Offline) ShadowFilterChip(satellite, { satellite = !satellite }, { Text("卫星影像") })
             }
             issue?.let { Text(it) }
-            if (offlineState != null) {
+            if (provider == TravelProvider.Offline) {
                 TravelOfflineMap(offlineState, filtered, onPin, onPoint, height, fullScreen)
             } else {
                 onlineView?.let { view ->
@@ -274,49 +292,67 @@ internal class TravelMapFrame(context: Context) : FrameLayout(context) {
     }
 }
 private fun fittingPoints(layer:TravelLayer)=layer.pins.map{it.point}+layer.tracks.flatten()+layer.plans.flatten()
-@Composable private fun rememberGoogleTravelMap(memory:TravelMapMemory,layer:TravelLayer,satellite:Boolean,route:TravelRoad?,pin:(TravelPin)->Unit,point:((TravelPoint)->Unit)?,
+@Composable private fun rememberGoogleTravelMap(memory:TravelMapMemory,viewport:TravelViewport,focus:TravelPin?,layer:TravelLayer,satellite:Boolean,route:TravelRoad?,pin:(TravelPin)->Unit,point:((TravelPoint)->Unit)?,
     loaded:()->Unit,failed:()->Unit): View? {
     val ctx=LocalContext.current
     val view=remember { runCatching{MapView(ctx).apply{onCreate(Bundle())}}.getOrNull() }
     if(view==null){LaunchedEffect(Unit){failed()};return null}
-    TravelMapLifecycle(view,view::onResume,view::onPause,view::onDestroy)
-    var map by remember{mutableStateOf<GoogleMap?>(null)}
+    var map by remember { mutableStateOf<GoogleMap?>(null) }
+    var fitted by remember(map) { mutableStateOf<TravelViewport?>(null) }
+    val saveCamera by rememberUpdatedState {
+        fitted?.let { scope ->
+            runCatching { map?.cameraPosition }.getOrNull()?.let { memory.googleCamera = SavedTravelCamera(scope, it) }
+        }
+    }
+    TravelMapLifecycle(view, view::onResume, view::onPause) { saveCamera(); view.onDestroy() }
     val onPin by rememberUpdatedState(pin);val onPoint by rememberUpdatedState(point)
     val onLoaded by rememberUpdatedState(loaded)
     DisposableEffect(view){var active=true
         view.getMapAsync{if(active){map=it;it.setOnMapLoadedCallback{if(active)onLoaded()}}}
         onDispose{active=false}
     }
-    DisposableEffect(map) { val active = map; onDispose { active?.cameraPosition?.let { memory.googleCamera = it } } }
-    var fit by remember{mutableStateOf(true)}
-    LaunchedEffect(map,layer,satellite,route){
+    LaunchedEffect(map,layer,satellite,route,viewport){
         val m=map?:return@LaunchedEffect
         try{
             fun coord(p:TravelPoint)=LatLng(p.lat,p.lon)
             m.mapType=if(satellite)GoogleMap.MAP_TYPE_SATELLITE else GoogleMap.MAP_TYPE_NORMAL
             m.uiSettings.isZoomControlsEnabled=true;m.uiSettings.isScrollGesturesEnabled=true;m.uiSettings.isZoomGesturesEnabled=true
             m.clear()
-            for(p in layer.pins)m.addMarker(MarkerOptions().position(coord(p.point)).title(p.title))?.tag=p
+            for (p in layer.pins) m.addMarker(MarkerOptions().position(coord(p.point)).title(p.title))?.let {
+                it.tag = p
+                if (p == focus && fitted != viewport) it.showInfoWindow()
+            }
             fun draw(lines:List<List<TravelPoint>>,color:Int,width:Float){for(line in lines)if(line.size>1)m.addPolyline(PolylineOptions().addAll(line.map(::coord)).color(color).width(width))}
             draw(layer.plans,0xff906fa1.toInt(),4f);draw(layer.tracks,0xff00777e.toInt(),6f)
             if(route!=null)draw(listOf(route.points),0xff2a5bd5.toInt(),8f)
             m.setOnMarkerClickListener{marker->(marker.tag as? TravelPin)?.let(onPin);true}
             m.setOnMapLongClickListener{p->onPoint?.invoke(TravelPoint(p.latitude,p.longitude))}
-            val points=fittingPoints(layer).distinct()
-            if(fit&&points.isNotEmpty()){
-                // Use the dimensioned overload before the first layout.
-                val bounds=LatLngBounds.builder();points.forEach{bounds.include(coord(it))}
-                val update=if(points.size==1)GCamera.newLatLngZoom(coord(points.first()),14f) else
-                    GCamera.newLatLngBounds(bounds.build(),view.width.coerceAtLeast(240),view.height.coerceAtLeast(200),32)
-                m.moveCamera(memory.googleCamera?.let(GCamera::newCameraPosition) ?: update);fit=false
+            if (fitted != viewport) {
+                val saved = memory.googleCamera?.takeIf { fitted == null && it.viewport == viewport }?.camera
+                val points = focus?.let { listOf(it.point) } ?: fittingPoints(layer).distinct()
+                val camera = when {
+                    saved != null -> GCamera.newCameraPosition(saved)
+                    points.isEmpty() -> null
+                    points.size == 1 -> GCamera.newLatLngZoom(coord(points.first()), 14f)
+                    else -> {
+                        val bounds = LatLngBounds.builder()
+                        points.forEach { bounds.include(coord(it)) }
+                        GCamera.newLatLngBounds(bounds.build(), view.width.coerceAtLeast(240), view.height.coerceAtLeast(200), 32)
+                    }
+                }
+                if (camera != null) {
+                    m.moveCamera(camera)
+                    fitted = viewport
+                }
             }
-        }catch(_:RuntimeException){failed()}
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: RuntimeException) { failed() }
     }
     return view
 }
 
 @Composable private fun rememberAmapTravelMap(
-    memory: TravelMapMemory, layer: TravelLayer, satellite: Boolean, onPin: (TravelPin) -> Unit,
+    memory: TravelMapMemory, viewport: TravelViewport, focus: TravelPin?, layer: TravelLayer, satellite: Boolean, onPin: (TravelPin) -> Unit,
     onPoint: ((TravelPoint) -> Unit)?, loaded: () -> Unit, failed: () -> Unit, onInvalidCoordinate: () -> Unit,
 ): View? {
     val ctx=LocalContext.current
@@ -327,20 +363,33 @@ private fun fittingPoints(layer:TravelLayer)=layer.pins.map{it.point}+layer.trac
         }.getOrNull()
     }
     if(view==null){LaunchedEffect(Unit){failed()};return null}
-    TravelMapLifecycle(view,view::onResume,view::onPause,view::onDestroy)
+    var fitted by remember(view) { mutableStateOf<TravelViewport?>(null) }
+    TravelMapLifecycle(view, view::onResume, view::onPause) {
+        fitted?.let { scope ->
+            runCatching { view.map?.cameraPosition }.getOrNull()?.let { memory.amapCamera = SavedTravelCamera(scope, it) }
+        }
+        view.onDestroy()
+    }
     val click by rememberUpdatedState(onPin)
     val pick by rememberUpdatedState(onPoint)
     val reportInvalid by rememberUpdatedState(onInvalidCoordinate)
     val onLoaded by rememberUpdatedState(loaded)
-    var fit by remember{mutableStateOf(true)}
-    DisposableEffect(view){var active=true;view.map?.setOnMapLoadedListener{if(active)onLoaded()};onDispose{active=false;view.map?.cameraPosition?.let { memory.amapCamera = it }}}
-    LaunchedEffect(view,layer,satellite){
+    DisposableEffect(view) {
+        var active = true
+        view.map?.setOnMapLoadedListener { if (active) onLoaded() }
+        onDispose { active = false }
+    }
+    LaunchedEffect(view,layer,satellite,viewport){
         try{
             val m=requireNotNull(view.map)
             fun coord(p:TravelPoint):APoint=CoordinateConverter(ctx).from(CoordinateConverter.CoordType.GPS).coord(APoint(p.lat,p.lon)).convert()
             m.mapType=if(satellite)AMap.MAP_TYPE_SATELLITE else AMap.MAP_TYPE_NORMAL
             m.uiSettings.isScrollGesturesEnabled=true;m.uiSettings.isZoomGesturesEnabled=true;m.uiSettings.isZoomControlsEnabled=true
-            m.clear();for(p in layer.pins)m.addMarker(APin().position(coord(p.point)).title(p.title))?.setObject(p)
+            m.clear()
+            for (p in layer.pins) m.addMarker(APin().position(coord(p.point)).title(p.title))?.let {
+                it.setObject(p)
+                if (p == focus && fitted != viewport) it.showInfoWindow()
+            }
             fun draw(lines:List<List<TravelPoint>>,color:Int){for(line in lines)if(line.size>1)m.addPolyline(ALine().addAll(line.map(::coord)).color(color).width(6f))}
             draw(layer.plans,0xff906fa1.toInt());draw(layer.tracks,0xff00777e.toInt())
             m.setOnMarkerClickListener{marker->(marker.getObject() as? TravelPin)?.let(click);true}
@@ -353,13 +402,32 @@ private fun fittingPoints(layer:TravelLayer)=layer.pins.map{it.point}+layer.trac
                     if (gps != null) save(gps) else reportInvalid()
                 }
             }
-            val points=fittingPoints(layer).distinct()
-            if(fit&&points.isNotEmpty()){
-                val bounds=ABounds.builder();points.forEach{bounds.include(coord(it))}
-                val camera=if(points.size==1)ACamera.newLatLngZoom(coord(points.first()),14f) else ACamera.newLatLngBoundsRect(bounds.build(),32,32,32,32)
-                view.post{runCatching{m.moveCamera(memory.amapCamera?.let(ACamera::newCameraPosition) ?: camera)}};fit=false
+            if (fitted != viewport) {
+                val saved = memory.amapCamera?.takeIf { fitted == null && it.viewport == viewport }?.camera
+                val points = focus?.let { listOf(it.point) } ?: fittingPoints(layer).distinct()
+                val camera = when {
+                    saved != null -> ACamera.newCameraPosition(saved)
+                    points.isEmpty() -> null
+                    points.size == 1 -> ACamera.newLatLngZoom(coord(points.first()), 14f)
+                    else -> {
+                        val bounds = ABounds.builder()
+                        points.forEach { bounds.include(coord(it)) }
+                        ACamera.newLatLngBoundsRect(bounds.build(), 32, 32, 32, 32)
+                    }
+                }
+                if (camera != null) suspendCancellableCoroutine { pending ->
+                    val move = Runnable {
+                        if (pending.isActive) {
+                            runCatching { m.moveCamera(camera) }.onSuccess { fitted = viewport }.onFailure { failed() }
+                            pending.resume(Unit)
+                        }
+                    }
+                    if (!view.post(move)) pending.resume(Unit)
+                    pending.invokeOnCancellation { view.removeCallbacks(move) }
+                }
             }
-        }catch(_:RuntimeException){failed()}
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: RuntimeException) { failed() }
     }
     return view
 }

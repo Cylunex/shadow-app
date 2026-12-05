@@ -96,6 +96,31 @@ class LifeTrainingTest {
         } while (System.nanoTime() < end)
         fail("找不到 $value " + compose.onRoot().printToString())
     }
+    @Test fun movingBetweenSessionAndPlanEditorsKeepsEachDraftInItsSlot() {
+        val owner = testLifeSession(app, "training-navigation-owner")
+        val storage = TrainingDraftStore(app)
+        storage.replace(owner, "Session/new", null, trainingSessionDraft(null, catalog, date, zone))
+        storage.replace(owner, "PlanEditor/new", null, trainingPlanDraft(null, catalog).put("title", "专属训练计划"))
+
+        ActivityScenario.launch<LifeTrainingActivity>(LifeTrainingActivity.intent(app, owner)).use {
+            waitText("自由训练")
+            compose.onNodeWithText("自由训练").performClick()
+            waitText("2026-11-23 · Asia/Tokyo")
+            compose.onNodeWithContentDescription("返回").performClick()
+
+            waitText("新建计划")
+            compose.onNodeWithText("新建计划").performClick()
+            waitText("专属训练计划")
+            compose.onNodeWithText("2026-11-23 · Asia/Tokyo").assertDoesNotExist()
+            compose.onNodeWithContentDescription("返回").performClick()
+
+            waitText("自由训练")
+            compose.onNodeWithText("自由训练").performClick()
+            waitText("2026-11-23 · Asia/Tokyo")
+            compose.onNodeWithText("专属训练计划").assertDoesNotExist()
+        }
+    }
+
     @Test fun reopeningAnOfflineSessionResumesItsDateAndQueuesExactlyTheCheckedSetsOnce() {
         val owner = testLifeSession(app,"training-ui-owner")
         val storage = TrainingDraftStore(app)

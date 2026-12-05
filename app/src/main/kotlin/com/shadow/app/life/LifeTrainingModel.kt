@@ -49,9 +49,17 @@ internal class TrainingModel(application: Application, private val saved: SavedS
         private set
     private var observing: Job? = null
     private var loading: Job? = null
+    private var verification: Job? = null
+    private var loadedSlot: String? = null
     private val slot get() = screen.name + "/" + (id ?: "new")
     fun navigate(to: TrainingScreen, target: String? = null) {
         if (busy) return
+        if (screen != to || id != target) {
+            loading?.cancel()
+            resetLoadedEditor()
+            plan = null
+            fact = null
+        }
         screen = to
         id = target
         saved["view"] = to.name
@@ -59,28 +67,39 @@ internal class TrainingModel(application: Application, private val saved: SavedS
         saved["selected"] = target ?: ""
         reload()
     }
+    private fun resetLoadedEditor() {
+        observing?.cancel()
+        verification?.cancel()
+        loadedSlot = null
+        ready = false
+        draft = null
+        receipt = null
+        opened = null
+    }
+
     fun selectTrainingDate(value: LocalDate) { date = value; saved["day"] = value.toString() }
     fun reload() {
-        error = null
         loading?.cancel()
         loading = viewModelScope.launch {
             try {
                 val current = withContext(Dispatchers.IO) { store.active() }
                 if (current == null || current.accountId != saved.get<String>("owner") || current.subjectId != saved.get<String>("subject") ||
                     current.generation != saved.get<Long>("generation")) {
-                    observing?.cancel()
-                    ready = false; owner = null; plan = null; fact = null; recent = null
-                    draft = null; receipt = null; opened = null
+                    resetLoadedEditor()
+                    owner = null; plan = null; fact = null; recent = null
                     error("生活账号已切换，请从当前账号重新打开训练。")
                 }
                 owner = current
+                if (receipt?.status != JournalStatus.COMMITTED) error = null
                 when (screen) {
                     TrainingScreen.Plan -> plan = readTrainingPlan(app,current,requireNotNull(id))
                     TrainingScreen.Fact -> fact = readTrainingFact(app,current,requireNotNull(id))
                     TrainingScreen.Home -> recent = withContext(Dispatchers.IO) { drafts.recent(current) }
                     TrainingScreen.PlanEditor, TrainingScreen.Session -> {
-                        if (ready && draft != null && observing?.isActive == true) return@launch
-                        val restored = withContext(Dispatchers.IO) { drafts.read(current,slot) }
+                        val editorSlot = slot
+                        if (loadedSlot == editorSlot && ready && draft != null && observing?.isActive == true) return@launch
+                        ready = false
+                        val restored = withContext(Dispatchers.IO) { drafts.read(current, editorSlot) }
                         if (restored != null) {
                             draft = restored
                         } else {
@@ -90,9 +109,10 @@ internal class TrainingModel(application: Application, private val saved: SavedS
                                     selected?.menu?.let { put("menu",it) }
                                     selected?.let { put("planTitle",it.title) }
                                 }
-                            drafts.replace(current,slot,null,value)
+                            drafts.replace(current,editorSlot,null,value)
                             draft = value
                         }
+                        loadedSlot = editorSlot
                         observe(current)
                         return@launch
                     }
@@ -103,7 +123,7 @@ internal class TrainingModel(application: Application, private val saved: SavedS
         }
     }
     fun change(edit: (JSONObject) -> Unit) {
-        if (!ready || busy || receipt != null || draft?.has("frozen") == true) return
+        if (loadedSlot != slot || !ready || busy || receipt != null || draft?.has("frozen") == true) return
         update(edit)
     }
     private fun update(edit: (JSONObject) -> Unit): Boolean {
@@ -122,8 +142,10 @@ internal class TrainingModel(application: Application, private val saved: SavedS
         receipt = null
         opened = null
         val command = requireNotNull(draft).getString("command")
+        val editorSlot = loadedSlot
         observing = viewModelScope.launch {
             store.submission(current,command).catch { error = "无法读取本机训练回执。"; ready = false }.collect { next ->
+                if (editorSlot != loadedSlot || editorSlot != slot || draft?.optString("command") != command) return@collect
                 receipt = next
                 ready = true
                 if (next?.status == JournalStatus.COMMITTED) verify()
@@ -133,7 +155,7 @@ internal class TrainingModel(application: Application, private val saved: SavedS
     fun save() {
         val current = owner ?: return
         val value = draft ?: return
-        if (!ready || busy || receipt != null) return
+        if (loadedSlot != slot || !ready || busy || receipt != null) return
         val command = value.getString("command")
         val payload = try {
             val frozen = value.optJSONObject("frozen")
@@ -166,8 +188,8 @@ internal class TrainingModel(application: Application, private val saved: SavedS
         val current = owner ?: return
         val command = receipt?.commandId ?: return
         val isPlan = screen == TrainingScreen.PlanEditor
-        loading?.cancel()
-        loading = viewModelScope.launch {
+        if (verification?.isActive == true) return
+        verification = viewModelScope.launch {
             try {
                 error = null
                 val resource = withContext(Dispatchers.IO) {
@@ -200,7 +222,9 @@ internal class TrainingModel(application: Application, private val saved: SavedS
     }
     fun discard(): Boolean {
         return try {
+            check(loadedSlot == slot)
             drafts.replace(requireNotNull(owner),slot,requireNotNull(draft),null)
+            resetLoadedEditor()
             true
         } catch (failed: Exception) { error = message(failed); false }
     }

@@ -268,7 +268,7 @@ class LifeMealItemsActivity : ComponentActivity() {
         choices.forEach { (code, label) -> ShadowFilterChip(selected == code, { onSelect(code) }, label = { Text(label) }, enabled = editable) }
     }
 }
-@Composable private fun MealPercentField(row: JSONObject, editable: Boolean, change: (String) -> Unit) {
+@Composable internal fun MealPercentField(row: JSONObject, editable: Boolean, change: (String) -> Unit) {
     val value = mealConsumptionPercent(row)
     ShadowTextField(value, { if (it.length <= 8) change(it) }, Modifier.fillMaxWidth(), enabled = editable,
         label = { Text("实际食用比例（%）") }, singleLine = true,

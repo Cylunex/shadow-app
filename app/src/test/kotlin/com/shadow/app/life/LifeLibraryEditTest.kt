@@ -166,7 +166,7 @@ class LifeLibraryEditTest {
                 runBlocking { app.queue.commit(row,receipt.toString()) }
                 waitText("重新读取资料")
                 compose.onNodeWithText("重新读取资料").performClick()
-                waitText("旅行路线")
+                waitText("阅读笔记 1")
                 compose.onNodeWithText("阅读笔记 1").performClick()
                 compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("带地图"))
                 compose.onNodeWithText("带地图").assertIsDisplayed()

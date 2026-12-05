@@ -66,7 +66,9 @@ class LifeAfterSaleActivity : ComponentActivity() {
             val launch = rememberLifeChildLauncher(this@LifeAfterSaleActivity)
             val owner = model.owner
             var pendingOnly by rememberSaveable { mutableStateOf(false) }
-            val back = { if (model.draft != null && model.receipt == null && owner != null && !model.busy) model.cancelDraft() else finish() }
+            val back = com.shadow.app.rememberDraftBack(owner != null && model.draftChanged && model.receipt == null, model.busy) {
+                if (model.draft != null && model.receipt == null && owner != null) model.cancelDraft() else finish()
+            }
             BackHandler(onBack = back)
             val title = when {
                 owner == null -> "购买售后"
@@ -81,7 +83,7 @@ class LifeAfterSaleActivity : ComponentActivity() {
                 IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
             }, scrollBehavior = scroll) }) { padding ->
                 val canRefresh = owner != null && model.draft == null && model.receipt == null
-                ShadowRefresh(canRefresh && !model.ready && model.error == null, model::resume, "刷新售后", Modifier.fillMaxSize().padding(padding),
+                ShadowRefresh(canRefresh && !model.ready && model.error == null, model::resume, "刷新售后", Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
                     enabled = canRefresh && !model.busy) {
                     key(model.draft != null, model.detail?.case?.id) {
                         LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(20.dp),

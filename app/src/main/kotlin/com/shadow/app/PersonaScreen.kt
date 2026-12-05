@@ -110,6 +110,6 @@ import com.shadow.bot.*
         }
         if (validation != null) item { Text(validation, color = MaterialTheme.colorScheme.error) }
         item { Button(onClick = { onSave(draft) }, enabled = !busy && validation == null, modifier = Modifier.fillMaxWidth()) { Text("保存人设") } }
-        item { TextButton(onClick = onReload, enabled = !busy) { Text("放弃修改并重新读取") } }
+        item { InlineConfirmation("放弃修改并重新读取", "确认放弃修改", enabled = !busy, run = onReload) }
     }
 }

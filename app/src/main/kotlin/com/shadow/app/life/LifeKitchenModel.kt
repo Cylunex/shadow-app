@@ -112,9 +112,6 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
     fun foreground() {
         loading?.cancel()
         recoveryPending = ticket != null && receipt == null
-        error = null
-        recipeError = null
-        planningError = null
         loading = viewModelScope.launch {
             try {
                 val session = withContext(Dispatchers.IO) { store.active() }
@@ -127,6 +124,9 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
                     error("生活账号已切换，请重新打开厨房。")
                 }
                 if (busy || watcher?.isActive == true && ticket != null) return@launch
+                if (ticket == null && draft == null) error = null
+                recipeError = null
+                planningError = null
                 check(saved.get<String>("kind") == null || target != null) { "厨房记录链接无效。" }
                 val catalog = fetch(session,"/api/capabilities")
                 check(catalog.getString("subject_id") == session.subjectId) { "生活账号已变化。" }
@@ -201,9 +201,12 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
 
     private fun clearForm() {
         watcher?.cancel(); draft = null; ticket = null; receipt = null; recoveryPending = false
-        saved.remove<String>("draft"); saved.remove<String>("command")
+        saved.remove<String>("draft"); saved.remove<String>("command"); saved.remove<String>("initialDraft")
         error = null; busy = false
     }
+    val draftChanged: Boolean
+        get() = draft?.let { it != saved.get<String>("initialDraft")?.let(KitchenDraft::restore) } == true
+
     fun backFromForm() { if (!busy) { clearForm(); foreground() } }
     fun begin(action: KitchenAction, item: JSONObject? = null, state: String? = null) {
         if (owner == null || busy || ticket != null || action.capability !in caps) return
@@ -227,6 +230,7 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
         if (action == KitchenAction.Plan && target?.kind == KitchenKind.Recipe && current != null && current.kText("state") == "active")
             next = next.field("recipe",current.getString("id")).field("recipeRevision",current.getInt("revision").toString()).field("entryTitle",current.getString("title"))
         clearForm()
+        saved["initialDraft"] = next.saved()
         change(next)
         if (action == KitchenAction.Item) submit()
     }

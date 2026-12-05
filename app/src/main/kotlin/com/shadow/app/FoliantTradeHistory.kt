@@ -27,6 +27,7 @@ import com.shadow.bot.ApiFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 import java.math.BigDecimal
@@ -122,16 +123,18 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     var offset by rememberSaveable(filters) { mutableIntStateOf(0) }
     var depth by rememberSaveable(filters) { mutableIntStateOf(1) }
     var loaded by remember(filters) { mutableIntStateOf(0) }
-    var rows by remember(initialQuery) { mutableStateOf(emptyList<DatedTrade>()) }
+    var rows by remember(filters) { mutableStateOf(emptyList<DatedTrade>()) }
     var next by remember(filters) { mutableStateOf<String?>(null) }
     var busy by remember(filters) { mutableStateOf(true) }
     var error by remember(filters) { mutableStateOf<String?>(null) }
     var retry by remember(filters) { mutableIntStateOf(0) }
+    var refreshing by remember(filters) { mutableStateOf(false) }
     val seen = remember(filters) { mutableSetOf<String>() }
     LaunchedEffect(filters, depth, retry) {
         busy = true
         error = null
         try {
+            var found = loaded > 0
             while (loaded < depth && (loaded == 0 || next != null)) {
                 val cursor = next
                 val path = cursor?.let { "trades?cursor=$it" } ?: "trades"
@@ -151,12 +154,18 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                         (start == null || trade.date != null && trade.date in start..today)
                 }
                 pages[key] = page
-                rows = (if (cursor == null) matches else rows + matches).distinctBy(DatedTrade::id)
+                if (!found) {
+                    if (matches.isNotEmpty() || after == null) rows = matches
+                } else rows = (rows + matches).distinctBy(DatedTrade::id)
                 cursor?.let(seen::add)
                 // The server sorts by actual trade time, newest first.
                 val olderThanPeriod = start != null && batch.any { it.date != null && it.date < start }
                 next = after.takeUnless { olderThanPeriod }
-                if (matches.isNotEmpty() || next == null) loaded++
+                if (matches.isNotEmpty() || next == null) {
+                    if (!found && matches.isEmpty()) rows = emptyList()
+                    found = true
+                    loaded++
+                }
             }
         } catch (cancel: CancellationException) {
             throw cancel
@@ -171,7 +180,10 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
             }
             error = (failure as? ApiFailure)?.message ?: "未能读取成交记录。"
         } finally {
-            busy = false
+            if (kotlin.coroutines.coroutineContext.isActive) {
+                busy = false
+                refreshing = false
+            }
         }
     }
     val byDay = remember(rows) { rows.groupBy { it.stamp.day } }
@@ -187,13 +199,16 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
         }
     }
     val refresh: () -> Unit = {
-        pages.clear()
-        seen.clear()
-        loaded = 0
-        next = null
-        depth = 1
-        retry++
-
+        if (!busy) {
+            pages.clear()
+            seen.clear()
+            loaded = 0
+            next = null
+            depth = 1
+            busy = true
+            refreshing = true
+            retry++
+        }
     }
     val tradeItems: LazyListScope.() -> Unit = {
         item(key = "search") {
@@ -208,6 +223,11 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                     ShadowFilterChip(daily, { daily = true }, label = { Text("按日汇总") })
                     ShadowFilterChip(!daily, { daily = false }, label = { Text("逐笔明细") })
                 }
+                if (error != null) {
+                    Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { busy = true; retry++ }) { Text("重试") }
+                }
+                if (busy && loaded == 0 && !refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (!daily && !stacked && rows.isNotEmpty()) TradeTableHeader()
             }
         }
@@ -233,21 +253,19 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
         }
         item {
             when {
-                busy && rows.isEmpty() -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                busy -> Row(Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                busy && !refreshing && loaded > 0 -> Row(Modifier.fillMaxWidth().padding(vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     BusyMark(Mark.Investment, 18.dp)
                     Text("正在加载更多成交…", style = MaterialTheme.typography.bodySmall)
                 }
-                error != null -> Column { Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { retry++ }) { Text("重试") } }
-                next != null -> OutlinedButton(onClick = { depth = loaded + 1 }) { Text("更多成交") }
+                busy || error != null -> Unit
+                next != null -> OutlinedButton(onClick = { busy = true; depth = loaded + 1 }) { Text("更多成交") }
                 rows.isEmpty() -> ShadowEmptyState(Mark.Investment,
                     if (query.isBlank() && start == null && direction == TradeDirection.ALL) "暂无成交记录" else "没有匹配的成交记录")
             }
         }
     }
-    ShadowRefresh(busy, refresh, "刷新成交记录", Modifier.fillMaxSize()) {
+    ShadowRefresh(refreshing, refresh, "刷新成交记录", Modifier.fillMaxSize()) {
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), content = tradeItems)
     }

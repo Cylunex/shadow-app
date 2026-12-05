@@ -55,7 +55,9 @@ class LifeReservationActivity : ComponentActivity() {
             val launchChild = rememberLifeChildLauncher(this@LifeReservationActivity)
             val current = model.record
             val account = model.owner
-            val back = {
+            val back = com.shadow.app.rememberDraftBack(
+                model.owner != null && model.draftChanged && model.receipt == null, model.busy,
+            ) {
                 if (!model.busy) {
                     if (current?.row != null && model.draft != null && model.receipt == null) model.closeEditor()
                     else finish()
@@ -66,7 +68,7 @@ class LifeReservationActivity : ComponentActivity() {
             Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = { ShadowTopAppBar(title = { Text(if (current?.row == null) "新增预订" else "预订登记") }, navigationIcon = {
                 IconButton(onClick = back, enabled = !model.busy) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
             }, scrollBehavior = scroll) }) { padding ->
-                LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(), contentPadding = PaddingValues(20.dp),
+                LazyColumn(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(), contentPadding = PaddingValues(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     val receipt = model.receipt
                     val error = model.error

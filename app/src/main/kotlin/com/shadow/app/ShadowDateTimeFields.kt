@@ -2,6 +2,8 @@ package com.shadow.app
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.semantics.Role
 
@@ -122,7 +124,7 @@ private val timeLabel = DateTimeFormatter.ofPattern("HH:mm")
         val state = rememberTimePickerState(initialHour = initial.hour, initialMinute = initial.minute, is24Hour = true)
         var dial by rememberSaveable { mutableStateOf(false) }
         AlertDialog(onDismissRequest = { open = false }, title = { Text(label) }, text = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (dial) TimePicker(state) else TimeInput(state)
                 Row {
                     TextButton(onClick = { dial = !dial }) { Text(if (dial) "键盘输入" else "使用表盘") }

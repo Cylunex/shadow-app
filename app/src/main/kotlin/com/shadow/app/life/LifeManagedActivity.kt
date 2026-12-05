@@ -91,7 +91,11 @@ class LifeManagedActivity : ComponentActivity() {
         else -> "管理项目"
     }
     val back: () -> Unit = {
-        if (edit != null && model.recordId != null && model.owner != null) model.leaveEditor() else exit()
+        when {
+            model.canDismissInline -> model.dismissInlineFailure()
+            edit != null && model.recordId != null && model.owner != null -> model.leaveEditor()
+            else -> exit()
+        }
     }
     BackHandler(onBack = back)
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
@@ -141,6 +145,7 @@ class LifeManagedActivity : ComponentActivity() {
                             model.busy || !model.ready -> DataCaption("正在提交里程碑…")
                             else -> TextButton(onClick = model::save) { Text("继续提交里程碑") }
                         }
+                        if (model.canDismissInline) TextButton(onClick = model::dismissInlineFailure) { Text("取消这次更改") }
                         if (receipt != null && receipt.status != JournalStatus.COMMITTED) {
                             when {
                                 receipt.conflict -> TextButton(onClick = model::revise, enabled = !model.busy) { Text("读取最新项目") }

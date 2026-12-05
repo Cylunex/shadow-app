@@ -139,11 +139,13 @@ import java.time.ZoneId
             }
             val actions = item.allowedActions.filter { it in commitmentActions }
             @Composable fun Action(action: String, modifier: Modifier) {
-                AssistantAction(commitmentActionLabel(action), {
-                    vm.submitCommitment(item, action) { if (actionId == item.id) actionId = null }
-                },
-                    enabled = enabled && pending.none { it.commitmentId == item.id } && (!commitmentNeedsText(action) || text.isNotBlank() && text.length <= 4000),
-                    destructive = action == "commitment.cancel", primary = action == "commitment.resume", modifier = modifier)
+                val allowed = enabled && pending.none { it.commitmentId == item.id } &&
+                    (!commitmentNeedsText(action) || text.isNotBlank() && text.length <= 4000)
+                val submit = { vm.submitCommitment(item, action) { if (actionId == item.id) actionId = null } }
+                if (action == "commitment.cancel") {
+                    key(item.id) { InlineConfirmation(commitmentActionLabel(action), "确认停止", allowed, submit) }
+                } else AssistantAction(commitmentActionLabel(action), submit,
+                    enabled = allowed, primary = action == "commitment.resume", modifier = modifier)
             }
             val followUp = listOf("commitment.pause", "commitment.resume").filter { it in actions }
             if (followUp.size == 2) {

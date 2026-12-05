@@ -27,6 +27,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalTextStyle
@@ -372,13 +373,27 @@ private class PageFrames(private val first: GraphicsLayer, private val second: G
     }
 }
 
+@Composable internal fun InlineConfirmation(
+    label: String, confirmLabel: String, enabled: Boolean = true, run: () -> Unit,
+) {
+    var confirming by remember(enabled) { mutableStateOf(false) }
+    if (!confirming) TextButton(onClick = { confirming = true }, enabled = enabled) {
+        Text(label, color = if (enabled) MaterialTheme.colorScheme.error else LocalContentColor.current)
+    } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = { confirming = false }) { Text("取消") }
+        TextButton(onClick = { confirming = false; run() }, enabled = enabled) {
+            Text(confirmLabel, color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
 @Composable internal fun rememberDraftBack(dirty: Boolean, busy: Boolean = false, leave: () -> Unit): () -> Unit {
-    var confirm by remember { mutableStateOf(false) }
+    var confirm by remember(dirty) { mutableStateOf(false) }
     if (confirm && dirty) AlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text("放弃未保存的更改？") },
         confirmButton = {
-            TextButton(onClick = { confirm = false; leave() }) {
+            TextButton(onClick = { confirm = false; leave() }, enabled = !busy) {
                 Text("放弃更改", color = MaterialTheme.colorScheme.error)
             }
         },

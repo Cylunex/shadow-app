@@ -97,20 +97,20 @@ class LifeImportActivity : ComponentActivity() {
                 IconButton(onClick=back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
             }, scrollBehavior = scroll) }) { padding ->
                 if (owner == null) {
-                    Box(Modifier.padding(padding).padding(20.dp)) {
+                    Box(Modifier.padding(padding).consumeWindowInsets(padding).padding(20.dp)) {
                         m.error?.let { JournalError(it,m::resume) } ?: LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                 } else drafts.SaveableStateProvider(listOf(owner.accountId, owner.subjectId, owner.generation).joinToString("|")) {
-                    if (monthly) ImportMonthPage(Modifier.padding(padding), owner,
+                    if (monthly) ImportMonthPage(Modifier.padding(padding).consumeWindowInsets(padding), owner,
                         intent.getStringExtra("month"), m::loadMonth) { batch, row -> target(batch, row) }
                     else key(m.plans.isNotEmpty(), creating) {
                     val b = m.batch
                     val f = m.file
                     val canRefresh = !creating && m.plans.isEmpty()
-                    ShadowRefresh(canRefresh && m.busy, m::resume, "刷新账单导入", Modifier.fillMaxSize().padding(padding), enabled = canRefresh) {
+                    ShadowRefresh(canRefresh && m.busy, m::resume, "刷新账单导入", Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), enabled = canRefresh) {
                         LazyColumn(Modifier.fillMaxSize().imePadding(),contentPadding=PaddingValues(20.dp),
                             verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                            if (m.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                            if (m.busy && !canRefresh) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                             m.error?.let { item { JournalError(it,if(m.plans.isEmpty()) m::resume else m::retry) } }
                             when {
                                 m.plans.isNotEmpty() -> importReceipts(m,::open)

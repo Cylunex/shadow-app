@@ -3,6 +3,7 @@ package com.shadow.app.life
 import android.os.Looper
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
 import com.shadow.app.TestLifeMasterKeys
@@ -88,6 +89,9 @@ class LifeReservationTest {
     }
     @Test fun cancelRegistrationQueuesOnceAcrossRecreationAndReadsBackTheOriginalId() {
         val cancelled = AtomicBoolean(false)
+        val readbackRequested = java.util.concurrent.CountDownLatch(1)
+        val allowReadback = java.util.concurrent.CountDownLatch(1)
+        val readbacks = java.util.concurrent.atomic.AtomicInteger()
         ServerSocket(0,8,InetAddress.getByName("127.0.0.1")).use { server ->
             val owner = testLifeSession(app,"reservation_owner").copy(apiBase = "http://127.0.0.1:${server.localPort}")
             app.sessions.save(owner)
@@ -97,6 +101,11 @@ class LifeReservationTest {
                         val reader = socket.getInputStream().bufferedReader()
                         val path = reader.readLine()?.split(' ')?.getOrNull(1)
                         while (!reader.readLine().isNullOrEmpty()) Unit
+                        if (path == "/api/travel/trips/$trip" && cancelled.get()) {
+                            readbacks.incrementAndGet()
+                            readbackRequested.countDown()
+                            allowReadback.await(8, java.util.concurrent.TimeUnit.SECONDS)
+                        }
                         val body = if (path == "/api/travel/trips/$trip") response(owner.subjectId,cancelled.get()).toString().toByteArray() else byteArrayOf()
                         val status = if (body.isEmpty()) "404 Not Found" else "200 OK"
                         socket.getOutputStream().apply {
@@ -130,7 +139,20 @@ class LifeReservationTest {
                     .put("status","committed").put("actual_values",JSONObject().put("reservation_id",id).put("revision",3))
                     .put("resources",JSONArray().put(JSONObject().put("type","reservation").put("id",id).put("revision",3)))
                 runBlocking { app.queue.commit(row,receipt.toString()) }
+                val until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+                while (readbackRequested.count > 0 && System.nanoTime() < until) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    Thread.sleep(10)
+                }
+                assertEquals(0L, readbackRequested.count)
+                try {
+                    scenario.moveToState(Lifecycle.State.CREATED)
+                    scenario.moveToState(Lifecycle.State.RESUMED)
+                } finally {
+                    allowReadback.countDown()
+                }
                 awaitText("铁路 · 已取消 · 仅自己可见")
+                assertEquals(1, readbacks.get())
                 testLifeSession(app,"someone_else")
                 scenario.recreate()
                 awaitText("生活账号已切换，请从当前账号重新打开。")

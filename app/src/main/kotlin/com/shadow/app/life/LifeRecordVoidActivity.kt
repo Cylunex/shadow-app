@@ -49,38 +49,80 @@ internal class VoidModel(application:Application,private val saved:SavedStateHan
     var retained by mutableStateOf(saved.get<String>("retained"));private set
     val frozen get()=saved.get<String>("payload")!=null
     private var task:Job?=null
+    private var reading: Job? = null
     private var observer:Job?=null
+    private var verification: Job? = null
     fun reason(v:String){if(!frozen){reason=v.take(500);saved["reason"]=reason}}
     fun keep(id:String){if(!frozen&&meals.any{it.id==id}){retained=id;saved["retained"]=id}}
     private suspend fun read(session:ProductSession):VoidSource{
         val path="/api/life/records/$requested"+(if(kind!=VoidKind.Purchase)"" else "?sections=${kind.section}")
         return readLifeApi(app,session,path){voidSource(kind,requested,it.readLifeJson())}
     }
-    fun load(){
-        task?.cancel();observer?.cancel();owner=null;base=null;meals=emptyList();receipt=null;result=false;ready=false;error=null
-        task=viewModelScope.launch{try{
-            val session=withContext(Dispatchers.IO){queue.active()}
-            check(session!=null&&session.accountId==saved.get<String>("owner")&&session.subjectId==saved.get<String>("subject")&&session.generation==saved.get<Long>("generation")){"账号已切换，请从当前账号打开原记录。"}
-            owner=session
-            if(!frozen){
-                val fresh=read(session)
-                if(saved.get<Int>("seenRevision")?.let{it!=fresh.revision}==true){reason="";saved["reason"]="";retained=null;saved.remove<String>("retained")}
-                saved["seenRevision"]=fresh.revision;base=fresh
-                if (fresh.payments && fresh.state == "active") {
-                    meals = readJournalMeals(fresh.day) { path ->
-                        readLifeApi(app, session, path) { it.readLifeJson() }
-                    }.filter { it.id != fresh.id }
+    fun load() {
+        reading?.cancel()
+        reading = viewModelScope.launch {
+            try {
+                val session = withContext(Dispatchers.IO) { queue.active() }
+                if (session == null || session.accountId != saved.get<String>("owner") ||
+                    session.subjectId != saved.get<String>("subject") || session.generation != saved.get<Long>("generation")) {
+                    clearRead()
+                    error("账号已切换，请从当前账号打开原记录。")
                 }
+                if (task?.isActive == true) return@launch
+                if (!frozen) {
+                    val fresh = read(session)
+                    val alternatives = if (fresh.payments && fresh.state == "active") readJournalMeals(fresh.day) { path ->
+                        readLifeApi(app, session, path) { it.readLifeJson() }
+                    }.filter { it.id != fresh.id } else emptyList()
+                    if (saved.get<Int>("seenRevision")?.let { it != fresh.revision } == true) {
+                        reason = ""; saved["reason"] = ""; retained = null; saved.remove<String>("retained")
+                    }
+                    saved["seenRevision"] = fresh.revision
+                    base = fresh
+                    meals = alternatives
+                    error = null
+                } else if (receipt?.status == JournalStatus.COMMITTED && !result && observer?.isActive == true) {
+                    verifyCommitted(session)
+                }
+                owner = session
+                if (observer?.isActive != true) observe(session)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (failure: Exception) {
+                if (failure is LifeHttpFailure && failure.status in setOf(401, 403, 404, 410)) clearRead()
+                error = failure.message
+                ready = true
             }
-            observe(session)
-        }catch(c:CancellationException){throw c}catch(e:Exception){error=e.message;ready=true}}
+        }
+    }
+
+    fun ownerChanged() {
+        reading?.cancel()
+        clearRead()
+        load()
+    }
+
+    private fun clearRead() {
+        observer?.cancel()
+        verification?.cancel()
+        task?.cancel()
+        owner = null
+        base = null
+        meals = emptyList()
+        receipt = null
+        result = false
+        ready = false
     }
     private fun observe(session:ProductSession){observer?.cancel()
         observer=viewModelScope.launch{queue.submission(session,command).catch{error="回执暂时不可用。";ready=true}.collect{next->
             receipt=next;ready=true
-            if(next?.status==JournalStatus.COMMITTED)verify(session)
+            if (next?.status == JournalStatus.COMMITTED) verifyCommitted(session)
         }}
     }
+    private fun verifyCommitted(session: ProductSession) {
+        if (result || verification?.isActive == true) return
+        verification = viewModelScope.launch { verify(session) }
+    }
+
     private suspend fun verify(session:ProductSession){
         try{
             val input=JSONObject(requireNotNull(saved.get<String>("payload"))).getJSONObject("input")
@@ -99,11 +141,12 @@ internal class VoidModel(application:Application,private val saved:SavedStateHan
         val cmd=try{saved.get<String>("payload")?.let{JournalCommand(kind.capability,JSONObject(it).getJSONObject("input"))}
             ?:voidCommand(kind,requireNotNull(base),reason,retained).also{saved["payload"]=it.envelope(command).toString()}}
             catch(e:Exception){error=e.message;return}
+        reading?.cancel()
         ready=false;error=null;task=viewModelScope.launch{try{queue.enqueue(session,command,cmd);observe(session)}
             catch(c:CancellationException){throw c}catch(e:Exception){ready=true;error=e.message}}
     }
     fun retry(){val s=owner?:return;if(!ready)return;val status=receipt?:return load()
-        if(status.conflict||status.canCorrect){command=newId();saved.remove<String>("payload");saved.remove<Int>("seenRevision");reason="";saved["reason"]="";retained=null;saved.remove<String>("retained");load();return}
+        if(status.conflict||status.canCorrect){observer?.cancel();verification?.cancel();receipt=null;result=false;ready=false;command=newId();saved.remove<String>("payload");saved.remove<Int>("seenRevision");reason="";saved["reason"]="";retained=null;saved.remove<String>("retained");load();return}
         ready=false;task=viewModelScope.launch{try{queue.retry(s,command);observe(s)}catch(c:CancellationException){throw c}catch(e:Exception){error=e.message;ready=true}}
     }
 }
@@ -115,7 +158,9 @@ class LifeRecordVoidActivity:ComponentActivity(){
     private val model by viewModels<VoidModel>()
     override fun onResume(){super.onResume();model.load()}
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);enableEdgeToEdge();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        setContent{BotTheme{Surface(Modifier.fillMaxSize()){Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        setContent{BotTheme{
+          WatchLifeBrowseOwner(application as ShadowApp, model::ownerChanged)
+          Surface(Modifier.fillMaxSize()){Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             TextButton(onClick=::finish){Text("返回原记录")}
             Text("作废${model.kind.title}",style=MaterialTheme.typography.headlineSmall)
             model.error?.let{JournalError(it,model::load)}

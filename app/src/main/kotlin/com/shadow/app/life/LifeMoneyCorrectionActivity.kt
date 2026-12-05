@@ -48,10 +48,15 @@ class LifeMoneyCorrectionActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent { BotTheme {
+            val back = com.shadow.app.rememberDraftBack(
+                model.original?.fields?.let { model.fields != it } == true && model.receipt == null && model.latest == null,
+                model.busy, ::finish,
+            )
+            androidx.activity.compose.BackHandler(onBack = back)
             Scaffold(topBar = { ShadowTopAppBar(title = { Text("更正账目") }, navigationIcon = {
-                IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
+                IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
             }) }) { padding ->
-                LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(), contentPadding = PaddingValues(20.dp),
+                LazyColumn(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(), contentPadding = PaddingValues(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     val source = model.original
                     val latest = model.latest

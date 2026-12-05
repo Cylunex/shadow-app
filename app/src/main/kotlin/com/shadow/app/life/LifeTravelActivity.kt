@@ -77,7 +77,11 @@ class LifeTravelActivity:ComponentActivity(){
             val workspaces = rememberSaveableStateHolder()
             val back = com.shadow.app.rememberDraftBack(model.draftChanged && model.command == null && model.inlineItem == null,
                 model.edit != null && model.busy) {
-                if (model.edit != null && model.command == null) model.clear() else finish()
+                when {
+                    model.canDismissInline -> model.dismissInlineFailure()
+                    model.edit != null && model.command == null -> model.clear()
+                    else -> finish()
+                }
             }
             BackHandler(onBack=back)
             val inline = model.inlineItem != null
@@ -230,13 +234,13 @@ class LifeTravelActivity:ComponentActivity(){
                     val dates=data.rows("day_plans").associate{it.getString("id") to it.getString("plan_date")}
                     TravelTabs(mapOf("all" to "全部日期")+dates,mapDay?:"all"){mapDay=it.takeUnless{v->v=="all"}}
                 }
-                item{ val layer=remember(data,mapDay){
+                item(key = "travel-map"){ val layer=remember(data,mapDay){
                     val day=mapDay?.let{k->data.rows("day_plans").find{it.getString("id")==k}}
                     if(day==null)travelLayer(data) else travelLayer(data.copy(target=TravelTarget(id,"day_plan",day.getString("id"))))
                 }
                     LifeTravelMap(layer,{pin->if(!model.offline) {
                         if(pin.kind=="visit")fact(pin.kind,pin.id,pin.parent) else open(TravelTarget(null,"place",pin.id))
-                    }},if(TravelEdit.Place.cap in caps)({p->form(TravelEdit.Place,JSONObject().put("lat",p.lat).put("lon",p.lon))})else null,online=!model.offline)
+                    }},if(TravelEdit.Place.cap in caps)({p->form(TravelEdit.Place,JSONObject().put("lat",p.lat).put("lon",p.lon))})else null,online=!model.offline,day=mapDay)
                 }
                 for((section,kind)in listOf("tracks" to "track","visits" to "visit")){
                     item{TravelHeading(travelKindLabels.getValue(kind))}
@@ -342,11 +346,9 @@ class LifeTravelActivity:ComponentActivity(){
                         val id = row.getString("id")
                         val updating = model.inlineItem == id
                         TravelBagRow(row, edit && TravelEdit.Check.cap in caps && model.inlineItem == null, remove = {
-                            form(TravelEdit.Check, travelForm(data, TravelEdit.Check).put("item", id).put("remove", true))
-                            model.submit()
+                            model.startAndSubmit(TravelEdit.Check, travelForm(data, TravelEdit.Check).put("item", id).put("remove", true))
                         }, pendingState = model.inlineState.takeIf { updating }) { state ->
-                            form(TravelEdit.Check, travelForm(data, TravelEdit.Check).put("item", id).put("state", state))
-                            model.submit()
+                            model.startAndSubmit(TravelEdit.Check, travelForm(data, TravelEdit.Check).put("item", id).put("state", state))
                         }
                         if (updating) TravelInlineStatus(model)
                     }

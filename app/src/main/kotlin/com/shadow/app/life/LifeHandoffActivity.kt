@@ -69,21 +69,41 @@ internal class HandoffModel(application: Application, private val saved: SavedSt
         private set
     private var epoch = 0
 
-    fun hide() { epoch++; owner = null; fields = emptyMap(); available = false }
+    fun ownerChanged() {
+        owner = null
+        fields = emptyMap()
+        available = false
+        message = null
+        refresh()
+    }
+
     fun refresh() {
-        hide()
-        val check = epoch
+        val check = ++epoch
         viewModelScope.launch {
             try {
                 val current = withContext(Dispatchers.IO) { app.sessions.active() }
-                checkNotNull(current) { "请先在 Shadow 登录要接收数据的 Life 账号。" }
-                val snapshot = withContext(Dispatchers.IO) { store.importedFields(current) }
                 if (check != epoch) return@launch
-                app.checkLifeAccount(current)
+                val previous = owner
+                if (current == null || previous != null && !previous.matchesInboxOwner(current)) {
+                    owner = null
+                    fields = emptyMap()
+                    available = false
+                    message = null
+                }
+                checkNotNull(current) { "请先在 Shadow 登录要接收数据的 Life 账号。" }
+                val (snapshot, trusted) = withContext(Dispatchers.IO) {
+                    val imported = store.importedFields(current)
+                    app.checkLifeAccount(current)
+                    val export = runCatching {
+                        app.packageManager.getActivityInfo(requireNotNull(exportIntent(current).component), 0)
+                    }.getOrNull()
+                    imported to (handoffTrusted(app, LIFE_SOURCE_PACKAGE) &&
+                        export?.let { it.enabled && it.exported && it.packageName == LIFE_SOURCE_PACKAGE } == true)
+                }
+                if (check != epoch) return@launch
                 fields = snapshot
                 owner = current
-                available = handoffTrusted(app,LIFE_SOURCE_PACKAGE) &&
-                    runCatching{app.packageManager.getActivityInfo(requireNotNull(exportIntent(current).component),0)}.getOrNull()?.let{it.enabled && it.exported && it.packageName == LIFE_SOURCE_PACKAGE} == true
+                available = trusted
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { if (check == epoch) message = error.localizedMessage ?: "无法读取本机账号。" }
         }
@@ -164,13 +184,13 @@ class LifeHandoffActivity : ComponentActivity() {
         if(result.resultCode==Activity.RESULT_OK && data!=null)model.receive(data) else model.cancelled()
     }
     override fun onResume(){super.onResume();model.refresh()}
-    override fun onPause(){model.hide();super.onPause()}
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(state:Bundle?){
         super.onCreate(state)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent { BotTheme {
+            WatchLifeBrowseOwner(application as ShadowApp, model::ownerChanged)
             Scaffold(topBar={ShadowTopAppBar(title={Text("接收旧 Life 本机数据")},navigationIcon={TextButton(onClick=::finish){Text("返回")}})}) { padding->
                 val owner=model.owner
                 val groups=remember(model.fields){handoffGroups(model.fields)}

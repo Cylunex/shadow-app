@@ -80,9 +80,11 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
     }
     var retry by remember { mutableIntStateOf(0) }
     var recentRefresh by remember { mutableIntStateOf(0) }
+    var pullPending by remember { mutableStateOf(false) }
     val ownerResult by activeOverviewOwner(app, resumed, retry)
-    val readings = overviewReadings(app, ownerResult, day, resumed, retry)
-    val owner = ownerResult?.getOrNull()
+    val overview = overviewReadings(app, ownerResult, day, resumed, retry)
+    val readings = overview.values
+    val owner = ownerResult?.result?.getOrNull()
     val launch = rememberLifeIntentLauncher(vm, state)
     val workspace = rememberLifeLauncher(vm, state)
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
@@ -134,7 +136,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
             }
         }
         if (ownerResult != null && owner == null) item(key = "life-connection") {
-            if (ownerResult?.isFailure == true) JournalError("暂时无法读取生活账号。") { retry++ }
+            if (ownerResult?.result?.isFailure == true) JournalError("暂时无法读取生活账号。") { retry++ }
             else ShadowCard(padding = 14.dp) {
                 ShadowRow(Mark.Life, "连接生活账号", "查看饮食、健康和日常收支", open = { workspace(LifeWorkspacePage.Today) })
             }
@@ -193,12 +195,13 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
             }
         }
     }
-    val refreshing = resumed && recentRefresh > 0 && (
-        ownerResult == null || readings[Indicator.Portfolio] == null ||
-            owner != null && (readings[Indicator.Steps] == null || readings[Indicator.Spending] == null)
-        )
+    val refreshing = resumed && pullPending && overview.refreshing
+    LaunchedEffect(pullPending, overview.refreshing) {
+        if (!overview.refreshing) pullPending = false
+    }
     ShadowRefresh(refreshing, {
         vm.invalidateRecentRecords()
+        pullPending = true
         recentRefresh++
         retry++
     }, "刷新最近记录", Modifier.fillMaxSize()) {

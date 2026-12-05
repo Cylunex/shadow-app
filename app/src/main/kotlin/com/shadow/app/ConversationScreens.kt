@@ -40,11 +40,16 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalClipboardManager
+import android.content.ClipData
+import android.os.Build
+import android.widget.Toast
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -223,7 +228,7 @@ import kotlinx.coroutines.launch
             .distinctUntilChanged().collect { (scrolling, nearLatest) -> if (scrolling) followingLatest = nearLatest }
     }
     LaunchedEffect(bot.messages.lastOrNull()?.id, pending.lastOrNull()?.id, bot.liveReply?.id, bot.liveReply?.text?.length) {
-        if (followingLatest && (messages.isNotEmpty() || pending.isNotEmpty() || bot.liveReply != null)) scroll.scrollToItem(0)
+        if (followingLatest && !scroll.isScrollInProgress && (messages.isNotEmpty() || pending.isNotEmpty() || bot.liveReply != null)) scroll.scrollToItem(0)
     }
     Column(Modifier.fillMaxSize()) {
         if (bot.offline) Text("离线副本 · 连接后核对最新内容", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -389,7 +394,10 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun MessageBubble(text: String, own: Boolean, caption: String, attachments: List<Attachment>, vm: BotViewModel, messageId: String? = null, companionVoice: Boolean = false,
     resourceRef: ResourceRef? = null, resourceTitle: String = "") {
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     var actions by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -404,7 +412,12 @@ import kotlinx.coroutines.launch
                 Spacer(Modifier.height(6.dp))
             }
             if (text.isNotBlank()) {
-                val press = Modifier.pointerInput(text) { detectTapGestures(onLongPress = { actions = true }) }
+                val press = Modifier.pointerInput(text, haptic) {
+                    detectTapGestures(onLongPress = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        actions = true
+                    })
+                }
                     .semantics { onLongClick("消息操作") { actions = true; true } }
                 if (own) OutgoingMessageText(text, press)
                 else Text(text, press.padding(horizontal = 4.dp, vertical = 6.dp),
@@ -426,7 +439,11 @@ import kotlinx.coroutines.launch
                         DropdownMenuItem(text = { Text("复制全文") }, onClick = {
                             val content = listOf(text, resourceRef?.let { resourceTitle.ifBlank { it.label } }.orEmpty(),
                                 attachments.joinToString("\n") { it.name }).filter(String::isNotBlank).joinToString("\n")
-                            clipboard.setText(AnnotatedString(content)); actions = false
+                            actions = false
+                            scope.launch {
+                                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("消息全文", content)))
+                                if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, "已复制全文", Toast.LENGTH_SHORT).show()
+                            }
                         })
                     }
                 }

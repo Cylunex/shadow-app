@@ -43,35 +43,42 @@ internal fun lifeReading(kind: Indicator, card: HomeCard): Reading {
         note = extra, cachedAt = card.cachedAt, goalProgress = goal?.let { (number.toDouble() / it).coerceIn(0.0, 1.0).toFloat() })
 }
 
-@Composable internal fun activeOverviewOwner(app: ShadowApp?, resumed: Boolean, retry: Int): State<Result<ProductSession?>?> {
+internal data class OverviewOwner(val revision: Int, val result: Result<ProductSession?>)
+internal data class OverviewReadings(val values: Map<Indicator, Reading>, val refreshing: Boolean)
+
+@Composable internal fun activeOverviewOwner(app: ShadowApp?, resumed: Boolean, retry: Int): State<OverviewOwner?> {
     var revision by remember(app) { mutableIntStateOf(0) }
     if (app != null) WatchLifeBrowseOwner(app) { revision++ }
     return key(app, revision) {
-        produceState<Result<ProductSession?>?>(null, resumed, retry) {
-            if (resumed) value = withContext(Dispatchers.IO) { runCatching { app?.sessions?.active() } }
+        produceState<OverviewOwner?>(null, resumed, retry) {
+            if (resumed) value = OverviewOwner(retry, withContext(Dispatchers.IO) { runCatching { app?.sessions?.active() } })
         }
     }
 }
 
 @Composable internal fun overviewReadings(
-    app: ShadowApp?, ownerResult: Result<ProductSession?>?, day: LocalDate, resumed: Boolean, retry: Int,
-): Map<Indicator, Reading> {
-    val owner = ownerResult?.getOrNull()
-    val life = remember(owner?.accountId, owner?.subjectId, owner?.generation, owner?.apiBase, day) { mutableStateMapOf<Indicator, Reading>() }
-    LaunchedEffect(life, app, resumed, retry) {
-        if (resumed && app != null && owner != null) {
+    app: ShadowApp?, ownerResult: OverviewOwner?, day: LocalDate, resumed: Boolean, retry: Int,
+): OverviewReadings {
+    val owner = ownerResult?.result?.getOrNull()
+    val lifeIdentity = owner?.let { listOf(it.accountId, it.subjectId, it.generation, it.apiBase) }
+    val life = remember(lifeIdentity, day) { mutableStateMapOf<Indicator, Reading>() }
+    var lifeRevision by remember(lifeIdentity, day) { mutableIntStateOf(-1) }
+    val ownerChecked = ownerResult?.revision == retry
+    LaunchedEffect(owner, day, app, resumed, retry, ownerChecked) {
+        if (resumed && ownerChecked && app != null && owner != null) {
             loadHomeCards(app, owner, day, setOf(HomeSection.Activity, HomeSection.Money), emptySet()) { cards ->
                 cards[HomeSection.Activity]?.let { life[Indicator.Steps] = lifeReading(Indicator.Steps, it) }
                 cards[HomeSection.Money]?.let { life[Indicator.Spending] = lifeReading(Indicator.Spending, it) }
             }
+            lifeRevision = retry
         }
     }
     val context = LocalContext.current
     val identity by FoliantClient.identityChanges.collectAsState()
     val investment by key(identity) {
-        produceState<Reading?>(null, resumed, retry) {
+        produceState<Pair<Int, Reading>?>(null, resumed, retry) {
             if (!resumed) return@produceState
-            value = if (!FoliantClient.configured) Reading(note = "暂无估值") else try {
+            val reading = if (!FoliantClient.configured) Reading(note = "暂无估值") else try {
                 val grant = FoliantClient.activeGrant(context)
                 if (grant == null) Reading(note = "登录后查看") else {
                     val valuation = FoliantClient.read(context, "portfolio", grant.generation).optJSONObject("valuation")
@@ -81,10 +88,13 @@ internal fun lifeReading(kind: Indicator, card: HomeCard): Reading {
                 }
             } catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) { Reading(note = domainReadError(error), failed = true) }
+            value = retry to reading
         }
     }
-    return buildMap {
+    val readings = buildMap {
         putAll(life)
-        investment?.let { put(Indicator.Portfolio, it) }
+        investment?.let { put(Indicator.Portfolio, it.second) }
     }
+    val refreshing = !ownerChecked || investment?.first != retry || owner != null && lifeRevision != retry
+    return OverviewReadings(readings, refreshing)
 }

@@ -110,10 +110,17 @@ internal suspend fun novelTextBlocks(text: String): List<IntRange> {
         readDomainData(directory, listOf(edition, catalogOffset), revision, true) { contents(edition, catalogOffset) }
     } else null
     val request = if (selected != null && edition != null) NovelPageRequest(edition, selected, part, hash) else null
+    var returnPage by remember(directory, readable) { mutableStateOf<NovelPage?>(null) }
     val chapterRead = if (request != null && readable) {
         readDomainData(directory, request, revision, true) {
-            val text = body(request.edition, request.chapter, request.part, request.hash)
-            NovelPage(request, text, withContext(Dispatchers.Default) { novelTextBlocks(text.text) })
+            val retained = returnPage
+            if (retained?.request == request) {
+                returnPage = null
+                retained
+            } else {
+                val text = body(request.edition, request.chapter, request.part, request.hash)
+                NovelPage(request, text, withContext(Dispatchers.Default) { novelTextBlocks(text.text) })
+            }
         }
     } else null
     val loaded = chapterRead?.value
@@ -124,8 +131,16 @@ internal suspend fun novelTextBlocks(text: String): List<IntRange> {
         else if (loaded != null) previousPage = loaded
     }
     val page = if (readablePage) loaded ?: previousPage else null
+    val stay: (() -> Unit)? = page?.takeIf { it.request != request && chapterRead?.error != null }?.let { current ->
+        {
+            returnPage = current
+            chapter = current.request.chapter
+            part = current.request.part
+            hash = current.request.hash
+        }
+    }
     val current = page?.body
-    val canTurn = readablePage && loaded != null && chapterRead.error == null
+    val canTurn = readablePage && loaded != null && chapterRead.error == null && !chapterRead.loading
     val scrollRequest = page?.request ?: request
     val bodyScroll = key(scrollRequest?.chapter, scrollRequest?.part) { rememberLazyListState() }
     val scroll = key(inDirectory) { TopAppBarDefaults.pinnedScrollBehavior() }
@@ -201,9 +216,12 @@ internal suspend fun novelTextBlocks(text: String): List<IntRange> {
                         index != null -> {
                             val entries = index.value
                             if (entries == null) Box(Modifier.padding(20.dp)) { ReaderStatus(index) { revision++ } }
-                            else if (entries.items.isEmpty()) {
+                            else if (entries.items.isEmpty() && index.error == null && !index.loading) {
                                 Box(Modifier.padding(20.dp)) { ShadowEmptyState(Mark.Library, "当前版本暂无章节。") }
                             } else {
+                                if (index.loading || index.error != null) {
+                                    Box(Modifier.padding(horizontal = 20.dp)) { ReaderStatus(index) { revision++ } }
+                                }
                                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = directoryScroll,
                                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)) {
                                     if (bookTitle.isNotBlank()) item {
@@ -223,7 +241,7 @@ internal suspend fun novelTextBlocks(text: String): List<IntRange> {
                         }
                         current != null -> {
                             if (!canTurn && chapterRead != null) {
-                                Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) { ReaderStatus(chapterRead) { revision++ } }
+                                Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) { ReaderStatus(chapterRead, stay) { revision++ } }
                             }
                             val style = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp, lineHeight = 32.sp)
                             key(page.request.chapter, current.part, current.hash) {
@@ -292,10 +310,11 @@ internal suspend fun novelTextBlocks(text: String): List<IntRange> {
     }
 }
 
-@Composable private fun ReaderStatus(read: DomainRead<*>, retry: () -> Unit) {
+@Composable private fun ReaderStatus(read: DomainRead<*>, stay: (() -> Unit)? = null, retry: () -> Unit) {
     if (read.error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
     else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(if (read.status == 413) "本章超过 4 MiB 阅读上限。" else read.error, color = MaterialTheme.colorScheme.error)
         TextButton(onClick = retry) { Text("重新读取") }
+        if (stay != null) TextButton(onClick = stay) { Text("留在当前页") }
     }
 }

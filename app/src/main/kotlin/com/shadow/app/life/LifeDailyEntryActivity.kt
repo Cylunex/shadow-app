@@ -114,8 +114,12 @@ class LifeDailyEntryActivity : ComponentActivity() {
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (failure: Exception) { owner = null; error = failure.message ?: "无法读取本机账号。" }
             }
+            var formDirty by remember(owner) { mutableStateOf(false) }
+            var formSaving by remember(owner) { mutableStateOf(false) }
+            val back = com.shadow.app.rememberDraftBack(owner != null && formDirty, formSaving, ::finish)
+            androidx.activity.compose.BackHandler(onBack = back)
             Scaffold(topBar = { ShadowTopAppBar(title = { Text(form.label) }, navigationIcon = {
-                IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
+                IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
             }) }) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                     val active = owner
@@ -125,7 +129,10 @@ class LifeDailyEntryActivity : ComponentActivity() {
                         else -> draftState.SaveableStateProvider(active.generation) {
                             DailyForm(form, active, parent, currency, intent.getStringExtra("zone"), intent.getStringExtra("date"),
                                 intent.getIntExtra("recipeRevision",0), intent.getStringExtra("recipeTitle").orEmpty(), intent.getStringExtra("visitPlaceTitle").orEmpty(),
-                                draft, store, onBack = ::finish, open = { target ->
+                                draft, store, onBack = back, editing = { dirty, saving ->
+                                    formDirty = dirty
+                                    formSaving = saving
+                                }, open = { target ->
                                     launchChild(LifeDayDetailActivity.intent(this@LifeDailyEntryActivity, active, target))
                                 })
                         }
@@ -138,7 +145,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
 
 @Composable private fun DailyForm(
     form: DailyEntry, owner: ProductSession, parent: String?, currency: String?, originZone: String?, originDate: String?,
-    recipeRevision: Int, recipeTitle: String, visitPlaceTitle: String, draft: JournalCommandDraft, store: AndroidLifeJournalStore, onBack: () -> Unit, open: (DayRecordTarget) -> Unit,
+    recipeRevision: Int, recipeTitle: String, visitPlaceTitle: String, draft: JournalCommandDraft, store: AndroidLifeJournalStore, onBack: () -> Unit, editing: (Boolean, Boolean) -> Unit, open: (DayRecordTarget) -> Unit,
 ) {
     var zone by rememberSaveable { mutableStateOf(originZone ?: ZoneId.systemDefault().id) }
     val initialDate = remember(originZone, originDate) { originDate ?: LocalDate.now(originZone?.let(ZoneId::of) ?: ZoneId.systemDefault()).toString() }
@@ -158,6 +165,13 @@ class LifeDailyEntryActivity : ComponentActivity() {
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val receipt = draft.receipt
+    val initialName = if (form == DailyEntry.Visit) visitPlaceTitle else ""
+    val initialAmount = if (form == DailyEntry.RecipeMeal) "100" else ""
+    val initialChoice = if (form == DailyEntry.RecipeMeal) "lunch" else "offline_purchase"
+    val dirty = receipt == null && (zone != (originZone ?: ZoneId.systemDefault().id) || date != initialDate ||
+        end != initialDate || name != initialName || note.isNotEmpty() || lines.isNotEmpty() || amount != initialAmount ||
+        choice != initialChoice || minutes.isNotEmpty() || url.isNotEmpty() || metric != "heart_rate" || unit.isNotEmpty() || distance.isNotEmpty())
+    androidx.compose.runtime.SideEffect { editing(dirty, busy) }
     var destination by remember(receipt) { mutableStateOf<DayRecordTarget?>(null) }
     LaunchedEffect(receipt, owner) {
         if (receipt?.status == JournalStatus.COMMITTED) {
@@ -268,6 +282,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                 } else if (form != DailyEntry.Purchase) item {
                     DailyField(if (form == DailyEntry.Library) "正文" else "备注（选填）", note, { note = it }, multiline = true)
                 }
+                error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
                 item {
                     Button(enabled = !busy, onClick = {
                         keyboard?.hide()
@@ -284,7 +299,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                 }
             }
         }
-        error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+        if (receipt != null) error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
     }
 }
 

@@ -53,11 +53,14 @@ internal suspend fun <T> useLifeOriginal(app:ShadowApp, owner:ProductSession, as
     val start = row.getInt("start_ms")
     val end = row.getInt("end_ms")
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    key(owner.accountId, owner.subjectId, owner.generation, asset, start, end) {
+    key(owner.accountId, owner.subjectId, owner.generation, asset) {
         var requested by remember { mutableStateOf(false) }
         var playing by remember { mutableStateOf(false) }
         var player by remember { mutableStateOf<MediaPlayer?>(null) }
-        var stopAt by remember { mutableIntStateOf(end) }
+        var duration by remember { mutableIntStateOf(0) }
+        val stopAt = if (duration > 0) minOf(end, duration) else end
+        val validRange = start in 0 until stopAt
+        var appliedRange by remember { mutableStateOf<IntRange?>(null) }
         var position by remember { mutableIntStateOf(start) }
         var scrub by remember { mutableFloatStateOf(-1f) }
         var seekTo by remember { mutableStateOf<Int?>(null) }
@@ -66,13 +69,14 @@ internal suspend fun <T> useLifeOriginal(app:ShadowApp, owner:ProductSession, as
             val stop = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_PAUSE) {
                     playing = false
-                    requested = false
+                    scrub = -1f
+                    if (player == null) requested = false
                 }
             }
             lifecycle.addObserver(stop)
             onDispose { lifecycle.removeObserver(stop) }
         }
-        WatchLifeBrowseOwner(app) { playing = false; requested = false }
+        WatchLifeBrowseOwner(app) { playing = false; requested = false; scrub = -1f }
         LaunchedEffect(requested) {
             if (!requested) return@LaunchedEffect
             val media = MediaPlayer()
@@ -81,10 +85,8 @@ internal suspend fun <T> useLifeOriginal(app:ShadowApp, owner:ProductSession, as
                     media.setDataSource(file.contents.fd)
                     media.prepare()
                 }
-                check(start in 0 until end && start < media.duration) { "片段范围已失效。" }
-                stopAt = minOf(end, media.duration)
-                position = start
-                seekTo = start
+                duration = media.duration
+                appliedRange = null
                 player = media
                 awaitCancellation()
             } catch (cancel: CancellationException) { throw cancel }
@@ -97,11 +99,19 @@ internal suspend fun <T> useLifeOriginal(app:ShadowApp, owner:ProductSession, as
                 media.release()
             }
         }
-        LaunchedEffect(player, playing, seekTo) {
+        LaunchedEffect(player, start, stopAt, playing, seekTo) {
             val media = player ?: return@LaunchedEffect
-            val offset = seekTo
             try {
                 if (media.isPlaying) media.pause()
+                if (!validRange) {
+                    playing = false
+                    scrub = -1f
+                    return@LaunchedEffect
+                }
+                val range = start..stopAt
+                val rangeChanged = appliedRange != range
+                if (rangeChanged) scrub = -1f
+                val offset = if (rangeChanged) start else seekTo
                 if (offset != null) {
                     val ready = CompletableDeferred<Unit>()
                     media.setOnSeekCompleteListener { ready.complete(Unit) }
@@ -112,8 +122,11 @@ internal suspend fun <T> useLifeOriginal(app:ShadowApp, owner:ProductSession, as
                         media.setOnSeekCompleteListener(null)
                     }
                     position = offset
-                    seekTo = null
-                    return@LaunchedEffect
+                    appliedRange = range
+                    if (seekTo != null) {
+                        seekTo = null
+                        return@LaunchedEffect
+                    }
                 }
                 if (!playing) return@LaunchedEffect
                 withContext(Dispatchers.IO) { app.checkLifeAccount(owner) }
@@ -152,10 +165,11 @@ internal suspend fun <T> useLifeOriginal(app:ShadowApp, owner:ProductSession, as
                             playing = true
                         }
                     }
-                }) { Text(when { loading -> "取消"; playing -> "暂停"; player != null && position < stopAt -> "继续播放"; else -> "播放选段" }) }
+                }, enabled = validRange || loading) { Text(when { loading -> "取消"; playing -> "暂停"; player != null && position < stopAt -> "继续播放"; else -> "播放选段" }) }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (player != null) {
+            if (!validRange) Text("片段范围已失效。", color = MaterialTheme.colorScheme.error)
+            if (player != null && validRange) {
                 Slider(value = if (scrub >= 0f) scrub else position.toFloat(),
                     onValueChange = { scrub = it },
                     onValueChangeFinished = {

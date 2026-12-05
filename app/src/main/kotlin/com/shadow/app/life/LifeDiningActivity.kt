@@ -36,6 +36,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import org.json.JSONObject
 import java.time.LocalDate
 
@@ -75,6 +76,7 @@ class LifeDiningActivity : ComponentActivity() {
             var next by remember { mutableStateOf(emptyMap<String,String>()) }
             var epoch by remember { mutableIntStateOf(0) }
             var loading by remember { mutableStateOf(true) }
+            var requestedRefresh by remember { mutableStateOf(false) }
             var failure by remember { mutableStateOf<String?>(null) }
             val scope = rememberCoroutineScope()
             val date = LocalDate.parse(day)
@@ -101,7 +103,12 @@ class LifeDiningActivity : ComponentActivity() {
                     data=body; rows=(if(more) rows else emptyList())+list.diningRows("items"); next=continuation
                 } catch(cancel:CancellationException){ throw cancel }
                 catch(e:Exception){ if(requestEpoch==epoch) failure=e.message ?: "读取失败。" }
-                finally { if(requestEpoch==epoch) loading=false }
+                finally {
+                    if (requestEpoch == epoch && kotlinx.coroutines.currentCoroutineContext().isActive) {
+                        loading = false
+                        requestedRefresh = false
+                    }
+                }
             }
             LaunchedEffect(resumes,page,day,applied,merchant,refresh) {
                 epoch++
@@ -110,7 +117,7 @@ class LifeDiningActivity : ComponentActivity() {
                 if (active == null || active.accountId!=intent.getStringExtra("owner") || active.subjectId!=intent.getStringExtra("subject") ||
                     active.generation!=intent.getLongExtra("generation",-1)) {
                     owner = null; data = null; rows = emptyList(); merchants = emptyList()
-                    failure = "生活账号已切换，请返回重开。"; loading = false
+                    failure = "生活账号已切换，请返回重开。"; loading = false; requestedRefresh = false
                     return@LaunchedEffect
                 }
                 owner=active; draft.observe(active,store); read(active,false)
@@ -119,12 +126,16 @@ class LifeDiningActivity : ComponentActivity() {
             fun open(view:String,food:String?=null,pref:String?=null,shop:String=merchant,name:String="") {
                 if (active!=null) launch(intent(this,active,date,food,pref,view,shop,name))
             }
+            var formDirty by remember(active) { mutableStateOf(false) }
+            var formSaving by remember(active) { mutableStateOf(false) }
+            val back = com.shadow.app.rememberDraftBack(active != null && formDirty, formSaving, ::finish)
+            androidx.activity.compose.BackHandler(onBack = back)
             val title=when(page) {
                 "stats" -> "菜品统计"; "prefs" -> "饮食偏好"; "dish" -> rows.firstOrNull()?.diningText("dish") ?: "菜品"
                 "pref" -> "菜品偏好"; "prefEdit" -> "编辑饮食偏好"; "edit" -> "编辑菜品档案"; else -> "食堂与门店"
             }
             Scaffold(topBar={ ShadowTopAppBar(title={Text(title)},navigationIcon={
-                IconButton(onClick=::finish){ Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
+                IconButton(onClick=back){ Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
             }, actions = {
                 if (page == "menu" && active != null) {
                     IconButton(onClick = { open("edit", shop = data?.diningText("merchant").orEmpty().ifBlank { merchant }) }) {
@@ -141,13 +152,13 @@ class LifeDiningActivity : ComponentActivity() {
                 val body=data
                 val row=rows.firstOrNull()
                 LazyColumn(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                    failure?.let { item { JournalError(it) { refresh++ } } }
+                    if (data == null && loading || requestedRefresh) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    failure?.let { item { JournalError(it) { if (!loading) { requestedRefresh = true; refresh++ } } } }
                     if(active == null) return@LazyColumn
                     if (page in setOf("menu","stats","prefs")) {
                         if (page!="prefs") item { JournalDateSelector(date,{ day=it.toString() }) }
                         item {
-                            DiningBrowseForm(merchant,merchants,applied,showQuery=page!="prefs",enabled=!loading) { m,q -> merchant=m; applied=q; refresh++ }
+                            DiningBrowseForm(merchant,merchants,applied,showQuery=page!="prefs",enabled=!loading) { m,q -> requestedRefresh = true; merchant=m; applied=q; refresh++ }
                         }
                         if (page=="prefs") item { OutlinedButton(onClick={open("prefEdit")}) { Text("记一项偏好") } }
                         val directory = body?.optJSONObject("directory")?.takeIf { page == "menu" && merchant.isBlank() && applied.isBlank() }
@@ -221,6 +232,7 @@ class LifeDiningActivity : ComponentActivity() {
                     } else if(body!=null) when(page) {
                         "edit","prefEdit" -> item {
                             DiningEditor(page,row,body.diningText("merchant").ifBlank { merchant },intent.getStringExtra("dish").orEmpty(),date,draft,
+                                { dirty, saving -> formDirty = dirty; formSaving = saving },
                                 { command -> store.enqueue(active,draft.draftId,command); draft.observe(active,store,true) },
                                 { scope.launch { try { store.committedTarget(active,draft.draftId)?.let { launch(LifeDayDetailActivity.intent(this@LifeDiningActivity,active,it)) } }
                                     catch(cancel:CancellationException){throw cancel}catch(e:Exception){failure=e.message} } })

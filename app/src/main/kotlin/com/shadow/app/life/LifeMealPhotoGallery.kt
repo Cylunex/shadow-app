@@ -86,7 +86,7 @@ import com.shadow.app.shadowCardBorder
                             image != null -> Image(image.asImageBitmap(), "${photo.label}缩略图", Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop)
                             result == null -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            else -> Text("图片未能加载", style = MaterialTheme.typography.bodySmall)
+                            else -> Text("图片未能加载 · 点按重试", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     Text(photo.label, Modifier.padding(horizontal = 10.dp, vertical = 8.dp), maxLines = 2,

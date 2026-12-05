@@ -78,7 +78,7 @@ internal fun recipeFromJsonLd(raw:String,url:String):KitchenDraft {
     var edit by rememberSaveable(index,snapshot.toString()){mutableStateOf(snapshot.toString())}
     var error by remember{mutableStateOf<String?>(null)}
     val fields=JSONObject(edit)
-    fun update(k:String,v:Any?){val copy=JSONObject(edit);if(v==null || v=="")copy.remove(k)else copy.put(k,v);edit=copy.toString();error=null}
+    fun update(k:String,v:Any?){val copy=JSONObject(edit);if(v==null || v=="" && k!="consumed_percent")copy.remove(k)else copy.put(k,v);edit=copy.toString();error=null}
     ShadowCard(padding = 12.dp) {
         Text(listOf(ingredient.name,ingredient.quantity,ingredient.unit).filter(String::isNotBlank).joinToString(" · "),style=MaterialTheme.typography.titleMedium)
         Row{
@@ -89,16 +89,25 @@ internal fun recipeFromJsonLd(raw:String,url:String):KitchenDraft {
         if(expanded){
             val labels=linkedMapOf("name" to "名称","quantity" to "数量","unit" to "单位","free_text" to "来源写法")
             labels.putAll(nutrientFields);labels["evidence_note"]="称量或估算依据"
-            for ((k, l) in labels) ShadowTextField(if (fields.isNull(k)) "" else fields.optString(k),
-                { update(k, it) }, Modifier.fillMaxWidth(), label = { Text(l) }, singleLine = k != "evidence_note",
-                imeAction = if (k != "evidence_note") ImeAction.Next else ImeAction.Unspecified,
-                keyboardOptions = KeyboardOptions(keyboardType = if (k == "quantity" || k in nutrientFields) KeyboardType.Decimal else KeyboardType.Text))
+            for ((k, l) in labels) {
+                if (k == "consumed_fraction") {
+                    MealPercentField(fields, true) { update("consumed_percent", it) }
+                    continue
+                }
+                ShadowTextField(if (fields.isNull(k)) "" else fields.optString(k),
+                    { update(k, it) }, Modifier.fillMaxWidth(), label = { Text(l) }, singleLine = k != "evidence_note",
+                    imeAction = if (k != "evidence_note") ImeAction.Next else ImeAction.Unspecified,
+                    keyboardOptions = KeyboardOptions(keyboardType = if (k == "quantity" || k in nutrientFields) KeyboardType.Decimal else KeyboardType.Text))
+            }
             ImportChoice("净重依据",fields.optString("weight_basis"),mapOf("" to "未指定","measured_net" to "实际称量","payment_derived" to "按付款推算")){update("weight_basis",it)}
             ShadowCheckRow("估算值", fields.optBoolean("estimate"), { update("estimate", it) })
             if (fields.importText("food_ref_id") != null) DataCaption("已关联食物资料")
             error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
             Button(onClick={try{
-                mealFoodInput(fields)
+                val validated = mealFoodInput(fields)
+                fields.remove("consumed_percent")
+                if (validated.has("consumed_fraction")) fields.put("consumed_fraction", validated.getString("consumed_fraction"))
+                else fields.remove("consumed_fraction")
                 val new=KitchenIngredient.from(fields)
                 change(draft.copy(ingredients=draft.ingredients.toMutableList().apply{set(index,new)}))
                 expanded=false

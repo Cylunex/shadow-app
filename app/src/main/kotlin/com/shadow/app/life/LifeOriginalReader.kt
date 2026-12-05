@@ -1,11 +1,10 @@
 package com.shadow.app.life
 
+import com.shadow.app.rememberPreviewZoom
 import com.shadow.app.fileTypeTitle
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 
 import android.graphics.Bitmap
@@ -17,18 +16,12 @@ import android.os.ParcelFileDescriptor
 import java.io.RandomAccessFile
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
@@ -210,29 +203,10 @@ private fun renderOriginal(file: OriginalFile, mime: String, page: Int): Origina
                 !canPreview -> Text("可保存原件后使用对应应用打开。")
                 current == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 else -> {
-                    var zoom by remember(asset.id, page) { mutableFloatStateOf(1f) }
-                    var offset by remember(asset.id, page) { mutableStateOf(Offset.Zero) }
-                    var viewport by remember { mutableStateOf(IntSize.Zero) }
-                    val gesture = rememberTransformableState { factor, move, _ ->
-                        zoom = (zoom * factor).coerceIn(1f, 5f)
-                        val maxX = viewport.width * (zoom - 1f) / 2
-                        val maxY = viewport.height * (zoom - 1f) / 2
-                        offset = Offset((offset.x + move.x).coerceIn(-maxX, maxX), (offset.y + move.y).coerceIn(-maxY, maxY))
-                    }
                     Box(Modifier.weight(1f).fillMaxWidth().clip(MaterialTheme.shapes.medium)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .onSizeChanged { viewport = it }
-                        .transformable(gesture, canPan = { zoom > 1f })
-                        .pointerInput(asset.id, page) {
-                            detectTapGestures(onDoubleTap = {
-                                zoom = if (zoom > 1f) 1f else 2f
-                                offset = Offset.Zero
-                            })
-                        }) {
-                        Image(current.bitmap.asImageBitmap(), "原件第 ${renderedPage + 1} 页", Modifier.fillMaxSize().graphicsLayer {
-                            scaleX = zoom; scaleY = zoom
-                            translationX = offset.x; translationY = offset.y
-                        })
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                        Image(current.bitmap.asImageBitmap(), "原件第 ${renderedPage + 1} 页",
+                            Modifier.fillMaxSize().then(rememberPreviewZoom(current)))
                     }
                     if (page != renderedPage) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (asset.mime == "application/pdf" && onReadPage != null) Row {

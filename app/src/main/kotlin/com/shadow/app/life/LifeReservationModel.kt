@@ -20,6 +20,7 @@ internal class ReservationModel(application: Application, private val saved: Sav
     private var command = saved.get<String>("command") ?: nextId()
     private var loadJob: Job? = null
     private var statusJob: Job? = null
+    private var verification: Job? = null
     var owner by mutableStateOf<ProductSession?>(null)
         private set
     var record by mutableStateOf<ReservationRecord?>(null)
@@ -45,7 +46,6 @@ internal class ReservationModel(application: Application, private val saved: Sav
     }
 
     fun resume() {
-        error = null
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             try {
@@ -53,6 +53,7 @@ internal class ReservationModel(application: Application, private val saved: Sav
                 if (account == null || account.accountId != saved.get<String>("owner") || account.subjectId != saved.get<String>("subject") ||
                     account.generation != saved.get<Long>("generation")) {
                     statusJob?.cancel()
+                    verification?.cancel()
                     owner = null; record = null; receipt = null; verified = false; ready = false
                     error("生活账号已切换，请从当前账号重新打开。")
                 }
@@ -60,8 +61,11 @@ internal class ReservationModel(application: Application, private val saved: Sav
                 val base = saved.get<String>("base")
                 if (draft != null && base != null) {
                     if (record == null) record = ReservationRecord.restore(base)
-                    if (statusJob?.isActive != true && !busy) observe(account)
+                    if (receipt?.status == JournalStatus.COMMITTED) {
+                        if (!verified && error == null) verifyCommitted()
+                    } else if (statusJob?.isActive != true && !busy) observe(account)
                 } else {
+                    error = null
                     val data = read(account,initialId)
                     record = data
                     if (data.row == null && data.canEdit) edit(false) else ready = true
@@ -71,11 +75,15 @@ internal class ReservationModel(application: Application, private val saved: Sav
         }
     }
 
+    val draftChanged: Boolean
+        get() = draft?.toString()?.let { it != (saved.get<String>("initialDraft") ?: record?.form()?.toString()) } == true
+
     fun closeEditor() {
         if (busy || receipt != null) return
         statusJob?.cancel()
         draft = null; ready = true; error = null
         saved.remove<String>("draft")
+        saved.remove<String>("initialDraft")
         saved.remove<String>("base")
     }
 
@@ -85,6 +93,7 @@ internal class ReservationModel(application: Application, private val saved: Sav
         if (!current.canEdit) return
         saved["base"] = current.json().toString()
         val value = current.form()
+        saved["initialDraft"] = value.toString()
         if (cancelled) value.put("state","cancelled")
         rememberDraft(value)
         command = nextId()
@@ -134,19 +143,20 @@ internal class ReservationModel(application: Application, private val saved: Sav
     }
     fun verifyCommitted() {
         val account = owner ?: return
-        loadJob?.cancel()
-        loadJob = viewModelScope.launch {
+        if (verification?.isActive == true) return
+        val idempotencyKey = command
+        verification = viewModelScope.launch {
             try {
                 error = null
                 val base = ReservationRecord.restore(requireNotNull(saved.get<String>("base")))
                 val expectedCapability = if (base.row == null) "travel.add_reservation" else "travel.correct_reservation"
-                val (id, revision) = withContext(Dispatchers.IO) {
+                val verifiedResource = withContext(Dispatchers.IO) {
                     app.checkLifeAccount(account)
-                    val row = app.database.commands().command(command)
+                    val row = app.database.commands().command(idempotencyKey)
                     check(row != null && row.accountId == account.accountId && row.subjectId == account.subjectId &&
                         row.state == "committed" && row.capability == expectedCapability)
                     val data = JSONObject(app.queue.receiptBody(row))
-                    check(data.getString("command_id") == command && data.getString("status") == "committed" &&
+                    check(data.getString("command_id") == idempotencyKey && data.getString("status") == "committed" &&
                         data.getString("capability") == expectedCapability)
                     val resource = data.getJSONArray("resources").mealRows().single { it.optString("type") == "reservation" }
                     val resourceId = resource.getString("id")
@@ -154,11 +164,14 @@ internal class ReservationModel(application: Application, private val saved: Sav
                     check(data.getJSONObject("actual_values").getString("reservation_id") == resourceId && resourceRevision > 0)
                     resourceId to resourceRevision
                 }
+                val (id, revision) = verifiedResource
                 check(base.row == null || (base.row.getString("id") == id && revision > base.row.getInt("revision")))
                 val confirmed = read(account,id)
                 check(confirmed.row != null && confirmed.row.getInt("revision") >= revision) { "最新预订版本暂未可见，请重新读取。" }
-                record = confirmed
-                verified = true
+                if (owner.matchesInboxOwner(account) && command == idempotencyKey) {
+                    record = confirmed
+                    verified = true
+                }
             } catch (cancel: CancellationException) { throw cancel }
             catch (failure: Exception) { error = displayError(failure) }
         }
@@ -178,6 +191,7 @@ internal class ReservationModel(application: Application, private val saved: Sav
                 } else {
                     statusJob?.cancel()
                     saved.remove<String>("draft")
+                    saved.remove<String>("initialDraft")
                     saved.remove<String>("base")
                     draft = null
                     receipt = null

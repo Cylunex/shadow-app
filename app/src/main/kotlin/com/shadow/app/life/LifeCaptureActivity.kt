@@ -67,12 +67,12 @@ class LifeCaptureActivity:ComponentActivity(){
     }
     private val model by viewModels<LifeCaptureModel>()
     private val archive by viewModels<CaptureArchiveModel>()
-    override fun onResume(){super.onResume();model.resume()}
+    override fun onResume(){super.onResume();model.onForeground()}
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState);window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);enableEdgeToEdge()
         setContent{BotTheme{
-            WatchLifeBrowseOwner(application as com.shadow.life.ShadowApp) { model.resume() }
+            WatchLifeBrowseOwner(application as com.shadow.life.ShadowApp, model::ownerChanged)
             val launch=rememberLifeChildLauncher(this)
             val files=rememberCaptureFilePickers(archive)
             val pages = rememberSaveableStateHolder()
@@ -122,14 +122,16 @@ class LifeCaptureActivity:ComponentActivity(){
                         if (section != "search" && allowSearch) IconButton(onClick = { selectSection("search") }) {
                             Icon(Icons.Outlined.Search, "搜索来源")
                         }
-                    } else if (model.owner != null && model.edit == null && !sourceSettings) IconButton(onClick = model::resume, enabled = !model.busy) {
+                    } else if (model.owner != null && model.edit == null && !sourceSettings) IconButton(onClick = model::resume, enabled = !model.busy && !model.refreshing) {
                         Icon(Icons.Outlined.Refresh, "刷新采集")
                     }
                 })
                 val owner = model.owner
                 if (showSections && section !in setOf("sources", "search")) CaptureSectionSelector(section, ::selectSection)
                 if (!sourceSettings || owner == null) {
-                    if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (model.busy || owner == null && model.issue == null || model.refreshing && (model.target != null || section == "search")) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
                     model.issue?.let { issue ->
                         Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                             if (!model.busy && model.edit == null) JournalError(issue, model::resume)
@@ -138,12 +140,6 @@ class LifeCaptureActivity:ComponentActivity(){
                     }
                 }
                 if(owner!=null){
-                    DisposableEffect(owner.accountId, owner.subjectId, owner.generation) {
-                        val verify = { if (runCatching { model.app.checkLifeAccount(owner) }.isFailure) model.resume() }
-                        val unregister = model.app.sessions.onSessionChange(verify)
-                        verify()
-                        onDispose(unregister)
-                    }
                     fun open(kind:String,id:String){launch(intent(this@LifeCaptureActivity,owner,kind,id,model.day))}
                     fun linked(kind:String,id:String){
                         when(kind){
@@ -192,11 +188,11 @@ class LifeCaptureActivity:ComponentActivity(){
                                         ShadowRow(Mark.Money, "订单与应用规则", titleMaxLines = 2, open = { selectSection("orders") })
                                     }
                                 }
-                            } else model.workspace?.let { data -> workspacePages.SaveableStateProvider("records") {
-                                CaptureWorkspace(model, owner, data, section, ::linked, ::devices) {
+                            } else workspacePages.SaveableStateProvider("records") {
+                                CaptureWorkspace(model, owner, model.workspace, section, ::linked, ::devices) {
                                     CaptureArchivePanel(archive, files, model.day, model.caps)
                                 }
-                            } }
+                            }
                         }
                     }
                 }
@@ -215,7 +211,7 @@ private fun clockRange(model:LifeCaptureModel,r:JSONObject)=captureClock(model,r
 private fun orderName(r:JSONObject)=listOfNotNull(capturePlatforms[r.getString("platform")],r.getString("external_id"),captureState[r.getString("status")]).joinToString(" · ")
 private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
 
-@Composable private fun CaptureWorkspace(model:LifeCaptureModel,owner:ProductSession,w:JSONObject,section:String,open:(String,String)->Unit,devices:()->Unit,archive:@Composable ()->Unit){
+@Composable private fun CaptureWorkspace(model:LifeCaptureModel,owner:ProductSession,w:JSONObject?,section:String,open:(String,String)->Unit,devices:()->Unit,archive:@Composable ()->Unit){
     val caps=model.caps
     fun rule(r:JSONObject?){
         val f=r?.let{JSONObject(it.toString())}?:JSONObject().put("revision",0).put("app_package","").put("source_account","")
@@ -231,9 +227,10 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
     tabPages.SaveableStateProvider(section) {
       key(model.day) {
         if (section == "search" && "life.capture_search" in caps) CaptureSearchPanel(model, owner, open)
-        else ShadowRefresh(model.busy, model::resume, "刷新采集记录", Modifier.fillMaxSize()) {
+        else ShadowRefresh(model.refreshing, model::resume, "刷新采集记录", Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         if (section != "archive") item(key="day"){JournalDateSelector(model.day,model::chooseDay);model.message?.let{Text(it)}}
+        if (w == null) return@LazyColumn
         when(section){
             "archive"->item{archive();CaptureQueuePanel(model,owner,w)}
             "search"->item{Text("当前服务未提供来源搜索。")}
@@ -353,8 +350,9 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
 @Composable private fun CaptureDetail(model:LifeCaptureModel,owner:ProductSession,target:CapturePage,row:JSONObject,open:(String,String)->Unit,
     clip:(Int,Int,String)->Unit,discussion:@Composable ()->Unit){
     val duration=if(target.kind=="recording")recordingDuration(row)else 0
-    var start by rememberSaveable(target.id){mutableIntStateOf(0)}
-    var end by rememberSaveable(target.id){mutableIntStateOf(duration)}
+    var start by rememberSaveable(target.id, duration){mutableIntStateOf(0)}
+    var end by rememberSaveable(target.id, duration){mutableIntStateOf(duration)}
+    var draggedRange by remember(target.id, duration) { mutableStateOf<ClosedFloatingPointRange<Float>?>(null) }
     LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item {
             Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer) {
@@ -370,10 +368,18 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             "recording"->{
                 item{Text(captureState[row.getString("state")] ?: row.getString("state"));row.travelText("error")?.let{Text(it,color=MaterialTheme.colorScheme.error)}}
                 if(row.getBoolean("audio_available"))item{
-                    Text("选段 ${secTime(start)} — ${secTime(end)}")
-                    if(duration>1) RangeSlider(start.toFloat()..end.toFloat(),{range->
-                        val s=range.start.toInt().coerceIn(0,duration-1);start=s;end=range.endInclusive.toInt().coerceIn(s+1,duration)
-                    },valueRange=0f..duration.toFloat())
+                    val range = draggedRange ?: (start.toFloat()..end.toFloat())
+                    Text("选段 ${secTime(range.start.toInt())} — ${secTime(range.endInclusive.toInt())}")
+                    if (duration > 1) {
+                        RangeSlider(range, { draggedRange = it },
+                            onValueChangeFinished = {
+                                draggedRange?.let {
+                                    start = it.start.toInt().coerceIn(0, duration - 1)
+                                    end = it.endInclusive.toInt().coerceIn(start + 1, duration)
+                                }
+                                draggedRange = null
+                            }, valueRange = 0f..duration.toFloat())
+                    }
                     val segment=remember(target.id,row,start,end){JSONObject().put("start_ms",start).put("end_ms",end).put("asset_version_id",row.getString("asset_version_id"))}
                     LifeClipPlayback(model.app,owner,segment)
                     if("life.save_clip" in model.caps)TravelButton("保存为精选片段"){clip(start,end,row.getString("title"))}
@@ -471,7 +477,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             model.set(next)
         }, enabled = enabled)
     }
-    LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Text(action.label,style=MaterialTheme.typography.headlineMedium)}
         when(action){
             CaptureEdit.Transcript->item{Text(secTime(f.getInt("start"))+" — "+secTime(f.getInt("end")));field("text","转写")}

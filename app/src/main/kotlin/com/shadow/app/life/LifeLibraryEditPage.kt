@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -35,6 +36,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.ResourceRef
@@ -117,12 +120,13 @@ internal fun LifeLibraryPage(
         val leave = com.shadow.app.rememberDraftBack(editor.draftChanged, editor.busy, editor::reset)
         BackHandler(onBack = leave)
         if (draft.revision != article.revision) {
+            val viewCurrent = com.shadow.app.rememberDraftBack(editor.draftChanged, editor.busy, review)
             Column(Modifier.safeDrawingPadding().padding(20.dp)) {
                 Text("这条资料已更新到修订 ${article.revision}。")
-                TextButton(onClick = review) { Text("查看当前内容") }
+                TextButton(onClick = viewCurrent) { Text("查看当前内容") }
             }
         } else if (draft.action == LibraryAction.Recognize) {
-            LibraryRecognitionForm(host,owner,article,editor,draft,capabilities,id)
+            LibraryRecognitionForm(host,owner,article,editor,draft,capabilities,id,leave)
         } else {
             LibraryWriteForm(draft, editor::change, leave, {
                 editor.submit(owner, id, article, capabilities, draft)
@@ -152,9 +156,10 @@ internal fun LifeLibraryPage(
     BackHandler(returnToInvestmentList) { readBody = false }
     var requestedPart by rememberSaveable(ownerKey, article.revision) { mutableStateOf<Int?>(null) }
     fun showPart(index: Int) { requestedPart = index; section = "body" }
-    LaunchedEffect(section, requestedPart) {
+    val paragraphStart = if (parts.isNotEmpty() && (canNote || canMark)) 2 else 1
+    LaunchedEffect(section, requestedPart, paragraphStart) {
         if (section == "body" && requestedPart != null) {
-            list.scrollToItem(requireNotNull(requestedPart) + 1)
+            list.scrollToItem(requireNotNull(requestedPart) + paragraphStart)
             requestedPart = null
         }
     }
@@ -210,7 +215,7 @@ internal fun LifeLibraryPage(
                         } else if (position.revision == article.revision && position.pdf == null && parts.isNotEmpty()) {
                             val offset = position.offset ?: (article.text.orEmpty().length * position.progress).toInt()
                             val index = parts.indexOfLast { it.offset <= offset }.coerceAtLeast(0)
-                            TextButton(onClick = { uiScope.launch { list.scrollToItem(index + 1) } }) { Text("继续阅读") }
+                            TextButton(onClick = { uiScope.launch { list.scrollToItem(index + paragraphStart) } }) { Text("继续阅读") }
                         }
                     }
                     if (section == "sources" && LibraryAction.Recognize.capability in capabilities && article.originals.any { it.id == article.primaryOriginal && it.mime in visionFormats }) {
@@ -333,7 +338,7 @@ private fun LibraryWriteForm(
     draft: LibraryEdit, change: (LibraryEdit) -> Unit, back: () -> Unit,
     save: () -> Unit, error: String?, enabled: Boolean,
 ) {
-    LazyColumn(Modifier.safeDrawingPadding().fillMaxSize(), contentPadding = PaddingValues(20.dp),
+    LazyColumn(Modifier.safeDrawingPadding().imePadding().fillMaxSize(), contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { TextButton(onClick = back) { Text("返回资料") } }
         item { Text(draft.action.title, style = MaterialTheme.typography.headlineMedium) }
@@ -342,9 +347,17 @@ private fun LibraryWriteForm(
         if (draft.action == LibraryAction.Revise) {
             item { ShadowTextField(draft.title, { change(draft.copy(title = it)) }, Modifier.fillMaxWidth(), label = { Text("标题") }, singleLine = true, imeAction = ImeAction.Next) }
             item { ShadowTextField(draft.text, { change(draft.copy(text = it)) }, Modifier.fillMaxWidth(), label = { Text("正文") }, minLines = 4, maxLines = 12) }
-            item { ShadowTextField(draft.category.orEmpty(),{change(draft.copy(category=it.take(80)))},Modifier.fillMaxWidth(),label={Text("分类")},singleLine=true) }
-            item { ShadowDateField(draft.documentDate.orEmpty(), "资料日期（可选）") { change(draft.copy(documentDate = it)) } }
-            item { ShadowTextField(draft.tagLines.orEmpty(),{change(draft.copy(tagLines=it.take(1980)))},Modifier.fillMaxWidth(),label={Text("标签（每行一个）")},maxLines=5) }
+            item {
+                val tags = remember { FocusRequester() }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ShadowTextField(draft.category.orEmpty(), { change(draft.copy(category = it.take(80))) },
+                        Modifier.fillMaxWidth(), label = { Text("分类") }, singleLine = true, imeAction = ImeAction.Next,
+                        keyboardActions = KeyboardActions(onNext = { tags.requestFocus() }))
+                    ShadowDateField(draft.documentDate.orEmpty(), "资料日期（可选）") { change(draft.copy(documentDate = it)) }
+                    ShadowTextField(draft.tagLines.orEmpty(), { change(draft.copy(tagLines = it.take(1980))) },
+                        Modifier.fillMaxWidth().focusRequester(tags), label = { Text("标签（每行一个）") }, maxLines = 5)
+                }
+            }
             item { ShadowTextField(draft.url, { change(draft.copy(url = it)) }, Modifier.fillMaxWidth(), label = { Text("链接") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), imeAction = ImeAction.Next) }
         }
@@ -357,7 +370,7 @@ private fun LibraryWriteForm(
 
 @Composable
 private fun LibraryRecognitionForm(host:ComponentActivity,owner:ProductSession,article:LifeArticle,editor:LifeLibraryEditor,
-    draft:LibraryEdit,capabilities:Set<String>,id:String) {
+    draft:LibraryEdit,capabilities:Set<String>,id:String,back:()->Unit) {
     var models by remember(owner) { mutableStateOf<List<Pair<String,String>>?>(null) }
     var error by remember(owner) { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
@@ -372,7 +385,7 @@ private fun LibraryRecognitionForm(host:ComponentActivity,owner:ProductSession,a
         } catch(cancel:CancellationException) { throw cancel } catch(e:Exception) { error=e.message ?: "识别模型暂时不可用。" }
     }
     LazyColumn(Modifier.fillMaxSize().safeDrawingPadding(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        item { TextButton(onClick=editor::reset){Text("返回资料")};Text("识别原件",style=MaterialTheme.typography.headlineSmall)
+        item { TextButton(onClick=back){Text("返回资料")};Text("识别原件",style=MaterialTheme.typography.headlineSmall)
             Text("所选模型将收到这份原件，用于识别正文。") }
         if(models==null && error==null)item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         error?.let { item { JournalError(it) { retry++ } } }

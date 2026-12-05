@@ -18,15 +18,18 @@ import com.shadow.bot.ProjectDirectory
     var revision by remember(directory, project) { mutableIntStateOf(0) }
     val result = readDomainData(directory, project, revision, readable && directory.projectActivity, read)
     val activity = result.value
+    var manualRefresh by remember(directory, project) { mutableStateOf(false) }
+    LaunchedEffect(result.loading) { if (!result.loading) manualRefresh = false }
     var selectedPartner by remember(directory, project) { mutableStateOf<String?>(null) }
     ProjectPage(project.title.ifBlank { project.name }, onBack,
-        refresh = { if (readable) revision++ else onRefreshConnection() },
-        canRefresh = !readable || activity != null || result.error != null, header = header) {
+        refresh = { if (readable) { manualRefresh = true; revision++ } else onRefreshConnection() },
+        canRefresh = !readable || !result.loading, header = header) {
+        if (readable && result.loading && (manualRefresh || activity == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (readable && result.error != null) item { Text(result.error, color = MaterialTheme.colorScheme.error) }
             when {
                 !readable -> item { Text("连接恢复后会重新读取项目活动。") }
-                result.error != null -> item { Text(result.error, color = MaterialTheme.colorScheme.error) }
-                activity == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                activity == null -> Unit
                 activity.messages.isEmpty() && activity.works.isEmpty() -> item { ShadowEmptyState(Mark.Assistant, "这个项目还没有对话或事项。") }
                 else -> {
                     val partners = (activity.messages.map { it.entryId to it.entryName } + activity.works.map { it.entryId to it.entryName }).toMap()

@@ -52,6 +52,9 @@ import java.text.NumberFormat
     val readable = allowed && online && lifecycle.isAtLeast(Lifecycle.State.STARTED)
     var revision by remember(ref) { mutableIntStateOf(0) }
     val result = readDomainData(directory, ref, revision, readable) { vm.readResource(requireNotNull(directory), ref) }
+    var manualRefresh by remember(directory, ref) { mutableStateOf(false) }
+    fun reload() { manualRefresh = true; revision++ }
+    LaunchedEffect(result.loading) { if (!result.loading) manualRefresh = false }
     LaunchedEffect(result.status) { if (result.status in setOf(401, 403, 404)) invalidateList() }
     val page = result.value
     val context = LocalContext.current
@@ -92,7 +95,8 @@ import java.text.NumberFormat
             reader = if (ref.kind == "novel.book" && "novelReader" in state.bot.capabilities) ({ NovelReaderEntry(state, vm, ref, page.title) }) else null,
             onOpenLife = openLife.takeIf { supportsLife },
             openingLife = opening, openError = openError, onBack = onBack,
-            onRefresh = { revision++ }, onCollect = { summary ->
+            onRefresh = ::reload, refreshing = result.loading && manualRefresh, canRefresh = !result.loading,
+            refreshError = result.error, onCollect = { summary ->
                 if (vm.state.value.bot.projectDirectory == directory && !vm.state.value.connecting) vm.collectReference(summary)
             })
     } else Column {
@@ -104,7 +108,7 @@ import java.text.NumberFormat
                 result.error != null -> Text(result.error, color = MaterialTheme.colorScheme.error)
                 else -> LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            if (!online || !allowed || result.error != null) TextButton(onClick = { if (readable) revision++ else vm.refresh() }) { Text("重新读取") }
+            if (!online || !allowed || result.error != null) TextButton(onClick = { if (readable) reload() else vm.refresh() }) { Text("重新读取") }
         }
     }
 }
@@ -157,7 +161,7 @@ internal fun ResourcePage.librarySummary(): String = buildList {
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable internal fun ResourcePageContent(page: ResourcePage, canShare: Boolean, onShare: () -> Unit,
     onRefresh: () -> Unit, onCollect: (String) -> Unit, onOpenLife: (() -> Unit)? = null,
-    openingLife: Boolean = false, openError: String? = null, reader: (@Composable () -> Unit)? = null, onBack: () -> Unit) {
+    openingLife: Boolean = false, openError: String? = null, refreshing: Boolean = false, canRefresh: Boolean = true, refreshError: String? = null, reader: (@Composable () -> Unit)? = null, onBack: () -> Unit) {
     val project = page.ref.projectName()
     var actions by remember(page.ref) { mutableStateOf(false) }
     val mark = when (page.ref.projectId) {
@@ -174,10 +178,12 @@ internal fun ResourcePage.librarySummary(): String = buildList {
                 IconButton(onClick = { actions = true }) { Icon(Icons.Outlined.MoreVert, "更多操作") }
                 DropdownMenu(actions, { actions = false }) {
                     DropdownMenuItem(text = { Text("收藏摘要") }, onClick = { actions = false; onCollect(page.librarySummary()) })
-                    DropdownMenuItem(text = { Text("重新读取") }, onClick = { actions = false; onRefresh() })
+                    DropdownMenuItem(text = { Text("重新读取") }, enabled = canRefresh, onClick = { actions = false; onRefresh() })
                 }
             }
         }
+        if (refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (refreshError != null) Text(refreshError, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.error)
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item { ShadowCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

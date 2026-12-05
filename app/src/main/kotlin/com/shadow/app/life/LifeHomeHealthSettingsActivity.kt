@@ -60,7 +60,10 @@ class LifeHomeHealthSettingsActivity:ComponentActivity(){
                     app.checkLifeAccount(session);setting=data;store=prefs
                 }catch(c:CancellationException){throw c}catch(e:Exception){store = null; setting = null; error=e.message ?: "无法读取健康展示偏好。"}
             }
-            val back = { if (choice != null) choice = null else finish() }
+            var dirty by remember(choice, store != null) { mutableStateOf(false) }
+            val back = com.shadow.app.rememberDraftBack(store != null && dirty, saving) {
+                if (choice != null) choice = null else finish()
+            }
             androidx.activity.compose.BackHandler(choice != null, back)
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(16.dp)){
                 LifePageHeading("健康指标与参考目标", back)
@@ -86,10 +89,16 @@ class LifeHomeHealthSettingsActivity:ComponentActivity(){
                         }
                     }else{
                         val base=data.reference(metric);val own=data.custom[metric]
-                        var visible by rememberSaveable{mutableStateOf(metric !in data.hidden)}
-                        var low by rememberSaveable{mutableStateOf(own?.low?.toString().orEmpty())}
-                        var high by rememberSaveable{mutableStateOf(own?.high?.toString().orEmpty())}
-                        var unit by rememberSaveable{mutableStateOf(own?.unit ?: intent.getStringExtra("unit").takeIf{intent.getStringExtra("metric")==metric} ?: base?.unit ?: homeMetricUnits[metric].orEmpty())}
+                        val initialVisible = metric !in data.hidden
+                        val initialLow = own?.low?.toString().orEmpty()
+                        val initialHigh = own?.high?.toString().orEmpty()
+                        val initialUnit = own?.unit ?: intent.getStringExtra("unit").takeIf { intent.getStringExtra("metric") == metric }
+                            ?: base?.unit ?: homeMetricUnits[metric].orEmpty()
+                        var visible by rememberSaveable { mutableStateOf(initialVisible) }
+                        var low by rememberSaveable { mutableStateOf(initialLow) }
+                        var high by rememberSaveable { mutableStateOf(initialHigh) }
+                        var unit by rememberSaveable { mutableStateOf(initialUnit) }
+                        SideEffect { dirty = visible != initialVisible || low != initialLow || high != initialHigh || unit != initialUnit }
                         val goal=metric in homeGoals
                         LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
                             item{Text(homeMetricLabel(metric),style=MaterialTheme.typography.titleLarge)}

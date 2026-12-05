@@ -54,9 +54,13 @@ internal data class OverviewRow(
     val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     var retry by remember { mutableIntStateOf(0) }
     val current = retained ?: remember(query, source) { RecentReading<List<T>>() }
+    var refreshed by remember(current) { mutableIntStateOf(0) }
     LaunchedEffect(query, source, retry, resumed, revision) {
         if (!resumed) return@LaunchedEffect
-        if (revision > 0) current.invalidate()
+        if (revision != refreshed) {
+            current.invalidate()
+            refreshed = revision
+        }
         current.load(scope ?: this) {
             if (query.isNotEmpty()) delay(300)
             read()

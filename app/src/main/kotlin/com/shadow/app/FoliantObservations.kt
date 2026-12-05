@@ -4,6 +4,7 @@ import com.shadow.app.life.DataCaption
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -38,8 +39,12 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
     val plansById = remember(plans) { plans.associateBy { it.getString("id") } }
     val due = remember(data) { data.folioRows("pending") }
     var filter by rememberSaveable { mutableStateOf("全部") }
+    val filters = listOf("全部", "执行中", "待确认")
+    val position = filters.associateWith { name -> key(name) { rememberLazyListState() } }
+    val detailPosition = key(id) { rememberLazyListState() }
     val selected = if (id.isBlank()) null else plans.find { it.folioText("id") == id }
-    LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyColumn(state = if (id.isBlank()) position.getValue(filter) else detailPosition,
+        contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item { Text(if (id.isBlank()) "基金定投" else "定投详情", style = MaterialTheme.typography.headlineSmall) }
         when {
             id.isNotBlank() && selected == null -> item {
@@ -75,7 +80,7 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
             else -> {
                 item {
                     ShadowChipRow {
-                        for (name in listOf("全部", "执行中", "待确认")) {
+                        for (name in filters) {
                             ShadowFilterChip(filter == name, { filter = name }, label = { Text(name) })
                         }
                     }
@@ -157,12 +162,13 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<S
     var unpricedOnly by rememberSaveable(group) { mutableStateOf(false) }
     val unpriced = remember(rows) { rows.filter { it.opt("price_actionable") == false } }
     val visible = if (unpricedOnly && unpriced.isNotEmpty()) unpriced else rows
+    val positions = groups.keys.associateWith { name -> key(name) { rememberLazyListState() } }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
             Text("盘中观察", Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.headlineSmall)
             HorizontalDivider(thickness = .5.dp)
         }
-        LazyColumn(Modifier.weight(1f).padding(top = 8.dp),
+        LazyColumn(Modifier.weight(1f).padding(top = 8.dp), state = positions.getValue(group),
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
@@ -310,7 +316,9 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
     }
     var values by rememberSaveable { mutableStateOf(true) }
     val rows = remember(result, values) { result.folioRows(if (values) "navs" else "transactions") }
-    LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val navPosition = rememberLazyListState()
+    val tradePosition = rememberLazyListState()
+    LazyColumn(state = if (values) navPosition else tradePosition, contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item {
             Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("基金历史", style = MaterialTheme.typography.headlineSmall)

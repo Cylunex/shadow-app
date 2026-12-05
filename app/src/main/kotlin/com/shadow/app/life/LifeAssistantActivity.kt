@@ -21,6 +21,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -43,6 +45,22 @@ import com.shadow.app.BotTheme
 import com.shadow.life.ProductSession
 import org.json.JSONObject
 import kotlinx.coroutines.launch
+
+private fun LazyListState.nearLatestReply(): Boolean {
+    val layout = layoutInfo
+    val last = layout.visibleItemsInfo.lastOrNull() ?: return true
+    return last.index == layout.totalItemsCount - 1 && last.offset + last.size - layout.viewportEndOffset < 120
+}
+
+private suspend fun LazyListState.scrollToLatestReply(animated: Boolean = false) {
+    val index = layoutInfo.totalItemsCount - 1
+    if (index < 0) return
+    if (animated) animateScrollToItem(index) else scrollToItem(index)
+    val layout = layoutInfo
+    val last = layout.visibleItemsInfo.lastOrNull { it.index == index } ?: return
+    val remaining = last.offset + last.size - layout.viewportEndOffset + layout.afterContentPadding
+    if (!isScrollInProgress && remaining > 0) scrollBy(remaining.toFloat())
+}
 
 class LifeAssistantActivity:ComponentActivity() {
     companion object {
@@ -79,24 +97,27 @@ class LifeAssistantActivity:ComponentActivity() {
                     val history = rememberLazyListState()
                     val scope = rememberCoroutineScope()
                     var followLatest by rememberSaveable(m.thread) { mutableStateOf(intent.getStringExtra("focusMessage") == null) }
+                    val dragging by history.interactionSource.collectIsDraggedAsState()
                     LaunchedEffect(history) {
-                        snapshotFlow {
-                            val info = history.layoutInfo
-                            val last = info.visibleItemsInfo.lastOrNull()
-                            history.isScrollInProgress to (last != null && last.index == info.totalItemsCount - 1 &&
-                                last.offset + last.size - info.viewportEndOffset < 120)
-                        }.collect { (scrolling, atEnd) -> if (scrolling) followLatest = atEnd }
+                        var userScroll = false
+                        snapshotFlow { Triple(dragging, history.isScrollInProgress, history.nearLatestReply()) }
+                            .collect { (touchDrag, scrolling, atEnd) ->
+                                if (touchDrag) userScroll = true
+                                if (userScroll) followLatest = atEnd
+                                if (!touchDrag && !scrolling) userScroll = false
+                            }
                     }
                     LaunchedEffect(m.thread, m.messages.lastOrNull()?.optString("id"), m.run?.id, m.run?.answer?.length,
                         m.busy, receipt, followLatest) {
                         if (m.section == "threads" && m.thread != null && receipt == null && !m.busy && followLatest && m.error == null) {
                             withFrameNanos { }
-                            history.scrollToItem((history.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+                            if (history.isScrollInProgress) return@LaunchedEffect
+                            history.scrollToLatestReply()
                         }
                     }
                     Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+                        if (m.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = history, contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                            if(m.busy)item{LinearProgressIndicator(Modifier.fillMaxWidth())}
                             m.error?.let{item{JournalError(it,m::resume)}}
                             when {
                                 receipt!=null -> {
@@ -189,12 +210,11 @@ class LifeAssistantActivity:ComponentActivity() {
                         }
                         if (m.section == "threads" && m.thread != null && receipt == null) {
                             val hasNewer by remember(history) { derivedStateOf {
-                                val lastVisible = history.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                                lastVisible >= 0 && lastVisible < history.layoutInfo.totalItemsCount - 1
+                                history.layoutInfo.totalItemsCount > 0 && !history.nearLatestReply()
                             } }
                             if (hasNewer) TextButton(onClick = {
                                 scope.launch {
-                                    history.animateScrollToItem((history.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+                                    history.scrollToLatestReply(animated = true)
                                     followLatest = true
                                 }
                             },

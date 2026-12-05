@@ -58,6 +58,34 @@ class NovelReaderTest {
         compose.onNodeWithText("正文 2 / 2").assertIsDisplayed()
     }
 
+    @Test fun failedPageTurnCanStayOnTheCurrentPageAndTurnAgain() {
+        val directory = ProjectDirectory("host", 1, emptyList())
+        val hash = "d".repeat(64)
+        val requested = mutableListOf<Int>()
+        var failNext = true
+        compose.setContent { BotTheme {
+            NovelReaderDialog(directory, true, {}, { _, offset ->
+                NovelContents("v1", offset, 1, null, listOf(NovelChapter("chapter", "远航", true)))
+            }, { _, _, part, _ ->
+                requested += part
+                if (part == 1 && failNext) throw java.io.IOException("offline")
+                NovelText("远航", part, 2, hash, if (part == 0) "仍在当前页" else "成功翻页", null, null)
+            })
+        } }
+        compose.onNodeWithText("远航").performClick()
+        awaitBody("仍在当前页")
+        compose.onNodeWithContentDescription("下页正文").performClick()
+        awaitBody("留在当前页")
+        compose.onNodeWithText("仍在当前页").assertIsDisplayed()
+        compose.onNodeWithText("留在当前页").performClick()
+        compose.onNodeWithContentDescription("下页正文").assertIsEnabled()
+        assertEquals(listOf(0, 1), requested)
+
+        compose.runOnIdle { failNext = false }
+        compose.onNodeWithContentDescription("下页正文").performClick()
+        awaitBody("成功翻页")
+    }
+
     @Test fun chapterBlocksKeepAllCharactersWithoutSplittingSurrogatesOrCrLf() = runBlocking {
         for (boundary in listOf("🚢", "\r\n")) {
             val text = "海".repeat(899) + boundary + "浪".repeat(2_000)

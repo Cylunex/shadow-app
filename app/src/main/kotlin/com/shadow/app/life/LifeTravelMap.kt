@@ -141,23 +141,26 @@ internal data class TravelCamera(val x: Double,val y: Double,val span: Double) {
 internal class TravelOfflineMapState(val fit: TravelCamera) {
     var camera by mutableStateOf(fit)
     var selectedKey by mutableStateOf<String?>(null)
+    var focusSequence = 0
     var rings by mutableStateOf(emptyList<List<TravelPoint>>())
 }
 
-@Composable internal fun rememberTravelOfflineMap(layer: TravelLayer): TravelOfflineMapState {
+@Composable internal fun rememberTravelOfflineMap(layer: TravelLayer, day: String? = null, loadLand: Boolean = true): TravelOfflineMapState {
     val context = LocalContext.current
     val fit = remember(layer) { TravelCamera.fit(layer.pins.map { it.point } + layer.plans.flatten() + layer.tracks.flatten()) }
     val saver = listSaver<TravelOfflineMapState, Any>(
-        save = { listOf(it.camera.x, it.camera.y, it.camera.span, it.selectedKey.orEmpty()) },
+        save = { listOf(it.camera.x, it.camera.y, it.camera.span, it.selectedKey.orEmpty(), it.focusSequence) },
         restore = {
             TravelOfflineMapState(fit).apply {
                 camera = TravelCamera(it[0] as Double, it[1] as Double, it[2] as Double)
                 selectedKey = (it[3] as String).ifEmpty { null }
+                focusSequence = it.getOrNull(4) as? Int ?: 0
             }
         },
     )
-    val state = rememberSaveable(fit, saver = saver) { TravelOfflineMapState(fit) }
-    val rings by produceState<List<List<TravelPoint>>>(emptyList(), context) {
+    val state = rememberSaveable(day, saver = saver) { TravelOfflineMapState(fit) }
+    val rings by produceState<List<List<TravelPoint>>>(emptyList(), context, loadLand) {
+        if (!loadLand || value.isNotEmpty()) return@produceState
         value = withContext(Dispatchers.IO) {
             context.assets.open("life-travel-land.json").bufferedReader().use {
                 val raw = JSONObject(it.readText()).getJSONArray("rings")

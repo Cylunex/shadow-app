@@ -229,7 +229,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
             if(weight!=null) {
                 for((key,title) in mapOf("morning" to "同秤晨重","evening" to "同秤晚重")){
                     val points=weight.reviewRows(key).map{LocalDate.parse(it.getString("date")) to it.getDouble("kg")}
-                    if(points.isNotEmpty())item{Text("$title · kg",style=MaterialTheme.typography.titleMedium);InsightChart(points);Text("最近 ${points.last().first} · ${points.last().second} kg")}
+                    if(points.isNotEmpty())item{Text("$title · kg",style=MaterialTheme.typography.titleMedium);InsightChart(points, valueUnit = "kg");Text("最近 ${points.last().first} · ${points.last().second} kg")}
                 }
                 items(weight.reviewRows("composition")){v->
                     val metric = v.getString("metric")

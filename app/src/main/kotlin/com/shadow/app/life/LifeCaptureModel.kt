@@ -58,23 +58,36 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
         }while(before!=null)
         error("原始采集已不存在或当前账号不可见。")
     }
-    fun resume(){
+    fun resume() {
+        if (refreshing || busy) return
+        load(showProgress = true)
+    }
+
+    fun onForeground() {
+        if (!refreshing && reading?.isActive != true) load(showProgress = false)
+    }
+
+    fun ownerChanged() = load(showProgress = false)
+
+    var refreshing by mutableStateOf(false); private set
+    private fun load(showProgress: Boolean) {
         reading?.cancel()
+        refreshing = showProgress
         val initialLoad = owner == null
-        if (initialLoad) busy = true
-        issue = null
+        if (showProgress || initialLoad) issue = null
         reading=viewModelScope.launch{
             try{
                 val account=withContext(Dispatchers.IO){store.active()}
                 if (account == null || account.accountId != saved.get<String>("owner") || account.subjectId != saved.get<String>("subject") ||
                     account.generation != saved.get<Long>("generation")) {
-                    paging?.cancel(); watch?.cancel(); write?.cancel()
+                    paging?.cancel(); watch?.cancel(); write?.cancel(); busy = false
                     owner = null; record = null; caps = emptySet(); workspace = null
                     activity = null; policy = null; insights = null; partial = emptyMap(); receipt = null
                     error("生活账号已切换，请重新打开采集。")
                 }
                 if (write?.isActive == true || paging?.isActive == true) return@launch
                 if (!initialLoad && edit != null && watch?.isActive == true) return@launch
+                issue = null
                 withContext(Dispatchers.IO) { app.checkLifeAccount(account) }
                 owner = account
                 val c=get(account,"/api/capabilities");check(c.getString("subject_id")==account.subjectId)
@@ -85,7 +98,7 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
                 withContext(Dispatchers.IO){app.checkLifeAccount(account)};owner=account
                 if (watch?.isActive != true) observe(account)
             }catch(e:CancellationException){throw e}catch(e:Exception){issue=captureIssue(e)}
-            finally { if (initialLoad && isActive) busy = false }
+            finally { if (isActive) refreshing = false }
         }
     }
     private suspend fun readDaily(account:ProductSession)=coroutineScope{
@@ -103,10 +116,14 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
         partial=extra.mapNotNull{(k,_,e)->e?.let{k to it}}.toMap()
     }
     fun chooseDay(date:LocalDate) {
-        if (command != null || edit != null || day == date) return
+        if (command != null || edit != null || refreshing || paging?.isActive == true || day == date) return
         saved.remove<Int>("recordingPages")
         saved.remove<Int>("activityPages")
         day = date
+        workspace = null
+        activity = null
+        insights = null
+        partial = emptyMap()
         saved["day"] = date.toString()
         resume()
     }
@@ -145,7 +162,7 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
     fun more(recordings: Boolean) {
         val account = owner ?: return
         val first = (if (recordings) workspace else activity) ?: return
-        if (busy) return
+        if (busy || reading?.isActive == true) return
         busy = true
         issue = null
         paging = viewModelScope.launch {

@@ -160,6 +160,11 @@ class InvestmentCaptureActivity : ComponentActivity() {
         out.putString("foliant_receipt", foliantReceipt)
     }
 
+    override fun onPause() {
+        load?.cancel()
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
         load?.cancel()

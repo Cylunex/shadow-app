@@ -92,7 +92,7 @@ import java.time.LocalDate
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun DiningEditor(page:String,row:JSONObject?,shop:String,name:String,day:LocalDate,draft:JournalCommandDraft,
-    save:suspend(JournalCommand)->Unit,open:()->Unit) {
+    editing: (Boolean, Boolean) -> Unit, save:suspend(JournalCommand)->Unit,open:()->Unit) {
     val scope=rememberCoroutineScope()
     // Persist the editable values across rotation. The committed write retains its original command ID.
     val start=remember(row,day){ JSONObject(diningForm(row,day)).apply {
@@ -108,6 +108,7 @@ import java.time.LocalDate
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var enqueued by rememberSaveable(draft.draftId) { mutableStateOf(false) }
+    androidx.compose.runtime.SideEffect { editing(draft.receipt == null && !enqueued && form != start.toString(), busy) }
     val editable = !busy && !draft.checking && !draft.observationError && draft.receipt==null && !enqueued
     @Composable fun field(key:String,label:String,multi:Boolean=false,enabled:Boolean=editable,next:Boolean=false){
         if (key in setOf("from", "to")) ShadowDateField(values.diningText(key), label, enabled) { set(key, it) }

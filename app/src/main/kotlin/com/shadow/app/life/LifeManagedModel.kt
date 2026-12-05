@@ -76,9 +76,18 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
     private val supported = mutableSetOf<String>()
     private var draftId = saved.get<String>("cmd")
 
+    val canDismissInline get() = inlineMilestone != null && !busy &&
+        (receipt?.status == JournalStatus.FAILED || receipt == null && ready && error != null)
+
+    fun dismissInlineFailure() {
+        if (!canDismissInline) return
+        leaveEditor()
+        refresh()
+    }
+
     fun foreground() {
         check?.cancel()
-        error = null
+        if (mode == null) error = null
         check = viewModelScope.launch {
             try {
                 requireNotNull(collection) { "管理入口无效。" }

@@ -165,6 +165,11 @@ internal class LifeAfterSaleModel(application: Application, private val saved: S
         form.getJSONObject("changes").put(id,amount)
         saveForm(form)
     }
+    val draftChanged: Boolean
+        get() = product?.let { selected ->
+            draft?.toString()?.let { it != afterSaleDraft(selected, detail?.case).toString() }
+        } == true
+
     fun cancelDraft() {
         observation?.cancel()
         draft = null; command = null

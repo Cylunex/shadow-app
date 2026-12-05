@@ -58,7 +58,7 @@ class LifeFinanceActivity:ComponentActivity(){
             WatchLifeBrowseOwner(application as ShadowApp) { model.reload() }
             val launch=rememberLifeChildLauncher(this@LifeFinanceActivity)
             val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-            val back = com.shadow.app.rememberDraftBack(model.draftChanged && model.receipt == null, model.edit != null && model.busy) {
+            val back = com.shadow.app.rememberDraftBack(model.owner != null && model.draftChanged && model.receipt == null, model.edit != null && model.busy) {
                 if (model.owner != null && model.edit != null) model.discard() else finish()
             }
             BackHandler(onBack=back)
@@ -69,7 +69,7 @@ class LifeFinanceActivity:ComponentActivity(){
                     scrollBehavior = topBarScroll)
             }) { pad ->
                 val canRefresh = model.owner != null && model.edit == null && model.receipt == null
-                ShadowRefresh(canRefresh && model.busy, model::reload, "刷新账本", Modifier.fillMaxSize().padding(pad), enabled = canRefresh) {
+                ShadowRefresh(canRefresh && model.busy, model::reload, "刷新账本", Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad), enabled = canRefresh) {
                     if (model.busy && !canRefresh) LinearProgressIndicator(Modifier.fillMaxWidth())
                     pages.SaveableStateProvider("${model.section}/${model.period}/${model.id}/${model.edit}") {
                       val scroll = rememberScrollState()

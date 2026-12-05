@@ -163,7 +163,7 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
                 }
             }
         }
-        if (disconnect != null) item { TextButton(onClick = disconnect) { Text("断开投资授权") } }
+        if (disconnect != null) item { InlineConfirmation("断开投资授权", "确认断开授权", run = disconnect) }
     }
 }
 

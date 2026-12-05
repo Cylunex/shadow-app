@@ -47,6 +47,7 @@ import java.time.LocalDate
     val error = model.error
     if (model.command != null || error != null) {
         Text(error ?: receipt?.message ?: "正在保存更改…", style = MaterialTheme.typography.bodySmall)
+        if (model.canDismissInline) TextButton(onClick = model::dismissInlineFailure) { Text("取消这次更改") }
         when {
             receipt?.conflict == true || receipt?.canCorrect == true ->
                 TextButton(onClick = { model.clear(); model.resume() }, enabled = !model.busy) { Text("读取当前版本") }
@@ -79,24 +80,25 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
 @Composable internal fun TravelDetailPage(model:LifeTravelModel,data:TravelData,kind:String,row:JSONObject,open:(TravelTarget)->Unit,
     fact:(String,String,String?)->Unit,library:(String)->Unit,recording:(String,String)->Unit,visit:(String)->Unit,planPlace:(String,String)->Unit,discussion:@Composable (String,String,String?)->Unit){
     val id=row.getString("id");val trip=data.target.tripId
-    val caps=data.caps;val writable=data.role(model.owner!!.subjectId) in setOf("owner","editor")
+    val caps = data.caps
+    val writable = model.edit == null && !model.busy && !model.offline && data.role(model.owner!!.subjectId) in setOf("owner", "editor")
     fun link(k:String,r:String)=open(TravelTarget(if(k in setOf("place","travel_map"))null else trip,k,r))
     fun openPlace(p:String)=open(TravelTarget(null,"place",p))
     fun start(edit:TravelEdit,f:JSONObject){model.start(edit,f)}
     val context=androidx.compose.ui.platform.LocalContext.current
     val list=rememberLazyListState();val scope=rememberCoroutineScope()
     var focused by rememberSaveable(id){mutableStateOf<String?>(null)}
+    var focusSequence by rememberSaveable(id) { mutableIntStateOf(0) }
     var removing by rememberSaveable(id){mutableStateOf<String?>(null)}
     var missingMap by remember(id){mutableStateOf(false)}
     LazyColumn(state=list,contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Text(travelTitle(kind,row),style=MaterialTheme.typography.headlineMedium);discussion(kind,id,trip?.takeUnless{kind in setOf("place","travel_map")})}
-        if(kind in setOf("track","place","travel_map","day_plan"))item{
+        if(kind in setOf("track","place","travel_map","day_plan"))item(key = "travel-map"){
             val layer=remember(data){travelLayer(data)}
-            key(focused){
-                val selected=focused?.let{ place->layer.pins.find{it.kind=="place"&&it.id==place} }
-                LifeTravelMap(selected?.let{TravelLayer(listOf(it),emptyList(),emptyList())}?:layer,{p->if(p.kind=="place")openPlace(p.id)else fact("visit",p.id,p.parent)},null)
-            }
-            if(focused!=null)TravelButton("显示全部停留"){focused=null}
+            val selected = focused?.let { place -> layer.pins.find { it.kind == "place" && it.id == place } }
+            LifeTravelMap(layer, { p -> if (p.kind == "place") openPlace(p.id) else fact("visit", p.id, p.parent) },
+                null, online = !model.offline, focus = selected, focusSequence = focusSequence)
+            if (selected != null) TravelButton("查看全部停留") { focused = null; focusSequence++ }
             if(kind=="day_plan" && !model.offline){
                 val legs=layer.plans.flatMap{it.zipWithNext()}
                 for((i,leg) in legs.withIndex())TravelButton("在 Google 地图导航第 ${i+1} 段"){
@@ -196,7 +198,7 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                                     }
                                     if (place != null) {
                                         Action("打开收藏地点") { openPlace(place) }
-                                        if (mapped) Action("在地图定位") { focused = place; scope.launch { list.animateScrollToItem(1) } }
+                                        if (mapped) Action("在地图定位") { focused = place; focusSequence++; scope.launch { list.animateScrollToItem(1) } }
                                     }
                                     if (canVisit) Action("记录在此实际到访") { visit(stop.getString("title")) }
                                     if (editable) {
@@ -208,8 +210,7 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                                                 }))
                                         }
                                         for (step in listOf(-1, 1)) if (index + step in stops.indices) Action(if (step < 0) "上移" else "下移") {
-                                            start(TravelEdit.Day, travelForm(data, TravelEdit.Day, date).put("move", stopId).put("step", step))
-                                            model.submit()
+                                            model.startAndSubmit(TravelEdit.Day, travelForm(data, TravelEdit.Day, date).put("move", stopId).put("step", step))
                                         }
                                         Action("移除停留", destructive = true) { removing = stopId }
                                     }
@@ -220,11 +221,11 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                                 }
                             }
                         }
+                        if (model.inlineItem == stopId) TravelInlineStatus(model)
                         if (removing == stopId && editable) Row {
                             TextButton(onClick = {
                                 removing = null
-                                start(TravelEdit.Day, travelForm(data, TravelEdit.Day, date).put("removeStop", stopId))
-                                model.submit()
+                                model.startAndSubmit(TravelEdit.Day, travelForm(data, TravelEdit.Day, date).put("removeStop", stopId))
                             }) { Text("确认移除停留", color = MaterialTheme.colorScheme.error) }
                             TextButton(onClick = { removing = null }) { Text("取消") }
                         }
@@ -239,9 +240,9 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                     val updating = model.inlineItem == id
                     Column {
                         TravelBagRow(r, writable && TravelEdit.Check.cap in caps && model.inlineItem == null, remove = {
-                            start(TravelEdit.Check, travelForm(data, TravelEdit.Check).put("item", id).put("remove", true)); model.submit()
+                            model.startAndSubmit(TravelEdit.Check, travelForm(data, TravelEdit.Check).put("item", id).put("remove", true))
                         }, pendingState = model.inlineState.takeIf { updating }) { state ->
-                            start(TravelEdit.Check, travelForm(data, TravelEdit.Check).put("item", id).put("state", state)); model.submit()
+                            model.startAndSubmit(TravelEdit.Check, travelForm(data, TravelEdit.Check).put("item", id).put("state", state))
                         }
                         if (updating) TravelInlineStatus(model)
                     }
@@ -270,7 +271,7 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                 items(snapshot.travelRows("days")){day->Column{TravelHeading(day.getString("plan_date"));day.travelRows("items").forEachIndexed { index,s ->
                     ItineraryLine(s.travelText("starts_at")?.let { java.time.Instant.parse(it).atZone(data.zone).format(itineraryTime) },"停留 ${index+1}",s.getString("title"),s.travelText("note"))
                 }}}
-                if(TravelEdit.Run.cap in caps)item{TravelButton("按此版本开始行程"){start(TravelEdit.Run,JSONObject().put("version",id));model.submit()}}
+                if(TravelEdit.Run.cap in caps)item{TravelButton("按此版本开始行程"){model.startAndSubmit(TravelEdit.Run,JSONObject().put("version",id))}}
             }
             "run"->{
                 item{TravelButton("查看执行的计划版本"){link("version",row.getString("plan_version_id"))}}
@@ -283,7 +284,7 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                                 model.inlineState?.let { Text(if (it == "arrived") "已到达" else "已跳过") }
                                 TravelInlineStatus(model)
                             } else if(state==null&&TravelEdit.Outcome.cap in caps && model.inlineItem == null)Row{for((wire,label)in mapOf("arrived" to "已到达","skipped" to "跳过"))TravelButton(label){
-                                start(TravelEdit.Outcome,JSONObject().put("run",id).put("stop",key).put("state",wire));model.submit()
+                                model.startAndSubmit(TravelEdit.Outcome,JSONObject().put("run",id).put("stop",key).put("state",wire))
                             }}else if(state!=null)Text(if(state=="arrived")"已到达" else "已跳过")
                         }
                     }}

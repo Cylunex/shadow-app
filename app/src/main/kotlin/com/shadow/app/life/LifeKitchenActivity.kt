@@ -63,7 +63,10 @@ class LifeKitchenActivity : ComponentActivity() {
             val children = rememberLifeChildLauncher(this)
             val owner = model.owner
             val target = model.target
-            val back = {
+            val back = com.shadow.app.rememberDraftBack(
+                owner != null && model.draftChanged && model.receipt == null && !model.recoveryPending,
+                model.busy,
+            ) {
                 if (model.draft != null && owner != null && model.receipt?.status != JournalStatus.QUEUED && !model.recoveryPending) model.backFromForm()
                 else finish()
             }

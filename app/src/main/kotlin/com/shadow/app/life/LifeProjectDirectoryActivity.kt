@@ -123,28 +123,32 @@ class LifeProjectDirectoryActivity:ComponentActivity() {
             val slug = postSlug
             val articleId = postId
             val site = origin
-            var page by remember(reload, gardenId, slug, articleId, site) { mutableStateOf<LifeDirectoryPage?>(null) }
+            var identity by remember { mutableIntStateOf(0) }
+            WatchLifeBrowseOwner(app) { identity++ }
+            var page by remember(identity, gardenId, slug, articleId, site) { mutableStateOf<LifeDirectoryPage?>(null) }
             val scope=rememberCoroutineScope()
             fun back(){ when { postSlug!=null->{postSlug=null;postId=-1};garden!=null->{garden=null;origin=null};else->finish() } }
             fun showError(message: String) { page = (page ?: LifeDirectoryPage()).copy(error = message) }
             BackHandler { back() }
-            LifecycleResumeEffect(reload, gardenId, slug, articleId, site) {
+            LifecycleResumeEffect(identity, reload, gardenId, slug, articleId, site) {
                 val load = lifecycleScope.launch {
+                    var validOwner = false
                     try {
+                        val session = withContext(Dispatchers.IO) { app.sessions.active() }
+                        check(session != null && session.accountId == intent.getStringExtra("owner") &&
+                            session.subjectId == intent.getStringExtra("subject") && session.generation == intent.getLongExtra("generation", -1)) {
+                            "当前生活账号已切换，请从生活目录重新打开。"
+                        }
+                        validOwner = true
                         page = withContext(Dispatchers.IO) {
-                            val session = app.sessions.active()
-                            check(session != null && session.accountId == intent.getStringExtra("owner") &&
-                                session.subjectId == intent.getStringExtra("subject") && session.generation == intent.getLongExtra("generation", -1)) {
-                                "当前生活账号已切换，请从生活目录重新打开。"
-                            }
                             val catalog = readLifeApi(app, session, "/api/project-links") { lifeDirectory(it.readLifeJson()) }
                             if (gardenId == null) return@withContext LifeDirectoryPage(session, catalog)
                             val target = catalog.singleOrNull { it.id == "shadow-garden" && it.id == gardenId && it.state == "configured" }?.url
-                            val service = GardenPublic.fromDirectory(requireNotNull(target) { "这个 Garden 站点已停用。" })
-                            check(service.origin == site) { "Garden 站点已变更，请从项目目录重新打开。" }
+                            val service = GardenPublic.fromDirectory(target ?: throw NoSuchElementException("这个 Garden 站点已停用。"))
+                            if (service.origin != site) throw NoSuchElementException("Garden 站点已变更，请从项目目录重新打开。")
                             val posts = service.list()
                             val result = if (slug == null) LifeDirectoryPage(session, catalog, posts = posts) else {
-                                val row = posts.singleOrNull { it.slug == slug && it.id == articleId } ?: error("文章已撤回或编号变更。")
+                                val row = posts.singleOrNull { it.slug == slug && it.id == articleId } ?: throw NoSuchElementException("文章已撤回或编号变更。")
                                 LifeDirectoryPage(session, catalog, article = service.read(row))
                             }
                             app.checkLifeAccount(session)
@@ -154,13 +158,12 @@ class LifeProjectDirectoryActivity:ComponentActivity() {
                         throw cancel
                     } catch (failure: Exception) {
                         ensureActive()
+                        if (!validOwner || failure is NoSuchElementException ||
+                            failure is LifeHttpFailure && failure.status in setOf(401, 403, 404, 410)) page = null
                         showError(failure.message ?: "暂时无法读取项目内容。")
                     }
                 }
-                onPauseOrDispose {
-                    load.cancel()
-                    page = null
-                }
+                onPauseOrDispose { load.cancel() }
             }
             val currentPage = page
             val directory = currentPage?.entries

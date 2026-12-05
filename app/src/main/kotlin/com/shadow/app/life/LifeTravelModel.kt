@@ -40,12 +40,22 @@ internal class LifeTravelModel(application: Application,private val saved: Saved
     val draftChanged get() = edit != null && form.toString() != saved.get<String>("initialTravelForm")
 
     val inlineItem: String? get() = when (edit) {
-        TravelEdit.Check -> form.travelText("item")?.takeIf { form.has("state") && !form.optBoolean("remove") }
+        TravelEdit.Check -> form.travelText("item")?.takeIf { form.has("state") || form.optBoolean("remove") }
+        TravelEdit.Day -> form.travelText("move") ?: form.travelText("removeStop")
         TravelEdit.Outcome -> form.travelText("stop")
         else -> null
     }
     val inlineState: String? get() = form.travelText("state").takeIf {
         (command != null || busy) && receipt?.status !== JournalStatus.FAILED
+    }
+
+    val canDismissInline get() = inlineItem != null && !busy &&
+        (receipt?.status == JournalStatus.FAILED || command == null && error != null)
+
+    fun dismissInlineFailure() {
+        if (!canDismissInline) return
+        clear()
+        resume()
     }
 
     private var loading: Job?=null
@@ -58,7 +68,7 @@ internal class LifeTravelModel(application: Application,private val saved: Saved
         loading?.cancel()
         val initialLoad = data == null
         if (initialLoad) busy = true
-        error = null
+        if (edit == null) error = null
         loading=viewModelScope.launch {
             try {
                 val session=withContext(Dispatchers.IO){ store.active() }
@@ -163,10 +173,16 @@ internal class LifeTravelModel(application: Application,private val saved: Saved
         }
     }
     fun start(next:TravelEdit,initial:JSONObject=JSONObject()) {
-        if(busy || offline || command!=null || next.cap !in data?.caps.orEmpty())return
+        if (busy || offline || edit != null || command != null || next.cap !in data?.caps.orEmpty()) return
         edit=next;saved["form"]=next.name;set(initial);error=null;status=null;result=null
         saved["initialTravelForm"] = initial.toString()
     }
+    fun startAndSubmit(next: TravelEdit, initial: JSONObject) {
+        if (edit != null) return
+        start(next, initial)
+        if (edit == next) submit()
+    }
+
     fun set(value:JSONObject) { if(command!=null)return;form=value;saved["fields"]=value.toString() }
     fun field(key:String,value:String)=set(JSONObject(form.toString()).put(key,value))
     fun clear(){
@@ -243,8 +259,9 @@ internal class LifeTravelModel(application: Application,private val saved: Saved
         }
         if(next==TravelEdit.CorrectTrip)check(identity==target.tripId && requireNotNull(updated.trip).getInt("revision")>=ref.getInt("revision"))
         if(next==TravelEdit.Destination)check(updated.rows("destinations").any { it.getString("on_date")==form.getString("date")&&it.travelText("place_id")==form.getString("place") })
-        if(owner!=session||command!=id)return
-        data=if(target==child)updated else load(session,target)
+        val latest = if (target == child) updated else load(session, target)
+        if (owner != session || command != id) return
+        data = latest
         command=null;saved.remove<String>("command");saved.remove<String>("form");saved.remove<String>("fields")
         edit=null;receipt=null;result=child;status="已保存并回读";error=null
     }

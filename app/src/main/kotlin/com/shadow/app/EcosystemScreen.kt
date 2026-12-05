@@ -142,7 +142,10 @@ internal class RecentReading<T> {
     private var loadedAt: Long? = null
     private var job: kotlinx.coroutines.Job? = null
 
-    fun invalidate() { loadedAt = null }
+    fun invalidate() {
+        job?.cancel()
+        loadedAt = null
+    }
 
     fun load(scope: kotlinx.coroutines.CoroutineScope, read: suspend () -> T) {
         if (job?.isActive == true || loadedAt?.let { android.os.SystemClock.elapsedRealtime() - it < 300_000 } == true) return
@@ -352,20 +355,27 @@ internal data class ProjectPages(
     }
 }
 
-internal data class DomainRead<T>(val value: T? = null, val error: String? = null, val status: Int? = null)
+internal data class DomainRead<T>(
+    val value: T? = null, val error: String? = null, val status: Int? = null, val loading: Boolean = false,
+)
 
 @Composable internal fun <T> readDomainData(directory: ProjectDirectory?, target: Any, revision: Int,
     readable: Boolean, load: suspend () -> T): DomainRead<T> {
     val result = remember(directory, target) { mutableStateOf(DomainRead<T>()) }
-    LaunchedEffect(result, revision, readable) {
-        if (readable) try { result.value = DomainRead(value = load()) }
-        catch (cancel: CancellationException) { throw cancel }
+    var completed by remember(directory, target) { mutableIntStateOf(-1) }
+    LaunchedEffect(directory, target, revision, readable) {
+        if (!readable) return@LaunchedEffect
+        result.value = DomainRead(value = result.value.value, loading = true)
+        try {
+            result.value = DomainRead(value = load())
+        } catch (cancel: CancellationException) { throw cancel }
         catch (failure: Exception) {
             val status = (failure as? ApiFailure)?.status
             result.value = DomainRead(result.value.value.takeUnless { status in setOf(401, 403, 404, 410) }, domainReadError(failure), status)
         }
+        completed = revision
     }
-    return result.value
+    return if (readable && completed != revision) DomainRead(value = result.value.value, loading = true) else result.value
 }
 
 internal fun domainReadError(failure: Exception) = when ((failure as? ApiFailure)?.status) {

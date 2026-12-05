@@ -47,6 +47,8 @@ import com.shadow.bot.ResourceRef
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
@@ -79,18 +81,31 @@ class LifeAmountEvidenceActivity : ComponentActivity() {
         val parent=requireNotNull(intent.getStringExtra("record"));val id=intent.getStringExtra("id")
         setContent { BotTheme {
             val launch=rememberLifeChildLauncher(this)
-            var owner by remember(revision){mutableStateOf<ProductSession?>(null)}
-            var rows by remember(revision){mutableStateOf<List<JSONObject>?>(null)}
-            var failure by remember(revision){mutableStateOf<String?>(null)}
+            var owner by remember { mutableStateOf<ProductSession?>(null) }
+            var rows by remember { mutableStateOf<List<JSONObject>?>(null) }
+            var failure by remember { mutableStateOf<String?>(null) }
+            WatchLifeBrowseOwner(app) { owner = null; rows = null; revision++ }
             LaunchedEffect(revision){
                 try {
-                    val active=app.sessions.active()
-                    require(active!=null && active.accountId==intent.getStringExtra("owner") && active.subjectId==intent.getStringExtra("subject") &&
-                        active.generation==intent.getLongExtra("generation",-1)){"生活账号已切换。"}
+                    val active = withContext(Dispatchers.IO) { app.sessions.active() }
+                    if (active == null || active.accountId != intent.getStringExtra("owner") ||
+                        active.subjectId != intent.getStringExtra("subject") || active.generation != intent.getLongExtra("generation", -1)) {
+                        owner = null
+                        rows = null
+                        error("生活账号已切换。")
+                    }
                     val path="/api/life/amount-evidence?record_id="+parent+(id?.let{"&id=$it"} ?: "")
                     rows=readLifeApi(app,active,path){amountEvidenceRows(it.readLifeJson(),parent,id)}
-                    owner=active
-                }catch(cancel:CancellationException){throw cancel}catch(e:Exception){failure=e.message ?: "无法读取金额依据。"}
+                    owner = active
+                    failure = null
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (e: Exception) {
+                    if (e is LifeHttpFailure && e.status in setOf(401, 403, 404, 410)) {
+                        owner = null
+                        rows = null
+                    }
+                    failure = e.message ?: "无法读取金额依据。"
+                }
             }
             val scroll = TopAppBarDefaults.pinnedScrollBehavior()
             Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = {

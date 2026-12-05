@@ -5,6 +5,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.*
@@ -21,6 +23,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -28,6 +33,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.Attachment
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -147,29 +153,48 @@ internal fun attachmentMark(mediaType: String) = if (mediaType.startsWith("image
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         AttachmentInfo(attachment)
         Surface(Modifier.weight(1f).fillMaxWidth(), shape = MaterialTheme.shapes.large, border = shadowCardBorder()) {
-            BoxWithConstraints(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
                 val bitmap = decoded?.getOrNull()
                 if (bitmap == null) BusyMark(Mark.Photo, 28.dp)
                 else {
-                    var zoom by remember(preview) { mutableFloatStateOf(1f) }
-                    var pan by remember(preview) { mutableStateOf(Offset.Zero) }
-                    val density = androidx.compose.ui.platform.LocalDensity.current
-                    val width = with(density) { maxWidth.toPx() }
-                    val height = with(density) { maxHeight.toPx() }
-                    val transform = rememberTransformableState { factor, move, _ ->
-                        zoom = (zoom * factor).coerceIn(1f, 5f)
-                        val maxX = width * (zoom - 1f) / 2
-                        val maxY = height * (zoom - 1f) / 2
-                        pan = Offset((pan.x + move.x).coerceIn(-maxX, maxX), (pan.y + move.y).coerceIn(-maxY, maxY))
-                    }
-                    Image(bitmap, attachment.name, Modifier.fillMaxSize().transformable(transform, canPan = { zoom > 1f })
-                        .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y },
+                    Image(bitmap, attachment.name, Modifier.fillMaxSize().then(rememberPreviewZoom(preview)),
                         contentScale = ContentScale.Fit)
                 }
             }
         }
         Button(onClick = saveOriginal, modifier = Modifier.fillMaxWidth()) { Text("保存原件") }
     }
+}
+
+@Composable internal fun rememberPreviewZoom(content: Any): Modifier = key(content) {
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    val scope = rememberCoroutineScope()
+    val transform = rememberTransformableState { factor, movement, _ ->
+        zoom = (zoom * factor).coerceIn(1f, 5f)
+        val maxX = viewport.width * (zoom - 1f) / 2
+        val maxY = viewport.height * (zoom - 1f) / 2
+        pan = Offset((pan.x + movement.x).coerceIn(-maxX, maxX), (pan.y + movement.y).coerceIn(-maxY, maxY))
+    }
+    Modifier.clipToBounds().onSizeChanged { viewport = it }
+        .transformable(transform, canPan = { zoom > 1f })
+        .pointerInput(transform) {
+            detectTapGestures(onDoubleTap = {
+                scope.launch {
+                    transform.transform {
+                        val startZoom = zoom
+                        val startPan = pan
+                        val endZoom = if (startZoom > 1f) 1f else 2f
+                        animate(0f, 1f) { fraction, _ ->
+                            zoom = startZoom + (endZoom - startZoom) * fraction
+                            pan = startPan * (1f - fraction)
+                        }
+                    }
+                }
+            })
+        }
+        .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y }
 }
 
 @Composable private fun AttachmentInfo(attachment: Attachment) {

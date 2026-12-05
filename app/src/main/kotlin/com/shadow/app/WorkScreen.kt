@@ -240,8 +240,9 @@ import com.shadow.bot.BotState
         }
         if ("work.cancel" in detail.allowedActions) item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AssistantAction("停止后续执行", { vm.submitWork("work.cancel") }, enabled = !state.bot.busy && !state.bot.needsLogin && pending.isEmpty(),
-                    destructive = true, modifier = Modifier.fillMaxWidth())
+                InlineConfirmation("停止后续执行", "确认停止", enabled = !state.bot.busy && !state.bot.needsLogin && pending.isEmpty()) {
+                    vm.submitWork("work.cancel")
+                }
                 Text("已产生的结果和外部操作会保留。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

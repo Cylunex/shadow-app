@@ -109,13 +109,20 @@ private fun fraction(value:Long,from:Long,to:Long)=if(to>from)((value-from).toDo
       Column(Modifier.fillMaxHeight().padding(end=8.dp),verticalArrangement=Arrangement.SpaceAround){
         labels.forEach{Text(it,style=MaterialTheme.typography.labelSmall)}
       }
-      Canvas(Modifier.weight(1f).fillMaxHeight().semantics{contentDescription="睡眠阶段时间图"}.pointerInput(times,left,right){
-        detectTapGestures{pos->
-          val time=left+((right-left)*(pos.x/size.width).toDouble()).toLong()
-          val hit=times.indexOfFirst{(a,b)->time in a until b}
-          if(hit>=0)selected=hit
-        }
-      }){
+      fun selectStage(x: Float, width: Int) {
+        val time = left + ((right - left) * (x / width.coerceAtLeast(1)).coerceIn(0f, 1f)).toLong()
+        val hit = times.indexOfFirst { (start, end) -> time in start until end }
+        if (hit >= 0) selected = hit
+      }
+      Canvas(Modifier.weight(1f).fillMaxHeight().semantics { contentDescription = "睡眠阶段时间图" }
+        .pointerInput(times, left, right) {
+          detectTapGestures { selectStage(it.x, size.width) }
+        }.pointerInput(times, left, right) {
+          detectHorizontalDragGestures(onDragStart = { selectStage(it.x, size.width) }) { change, _ ->
+            change.consume()
+            selectStage(change.position.x, size.width)
+          }
+        }){
         val band=size.height/4
         fun y(i:Int)=(labels.indexOf(stageNames[stages[i].stage.wireValue])+.5f)*band
         labels.indices.forEach{row->val y=(row+.5f)*band;drawLine(grid,Offset(0f,y),Offset(size.width,y))}
