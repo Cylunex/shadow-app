@@ -280,13 +280,21 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                 items(shown, key = { "order/" + it.getString("id") }) { r ->
                     CaptureOrderCard(r) { open("capture_order", r.getString("id")) }
                 }
-                val editable=CaptureEdit.Rule.cap in caps && "life.capture_record" in caps
-                item{TravelHeading("应用采集规则");if(editable)TravelButton("添加应用规则"){rule(null)}}
-                items(w.travelRows("rules")){r->Column{Text(r.getString("app_package"))
-                    Text(listOfNotNull(capturePlatforms[r.getString("platform")],r.getString("source_account"),if(r.getBoolean("enabled"))"已启用" else "已关闭",
-                        if(r.getBoolean("auto_accounting"))"自动记账" else null).joinToString(" · "))
-                    if(editable && r.has("revision"))TravelButton("编辑规则"){rule(r)}
-                }}
+                val editable = CaptureEdit.Rule.cap in caps && "life.capture_record" in caps
+                val rules = w.travelRows("rules")
+                if (editable || rules.isNotEmpty()) item {
+                    TravelHeading("应用采集规则")
+                    if (editable) TravelButton("添加应用规则") { rule(null) }
+                }
+                items(rules) { row ->
+                    ShadowCard(padding = 14.dp) {
+                        Text(row.getString("app_package"), style = MaterialTheme.typography.titleSmall)
+                        DataCaption(listOfNotNull(capturePlatforms[row.getString("platform")], row.getString("source_account"),
+                            if (row.getBoolean("enabled")) "已启用" else "已关闭",
+                            "自动记账".takeIf { row.getBoolean("auto_accounting") }).joinToString(" · "))
+                        if (editable && row.has("revision")) TextButton(onClick = { rule(row) }) { Text("编辑规则") }
+                    }
+                }
             }
             "originals"->{
                 val originals=w.travelRows("image_materials");val meals=w.optJSONArray("recorded_meals")?.mealRows().orEmpty()

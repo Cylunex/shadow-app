@@ -4,8 +4,13 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
@@ -29,6 +34,28 @@ class BotScreenTest {
     private val now = System.currentTimeMillis()
     private fun hasRefreshAction(label: String) = SemanticsMatcher("支持$label") {
         it.config.getOrNull(SemanticsActions.CustomActions).orEmpty().any { action -> action.label == label }
+    }
+
+    @Test fun disabledPullToRefreshIgnoresGesturesAndOmitsItsAccessibilityAction() {
+        val enabled = mutableStateOf(false)
+        var requests = 0
+        compose.setContent { BotTheme {
+            ShadowRefresh(false, { requests++ }, "重新加载", Modifier.fillMaxSize(), enabled = enabled.value) {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    items(20) { Text("记录 $it", Modifier.height(48.dp)) }
+                }
+            }
+        } }
+        val list = compose.onNode(hasScrollToIndexAction())
+        compose.onNode(hasRefreshAction("重新加载")).assertDoesNotExist()
+        list.performTouchInput { swipeDown(startY = height * .15f, endY = height * .85f) }
+        compose.runOnIdle {
+            assertEquals(0, requests)
+            enabled.value = true
+        }
+        compose.onNode(hasRefreshAction("重新加载")).assertExists()
+        list.performTouchInput { swipeDown(startY = height * .15f, endY = height * .85f) }
+        compose.runOnIdle { assertEquals(1, requests) }
     }
     private val roles = listOf(
         BotRole("assistant", "c1", "小影 · 日常助手", preview = "周末的安排整理好了，随时可以接着聊。", lastMessageAt = now, activeWorks = 2),
@@ -388,6 +415,7 @@ class BotScreenTest {
         compose.onNodeWithContentDescription("清除搜索").assertIsDisplayed()
         compose.onNodeWithText("已结束", substring = false).assertIsDisplayed()
         compose.onNodeWithText(work.match).assertIsDisplayed()
+        compose.onNode(hasRefreshAction("刷新事项")).assertExists()
         screenshot("works-search-320")
         compose.onNodeWithText("加载更多事项").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("已显示 1 / 127 项").assertIsDisplayed()
@@ -419,6 +447,7 @@ class BotScreenTest {
         compose.onNodeWithContentDescription("搜索全部事项").assertIsDisplayed()
         compose.onNodeWithContentDescription("清除搜索").assertIsDisplayed()
         compose.onNodeWithText("没有找到相关事项，试试其他关键词或状态。").assertIsDisplayed()
+        assertTrue(compose.onNodeWithText("已结束").getUnclippedBoundsInRoot().right <= 300.dp)
         screenshot("works-large-type-320")
     }
 
@@ -468,9 +497,10 @@ class BotScreenTest {
         }
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("当前范围没有持续事项。"))
         compose.onNodeWithText("当前范围没有持续事项。").assertIsDisplayed()
+        assertTrue(compose.onNodeWithText("全部").getUnclippedBoundsInRoot().right <= 300.dp)
         screenshot("commitments-empty-large-type-320")
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("重新读取持续事项"))
-        compose.onNodeWithText("重新读取持续事项").assertIsDisplayed()
+        compose.onNode(hasRefreshAction("刷新持续事项")).assertExists()
+        compose.onNodeWithText("重新读取持续事项").assertDoesNotExist()
     }
 
     private fun growthPage() = GrowthPage("assistant", "assistant", "小影",
@@ -516,7 +546,8 @@ class BotScreenTest {
                     bot = bot.copy(selected = "assistant", capabilities = bot.capabilities + "growth", growth = GrowthState(active = true, page = page))), vm) }
             }
         }
-        compose.onNodeWithText("暂时没有可沿用的相处习惯，不代表没有共同记忆。").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("还没有可沿用的相处习惯。").performScrollTo().assertIsDisplayed()
+        assertTrue(compose.onNodeWithText("阅读看法 0").getUnclippedBoundsInRoot().right <= 300.dp)
         screenshot("growth-empty-large-type-320")
         compose.onNode(hasRefreshAction("刷新成长手记")).assertExists()
     }
@@ -579,6 +610,7 @@ class BotScreenTest {
         compose.onNodeWithContentDescription("搜索全部有效记忆").assertIsDisplayed()
         compose.onNodeWithText("周末读书时喜欢喝红茶。").assertIsDisplayed()
         compose.onNodeWithText("加载更多记忆").performScrollTo().assertIsDisplayed()
+        compose.onNode(hasRefreshAction("刷新记忆")).assertExists()
         screenshot("memory-search-320")
         compose.onAllNodesWithText("偏好")[0].performClick()
         compose.onNodeWithText("虚构情境").assertIsDisplayed()
@@ -630,6 +662,7 @@ class BotScreenTest {
             val state = mutableStateOf(ScreenState(destination = Destination.AttachmentPreview, bot = bot, attachmentPreview = preview))
             compose.setContent { BotTheme { BotScreen(state.value, vm) } }
             compose.onNodeWithText("保存原件").assertIsDisplayed().assertIsEnabled()
+            compose.onNodeWithText("PDF 文档", substring = true).assertIsDisplayed()
             screenshot("attachment-preview-320")
             val text = ArtifactText("text", "report", "阅读计划.txt", "周末阅读两章，周日整理笔记。", false)
             compose.runOnIdle { state.value = ScreenState(destination = Destination.ArtifactPreview,
@@ -770,12 +803,12 @@ class BotScreenTest {
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi") fun browserHandoffNarrowControlsAndReturnRemainReachable() {
         val state = mutableStateOf(handoffState()); val vm = model()
         compose.setContent { BotTheme { BotScreen(state.value, vm) } }
+        compose.onNodeWithText("交回伙伴").assertIsDisplayed()
         compose.onNodeWithText("选择页面控件").performScrollTo().performClick()
         compose.onNodeWithText("验证码").performClick()
         compose.onNodeWithText("填写内容（不保存）").performScrollTo().performTextInput("synthetic-code")
         compose.onNodeWithText("填写选中控件").performScrollTo().assertIsDisplayed()
         screenshot("browser-controls-320")
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("交回伙伴"))
         compose.onNodeWithText("交回伙伴").assertIsDisplayed()
         compose.runOnIdle { state.value = handoffState(false) }
         compose.onNodeWithText("填写内容（不保存）").assertDoesNotExist()
@@ -789,11 +822,11 @@ class BotScreenTest {
                 BotTheme { BotScreen(handoffState(), vm) }
             }
         }
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("交回伙伴"))
         compose.onNodeWithText("交回伙伴").assertIsDisplayed()
         screenshot("browser-large-font-320")
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("打开原事项"))
         compose.onNodeWithText("打开原事项").assertIsDisplayed()
+        compose.onNodeWithText("交回伙伴").assertIsDisplayed()
     }
     @Test fun browserUnknownOutcomeHasNoRetryButtonOrStaleControls() {
         val state = handoffState().let { it.copy(bot = it.bot.copy(browser = BrowserHandoffState(active = true, notice = "操作结果未知。请重新查看页面核对，不要重复点击。"))) }

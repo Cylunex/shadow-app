@@ -141,6 +141,7 @@ class LifeValueDisplayTest {
         }) { session ->
             ActivityScenario.launch<LifeProjectDirectoryActivity>(LifeProjectDirectoryActivity.intent(app, session)).use { scene ->
                 waitForText("投资组合")
+                ui.onNodeWithContentDescription("返回").assertIsDisplayed()
                 ui.onNodeWithText("查看组合、持仓和成交记录").assertIsDisplayed()
                 ui.onAllNodes(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo,
                     androidx.compose.ui.semantics.ProgressBarRangeInfo.Indeterminate), useUnmergedTree = true).assertCountEquals(0)
@@ -315,8 +316,8 @@ class LifeValueDisplayTest {
     @Test fun emptyBudgetKeepsOneStateAndOpensTheBudgetEditor() {
         withLife({ uri -> if (uri.path == "/api/money/planning") JSONObject().put("budgets", JSONArray()) else null }) { owner ->
             ActivityScenario.launch<LifeFinanceActivity>(LifeFinanceActivity.intent(app, owner, LifeFinanceSection.Budgets, date = day)).use { scene ->
-                waitForText("没有匹配的记录。")
-                ui.onAllNodesWithText("没有匹配的记录。").assertCountEquals(1)
+                waitForText("本月还没有预算。")
+                ui.onAllNodesWithText("本月还没有预算。").assertCountEquals(1)
                 ui.onNodeWithText("本月没有超预算的分类。").assertDoesNotExist()
                 ui.onAllNodesWithText("新增预算").assertCountEquals(1)
                 screenshot(scene, "life-budget-empty.png")

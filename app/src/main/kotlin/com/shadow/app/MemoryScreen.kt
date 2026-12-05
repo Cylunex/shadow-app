@@ -5,6 +5,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -42,8 +43,8 @@ import androidx.compose.ui.unit.dp
                 if (browser.kind.isNotEmpty()) TextButton(onClick = { query = ""; vm.searchMemories("", "") }) { Text("清除") }
             }
         }
-        LazyColumn(Modifier.weight(1f), state = if (detail == null) listState else detailState, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (browser.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        val memoryItems: LazyListScope.() -> Unit = {
+        if (browser.loading && (detail != null || !browsing)) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         browser.error?.let { error -> item { Text(error, color = MaterialTheme.colorScheme.error); TextButton(onClick = vm::reloadMemories, enabled = !browser.loading) { Text("重新读取") } } }
         if (detail != null) {
             item {
@@ -106,12 +107,19 @@ import androidx.compose.ui.unit.dp
             }
             if (!browsing) item { Text("当前服务显示最近 100 条有效记忆；升级服务后可搜索和翻页。", style = MaterialTheme.typography.labelSmall) }
             else if (browser.loaded) item {
-                Text("已显示 ${browser.items.size} 条${if (browser.next == null) "，已全部加载" else ""}", style = MaterialTheme.typography.labelSmall)
+                if (browser.items.isNotEmpty() || browser.next != null) Text(
+                    "已显示 ${browser.items.size} 条${if (browser.next == null) "，已全部加载" else ""}",
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (browser.next != null && browser.items.size < 600) TextButton(onClick = vm::moreMemories, enabled = !browser.loading && browser.error == null) { Text("加载更多记忆") }
                 if (browser.next != null && browser.items.size >= 600) Text("已达本次浏览上限，请用关键词或类型缩小范围。", style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = vm::reloadMemories, enabled = !browser.loading) { Text("刷新记忆") }
             }
         }
+        }
+        val canRefresh = detail == null && browsing && !state.bot.needsLogin && !state.connecting && !state.bot.busy
+        ShadowRefresh(detail == null && browsing && browser.loading, vm::reloadMemories, "刷新记忆",
+            Modifier.weight(1f).fillMaxWidth(), enabled = canRefresh) {
+            LazyColumn(Modifier.fillMaxSize(), state = if (detail == null) listState else detailState, contentPadding = PaddingValues(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp), content = memoryItems)
         }
     }
 }

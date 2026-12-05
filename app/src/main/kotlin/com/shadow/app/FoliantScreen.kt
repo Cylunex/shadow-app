@@ -215,6 +215,7 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
                         "overview" -> "刷新账本概览"
                         "stocks" -> "刷新股票持仓"
                         "funds" -> "刷新基金持仓"
+                        "stock", "fund" -> "刷新持仓详情"
                         "fund-history" -> "刷新基金历史"
                         "plans", "plan" -> "刷新基金定投"
                         "intraday" -> "刷新盘中观察"

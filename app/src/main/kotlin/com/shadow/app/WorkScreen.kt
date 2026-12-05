@@ -3,6 +3,7 @@ package com.shadow.app
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -37,16 +38,16 @@ import com.shadow.bot.BotState
                 onSubmit = { vm.searchWorks(query, browser.status) },
                 onClear = { query = ""; vm.searchWorks("", browser.status) })
         }
-        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ShadowChipRow(Modifier.padding(horizontal = 20.dp)) {
             val labels = if (browsing) listOf("全部", "进行中", "已结束") else listOf("全部 ${bot.works.size}", "进行中 $ongoing", "已结束 ${bot.works.size - ongoing}")
             labels.forEachIndexed { index, label ->
                 val status = listOf("", "ongoing", "ended")[index]
                 ShadowFilterChip(if (browsing) browser.status == status else filter == index,
-                    { if (browsing) { keyboard?.hide(); vm.searchWorks(query, status) } else filter = index }, label = { Text(label) })
+                    { if (browsing) { keyboard?.hide(); vm.searchWorks(query, status) } else filter = index },
+                    compact = true, label = { Text(label, style = MaterialTheme.typography.labelMedium) })
             }
         }
-        LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (browsing && browser.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        val workItems: LazyListScope.() -> Unit = {
             if (browsing) browser.error?.let { error -> item { Text(error, color = MaterialTheme.colorScheme.error); TextButton(onClick = vm::reloadWorks, enabled = !browser.loading) { Text("重新读取") } } }
             if (works.isEmpty() && (!browsing || browser.loaded) && browser.error == null) item {
                 ShadowEmptyState(Mark.Assistant, if (browsing && (browser.query.isNotEmpty() || browser.status.isNotEmpty()))
@@ -93,11 +94,16 @@ import com.shadow.bot.BotState
             if (works.isNotEmpty()) item { Text("手机关闭后，已接收的事项仍会继续。", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (!browsing) item { Text("当前服务仅显示最近 100 项；升级服务后可搜索更早的事项。", style = MaterialTheme.typography.labelSmall) }
             else if (browser.loaded) item {
-                Text("已显示 ${works.size} / ${browser.total} 项", style = MaterialTheme.typography.labelSmall)
+                if (works.isNotEmpty() || browser.next != null) Text("已显示 ${works.size} / ${browser.total} 项",
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (browser.next != null && works.size < 600) TextButton(onClick = vm::moreWorks, enabled = !browser.loading && browser.error == null) { Text("加载更多事项") }
                 if (browser.next != null && works.size >= 600) Text("已达本次浏览上限，请用关键词或状态缩小范围。", style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = vm::reloadWorks, enabled = !browser.loading) { Text("刷新事项") }
             }
+        }
+        ShadowRefresh(browsing && browser.loading, vm::reloadWorks, "刷新事项", Modifier.weight(1f).fillMaxWidth(),
+            enabled = browsing && !bot.needsLogin && !bot.busy) {
+            LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp), content = workItems)
         }
     }
 }
@@ -166,13 +172,16 @@ import com.shadow.bot.BotState
             Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = shadowCardBorder(),
                 modifier = Modifier.fillMaxWidth().clickable(enabled = canPreview) { vm.previewArtifact(artifact.id) }) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    MarkIcon(Mark.List)
+                    MarkTile(attachmentMark(artifact.type), 34.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(artifact.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(if (artifact.size > 0) "${(artifact.size + 1023) / 1024} KB · ${artifact.type}" else artifact.type,
-                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(if (canPreview) "查看内容" else if (artifact.downloadable) "可保存或分享原件" else "此格式请在工作台查看", style = MaterialTheme.typography.labelMedium)
-                        if (artifact.downloadable && "artifactDownload" in state.bot.capabilities) Row {
+                        val fileType = fileTypeTitle(artifact.type)
+                        Text(if (artifact.size > 0) "${attachmentSize(artifact.size)} · $fileType" else fileType,
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val canExport = artifact.downloadable && "artifactDownload" in state.bot.capabilities
+                        if (canPreview || !canExport) Text(if (canPreview) "查看内容" else "在工作台查看",
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (canExport) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(onClick = { saving = artifact; save.launch(artifact.name) }) { Text("保存") }
                             TextButton(onClick = { vm.exportArtifact(artifact) }) { Text("分享") }
                         }

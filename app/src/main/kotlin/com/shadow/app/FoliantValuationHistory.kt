@@ -88,20 +88,20 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val list = key(days) { rememberLazyListState() }
     BackHandler(selected != null) { selected = null }
-    FoliantReadPage("snapshots", read, onDenied) { data, refresh ->
+    FoliantReadPage("snapshots", read, onDenied, pullRefreshLabel = "刷新估值") { data, _ ->
         val history = remember(data) { runCatching { snapshotHistory(data) }.getOrNull() }
         if (history == null || history.isEmpty()) {
-            Column(Modifier.padding(16.dp)) {
-                FolioHeading("估值走势", refresh)
-                if (history == null) Text("暂时无法解析这份估值记录。")
-                else ShadowEmptyState(Mark.Investment, "还没有股票组合估值记录。")
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item { Text("估值走势", style = MaterialTheme.typography.headlineSmall) }
+                if (history == null) item { Text("暂时无法解析这份估值记录。") }
+                else item { ShadowEmptyState(Mark.Investment, "还没有股票组合估值记录。") }
             }
         } else if (selected != null) {
             val index = history.indexOfFirst { it.day.toString() == selected }
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item { Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { selected = null }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回估值历史") }
-                    FolioHeading("单日估值", refresh)
+                    Text("单日估值", style = MaterialTheme.typography.headlineSmall)
                 } }
                 if (index < 0) item { Text("所选日期已不在当前估值历史中。") }
                 else {
@@ -122,7 +122,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
             }
             LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item(key = "heading") { FolioHeading("估值走势", refresh) }
+                item(key = "heading") { Text("估值走势", style = MaterialTheme.typography.headlineSmall) }
                 item(key = "latest") { SnapshotHeader(history.last()) }
                 item(key = "range") {
                     val choices = listOf("市值", "持仓成本", "持仓盈亏率")

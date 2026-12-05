@@ -23,10 +23,28 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.Attachment
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal fun attachmentSize(bytes: Long) = if (bytes < 1024 * 1024) "${(bytes + 1023) / 1024} KB" else String.format(java.util.Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024))
+
+internal fun fileTypeTitle(mediaType: String): String {
+    val type = mediaType.substringBefore(';').trim().lowercase(java.util.Locale.ROOT)
+    return when {
+        type == "application/pdf" -> "PDF 文档"
+        type == "text/markdown" -> "Markdown 文档"
+        type == "text/csv" -> "CSV 表格"
+        type == "application/zip" -> "ZIP 压缩包"
+        type.startsWith("image/") -> "图片"
+        type.startsWith("audio/") -> "音频"
+        type.startsWith("video/") -> "视频"
+        type.startsWith("text/") -> "文本文件"
+        else -> "文件"
+    }
+}
+
+internal fun attachmentMark(mediaType: String) = if (mediaType.startsWith("image/", ignoreCase = true)) Mark.Photo else Mark.Document
 
 @Composable internal fun AttachmentCard(attachment: Attachment, onClick: () -> Unit) {
     Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp),
@@ -35,7 +53,7 @@ internal fun attachmentSize(bytes: Long) = if (bytes < 1024 * 1024) "${(bytes + 
             AttachmentIcon(attachment.mediaType, 38.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(attachment.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("${attachmentSize(attachment.bytes)} · ${if (attachment.mediaType.startsWith("image/")) "查看图片" else "查看文件"}",
+                Text("${attachmentSize(attachment.bytes)} · ${if (attachmentMark(attachment.mediaType) == Mark.Photo) "查看图片" else "查看文件"}",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -43,7 +61,7 @@ internal fun attachmentSize(bytes: Long) = if (bytes < 1024 * 1024) "${(bytes + 
 }
 
 @Composable private fun AttachmentIcon(mediaType: String, size: androidx.compose.ui.unit.Dp) {
-    MarkTile(if (mediaType.startsWith("image/")) Mark.Photo else Mark.Document, size)
+    MarkTile(attachmentMark(mediaType), size)
 }
 
 @Composable internal fun AttachmentDrafts(attachments: List<AttachmentDraft>, vm: BotViewModel) {
@@ -87,38 +105,58 @@ internal fun attachmentSize(bytes: Long) = if (bytes < 1024 * 1024) "${(bytes + 
         }
         return
     }
-    val bitmap by produceState<ImageBitmap?>(null, preview.attachment.id) {
-        if (preview.attachment.mediaType.startsWith("image/")) value = withContext(Dispatchers.Default) {
-            runCatching {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                preview.input().use { BitmapFactory.decodeStream(it, null, bounds) }
-                val options = BitmapFactory.Options().apply {
-                    var sample = 1
-                    while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) sample *= 2
-                    inSampleSize = sample
-                }
-                preview.input().use { BitmapFactory.decodeStream(it, null, options) }?.asImageBitmap()
-            }.getOrNull()
+    val attachment = preview.attachment
+    val isImage = attachmentMark(attachment.mediaType) == Mark.Photo
+    val saveOriginal: () -> Unit = { saving = preview; save.launch(attachment.name) }
+    val decoded by key(preview) {
+        produceState<Result<ImageBitmap>?>(null) {
+            if (!isImage) return@produceState
+            value = withContext(Dispatchers.Default) {
+                try {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    preview.input().use { BitmapFactory.decodeStream(it, null, bounds) }
+                    require(bounds.outWidth > 0 && bounds.outHeight > 0)
+                    val options = BitmapFactory.Options().apply {
+                        var sample = 1
+                        while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) sample *= 2
+                        inSampleSize = sample
+                    }
+                    Result.success(requireNotNull(preview.input().use { BitmapFactory.decodeStream(it, null, options) }).asImageBitmap())
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (failure: Exception) { Result.failure(failure) }
+            }
         }
     }
+    if (!isImage || decoded?.isFailure == true) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+            ShadowCard(padding = 16.dp) {
+                AttachmentInfo(attachment)
+                Text(if (isImage) "图片暂无法预览，可以保存原件查看。" else "保存原件后可用其他应用打开。",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                Button(onClick = saveOriginal) { Text("保存原件") }
+            }
+        }
+        return
+    }
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            MarkTile(Mark.Library)
-            Column(Modifier.weight(1f)) {
-                Text(preview.attachment.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("${attachmentSize(preview.attachment.bytes)} · ${preview.attachment.mediaType}",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        AttachmentInfo(attachment)
+        val bitmap = decoded?.getOrNull()
+        if (bitmap != null) Surface(Modifier.weight(1f).fillMaxWidth(), shape = MaterialTheme.shapes.large, border = shadowCardBorder()) {
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+                Image(bitmap, attachment.name, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
             }
+        } else LinearProgressIndicator(Modifier.fillMaxWidth())
+        Button(onClick = saveOriginal, modifier = Modifier.fillMaxWidth()) { Text("保存原件") }
+    }
+}
+
+@Composable private fun AttachmentInfo(attachment: Attachment) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        AttachmentIcon(attachment.mediaType, 38.dp)
+        Column(Modifier.weight(1f)) {
+            Text(attachment.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("${attachmentSize(attachment.bytes)} · ${fileTypeTitle(attachment.mediaType)}",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
-        Surface(Modifier.weight(1f).fillMaxWidth(), shape = MaterialTheme.shapes.large) {
-            val image = bitmap
-            if (image != null) Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
-                Image(image, preview.attachment.name, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
-            } else Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), contentAlignment = Alignment.Center) {
-                Text(if (preview.attachment.mediaType.startsWith("image/")) "图片暂无法预览，可以保存原件查看。" else "可保存原件，使用相应应用打开。",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        Button(onClick = { saving = preview; save.launch(preview.attachment.name) }, modifier = Modifier.fillMaxWidth()) { Text("保存原件") }
     }
 }

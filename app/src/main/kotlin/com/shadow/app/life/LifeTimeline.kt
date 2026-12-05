@@ -257,6 +257,9 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
             loading = false
         }
     }
+    val dayPage = content
+    val loadingPage = loading
+    val pageError = error
     LazyColumn(state = list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             JournalDateSelector(date, selectDate)
@@ -264,16 +267,16 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
         }
         item("day-heading") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                LifeSectionTitle(content?.let { "当日记录 · ${it.total}" } ?: "当日记录", Modifier.weight(1f))
-                TextButton(onClick = { restart(); read() }, enabled = !loading) { Text("刷新") }
+                LifeSectionTitle(dayPage?.let { "当日记录 · ${it.total}" } ?: "当日记录", Modifier.weight(1f))
+                TextButton(onClick = { restart(); read() }, enabled = !loadingPage) { Text("刷新") }
             }
-            LifeOfflineLabel(content?.cachedAt)
-            content?.let { page ->
+            LifeOfflineLabel(dayPage?.cachedAt)
+            dayPage?.let { page ->
                 val domains = page.domains.joinToString("、") { domainNames[it] ?: it }
                 DataCaption(if (domains.isEmpty()) "当前账号没有已授权的领域。" else "可查看 $domains")
             }
         }
-        content?.let { page ->
+        dayPage?.let { page ->
             if (page.items.isEmpty() && page.domains.isNotEmpty()) item { ShadowEmptyState(Mark.Life, "这一天没有记录。") }
             val groups = page.items.groupBy { it.domain }
             if (groups.size > 1) item {
@@ -317,9 +320,9 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
         }
         item {
             when {
-                loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                error != null -> JournalError(requireNotNull(error), ::read)
-                content?.next != null -> OutlinedButton(onClick = { targetDepth = loadedDepth + 1; read() }) { Text("加载更多") }
+                loadingPage -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                pageError != null -> JournalError(pageError, ::read)
+                dayPage?.next != null -> OutlinedButton(onClick = { targetDepth = loadedDepth + 1; read() }) { Text("加载更多") }
             }
         }
     }

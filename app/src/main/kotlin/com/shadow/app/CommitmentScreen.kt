@@ -6,6 +6,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.items
@@ -29,14 +30,17 @@ import java.time.ZoneId
     val list = rememberLazyListState()
     LaunchedEffect(data.query, data.status, page?.revision) { list.scrollToItem(0) }
     val pending = state.bot.pending.filter { it.entryId == state.bot.selected && it.commitmentId != null }
-    val enabled = !state.bot.busy && !state.bot.needsLogin && !state.connecting && !data.loading
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    val supported = "commitmentDetails" in state.bot.capabilities
+    val canRead = !state.bot.busy && !state.bot.needsLogin && !state.connecting
+    val enabled = canRead && !data.loading
+    val commitmentItems: LazyListScope.() -> Unit = {
         if (page == null && !data.loading) item { Text("新委托可在伙伴聊天里说明。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if ("commitmentDetails" !in state.bot.capabilities) item { Text("当前服务尚未开放手机持续事项管理，可在聊天中继续处理。") }
+        if (!supported) item { Text("当前服务尚未开放手机持续事项管理，可在聊天中继续处理。") }
         else {
-            if (data.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            data.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+            data.error?.let { message -> item {
+                Text(message, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = vm::reloadCommitments, enabled = enabled) { Text("重试") }
+            } }
             if (browse) item {
                 ShadowSearchBar(query, { if (it.length <= 200) query = it }, "搜索目标、结果和等待条件",
                     onSubmit = { if (enabled) vm.searchCommitments(query, data.status) },
@@ -44,9 +48,11 @@ import java.time.ZoneId
             }
             stickyHeader("commitment-status") {
                 Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
-                    FlowRow(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ShadowChipRow(Modifier.padding(vertical = 4.dp)) {
                         listOf("ongoing" to "跟进中", "ended" to "已结束", "all" to "全部").forEach { (value, label) ->
-                            ShadowFilterChip(selected = filter == value, onClick = { filter = value; if (browse) vm.searchCommitments(data.query, if (value == "all") "" else value) }, label = { Text(label) })
+                            ShadowFilterChip(selected = filter == value, compact = true,
+                                onClick = { filter = value; if (browse) vm.searchCommitments(data.query, if (value == "all") "" else value) },
+                                label = { Text(label, style = MaterialTheme.typography.labelMedium) })
                         }
                     }
                     HorizontalDivider(thickness = .5.dp)
@@ -121,10 +127,12 @@ import java.time.ZoneId
                 if (browse) {
                     if (page.next != null && page.items.size < 600) item { TextButton(onClick = vm::moreCommitments, enabled = enabled) { Text("加载更多持续事项") } }
                     if (page.next != null && page.items.size >= 600) item { Text("已显示 600 项，请缩小搜索范围。") }
-                } else item { Text(if (page.hasMore) "仅显示最近 100 项有效持续事项，筛选仅作用于这些记录。更早的委托可在聊天中查找。" else "当前伙伴的有效持续事项；已遗忘或来源失效的记录不会显示。", style = MaterialTheme.typography.bodySmall) }
+                } else if (page.hasMore) item {
+                    Text("仅显示最近 100 项有效持续事项。更早的委托可在聊天中查找。",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
 
             }
-            item { TextButton(onClick = vm::reloadCommitments, enabled = enabled) { Text("重新读取持续事项") } }
         }
         if (pending.isNotEmpty()) item { Text("等待确认的操作", style = MaterialTheme.typography.titleMedium) }
         items(pending, key = { "pending:${it.id}" }) { command ->
@@ -135,6 +143,10 @@ import java.time.ZoneId
                 Text("移除本机记录不会撤回服务端已执行的操作；版本冲突时先刷新核对。", style = MaterialTheme.typography.bodySmall)
             }
         }
+    }
+    ShadowRefresh(supported && data.loading, vm::reloadCommitments, "刷新持续事项", Modifier.fillMaxSize(), enabled = supported && canRead) {
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp), content = commitmentItems)
     }
 }
 

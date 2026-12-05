@@ -203,7 +203,8 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
             com.shadow.app.ShadowFilterChip(model.comparableOnly, { model.showComparable(true) }, { Text("只看可比") })
         }
         FinanceRecordList(s,p) { open(s,it,null) }
-        if(p.rows.isEmpty()) ShadowEmptyState(Mark.Money, "没有匹配的记录。", add)
+        if (p.rows.isEmpty()) ShadowEmptyState(Mark.Money,
+            if (s == LifeFinanceSection.Budgets) "本月还没有预算。" else "没有匹配的记录。", add)
         if(p.truncated)Text("本月列表达到服务数量上限。")
     }else{
         val row=p.rows.single()

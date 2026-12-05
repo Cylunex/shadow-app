@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.dp
     val growthItems: LazyListScope.() -> Unit = {
         if ("growth" !in state.bot.capabilities) item { Text("当前服务尚未开放成长手记。") }
         else {
-            if (growth.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             growth.error?.let { error -> item {
                 Text(error, color = MaterialTheme.colorScheme.error)
                 TextButton(onClick = vm::reloadGrowth, enabled = canRead && !growth.loading) { Text("重试") }
@@ -38,13 +37,15 @@ import androidx.compose.ui.unit.dp
                         Text("${page.personaName}的手记", style = MaterialTheme.typography.headlineSmall)
                     }
                     Spacer(Modifier.height(12.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ShadowFilterChip(!reading, { readingChoice = false }, label = { Text("相处习惯 ${page.habits.size}") })
-                        ShadowFilterChip(reading, { readingChoice = true }, label = { Text("阅读看法 ${page.views.size}") })
+                    ShadowChipRow {
+                        ShadowFilterChip(!reading, { readingChoice = false }, compact = true,
+                            label = { Text("相处习惯 ${page.habits.size}", style = MaterialTheme.typography.labelMedium) })
+                        ShadowFilterChip(reading, { readingChoice = true }, compact = true,
+                            label = { Text("阅读看法 ${page.views.size}", style = MaterialTheme.typography.labelMedium) })
                     }
                 }
                 if (!reading) {
-                    if (page.habits.isEmpty()) item { ShadowEmptyState(Mark.Assistant, "暂时没有可沿用的相处习惯，不代表没有共同记忆。") }
+                    if (page.habits.isEmpty()) item { ShadowEmptyState(Mark.Assistant, "还没有可沿用的相处习惯。") }
                     val habits = page.habits.withIndex().groupBy { it.value.scope }.entries.sortedBy {
                         when (it.key) { "day" -> 0; "persistent" -> 2; else -> 1 }
                     }

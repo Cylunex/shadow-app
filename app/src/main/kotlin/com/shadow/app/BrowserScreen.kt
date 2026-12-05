@@ -21,15 +21,18 @@ import com.shadow.bot.*
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun BrowserScreen(state: ScreenState, vm: BotViewModel) {
     val data = state.bot.browser
-    val view = data.view?.takeIf { it.entryId == state.bot.selected }
+    val supported = "browserHandoff" in state.bot.capabilities
+    val view = data.view?.takeIf { supported && it.entryId == state.bot.selected }
     val enabled = !state.bot.busy && !state.bot.needsLogin && !state.connecting && !data.loading
     val list = rememberLazyListState()
     LaunchedEffect(view?.sessionId, view?.version) { list.scrollToItem(0) }
-    val refreshEnabled = view == null && "browserHandoff" in state.bot.capabilities && enabled
+    val refreshEnabled = view == null && supported && enabled
     val browserItems: LazyListScope.() -> Unit = {
-        item { Text("操作伙伴正在使用的网页。交回浏览器只结束人工接手；需要继续执行时，在原事项接着做。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if ("browserHandoff" !in state.bot.capabilities) item { Text("当前服务尚未开放手机浏览器接手。") }
+        if (!supported) item { Text("当前服务尚未开放手机浏览器接手。") }
         else {
+            if (view == null) item {
+                Text("接手后可操作伙伴正在使用的网页。交回后，可在原事项继续。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (data.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             data.notice?.let { item { Text(it) } }
             if (view == null) data.followupWorkId?.let { id -> item { TextButton(onClick = { vm.openWork(id) }, enabled = enabled) { Text("打开原事项") } } }
@@ -50,8 +53,13 @@ import com.shadow.bot.*
                 }
             }
             else {
-                item { Text(view.title.ifBlank { "浏览器页面" }, style = MaterialTheme.typography.titleLarge) }
-                item { Text("以下为读取时的页面；控件变化后需重新查看。填写内容仅用于本次操作，离开后清除。", style = MaterialTheme.typography.bodySmall) }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(view.title.ifBlank { "浏览器页面" }, style = MaterialTheme.typography.titleLarge)
+                        Text("控件变化后请重新查看页面。填写内容仅用于本次操作，离开后清除。",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 if (view.screenshot.isNotBlank()) item {
                     val bitmap = remember(view.sessionId, view.version) {
                         runCatching {
@@ -78,16 +86,23 @@ import com.shadow.bot.*
                         AssistantAction("打开原事项", { vm.openWork(view.workId) }, enabled = enabled)
                     }
                 }
-                item { Button(onClick = { vm.actBrowser(view, "resume") }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("交回伙伴") } }
-
             }
         }
     }
     if (view == null) ShadowRefresh(data.loading, vm::reloadBrowser, "刷新接手列表", Modifier.fillMaxSize(), enabled = refreshEnabled) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp), content = browserItems)
-    } else LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp), content = browserItems)
+    } else Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp), content = browserItems)
+        Surface(color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxWidth()) {
+                HorizontalDivider(thickness = .5.dp)
+                Button(onClick = { vm.actBrowser(view, "resume") }, enabled = enabled,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) { Text("交回伙伴") }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -112,7 +127,7 @@ import com.shadow.bot.*
         view.controls.find { it.ref == selected }?.let { control ->
             if (control.fillable) ShadowTextField(value, { if (it.length <= 10000) value = it }, enabled = enabled, modifier = Modifier.fillMaxWidth(),
                 label = { Text("填写内容（不保存）") }, visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false))
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (control.fillable) Button(onClick = { val text = value; value = ""; vm.actBrowser(view, "fill", control.ref, text) }, enabled = enabled) { Text("填写选中控件") }
                 OutlinedButton(onClick = { value = ""; vm.actBrowser(view, "click", control.ref) }, enabled = enabled) { Text("点击选中控件") }

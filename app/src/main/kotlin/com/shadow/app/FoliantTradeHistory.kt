@@ -343,7 +343,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
 
 @Composable internal fun FoliantReadPage(
     path: String, read: suspend (String, String) -> JSONObject, onDenied: (ApiFailure) -> Unit,
-    header: @Composable (refresh: () -> Unit, enabled: Boolean) -> Unit = { _, _ -> },
+    header: @Composable () -> Unit = {},
     pullRefreshLabel: String? = null,
     content: @Composable (JSONObject, () -> Unit) -> Unit,
 ) {
@@ -366,7 +366,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     }
     val data = value
     val refresh = { if (!loading) attempt++; Unit }
-    header(refresh, !loading)
+    header()
     if (data != null && pullRefreshLabel != null) {
         ShadowRefresh(loading, refresh, pullRefreshLabel, Modifier.fillMaxSize()) { content(data, refresh) }
     } else if (data != null) content(data, refresh)
@@ -386,16 +386,17 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     val scope = rememberCoroutineScope()
     var asking by remember(tradeId) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        FoliantReadPage("trades/$tradeId", read, onDenied, header = { refresh, enabled ->
-            Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        FoliantReadPage("trades/$tradeId", read, onDenied, pullRefreshLabel = "刷新成交详情", header = {
+            Row(Modifier.fillMaxWidth().padding(end = 12.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回成交记录") }
                 else Spacer(Modifier.width(16.dp))
-                FolioHeading("成交详情", refresh, enabled)
+                Text("成交详情", style = MaterialTheme.typography.headlineSmall)
             }
-        }) { row, _ ->
+        }) { row, refresh ->
             if (row.optLong("id", -1L) != tradeId) {
                 Column(Modifier.padding(16.dp)) {
                     Text("成交编号与所选记录不同，请重新读取。")
+                    TextButton(onClick = refresh) { Text("重试") }
                 }
             } else Column(Modifier.fillMaxSize()) {
                 val stamp = TradeTime.parse(row.folioText("trade_time"))

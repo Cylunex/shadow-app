@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,12 +51,6 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
     return values.fold(BigDecimal.ZERO, BigDecimal::add).takeIf { it.signum() > 0 }
 }
 
-@Composable internal fun FolioHeading(title: String, refresh: () -> Unit, enabled: Boolean = true) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-        IconButton(onClick = refresh, enabled = enabled) { Icon(Icons.Outlined.Refresh, "刷新$title") }
-    }
-}
 
 @Composable internal fun FolioBanner(label: String, value: String?, details: List<String>, emptyLabel: String = "暂无",
     emphasizedAmount: Boolean = false, highlight: Boolean = false,
@@ -198,9 +191,10 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
         if (row == null) {
             Column(Modifier.padding(18.dp)) {
                 Text("当前持仓中没有这只证券。")
+                TextButton(onClick = refresh) { Text("重试") }
                 TextButton(onClick = back) { Text("返回") }
             }
-        } else HoldingDetail(row, funds, data, refresh) { navigate((if (funds) "fund-history/" else "trades/") + Uri.encode(code)) }
+        } else HoldingDetail(row, funds, data) { navigate((if (funds) "fund-history/" else "trades/") + Uri.encode(code)) }
         return
     }
     if (funds) FundHoldingList(data, holdings, navigate)
@@ -401,14 +395,14 @@ private fun BigDecimal.signedHoldingValue() = (if (signum() > 0) "+" else "") + 
     }
 }
 
-@Composable private fun HoldingDetail(row: JSONObject, funds: Boolean, data: JSONObject, refresh: () -> Unit, history: () -> Unit) {
+@Composable private fun HoldingDetail(row: JSONObject, funds: Boolean, data: JSONObject, history: () -> Unit) {
     val fields = if (funds) listOf("份额" to row.folioValue("shares", " 份", 6), "单位成本" to row.folioValue("cost_nav", " 元", 6),
         "持仓成本" to row.folioValue("cost", " 元"), row.navLabel() to row.disclosureText("nav", " 元"),
         "披露日期" to (row.folioText("nav_date") ?: "待披露"), "当日盈亏" to row.fundPnl("today_pnl"),
         "持有盈亏" to row.fundPnl("pnl"), "持有收益率" to (row.folioNumber("pnl_pct")?.movePointRight(2)?.display(2)?.plus("%") ?: "暂无"))
     else listOf("持仓数量" to row.folioValue("quantity", "", 6), "单位成本" to row.folioValue("cost_price", " 元", 6))
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { FolioHeading(row.folioText("name") ?: row.getString("code"), refresh) }
+        item { Text(row.folioText("name") ?: row.getString("code"), style = MaterialTheme.typography.headlineSmall) }
         item { FolioBanner(if (funds) "最近估值 · CNY" else "持仓成本 · CNY",
             (if (funds) row.folioNumber("mv") else row.costAmount())?.let { "¥" + it.moneyText() }, listOfNotNull(
                 row.getString("code"), if (funds) shortDay(data.folioText("as_of"))?.let { "核算日期 · $it" } else null,

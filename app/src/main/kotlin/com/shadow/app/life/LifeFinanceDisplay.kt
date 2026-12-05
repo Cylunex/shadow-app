@@ -12,7 +12,6 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -299,9 +298,7 @@ private fun ledgerNetLabel(amount: BigDecimal) = if (amount.signum() < 0) "å‡€é€
             val warning = remaining.signum() < 0
             val fraction = if (warning && limit.signum() == 0) 1f else valueFraction(used, limit)
             val mark = if (fraction != null && fraction >= .8f) Mark.Money else Mark.Health
-            val alert = if (!warning) null else if (MaterialTheme.colorScheme.surface.luminance() < .4f) {
-                Color(0xFFE58A7B)
-            } else Color(0xFFA74434)
+            val alert = if (warning) warningInk else null
             ShadowCard(onClick = open, padding = 14.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MarkTile(Mark.Money, 34.dp)

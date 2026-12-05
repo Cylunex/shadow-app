@@ -4,6 +4,7 @@ import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 
 import com.shadow.app.ShadowSearchBar
+import com.shadow.app.ShadowTopAppBar
 
 import android.app.Activity
 import android.content.Context
@@ -27,6 +28,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -104,6 +107,7 @@ class LifeProjectDirectoryActivity:ComponentActivity() {
         internal fun intent(c:Context,owner:ProductSession)=Intent(c,LifeProjectDirectoryActivity::class.java)
             .putExtra("owner",owner.accountId).putExtra("subject",owner.subjectId).putExtra("generation",owner.generation)
     }
+    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState);enableEdgeToEdge();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val app=application as ShadowApp
@@ -162,16 +166,24 @@ class LifeProjectDirectoryActivity:ComponentActivity() {
             val directory = currentPage?.entries
             val posts = currentPage?.posts
             val article = currentPage?.article
-            Surface(Modifier.fillMaxSize()){
+            Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = {
+                ShadowTopAppBar(title = { Text(when {
+                    garden == null -> "关联项目"
+                    postSlug != null -> "文章"
+                    else -> "Garden 公开文章"
+                }) }, navigationIcon = {
+                    IconButton(onClick = ::back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
+                })
+            }) { insets ->
                 var query by rememberSaveable(garden){mutableStateOf("")}
                 val retained=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                 val paragraphs=remember(article){article?.let(::gardenParagraphs).orEmpty()}
                 fun openLink(url:String){
                     try{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}catch(_:android.content.ActivityNotFoundException){showError("当前设备没有可打开链接的应用。")}
                 }
-                retained.SaveableStateProvider(garden.orEmpty()+"/"+postId) { LazyColumn(Modifier.fillMaxSize().safeDrawingPadding(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                    item { TextButton(onClick={back()}){Text(if(postSlug!=null)"返回文章列表" else if(garden!=null)"返回项目目录" else "返回生活")}
-                        Text(if(garden==null)"关联项目" else article?.header?.title ?: "Garden 公开文章",style=MaterialTheme.typography.headlineMedium) }
+                retained.SaveableStateProvider(garden.orEmpty()+"/"+postId) { LazyColumn(
+                    Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentPadding = PaddingValues(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     currentPage?.error?.let{item{JournalError(it){reload++}}}
                     if(currentPage==null)item{ LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     if(garden==null) {
@@ -214,7 +226,11 @@ class LifeProjectDirectoryActivity:ComponentActivity() {
                             }
                         }}
                     } else article?.let{read->
-                        item{Text(listOf(read.header.date.take(10),origin.orEmpty()).joinToString(" · "),style=MaterialTheme.typography.labelMedium)}
+                        item {
+                            Text(read.header.title, style = MaterialTheme.typography.headlineMedium)
+                            Text(listOf(read.header.date.take(10), origin.orEmpty()).joinToString(" · "),
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         items(paragraphs,key={it.offset}){part->
                             Column {
                                 SelectionContainer{Text(part.body,style=MaterialTheme.typography.bodyLarge)}

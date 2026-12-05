@@ -3,6 +3,7 @@ package com.shadow.app
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -22,12 +23,15 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Tab
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -95,9 +99,14 @@ import androidx.compose.ui.text.input.VisualTransformation
     content: @Composable BoxScope.() -> Unit,
 ) {
     val request = { if (enabled && !refreshing) refresh() }
-    PullToRefreshBox(refreshing, request, modifier.semantics {
+    val state = rememberPullToRefreshState()
+    Box(modifier.pullToRefresh(isRefreshing = refreshing, state = state, enabled = enabled, onRefresh = request).semantics {
         if (enabled && !refreshing) customActions = listOf(CustomAccessibilityAction(label) { request(); true })
-    }, content = content)
+    }) {
+        content()
+        if (enabled || refreshing) PullToRefreshDefaults.Indicator(state = state, isRefreshing = refreshing,
+            modifier = Modifier.align(Alignment.TopCenter))
+    }
 }
 
 @Composable internal fun ShadowChipRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
@@ -135,16 +144,29 @@ import androidx.compose.ui.text.input.VisualTransformation
 
 @Composable internal fun ShadowFilterChip(
     selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit,
-    modifier: Modifier = Modifier, enabled: Boolean = true, leadingIcon: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier, enabled: Boolean = true, compact: Boolean = false, leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val fill by animateColorAsState(if (selected) colors.primaryContainer else Color.Transparent, tween(150), label = "筛选背景")
     val ink by animateColorAsState(if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant, tween(150), label = "筛选文字")
     val haptics = LocalHapticFeedback.current
-    FilterChip(selected, {
+    val choose = {
         haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
         onClick()
-    }, label, modifier = modifier, enabled = enabled, leadingIcon = leadingIcon,
+    }
+    if (compact) {
+        val edge = if (selected) colors.primaryContainer else colors.outlineVariant
+        Surface(selected, choose, modifier = modifier, enabled = enabled, shape = CircleShape,
+            color = fill, contentColor = if (enabled) ink else ink.copy(alpha = .38f), border = BorderStroke(1.dp, edge)) {
+            Row(Modifier.heightIn(min = 32.dp).padding(horizontal = 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                leadingIcon?.invoke()
+                label()
+            }
+        }
+        return
+    }
+    FilterChip(selected, choose, label, modifier = modifier, enabled = enabled, leadingIcon = leadingIcon,
         shape = CircleShape,
         border = FilterChipDefaults.filterChipBorder(enabled, selected,
             borderColor = colors.outlineVariant, selectedBorderColor = colors.primaryContainer),
