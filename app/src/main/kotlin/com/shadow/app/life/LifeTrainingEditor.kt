@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import androidx.compose.ui.text.input.ImeAction
 import com.shadow.app.ShadowTextField
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.ui.Alignment
@@ -226,7 +227,7 @@ import java.time.LocalDate
             }
             @Composable fun Load(modifier: Modifier) {
                 ShadowTextField(set.optString("load"), { value -> edit { it.getJSONObject(number).put("load", value).put("done", false) } },
-                    modifier, enabled = enabled, singleLine = true, label = { Text("每只 kg") },
+                    modifier, enabled = enabled, singleLine = true, label = { Text("每只 kg") }, imeAction = ImeAction.Next,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
             }
             @Composable fun Count(modifier: Modifier) {

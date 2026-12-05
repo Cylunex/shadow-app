@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import androidx.compose.ui.text.input.ImeAction
 import com.shadow.app.attachmentSize
 import com.shadow.app.fileTypeTitle
 import com.shadow.app.ShadowCheckRow
@@ -190,9 +191,9 @@ class LifeMealItemsActivity : ComponentActivity() {
                     if (draft.optBoolean("fractionOnly")) {
                         MealPercentField(row, editable) { model.changeFood(index, "consumed_percent", it) }
                     } else {
-                        MealField("菜品名称", row, "name", editable) { model.changeFood(index, "name", it) }
+                        MealField("菜品名称", row, "name", editable, next = true) { model.changeFood(index, "name", it) }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(Modifier.weight(1f)) { MealField("份量", row, "quantity", editable, true) { model.changeFood(index, "quantity", it) } }
+                            Box(Modifier.weight(1f)) { MealField("份量", row, "quantity", editable, true, next = true) { model.changeFood(index, "quantity", it) } }
                             Box(Modifier.weight(1f)) { MealField("单位", row, "unit", editable) { model.changeFood(index, "unit", it) } }
                         }
                         TextButton(onClick = {
@@ -201,7 +202,7 @@ class LifeMealItemsActivity : ComponentActivity() {
                         if (expanded) {
                             nutrientFields.forEach { (key, label) ->
                                 if (key == "consumed_fraction") MealPercentField(row, editable) { model.changeFood(index, "consumed_percent", it) }
-                                else MealField(label, row, key, editable, true) { model.changeFood(index, key, it) }
+                                else MealField(label, row, key, editable, true, next = true) { model.changeFood(index, key, it) }
                             }
                             ShadowCheckRow("使用估算数据", row.optBoolean("estimate"),
                                 { model.changeFood(index, "estimate", it) }, enabled = editable)
@@ -275,10 +276,11 @@ class LifeMealItemsActivity : ComponentActivity() {
     MealChoiceRow(linkedMapOf("50" to "50%", "75" to "75%", "100" to "100%"), value, editable, change)
 }
 
-@Composable private fun MealField(label: String, row: JSONObject, key: String, editable: Boolean, number: Boolean = false, change: (String) -> Unit) {
+@Composable private fun MealField(label: String, row: JSONObject, key: String, editable: Boolean, number: Boolean = false, next: Boolean = false, change: (String) -> Unit) {
     ShadowTextField(value = row.optString(key), onValueChange = change, modifier = Modifier.fillMaxWidth(),
         enabled = editable, label = { Text(label) }, singleLine = key !in setOf("note", "evidence_note"),
-        keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Decimal else KeyboardType.Text))
+        keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Decimal else KeyboardType.Text),
+        imeAction = if (next) ImeAction.Next else ImeAction.Unspecified)
 }
 
 @Composable private fun MealSourcePicker(model: MealItemsModel, photo: Boolean, close: () -> Unit) {

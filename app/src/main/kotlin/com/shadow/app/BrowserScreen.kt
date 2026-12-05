@@ -1,5 +1,8 @@
 package com.shadow.app
 
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.layout.ContentScale
 
 import android.graphics.BitmapFactory
@@ -164,7 +167,16 @@ internal val BotState.currentBrowserPage: BrowserView?
                 }
             }
         }
+        val keyboardController = LocalSoftwareKeyboardController.current
         view.controls.find { it.ref == selected }?.let { control ->
+            val fill = {
+                if (enabled) {
+                    keyboardController?.hide()
+                    val text = value
+                    value = ""
+                    vm.actBrowser(view, "fill", control.ref, text)
+                }
+            }
             if (control.fillable) {
                 val type = control.type.lowercase()
                 val masked = type == "password"
@@ -179,13 +191,16 @@ internal val BotState.currentBrowserPage: BrowserView?
                 ShadowTextField(value, { if (it.length <= 10000) value = it }, enabled = enabled, modifier = Modifier.fillMaxWidth(),
                     label = { Text("填写内容（不保存）") },
                     visualTransformation = if (masked) PasswordVisualTransformation() else VisualTransformation.None,
-                    keyboardOptions = KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = false))
+                    keyboardOptions = KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = false),
+                    singleLine = control.tag.equals("input", ignoreCase = true),
+                    imeAction = if (control.tag.equals("input", ignoreCase = true)) ImeAction.Send else ImeAction.Default,
+                    keyboardActions = KeyboardActions(onSend = { fill() }))
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val actionPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 OutlinedButton(onClick = { value = ""; vm.actBrowser(view, "click", control.ref) }, enabled = enabled,
                     contentPadding = actionPadding) { Text("点击选中控件") }
-                if (control.fillable) Button(onClick = { val text = value; value = ""; vm.actBrowser(view, "fill", control.ref, text) },
+                if (control.fillable) Button(onClick = fill,
                     enabled = enabled, contentPadding = actionPadding) { Text("填写选中控件") }
             }
         }

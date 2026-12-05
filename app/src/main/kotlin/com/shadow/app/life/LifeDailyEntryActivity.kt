@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import com.shadow.app.ShadowTopAppBar
 
 import com.shadow.app.ShadowTextField
@@ -164,6 +167,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
             catch (_: Exception) { error = "暂时无法读取原记录回执，可返回分类列表查看。" }
         }
     }
+    val keyboard = LocalSoftwareKeyboardController.current
     LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when {
@@ -200,7 +204,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                 if (form == DailyEntry.Trip) item {
                     Text("结束日期")
                     JournalDateSelector(LocalDate.parse(end), { end = it.toString() }, step = false)
-                    DailyField("旅程时区", zone, { zone = it })
+                    DailyField("旅程时区", zone, { zone = it }, next = true)
                 }
                 if (form == DailyEntry.RecipeMeal) {
                     item { Text(recipeTitle, style = MaterialTheme.typography.titleLarge) }
@@ -211,7 +215,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                             }
                         }
                     }
-                    item { DailyField("吃了整份食谱的百分之几（%）", amount, { amount = it }, KeyboardType.Decimal) }
+                    item { DailyField("吃了整份食谱的百分之几（%）", amount, { amount = it }, KeyboardType.Decimal, next = true) }
                 }
                 if (form !in setOf(DailyEntry.Purchase, DailyEntry.Refund, DailyEntry.Measurement, DailyEntry.RecipeMeal)) item {
                     DailyField(when (form) {
@@ -219,21 +223,21 @@ class LifeDailyEntryActivity : ComponentActivity() {
                         DailyEntry.Trip -> "旅程名称"
                         DailyEntry.Library -> "资料标题"
                         else -> "到访地点"
-                    }, name, { name = it })
+                    }, name, { name = it }, next = true)
                 }
                 if (form == DailyEntry.Purchase) {
                     item { PurchaseAmount(amount, { amount = it }, !busy) }
                     item { PurchaseContext(LocalDate.parse(date), { date = it.toString() }, choice, { choice = it }) }
                     item {
                         ShadowCard(padding = 16.dp) {
-                            PurchaseField("商户（选填）", name, { name = it })
+                            PurchaseField("商户（选填）", name, { name = it }, next = true)
                             PurchaseField("商品名称，每行一种", lines, { lines = it }, multiline = true)
                             PurchaseField("备注（选填）", note, { note = it }, multiline = true)
                         }
                     }
                 }
                 if (form == DailyEntry.Refund) item {
-                    DailyField("到账退款金额（$currency）", amount, { amount = it }, KeyboardType.Decimal)
+                    DailyField("到账退款金额（$currency）", amount, { amount = it }, KeyboardType.Decimal, next = true)
                 }
                 if (form == DailyEntry.Measurement) {
                     item {
@@ -249,23 +253,24 @@ class LifeDailyEntryActivity : ComponentActivity() {
                         }
                     }
                     if (metric == "custom") {
-                        item { DailyField("指标名称", name, { name = it }) }
-                        item { DailyField("单位", unit, { unit = it }) }
+                        item { DailyField("指标名称", name, { name = it }, next = true) }
+                        item { DailyField("单位", unit, { unit = it }, next = true) }
                     }
                     item {
                         DailyField(if (metric == "custom") "测量值" else "测量值（" + healthMeasures.getValue(metric).second + "）",
-                            amount, { amount = it }, KeyboardType.Decimal)
+                            amount, { amount = it }, KeyboardType.Decimal, next = true)
                     }
                 }
-                if (form == DailyEntry.Library) item { DailyField("网页链接（选填）", url, { url = it }, KeyboardType.Uri) }
+                if (form == DailyEntry.Library) item { DailyField("网页链接（选填）", url, { url = it }, KeyboardType.Uri, next = true) }
                 if (form == DailyEntry.Workout) {
-                    item { DailyField("训练时长（分钟，选填）", minutes, { minutes = it }, KeyboardType.Number) }
+                    item { DailyField("训练时长（分钟，选填）", minutes, { minutes = it }, KeyboardType.Number, next = true) }
                     item { DailyField("距离（公里，选填）", distance, { distance = it }, KeyboardType.Decimal) }
                 } else if (form != DailyEntry.Purchase) item {
                     DailyField(if (form == DailyEntry.Library) "正文" else "备注（选填）", note, { note = it }, multiline = true)
                 }
                 item {
                     Button(enabled = !busy, onClick = {
+                        keyboard?.hide()
                         val input = DailyEntryInput(LocalDate.parse(date), zone, name, note, amount, lines, choice, minutes, distance, LocalDate.parse(end), metric, unit, url, recipeRevision)
                         busy = true
                         scope.launch {
@@ -285,6 +290,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
 
 @Composable private fun PurchaseAmount(value: String, change: (String) -> Unit, enabled: Boolean) {
     val colors = MaterialTheme.colorScheme
+    val focusManager = LocalFocusManager.current
     val digits = MaterialTheme.typography.displayMedium.copy(color = colors.onSurface, fontFeatureSettings = "tnum")
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -307,7 +313,9 @@ class LifeDailyEntryActivity : ComponentActivity() {
                 BasicTextField(value, change, Modifier.width(IntrinsicSize.Min).widthIn(min = 92.dp).heightIn(min = 48.dp)
                     .focusRequester(focus).semantics { contentDescription = "实付金额（人民币，选填）" },
                     enabled = enabled, singleLine = true, textStyle = digits, cursorBrush = SolidColor(colors.primary),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), decorationBox = { field ->
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus(); keyboard?.hide() }),
+                    decorationBox = { field ->
                         Box {
                             if (value.isEmpty()) Text("0.00", style = digits, color = colors.onSurfaceVariant)
                             field()
@@ -337,16 +345,18 @@ class LifeDailyEntryActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun PurchaseField(label: String, value: String, change: (String) -> Unit, multiline: Boolean = false) {
+@Composable private fun PurchaseField(label: String, value: String, change: (String) -> Unit, multiline: Boolean = false, next: Boolean = false) {
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(label, Modifier.clearAndSetSemantics { }, style = MaterialTheme.typography.labelMedium)
-        ShadowTextField(value, change, Modifier.fillMaxWidth().semantics { contentDescription = label }, singleLine = !multiline)
+        ShadowTextField(value, change, Modifier.fillMaxWidth().semantics { contentDescription = label }, singleLine = !multiline,
+            imeAction = if (next) ImeAction.Next else ImeAction.Unspecified)
     }
 }
 
 @Composable private fun DailyField(
-    label: String, value: String, change: (String) -> Unit, keyboard: KeyboardType = KeyboardType.Text, multiline: Boolean = false,
+    label: String, value: String, change: (String) -> Unit, keyboard: KeyboardType = KeyboardType.Text, multiline: Boolean = false, next: Boolean = false,
 ) {
     ShadowTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) },
-        keyboardOptions = KeyboardOptions(keyboardType = keyboard), singleLine = !multiline)
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard), singleLine = !multiline,
+        imeAction = if (next) ImeAction.Next else ImeAction.Unspecified)
 }

@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.lazy.itemsIndexed
 import com.shadow.app.ShadowTextField
 
 import android.content.Context
@@ -12,7 +14,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -196,9 +197,14 @@ class LifeRecoveredDraftActivity:ComponentActivity(){
                     }else if(f!=null || d.frozen!=null){
                         val fields=f?.defaults.orEmpty()+g.values+d.fields
                         LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
-                            if(f!=null)items(f.labels.keys.toList(),key={it}){k->
-                                ShadowTextField(fields[k].orEmpty(),{ v -> edits = edits?.let { it.copy(fields = it.fields + (k to v)) } },Modifier.fillMaxWidth(),
-                                    label={Text(f.labels.getValue(k))},enabled=!busy && d.frozen==null)
+                            if (f != null) itemsIndexed(f.labels.keys.toList(), key = { _, key -> key }) { index, key ->
+                                val multiline = key in setOf("note", "reason", "evidence_note") ||
+                                    key == "secondary" && f.labels[key] in setOf("正文或链接", "目标")
+                                ShadowTextField(fields[key].orEmpty(),
+                                    { value -> edits = edits?.let { it.copy(fields = it.fields + (key to value)) } },
+                                    Modifier.fillMaxWidth(), label = { Text(f.labels.getValue(key)) },
+                                    enabled = !busy && d.frozen == null, singleLine = !multiline,
+                                    imeAction = if (!multiline && index < f.labels.size - 1) ImeAction.Next else ImeAction.Unspecified)
                             }
                             item{Button(onClick={
                                 try{

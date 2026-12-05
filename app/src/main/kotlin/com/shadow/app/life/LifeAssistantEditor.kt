@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.shadow.app.ShadowDateField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -39,7 +41,7 @@ internal fun AssistantEditor(m:LifeAssistantModel) {
                 AssistantEnum(m,f,"category","所属类别",listOf("other","dietary","time_budget","travel","budget","goal"))
                 if(f.optString("category")=="time_budget" || f.has("minutes"))AssistantField(m,f,"minutes","时间上限（分钟）",4)
                 if(f.optString("category")=="budget" || f.has("amount") || f.has("currency")){
-                    AssistantField(m,f,"amount","预算金额",25);AssistantField(m,f,"currency","币种，例如 CNY",3)
+                    AssistantField(m,f,"amount","预算金额",25,next=true);AssistantField(m,f,"currency","币种，例如 CNY",3)
                 }
                 AssistantField(m,f,"valid_from","生效日期（选填）",10)
                 AssistantField(m,f,"valid_to_exclusive","失效日期（自该日起）",10)
@@ -62,7 +64,7 @@ internal fun AssistantEditor(m:LifeAssistantModel) {
             "learning" -> {
                 AssistantEnum(m,f,"kind","经验类型",listOf("observation","workflow_experience"))
                 AssistantField(m,f,"statement","观察或做事经验",2000)
-                AssistantField(m,f,"environment","适用环境",200);AssistantField(m,f,"workflow_revision","流程版本",200)
+                AssistantField(m,f,"environment","适用环境",200,next=true);AssistantField(m,f,"workflow_revision","流程版本",200)
                 AssistantEnum(m,f,"outcome","实际结果",listOf("observed","succeeded","failed"))
                 AssistantField(m,f,"limitations","适用限制",1000);AssistantField(m,f,"valid_to_exclusive","失效日期（选填）",10)
                 AssistantEvidence(m,f)
@@ -74,16 +76,18 @@ internal fun AssistantEditor(m:LifeAssistantModel) {
         TextButton(onClick=m::cancelForm,enabled=!m.busy){Text("返回列表")}
     }
 }
-@Composable private fun AssistantField(m:LifeAssistantModel,f:JSONObject,k:String,label:String,max:Int) {
+@Composable private fun AssistantField(m:LifeAssistantModel,f:JSONObject,k:String,label:String,max:Int,next:Boolean=false) {
     val value = f.importText(k).orEmpty()
     val change: (String) -> Unit = { if (it.length <= max) m.field(k, it.takeIf(String::isNotEmpty)) }
     if (k in setOf("valid_from", "valid_to_exclusive")) ShadowDateField(value, label, !m.busy, change = change)
     else ShadowTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) },
+        enabled = !m.busy, singleLine = k in setOf("title", "minutes", "amount", "currency", "environment", "workflow_revision"),
+        imeAction = if (next) ImeAction.Next else ImeAction.Unspecified,
         keyboardOptions = KeyboardOptions(keyboardType = when (k) {
             "minutes" -> KeyboardType.Number
             "amount" -> KeyboardType.Decimal
             else -> KeyboardType.Text
-        }))
+        }, capitalization = if (k == "currency") KeyboardCapitalization.Characters else KeyboardCapitalization.Unspecified))
 }
 @Composable private fun AssistantEnum(m:LifeAssistantModel,f:JSONObject,k:String,label:String,choices:List<String>) {
     ImportChoice(label,f.optString(k),choices.associateWith{assistantLabels[it]?:it}){m.field(k,it)}

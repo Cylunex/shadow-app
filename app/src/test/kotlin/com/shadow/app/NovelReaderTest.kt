@@ -21,12 +21,54 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w320dp-h640dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class NovelReaderTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun longChapterRendersOnlyVisibleBlocksAndKeepsThePagerDuringARead() {
+        val directory = ProjectDirectory("host", 1, emptyList())
+        val nextPage = CompletableDeferred<NovelText>()
+        val hash = "c".repeat(64)
+        val chapter = "首段内容".padEnd(899, '岸') + "\n" + ("海".repeat(899) + "\n").repeat(50) + "末段内容"
+        val blocks = runBlocking { novelTextBlocks(chapter) }
+        compose.setContent {
+            BotTheme {
+                NovelReaderDialog(directory, true, {}, { _, offset ->
+                    NovelContents("v1", offset, 1, null, listOf(NovelChapter("chapter", "远航", true)))
+                }, { _, _, part, _ ->
+                    if (part == 0) NovelText("远航", 0, 2, hash, chapter, null, null) else nextPage.await()
+                })
+            }
+        }
+        compose.onNodeWithText("远航").performClick()
+        awaitBody("首段内容", substring = true)
+        compose.onNodeWithText("末段内容", substring = true).assertDoesNotExist()
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(blocks.size)
+        compose.onNodeWithText("末段内容", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("下页正文").performClick().assertIsNotEnabled()
+        compose.onNodeWithText("末段内容", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("正文 1 / 2").assertIsDisplayed()
+        compose.runOnIdle { nextPage.complete(NovelText("远航", 1, 2, hash, "下一页的开头", null, null)) }
+        awaitBody("下一页的开头")
+        compose.onNodeWithText("正文 2 / 2").assertIsDisplayed()
+    }
+
+    @Test fun chapterBlocksKeepAllCharactersWithoutSplittingSurrogatesOrCrLf() = runBlocking {
+        for (boundary in listOf("🚢", "\r\n")) {
+            val text = "海".repeat(899) + boundary + "浪".repeat(2_000)
+            val blocks = novelTextBlocks(text)
+            assertEquals(text, blocks.joinToString("") { text.substring(it) })
+            assertEquals(898, blocks.first().last)
+            assertTrue(blocks.all { it.last - it.first < 900 })
+        }
+        val tinyParagraphs = novelTextBlocks("字\n".repeat(50_000))
+        assertTrue(tinyParagraphs.size < 170)
+    }
 
     @Test fun returningToDirectoryKeepsItsPageAndWithdrawnAccessHidesTheBody() {
         val visible = mutableStateOf(true)
@@ -44,9 +86,9 @@ class NovelReaderTest {
         } }
         compose.onNodeWithContentDescription("下一页目录").performClick()
         compose.onNodeWithText("远航").performClick()
-        compose.onNodeWithText("进入大海。").assertIsDisplayed()
+        awaitBody("进入大海。")
         compose.onNodeWithContentDescription("下页正文").performClick()
-        compose.onNodeWithText("登上大陆。").assertIsDisplayed()
+        awaitBody("登上大陆。")
         assertTrue(requests.contains(listOf("v1", "c41", 1, "a".repeat(64))))
         compose.runOnIdle { visible.value = false }
         compose.onNodeWithText("登上大陆。").assertDoesNotExist()
@@ -83,7 +125,7 @@ class NovelReaderTest {
         compose.onNodeWithText("第一卷 · 海岸").assertIsDisplayed().assertHasNoClickAction()
         captureReader("novel-contents-320")
         compose.onNodeWithText("启程").performClick()
-        compose.onNodeWithText("风从海上吹来。").assertIsDisplayed()
+        awaitBody("风从海上吹来。")
         compose.onNodeWithText("正文 1 / 2").assertIsDisplayed()
         compose.onNodeWithContentDescription("下页正文").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithContentDescription("下一章").assertDoesNotExist()
@@ -98,15 +140,23 @@ class NovelReaderTest {
         }
         compose.onNodeWithContentDescription("跳转章节").performClick()
         compose.onNodeWithText("下一章").performClick()
-        compose.onNodeWithText("旧码头还亮着灯。").assertIsDisplayed()
+        awaitBody("旧码头还亮着灯。")
         assertEquals(Triple("second", 0, null), requests.last())
         compose.onNodeWithContentDescription("上一章").performClick()
+        awaitBody("风从海上吹来。")
         compose.onNodeWithContentDescription("下页正文").performClick()
-        compose.onNodeWithText("渡船已经靠岸。").assertIsDisplayed()
+        awaitBody("渡船已经靠岸。")
         assertEquals(Triple("first", 1, hash), requests.last())
         compose.onNodeWithContentDescription("下一章").assertIsEnabled().performClick()
-        compose.onNodeWithText("旧码头还亮着灯。").assertIsDisplayed()
+        awaitBody("旧码头还亮着灯。")
         assertEquals(Triple("second", 0, null), requests.last())
+    }
+
+    private fun awaitBody(text: String, substring: Boolean = false) {
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(text, substring = substring).assertIsDisplayed()
     }
 
     private fun captureReader(name: String) {

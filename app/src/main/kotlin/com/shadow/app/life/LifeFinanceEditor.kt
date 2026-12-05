@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.shadow.app.ShadowCheckRow
 import com.shadow.app.ShadowDateField
 import com.shadow.app.ShadowLocalDateTimeField
@@ -30,7 +32,7 @@ import org.json.JSONObject
         OutlinedButton(onClick = m::discard) { Text("返回预算明细") }
         return
     }
-    @Composable fun field(key:String,label:String,max:Int=200,active:Boolean=can){
+    @Composable fun field(key:String,label:String,max:Int=200,active:Boolean=can,next:Boolean=false){
         val value = if (d.isNull(key)) "" else d.optString(key)
         val change: (String) -> Unit = { m.change(key, it.take(max)) }
         when (key) {
@@ -47,7 +49,10 @@ import org.json.JSONObject
                     else -> KeyboardType.Text
                 }
                 ShadowTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) },
-                    singleLine = key != "note", enabled = active, keyboardOptions = KeyboardOptions(keyboardType = keyboard))
+                    singleLine = key != "note", enabled = active,
+                    keyboardOptions = KeyboardOptions(keyboardType = keyboard,
+                        capitalization = if (key == "currency") KeyboardCapitalization.Characters else KeyboardCapitalization.Unspecified),
+                    imeAction = if (next) ImeAction.Next else ImeAction.Unspecified)
             }
         }
     }
@@ -67,20 +72,20 @@ import org.json.JSONObject
     when(mode){
         FinanceEdit.Foreign->{
             choose("entry_type","收支",mapOf("expense" to "支出","income" to "收入"))
-            field("occurred_on","交易日期",10);field("currency","原币（三位代码）",3);field("amount","原币金额",27)
-            field("counterparty","交易方（可选）");field("category","分类（可选）",80);field("note","备注（可选）",2000)
-            field("rate","参考汇率（人民币 / 原币，可选）",28)
-            if(d.reviewText("rate")!=null){field("base_amount","参考人民币金额",27);field("quoted_at","报价时刻（带时区）",35);field("source_ref","报价来源（可选）",500)}
+            field("occurred_on","交易日期",10);field("currency","原币（三位代码）",3,next=true);field("amount","原币金额",27,next=true)
+            field("counterparty","交易方（可选）",next=true);field("category","分类（可选）",80,next=true);field("note","备注（可选）",2000)
+            field("rate","参考汇率（人民币 / 原币，可选）",28,next=d.reviewText("rate")!=null)
+            if(d.reviewText("rate")!=null){field("base_amount","参考人民币金额",27,next=true);field("quoted_at","报价时刻（带时区）",35,next=true);field("source_ref","报价来源（可选）",500)}
             if(d.optString("entry_type")=="expense")ForeignAllocations(m,d,can)
         }
         FinanceEdit.Settlement->{field("amount","银行实际结算人民币金额",27);field("settled_on","账单结算日期",10);field("source_ref","账单来源（可选）",500)}
         FinanceEdit.Allocation->{choose("state","分摊状态",mapOf("settled" to "已结清","waived" to "免除"));if(d.optString("state")=="settled")field("settled_on","结清日期",10)}
         FinanceEdit.Budget->{
-            Text("预算月 ${d.getString("period")}");field("category","分类（留空为总预算）",80,can&&!d.has("id"))
+            Text("预算月 ${d.getString("period")}");field("category","分类（留空为总预算）",80,can&&!d.has("id"),next=true)
             field("amount","预算金额（CNY）",27)
         }
         FinanceEdit.Recurring->{
-            field("title","周期事项");field("amount","预计金额（CNY，可选）",27);field("category","分类",80)
+            field("title","周期事项",next=true);field("amount","预计金额（CNY，可选）",27,next=true);field("category","分类",80)
             choose("cadence","重复频率",states("daily","weekly","monthly","yearly","interval"),can&&!d.has("id"))
             if(d.optString("cadence")=="interval")field("interval_days","间隔天数",3,can&&!d.has("id"))
             field("next_due_on","下次日期",10);field("local_time","当地提醒时间（可选）",8)
@@ -95,38 +100,38 @@ import org.json.JSONObject
             link()
         }
         FinanceEdit.Wish->{
-            field("title","想买什么");field("intended_on","期望日期（可选）",10);field("expected_amount","预计金额（可选）",27)
+            field("title","想买什么");field("intended_on","期望日期（可选）",10);field("expected_amount","预计金额（可选）",27,next=!d.reviewText("expected_amount").isNullOrBlank())
             if(!d.reviewText("expected_amount").isNullOrBlank())field("currency","原币（如 CNY）",3)
             choose("state","状态",states("planned","purchased","cancelled"));if(d.optString("state")=="purchased")link()
         }
         FinanceEdit.Card->{
-            field("name","卡名");field("merchant_name","商户（可选）");field("total_units","总次数",7);field("unit_label","单位",8)
+            field("name","卡名",next=true);field("merchant_name","商户（可选）",next=true);field("total_units","总次数",7,next=true);field("unit_label","单位",8)
             field("started_on","启用日期",10);field("expires_on","到期日（可选）",10);choose("state","状态",states("active","closed"));field("note","备注",2000)
         }
         FinanceEdit.Supply->{
             field("item_name","耗材名称");field("started_on","开始日期",10)
             choose("usage_state","使用阶段",mapOf("in_use" to "已开封","pending" to "待开封"))
             choose("quantity_unit","单位",mapOf("g" to "克","ml" to "毫升","count" to "计数"))
-            if(d.optString("quantity_unit")=="count")field("quantity_label","数量单位（如 卷）",16)
-            field("initial_quantity","初始数量（可选）",27);field("expected_daily_usage","预计每日用量（可选）",27)
+            if(d.optString("quantity_unit")=="count")field("quantity_label","数量单位（如 卷）",16,next=true)
+            field("initial_quantity","初始数量（可选）",27,next=true);field("expected_daily_usage","预计每日用量（可选）",27)
             choose("state","周期状态",states("active","completed","replenished","discarded"))
             if(d.optString("state")!="active"||d.has("ended_on"))field("ended_on","结束日期",10)
             if(d.optString("usage_state")=="in_use"){
                 choose("match_mode","扣减依据",mapOf("none" to "手工登记","exact_name" to "按摄入名称匹配")+
                     (if(d.optString("match_mode")=="food_ref")mapOf("food_ref" to "保留原食物关联") else emptyMap()))
-                if(d.optString("match_mode")=="exact_name")field("match_value","摄入的准确名称")
-                field("replenish_threshold","补货阈值（可选）",27);field("replenish_lead_days","补货提前天数（可选）",3)
+                if(d.optString("match_mode")=="exact_name")field("match_value","摄入的准确名称",next=true)
+                field("replenish_threshold","补货阈值（可选）",27,next=true);field("replenish_lead_days","补货提前天数（可选）",3)
                 ShadowCheckRow("启用补货提醒", d.optBoolean("reminder_enabled"), { m.change("reminder_enabled", it) }, enabled = can)
             }
             field("note","备注",2000)
         }
         FinanceEdit.Redeem,FinanceEdit.Use->{
             field("occurred_on","使用日期",10)
-            if(mode==FinanceEdit.Use)field("quantity","实际用量",27) else field("units","实际次数",7)
+            if(mode==FinanceEdit.Use)field("quantity","实际用量",27,next=true) else field("units","实际次数",7,next=true)
             field("note","备注",2000);if(d.has("use_id"))choose("state","这次使用",mapOf("active" to "有效","voided" to "撤销误记"))
         }
         FinanceEdit.Spec->{
-            field("product","同款商品名");field("pack_count","包装数",23);field("pack_size","每包净含量",23)
+            field("product","同款商品名",next=true);field("pack_count","包装数",23,next=true);field("pack_size","每包净含量",23)
             choose("unit","规格单位",mapOf("g" to "克","kg" to "千克","ml" to "毫升","L" to "升","件" to "件"))
             choose("price_basis","行价口径",mapOf("listed" to "标价","paid" to "实付"))
             if(d.optString("price_basis")!="paid")field("discount","已知该行优惠",27)

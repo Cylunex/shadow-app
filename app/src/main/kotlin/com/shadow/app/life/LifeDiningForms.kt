@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import androidx.compose.ui.text.input.ImeAction
 import com.shadow.app.ShadowDateField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -108,10 +109,11 @@ import java.time.LocalDate
     var error by remember { mutableStateOf<String?>(null) }
     var enqueued by rememberSaveable(draft.draftId) { mutableStateOf(false) }
     val editable = !busy && !draft.checking && !draft.observationError && draft.receipt==null && !enqueued
-    @Composable fun field(key:String,label:String,multi:Boolean=false,enabled:Boolean=editable){
+    @Composable fun field(key:String,label:String,multi:Boolean=false,enabled:Boolean=editable,next:Boolean=false){
         if (key in setOf("from", "to")) ShadowDateField(values.diningText(key), label, enabled) { set(key, it) }
         else ShadowTextField(values.diningText(key), { set(key, it) }, label = { Text(label) }, enabled = enabled,
             modifier = Modifier.fillMaxWidth(), singleLine = !multi,
+            imeAction = if (next) ImeAction.Next else ImeAction.Unspecified,
             keyboardOptions = KeyboardOptions(keyboardType = if (key in diningNutrients ||
                 key in setOf("quantity", "grams", "price", "perGrams", "stapleFee")) KeyboardType.Decimal else KeyboardType.Text))
     }
@@ -120,25 +122,26 @@ import java.time.LocalDate
     } }
     val tags=values.getJSONArray("groups").let{ a->List(a.length(),a::getString).toSet() }
     Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
-        field("merchant","门店",enabled=editable && row==null);field("dish","菜名",enabled=editable && (page!="prefEdit" || row==null))
+        field("merchant", "门店", enabled = editable && row == null, next = true)
+        field("dish", "菜名", enabled = editable && (page != "prefEdit" || row == null), next = true)
         if(page=="prefEdit"){
             field("source","来源",enabled=editable && row==null)
             options("preference",diningPreferences.filterKeys{it!="cleared" || row!=null})
             field("note","备注",true)
         }else{
-            field("stall","档口");field("aliases","别名（每行一个）",true);field("cooking","做法")
+            field("stall","档口",next=true);field("aliases","别名（每行一个）",true);field("cooking","做法")
             Text("食物类别");FlowRow{diningGroups.forEach{(key,label)->ShadowFilterChip(selected=key in tags,
                 onClick={set("groups",org.json.JSONArray((if(key in tags) tags-key else tags+key).toList()))},enabled=editable,label={Text(label)})}}
             options("staple", mapOf("" to "主食属性未填写","true" to "主食","false" to "非主食"))
             var portion by rememberSaveable { mutableStateOf(values.diningText("quantity").isNotEmpty()) }
             TextButton(onClick={portion=!portion}){Text(if(portion)"收起份量与营养" else "份量与营养")}
-            if(portion){field("quantity","每份数量");field("unit","单位");field("grams","克重");field("portionBasis","份量依据")
+            if(portion){field("quantity","每份数量",next=true);field("unit","单位",next=true);field("grams","克重",next=true);field("portionBasis","份量依据")
                 options("estimated",mapOf("false" to "实测","true" to "估算"))
-                diningNutrients.forEach{(key,label)->field(key,label)}}
+                diningNutrients.forEach { (key,label) -> field(key,label,next = key != diningNutrients.keys.last()) }}
             var price by rememberSaveable { mutableStateOf(false) }
             TextButton(onClick={price=!price}){Text(if(price)"收起档口价格" else "登记档口价格")}
             if(price){field("priceName","价目名称"); options("priceMode",mapOf("per_portion" to "按份","by_weight" to "按克"))
-                field("price","价格（元）");if(values.diningText("priceMode")=="by_weight")field("perGrams","每份克数")
+                field("price","价格（元）",next=true);if(values.diningText("priceMode")=="by_weight")field("perGrams","每份克数",next=true)
                 field("stapleFee","主食费（元）");field("from","生效日期");field("to","失效日期（当天起不适用）")}
             field("basis","资料或价格来源",true)
         }

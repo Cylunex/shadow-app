@@ -1,5 +1,8 @@
 package com.shadow.app
 
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import android.content.Intent
 import androidx.activity.result.contract.ActivityResultContracts
 import com.shadow.app.life.LocalLifeLaunch
@@ -504,7 +507,9 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
                         else "填写服务地址，通过浏览器登录你的统一账号。", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     ShadowTextField(address, { address = it }, label = { Text(if (direct) "Product API 根地址" else "服务地址") },
                         placeholder = { Text(if (direct) "https://example.com/shadow/api/" else "https://example.com/dsh/") },
-                        singleLine = true, modifier = Modifier.fillMaxWidth())
+                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                        imeAction = if (direct) ImeAction.Next else ImeAction.Done)
                 }
             }
             if (!direct) {
@@ -523,7 +528,8 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
                 item {
                     ShadowCard(padding = 16.dp) {
                         ShadowTextField(token, { token = it }, label = { Text(if (direct) "网关访问令牌" else "当前启动口令") },
-                            visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                            visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
                         Button(onClick = { vm.connect(address, token, direct); token = "" },
                             enabled = !state.connecting && !state.storageError && !state.bot.busy && address.isNotBlank() && token.isNotBlank(),
                             modifier = Modifier.fillMaxWidth()) { Text(if (state.connecting) "正在连接…" else "连接") }

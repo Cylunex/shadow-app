@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.shadow.app.ShadowTopAppBar
 
 import com.shadow.app.ShadowTextField
@@ -91,16 +93,18 @@ class LifeMoneyCorrectionActivity : ComponentActivity() {
 
 private fun LazyListScope.correctionForm(source: MoneyCorrectionRecord, model: LifeMoneyCorrectionModel) {
     val values = model.fields
-    fun input(key: String, label: String, limit: Int, multiline: Boolean = false, type: KeyboardType = KeyboardType.Text) {
+    fun input(key: String, label: String, limit: Int, multiline: Boolean = false, type: KeyboardType = KeyboardType.Text, next: Boolean = false) {
         item(key = key) {
             ShadowTextField(values.getValue(key), { if (it.length <= limit) model.field(key,it) },
                 Modifier.fillMaxWidth(), enabled = !model.busy, singleLine = !multiline, label = { Text(label) },
-                keyboardOptions = KeyboardOptions(keyboardType = type))
+                keyboardOptions = KeyboardOptions(keyboardType = type,
+                    capitalization = if (key == "currency") KeyboardCapitalization.Characters else KeyboardCapitalization.Unspecified),
+                imeAction = if (next) ImeAction.Next else ImeAction.Unspecified)
         }
     }
     item { Text("${lifeRecordLabel(source.type)} · 第 ${source.revision} 版",style = MaterialTheme.typography.titleMedium) }
     model.reloaded?.let { item { Text(it, color = MaterialTheme.colorScheme.primary) } }
-    input("amount","原币金额",25,type = KeyboardType.Decimal)
+    input("amount","原币金额",25,type = KeyboardType.Decimal,next=true)
     input("currency","币种",3)
     item {
         Text("交易日期 · ${source.zone.id}",style = MaterialTheme.typography.labelLarge)
@@ -112,7 +116,7 @@ private fun LazyListScope.correctionForm(source: MoneyCorrectionRecord, model: L
             onClick = { model.field("move_time",if (values["move_time"] == "yes") "" else "yes") },
             label = { Text("在新日期沿用 ${values["time"]}") }) }
     }
-    input("category","分类（选填）",80)
+    input("category","分类（选填）",80,next=true)
     input("counterparty","交易对方（选填）",200)
     item {
         var expanded by remember { mutableStateOf(false) }

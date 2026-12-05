@@ -8,6 +8,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -64,96 +66,198 @@ private class TravelMapMemory {
     var amapCamera: com.amap.api.maps.model.CameraPosition? = null
 }
 
-@Composable internal fun LifeTravelMap(layer:TravelLayer,onPin:(TravelPin)->Unit,onPoint:((TravelPoint)->Unit)?,online:Boolean=true){
+@Composable internal fun LifeTravelMap(
+    layer: TravelLayer, onPin: (TravelPin) -> Unit, onPoint: ((TravelPoint) -> Unit)?, online: Boolean = true,
+) {
+    val context = LocalContext.current
     val memory = remember(layer) { TravelMapMemory() }
-    var expanded by rememberSaveable{mutableStateOf(false)}
-    val state=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-    if(expanded)Dialog(onDismissRequest={expanded=false},properties=DialogProperties(usePlatformDefaultWidth=false,
-        securePolicy=androidx.compose.ui.window.SecureFlagPolicy.SecureOn)){
-        Surface(Modifier.fillMaxSize()){BoxWithConstraints(Modifier.safeDrawingPadding()){
-            val height=(maxHeight*0.73f).coerceAtLeast(180.dp)
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())){
-                TravelButton("收起地图"){expanded=false}
-                state.SaveableStateProvider("map"){TravelMapContent(memory,layer,onPin,onPoint,online,height)}
-            }
-        }}
-    }else Column{
-        TravelButton("展开地图"){expanded=true}
-        state.SaveableStateProvider("map"){TravelMapContent(memory,layer,onPin,onPoint,online,290.dp)}
+    val providers = travelProviders(online, BuildConfig.GOOGLE_MAPS_API_KEY, BuildConfig.AMAP_MAPS_API_KEY)
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var choice by rememberSaveable { mutableStateOf(TravelProvider.Offline.name) }
+    val provider = providers.firstOrNull { it.name == choice } ?: TravelProvider.Offline
+    var satellite by rememberSaveable { mutableStateOf(false) }
+    var places by rememberSaveable { mutableStateOf(true) }
+    var visits by rememberSaveable { mutableStateOf(true) }
+    var tracks by rememberSaveable { mutableStateOf(true) }
+    var plans by rememberSaveable { mutableStateOf(true) }
+    var split by rememberSaveable { mutableStateOf(false) }
+    var issue by remember { mutableStateOf<String?>(null) }
+    var consent by remember { mutableStateOf(false) }
+    var loadingRoute by remember { mutableStateOf(false) }
+    val filtered = remember(layer, places, visits, tracks, plans) { travelFilter(layer, places, visits, tracks, plans) }
+    val offlineState = if (provider == TravelProvider.Offline) rememberTravelOfflineMap(filtered) else null
+    val route = memory.roads.getOrNull(memory.roadIndex)
+    var loaded by remember(provider) { mutableStateOf(false) }
+    val unavailable = { issue = "${provider.label}暂时不可用，已返回离线地图。"; choice = TravelProvider.Offline.name }
+    val onlineView = when (provider) {
+        TravelProvider.Offline -> null
+        TravelProvider.Google -> rememberGoogleTravelMap(memory, filtered, satellite, route, onPin, onPoint, { loaded = true }, unavailable)
+        TravelProvider.Amap -> rememberAmapTravelMap(memory, filtered, satellite, onPin, onPoint, { loaded = true }, unavailable,
+            onInvalidCoordinate = { issue = "无法核对这个坐标，请换一个位置长按。" })
     }
-}
-@Composable private fun TravelMapContent(memory:TravelMapMemory,layer:TravelLayer,onPin:(TravelPin)->Unit,onPoint:((TravelPoint)->Unit)?,online:Boolean,height:Dp){
-    val ctx=LocalContext.current
-    val providers=travelProviders(online,BuildConfig.GOOGLE_MAPS_API_KEY,BuildConfig.AMAP_MAPS_API_KEY)
-    var choice by rememberSaveable{mutableStateOf(TravelProvider.Offline.name)}
-    val provider=providers.firstOrNull{it.name==choice}?:TravelProvider.Offline
-    var satellite by rememberSaveable{mutableStateOf(false)}
-    var places by rememberSaveable{mutableStateOf(true)};var visits by rememberSaveable{mutableStateOf(true)}
-    var tracks by rememberSaveable{mutableStateOf(true)};var plans by rememberSaveable{mutableStateOf(true)}
-    var issue by remember{mutableStateOf<String?>(null)}
-    var consent by remember{mutableStateOf(false)}
-    val filtered=remember(layer,places,visits,tracks,plans){travelFilter(layer,places,visits,tracks,plans)}
-    Column{
-        if(providers.size>1)TravelTabs(providers.associate{it.name to it.label},provider.name){selected->
-            if(selected==TravelProvider.Amap.name && !ctx.getSharedPreferences("shadow_travel",0).getBoolean("amap_consent_v1",false))consent=true
-            else {choice=selected;issue=null;consent=false}
+    LaunchedEffect(provider, loaded) {
+        if (provider != TravelProvider.Offline && !loaded) {
+            delay(12_000)
+            unavailable()
         }
-        if(consent){
-            Text("开启高德底图会启动高德地图 SDK，加载当前视野的地图。")
-            Row{TravelButton("高德隐私政策"){runCatching{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://lbs.amap.com/pages/privacy/")))}}
-                TravelButton("同意并打开"){ctx.getSharedPreferences("shadow_travel",0).edit().putBoolean("amap_consent_v1",true).apply()
-                    consent=false;issue=null;choice=TravelProvider.Amap.name};TravelButton("取消"){consent=false}}
+    }
+    val sections = remember(filtered.plans, split) {
+        if (split) filtered.plans.flatMap { it.zipWithNext { a, b -> listOf(a, b) } } else roadSections(filtered.plans)
+    }
+    fun selectSection(index: Int) {
+        memory.section = index
+        memory.request = 0
+        memory.roads = emptyList()
+    }
+    LaunchedEffect(sections) {
+        if (memory.section !in sections.indices) selectSection(0)
+    }
+    val currentSection = sections.getOrNull(memory.section)
+    LaunchedEffect(provider, loaded, currentSection, memory.request) {
+        loadingRoute = false
+        if (provider != TravelProvider.Google || !loaded || currentSection == null) return@LaunchedEffect
+        val request = memory.request
+        if (memory.cached == (currentSection to request) && memory.roads.isNotEmpty()) return@LaunchedEffect
+        memory.roads = emptyList()
+        memory.roadIndex = 0
+        if (request > 0) {
+            loadingRoute = true
+            issue = null
+            try {
+                memory.roads = requestTravelRoad(context, currentSection, BuildConfig.GOOGLE_MAPS_API_KEY)
+                memory.cached = currentSection to request
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { issue = "未取得驾车路线，仍显示原计划连线。" }
+            finally { loadingRoute = false }
         }
-        @OptIn(ExperimentalLayoutApi::class)
-        FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)){
-            if(layer.pins.any{it.kind=="place"})ShadowFilterChip(places,{places=!places},{Text("收藏地点")})
-            if(layer.pins.any{it.kind=="visit"})ShadowFilterChip(visits,{visits=!visits},{Text("实际到访")})
-            if(layer.tracks.isNotEmpty())ShadowFilterChip(tracks,{tracks=!tracks},{Text("实测轨迹")})
-            if(layer.plans.isNotEmpty())ShadowFilterChip(plans,{plans=!plans},{Text("计划路线")})
-            if(provider!=TravelProvider.Offline)ShadowFilterChip(satellite,{satellite=!satellite},{Text("卫星影像")})
-        }
-        issue?.let{Text(it)}
-        if(provider==TravelProvider.Offline)TravelOfflineMap(filtered,onPin,onPoint,height)
-        else key(provider){
-            var loaded by remember{mutableStateOf(false)}
-            val route=memory.roads.getOrNull(memory.roadIndex)
-            var loading by remember{mutableStateOf(false)}
-            var split by rememberSaveable{mutableStateOf(false)}
-            val sections=remember(filtered.plans,split){if(split)filtered.plans.flatMap{it.zipWithNext{a,b->listOf(a,b)}} else roadSections(filtered.plans)}
-            if(memory.section !in sections.indices && sections.isNotEmpty())LaunchedEffect(sections){memory.section=0;memory.request=0;memory.roads=emptyList()}
-            val unavailable={issue="${provider.label}暂时不可用，已返回离线地图。";choice=TravelProvider.Offline.name}
-            LaunchedEffect(loaded){if(!loaded){delay(12000);unavailable()}}
-            if(provider==TravelProvider.Google)GoogleTravelMap(memory,filtered,satellite,route,height,onPin,onPoint,{loaded=true},unavailable)
-            else AmapTravelMap(memory,filtered,satellite,height,onPin,{loaded=true},unavailable)
-            if(!loaded)Text("正在加载${provider.label}")
-            if(provider==TravelProvider.Google && loaded && sections.isNotEmpty()){
-                if(filtered.plans.any{it.size>2})ShadowFilterChip(split,{memory.section=0;memory.request=0;memory.roads=emptyList();split=!split},label={Text("逐站比较备选路线")})
-                if(sections.size>1)Row{TextButton(onClick={if(memory.section>0)memory.section--;memory.request=0;memory.roads=emptyList()},enabled=memory.section>0){Text("上一段")}
-                    Text("${memory.section+1} / ${sections.size}");TextButton(onClick={if(memory.section<sections.lastIndex)memory.section++;memory.request=0;memory.roads=emptyList()},enabled=memory.section<sections.lastIndex){Text("下一段")}}
-                Text("计划连线仅表示停留顺序。")
-                OutlinedButton(onClick={memory.request++},enabled=!loading){Text(if(loading)"正在获取路线" else "用 Google 计算本段驾车路线")}
-                val current=sections.getOrNull(memory.section)?:sections.first()
-                LaunchedEffect(current,memory.request){if(memory.cached == (current to memory.request) && memory.roads.isNotEmpty()) return@LaunchedEffect
-                    loading=false;memory.roads=emptyList();memory.roadIndex=0
-                    if(memory.request>0){
-                        loading=true;issue=null
-                        try{memory.roads=requestTravelRoad(ctx,current,BuildConfig.GOOGLE_MAPS_API_KEY);memory.cached=current to memory.request}
-                        catch(e:CancellationException){throw e}catch(_:Exception){issue="未取得驾车路线，仍显示原计划连线。"}finally{loading=false}
-                    }}
-                if(memory.roads.size>1)TravelTabs(memory.roads.indices.associate{it.toString() to if(it==0)"推荐路线" else "备选 $it"},memory.roadIndex.toString()){memory.roadIndex=it.toInt()}
-                route?.let{Text("驾车 · %.1f 公里 · 约 %d 分钟".format(it.meters/1000.0,(it.seconds+30)/60))}
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable fun Content(height: Dp, fullScreen: Boolean) {
+        Column {
+            if (providers.size > 1) TravelTabs(providers.associate { it.name to it.label }, provider.name) { selected ->
+                val needsConsent = selected == TravelProvider.Amap.name &&
+                    !context.getSharedPreferences("shadow_travel", 0).getBoolean("amap_consent_v1", false)
+                consent = needsConsent
+                if (!needsConsent) { choice = selected; issue = null }
+            }
+            if (consent) {
+                Text("开启高德底图会启动高德地图 SDK，加载当前视野的地图。")
+                FlowRow {
+                    TravelButton("高德隐私政策") {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://lbs.amap.com/pages/privacy/"))) }
+                    }
+                    TravelButton("同意并打开") {
+                        context.getSharedPreferences("shadow_travel", 0).edit().putBoolean("amap_consent_v1", true).apply()
+                        consent = false
+                        issue = null
+                        choice = TravelProvider.Amap.name
+                    }
+                    TravelButton("取消") { consent = false }
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (layer.pins.any { it.kind == "place" }) ShadowFilterChip(places, { places = !places }, { Text("收藏地点") })
+                if (layer.pins.any { it.kind == "visit" }) ShadowFilterChip(visits, { visits = !visits }, { Text("实际到访") })
+                if (layer.tracks.isNotEmpty()) ShadowFilterChip(tracks, { tracks = !tracks }, { Text("实测轨迹") })
+                if (layer.plans.isNotEmpty()) ShadowFilterChip(plans, { plans = !plans }, { Text("计划路线") })
+                if (provider != TravelProvider.Offline) ShadowFilterChip(satellite, { satellite = !satellite }, { Text("卫星影像") })
+            }
+            issue?.let { Text(it) }
+            if (offlineState != null) {
+                TravelOfflineMap(offlineState, filtered, onPin, onPoint, height, fullScreen)
+            } else {
+                onlineView?.let { view ->
+                    AndroidView(factory = { TravelMapFrame(it) }, modifier = Modifier.fillMaxWidth().height(height),
+                        update = { it.mount(view, fullScreen) }, onRelease = { it.removeAllViews() })
+                }
+                if (!loaded) Text("正在加载${provider.label}")
+                if (onPoint != null && loaded) Text("长按地图收藏该坐标。", style = MaterialTheme.typography.bodySmall)
+                if (provider == TravelProvider.Google && loaded && sections.isNotEmpty()) {
+                    if (filtered.plans.any { it.size > 2 }) ShadowFilterChip(split, { selectSection(0); split = !split },
+                        label = { Text("逐站比较备选路线") })
+                    if (sections.size > 1) Row {
+                        TextButton(onClick = { selectSection(memory.section - 1) }, enabled = memory.section > 0) { Text("上一段") }
+                        Text("${memory.section + 1} / ${sections.size}")
+                        TextButton(onClick = { selectSection(memory.section + 1) }, enabled = memory.section < sections.lastIndex) { Text("下一段") }
+                    }
+                    Text("计划连线仅表示停留顺序。")
+                    OutlinedButton(onClick = { memory.request++ }, enabled = !loadingRoute) {
+                        Text(if (loadingRoute) "正在获取路线" else "用 Google 计算本段驾车路线")
+                    }
+                    if (memory.roads.size > 1) TravelTabs(memory.roads.indices.associate {
+                        it.toString() to if (it == 0) "推荐路线" else "备选 $it"
+                    }, memory.roadIndex.toString()) { memory.roadIndex = it.toInt() }
+                    route?.let { Text("驾车 · %.1f 公里 · 约 %d 分钟".format(it.meters / 1000.0, (it.seconds + 30) / 60)) }
+                }
             }
         }
+    }
+
+    if (expanded) Dialog(onDismissRequest = { expanded = false }, properties = DialogProperties(
+        usePlatformDefaultWidth = false, securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn,
+    )) {
+        Surface(Modifier.fillMaxSize()) {
+            BoxWithConstraints(Modifier.safeDrawingPadding()) {
+                val height = (maxHeight * .73f).coerceAtLeast(180.dp)
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    TravelButton("收起地图") { expanded = false }
+                    Content(height, fullScreen = true)
+                }
+            }
+        }
+    }
+    Column {
+        TravelButton("展开地图") { expanded = true }
+        if (expanded) Spacer(Modifier.height(290.dp))
+        else Content(290.dp, fullScreen = false)
     }
 }
 
-private class TravelMapFrame(context:Context,view:View):FrameLayout(context){
-    init{addView(view,LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT))}
-    override fun dispatchTouchEvent(event:MotionEvent):Boolean{
-        if(event.actionMasked==MotionEvent.ACTION_DOWN)parent?.requestDisallowInterceptTouchEvent(true)
-        val result=super.dispatchTouchEvent(event)
-        if(event.actionMasked==MotionEvent.ACTION_UP||event.actionMasked==MotionEvent.ACTION_CANCEL)parent?.requestDisallowInterceptTouchEvent(false)
-        return result
+internal class TravelMapFrame(context: Context) : FrameLayout(context) {
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private var expanded = false
+    private var downX = 0f
+    private var downY = 0f
+    private var drag = TravelDrag.Undecided
+
+    fun mount(view: View, fullScreen: Boolean) {
+        expanded = fullScreen
+        if (view.parent === this) return
+        (view.parent as? ViewGroup)?.removeView(view)
+        removeAllViews()
+        addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
+        if (!disallowIntercept || drag == TravelDrag.Map) super.requestDisallowInterceptTouchEvent(disallowIntercept)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                drag = if (expanded) TravelDrag.Map else TravelDrag.Undecided
+                parent?.requestDisallowInterceptTouchEvent(expanded)
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE -> if (drag == TravelDrag.Undecided) {
+                drag = travelDrag(expanded, event.pointerCount, event.x - downX, event.y - downY, slop)
+                if (drag == TravelDrag.Map) parent?.requestDisallowInterceptTouchEvent(true)
+                if (drag == TravelDrag.Page) {
+                    val cancel = MotionEvent.obtain(event)
+                    try {
+                        cancel.action = MotionEvent.ACTION_CANCEL
+                        super.dispatchTouchEvent(cancel)
+                    } finally { cancel.recycle() }
+                }
+            }
+        }
+        val handled = drag != TravelDrag.Page && super.dispatchTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            parent?.requestDisallowInterceptTouchEvent(false)
+        }
+        return handled
     }
 }
 @Composable private fun TravelMapLifecycle(view:View,resume:()->Unit,pause:()->Unit,destroy:()->Unit){
@@ -170,17 +274,17 @@ private class TravelMapFrame(context:Context,view:View):FrameLayout(context){
     }
 }
 private fun fittingPoints(layer:TravelLayer)=layer.pins.map{it.point}+layer.tracks.flatten()+layer.plans.flatten()
-@Composable private fun GoogleTravelMap(memory:TravelMapMemory,layer:TravelLayer,satellite:Boolean,route:TravelRoad?,height:Dp,pin:(TravelPin)->Unit,point:((TravelPoint)->Unit)?,
-    loaded:()->Unit,failed:()->Unit){
+@Composable private fun rememberGoogleTravelMap(memory:TravelMapMemory,layer:TravelLayer,satellite:Boolean,route:TravelRoad?,pin:(TravelPin)->Unit,point:((TravelPoint)->Unit)?,
+    loaded:()->Unit,failed:()->Unit): View? {
     val ctx=LocalContext.current
     val view=remember { runCatching{MapView(ctx).apply{onCreate(Bundle())}}.getOrNull() }
-    if(view==null){LaunchedEffect(Unit){failed()};return}
+    if(view==null){LaunchedEffect(Unit){failed()};return null}
     TravelMapLifecycle(view,view::onResume,view::onPause,view::onDestroy)
-    AndroidView(factory={TravelMapFrame(ctx,view)},modifier=Modifier.fillMaxWidth().height(height))
     var map by remember{mutableStateOf<GoogleMap?>(null)}
     val onPin by rememberUpdatedState(pin);val onPoint by rememberUpdatedState(point)
+    val onLoaded by rememberUpdatedState(loaded)
     DisposableEffect(view){var active=true
-        view.getMapAsync{if(active){map=it;it.setOnMapLoadedCallback{if(active)loaded()}}}
+        view.getMapAsync{if(active){map=it;it.setOnMapLoadedCallback{if(active)onLoaded()}}}
         onDispose{active=false}
     }
     DisposableEffect(map) { val active = map; onDispose { active?.cameraPosition?.let { memory.googleCamera = it } } }
@@ -208,8 +312,13 @@ private fun fittingPoints(layer:TravelLayer)=layer.pins.map{it.point}+layer.trac
             }
         }catch(_:RuntimeException){failed()}
     }
+    return view
 }
-@Composable private fun AmapTravelMap(memory:TravelMapMemory,layer:TravelLayer,satellite:Boolean,height:Dp,onPin:(TravelPin)->Unit,loaded:()->Unit,failed:()->Unit){
+
+@Composable private fun rememberAmapTravelMap(
+    memory: TravelMapMemory, layer: TravelLayer, satellite: Boolean, onPin: (TravelPin) -> Unit,
+    onPoint: ((TravelPoint) -> Unit)?, loaded: () -> Unit, failed: () -> Unit, onInvalidCoordinate: () -> Unit,
+): View? {
     val ctx=LocalContext.current
     val view=remember{
         runCatching{
@@ -217,12 +326,14 @@ private fun fittingPoints(layer:TravelLayer)=layer.pins.map{it.point}+layer.trac
             TextureMapView(ctx).apply{onCreate(Bundle())}
         }.getOrNull()
     }
-    if(view==null){LaunchedEffect(Unit){failed()};return}
+    if(view==null){LaunchedEffect(Unit){failed()};return null}
     TravelMapLifecycle(view,view::onResume,view::onPause,view::onDestroy)
-    AndroidView(factory={TravelMapFrame(ctx,view)},modifier=Modifier.fillMaxWidth().height(height))
     val click by rememberUpdatedState(onPin)
+    val pick by rememberUpdatedState(onPoint)
+    val reportInvalid by rememberUpdatedState(onInvalidCoordinate)
+    val onLoaded by rememberUpdatedState(loaded)
     var fit by remember{mutableStateOf(true)}
-    DisposableEffect(view){var active=true;view.map?.setOnMapLoadedListener{if(active)loaded()};onDispose{active=false;view.map?.cameraPosition?.let { memory.amapCamera = it }}}
+    DisposableEffect(view){var active=true;view.map?.setOnMapLoadedListener{if(active)onLoaded()};onDispose{active=false;view.map?.cameraPosition?.let { memory.amapCamera = it }}}
     LaunchedEffect(view,layer,satellite){
         try{
             val m=requireNotNull(view.map)
@@ -233,6 +344,15 @@ private fun fittingPoints(layer:TravelLayer)=layer.pins.map{it.point}+layer.trac
             fun draw(lines:List<List<TravelPoint>>,color:Int){for(line in lines)if(line.size>1)m.addPolyline(ALine().addAll(line.map(::coord)).color(color).width(6f))}
             draw(layer.plans,0xff906fa1.toInt());draw(layer.tracks,0xff00777e.toInt())
             m.setOnMarkerClickListener{marker->(marker.getObject() as? TravelPin)?.let(click);true}
+            m.setOnMapLongClickListener { point ->
+                pick?.let { save ->
+                    val projected = TravelPoint(point.latitude, point.longitude)
+                    val gps = runCatching { travelGpsPoint(projected) { candidate ->
+                        coord(candidate).let { TravelPoint(it.latitude, it.longitude) }
+                    } }.getOrNull()
+                    if (gps != null) save(gps) else reportInvalid()
+                }
+            }
             val points=fittingPoints(layer).distinct()
             if(fit&&points.isNotEmpty()){
                 val bounds=ABounds.builder();points.forEach{bounds.include(coord(it))}
@@ -241,4 +361,5 @@ private fun fittingPoints(layer:TravelLayer)=layer.pins.map{it.point}+layer.trac
             }
         }catch(_:RuntimeException){failed()}
     }
+    return view
 }

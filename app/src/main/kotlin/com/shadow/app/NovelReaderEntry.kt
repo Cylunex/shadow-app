@@ -38,6 +38,33 @@ import com.shadow.bot.NovelText
 import com.shadow.bot.ProjectDirectory
 import com.shadow.bot.ResourceRef
 import com.shadow.bot.provides
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+private data class NovelPageRequest(val edition: String, val chapter: String, val part: Int, val hash: String?)
+private data class NovelPage(val request: NovelPageRequest, val body: NovelText, val blocks: List<IntRange>)
+
+// Bound layout work even when a chapter contains a single line or millions of tiny paragraphs.
+internal suspend fun novelTextBlocks(text: String): List<IntRange> {
+    val task = currentCoroutineContext()
+    return buildList {
+        var start = 0
+        while (start < text.length) {
+            task.ensureActive()
+            var end = minOf(text.length, start + 900)
+            if (end < text.length) {
+                val newline = (end - 1 downTo start + 600).firstOrNull { text[it] == '\n' }
+                if (newline != null) end = newline + 1
+                else if ((text[end - 1] == '\r' && text[end] == '\n') ||
+                    (Character.isHighSurrogate(text[end - 1]) && Character.isLowSurrogate(text[end]))) end--
+            }
+            add(start until end)
+            start = end
+        }
+    }
+}
 
 @Composable internal fun NovelReaderEntry(state: ScreenState, vm: BotViewModel, ref: ResourceRef, title: String) {
     val directory = state.bot.projectDirectory ?: return
@@ -67,7 +94,6 @@ import com.shadow.bot.provides
     var hash by rememberSaveable { mutableStateOf<String?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     val directoryScroll = key(offset) { rememberLazyListState() }
-    val bodyScroll = key(chapter, part) { rememberLazyListState() }
     fun select(id: String?) {
         chapter = id
         part = 0
@@ -79,18 +105,29 @@ import com.shadow.bot.provides
     val selected = chapter
     val edition = version
     val catalogOffset = offset
-    val readingPart = part
-    val expectedHash = hash
     val inDirectory = selected == null || edition == null
     val index = if (inDirectory && readable) {
         readDomainData(directory, listOf(edition, catalogOffset), revision, true) { contents(edition, catalogOffset) }
     } else null
-    val chapterRead = if (selected != null && edition != null && readable) {
-        readDomainData(directory, listOf(edition, selected, readingPart, expectedHash), revision, true) {
-            body(edition, selected, readingPart, expectedHash)
+    val request = if (selected != null && edition != null) NovelPageRequest(edition, selected, part, hash) else null
+    val chapterRead = if (request != null && readable) {
+        readDomainData(directory, request, revision, true) {
+            val text = body(request.edition, request.chapter, request.part, request.hash)
+            NovelPage(request, text, withContext(Dispatchers.Default) { novelTextBlocks(text.text) })
         }
     } else null
-    val current = chapterRead?.value
+    val loaded = chapterRead?.value
+    val readablePage = readable && !inDirectory && chapterRead?.status !in setOf(401, 403, 404, 409, 410)
+    var previousPage by remember(directory.connectionId, directory.generation, directory.epoch) { mutableStateOf<NovelPage?>(null) }
+    SideEffect {
+        if (!readablePage) previousPage = null
+        else if (loaded != null) previousPage = loaded
+    }
+    val page = if (readablePage) loaded ?: previousPage else null
+    val current = page?.body
+    val canTurn = readablePage && loaded != null && chapterRead.error == null
+    val scrollRequest = page?.request ?: request
+    val bodyScroll = key(scrollRequest?.chapter, scrollRequest?.part) { rememberLazyListState() }
     val scroll = key(inDirectory) { TopAppBarDefaults.pinnedScrollBehavior() }
 
     Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false,
@@ -116,9 +153,9 @@ import com.shadow.bot.provides
                     }
                 }, scrollBehavior = scroll, actions = {
                     if (current != null && current.parts > 1 && (current.previous != null || current.next != null)) {
-                        var menu by remember(current.title, current.hash) { mutableStateOf(false) }
+                        var menu by remember(page.request, canTurn) { mutableStateOf(false) }
                         Box {
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "跳转章节") }
+                            IconButton(onClick = { menu = true }, enabled = canTurn) { Icon(Icons.Outlined.MoreVert, "跳转章节") }
                             DropdownMenu(menu, onDismissRequest = { menu = false }) {
                                 current.previous?.let { id ->
                                     DropdownMenuItem(text = { Text("上一章") }, onClick = { menu = false; select(id) })
@@ -139,15 +176,21 @@ import com.shadow.bot.provides
                         previous = if (offset > 0) ({ version = entries.version; offset = (offset - 40).coerceAtLeast(0) }) else null,
                         next = entries.next?.let { next -> { version = entries.version; offset = next } })
                 } else if (current != null && (current.parts > 1 || current.previous != null || current.next != null)) {
-                    val hasEarlierPart = part > 0
-                    val hasLaterPart = part + 1 < current.parts
-                    ReaderPager(if (current.parts > 1) "正文 ${part + 1} / ${current.parts}" else "",
+                    val hasEarlierPart = current.part > 0
+                    val hasLaterPart = current.part + 1 < current.parts
+                    ReaderPager(if (current.parts > 1) "正文 ${current.part + 1} / ${current.parts}" else "",
                         previousLabel = if (hasEarlierPart) "上页正文" else "上一章",
                         nextLabel = if (hasLaterPart) "下页正文" else "下一章",
-                        previous = if (hasEarlierPart) ({ hash = current.hash; part-- })
-                            else current.previous?.let { previous -> { select(previous) } },
-                        next = if (hasLaterPart) ({ hash = current.hash; part++ })
-                            else current.next?.let { next -> { select(next) } })
+                        previous = when {
+                            !canTurn -> null
+                            hasEarlierPart -> ({ hash = current.hash; part-- })
+                            else -> current.previous?.let { previous -> { select(previous) } }
+                        },
+                        next = when {
+                            !canTurn -> null
+                            hasLaterPart -> ({ hash = current.hash; part++ })
+                            else -> current.next?.let { next -> { select(next) } }
+                        })
                 }
             },
         ) { padding ->
@@ -179,14 +222,26 @@ import com.shadow.bot.provides
                             }
                         }
                         current != null -> {
-                            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = bodyScroll,
-                                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 28.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                item { Text(current.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall) }
-                                item {
-                                    SelectionContainer {
-                                        Text(current.text.ifEmpty { "本章暂无正文。" },
-                                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp, lineHeight = 32.sp))
+                            if (!canTurn && chapterRead != null) {
+                                Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) { ReaderStatus(chapterRead) { revision++ } }
+                            }
+                            val style = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp, lineHeight = 32.sp)
+                            key(page.request.chapter, current.part, current.hash) {
+                                SelectionContainer(Modifier.weight(1f)) {
+                                    LazyColumn(Modifier.fillMaxSize(), state = bodyScroll,
+                                        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 28.dp)) {
+                                        item("title") {
+                                            Text(current.title, Modifier.padding(bottom = 16.dp).semantics { heading() },
+                                                style = MaterialTheme.typography.headlineSmall)
+                                        }
+                                        if (page.blocks.isEmpty()) item("empty") { Text("本章暂无正文。", style = style) }
+                                        items(page.blocks, key = { it.first }) { block ->
+                                            val text = remember(current.text, block) { current.text.substring(block) }
+                                            val line = if (block.last < current.text.lastIndex && text.endsWith('\n')) {
+                                                text.dropLast(1).removeSuffix("\r")
+                                            } else text
+                                            Text(line, style = style)
+                                        }
                                     }
                                 }
                             }

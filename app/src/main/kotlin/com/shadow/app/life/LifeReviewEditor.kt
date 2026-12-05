@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import androidx.compose.ui.text.input.ImeAction
 import com.shadow.app.ShadowCheckRow
 import com.shadow.app.ShadowDateField
 import com.shadow.app.ShadowLocalDateTimeField
@@ -31,14 +32,14 @@ import java.time.format.DateTimeFormatter
 @Composable internal fun ReviewEditor(model:LifeReviewModel,store:LifeReviewStore) {
     val mode=requireNotNull(model.edit); val d=requireNotNull(model.draft)
     val editable=!model.frozen && !model.busy
-    @Composable fun field(key:String,label:String,max:Int=200,single:Boolean=true) {
+    @Composable fun field(key:String,label:String,max:Int=200,single:Boolean=true,next:Boolean=false) {
         val value = if (d.isNull(key)) "" else d.optString(key)
         val change: (String) -> Unit = { model.change { form -> form.put(key, it.take(max)) } }
         when (key) {
             "from_on", "to_on", "occurred_on", "tested_on", "started_on", "ended_on" ->
                 ShadowDateField(value, label, editable, change = change)
             else -> ShadowTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) },
-                singleLine = single, enabled = editable,
+                singleLine = single, enabled = editable, imeAction = if (next) ImeAction.Next else ImeAction.Unspecified,
                 keyboardOptions = KeyboardOptions(keyboardType = if (key == "page") KeyboardType.Number else KeyboardType.Text))
         }
     }
@@ -102,7 +103,7 @@ import java.time.format.DateTimeFormatter
             ReviewRow(d.reviewText("report_title") ?: "选择报告原件",d.reviewText("report_revision")?.let{"第 $it 版"}.orEmpty()) { if(editable) picking=!picking }
             if(picking) ReportPicker(store) { r -> model.change { it.put("report_id",r.getString("id")).put("report_revision",r.getInt("revision")).put("report_title",r.getString("title")) };picking=false }
             field("page","报告页码",8);field("tested_on","检验日期",10)
-            field("raw_name","指标原名");field("value","报告原文结果");field("unit","原单位（可选）");field("reference","参考范围（可选）")
+            field("raw_name","指标原名",next=true);field("value","报告原文结果",next=true);field("unit","原单位（可选）",next=true);field("reference","参考范围（可选）")
         }
         ReviewEdit.Episode -> {
             field("title","不适名称")

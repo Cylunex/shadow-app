@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.shadow.app.fileTypeTitle
 import androidx.compose.foundation.background
@@ -337,12 +340,13 @@ private fun LibraryWriteForm(
         item { Text("修订 ${draft.revision}", style = MaterialTheme.typography.labelMedium) }
         draft.pdf?.let { item { Text("原件第 ${it.page} / ${draft.pages} 页") } }
         if (draft.action == LibraryAction.Revise) {
-            item { ShadowTextField(draft.title, { change(draft.copy(title = it)) }, Modifier.fillMaxWidth(), label = { Text("标题") }, singleLine = true) }
+            item { ShadowTextField(draft.title, { change(draft.copy(title = it)) }, Modifier.fillMaxWidth(), label = { Text("标题") }, singleLine = true, imeAction = ImeAction.Next) }
             item { ShadowTextField(draft.text, { change(draft.copy(text = it)) }, Modifier.fillMaxWidth(), label = { Text("正文") }, minLines = 4, maxLines = 12) }
             item { ShadowTextField(draft.category.orEmpty(),{change(draft.copy(category=it.take(80)))},Modifier.fillMaxWidth(),label={Text("分类")},singleLine=true) }
             item { ShadowDateField(draft.documentDate.orEmpty(), "资料日期（可选）") { change(draft.copy(documentDate = it)) } }
             item { ShadowTextField(draft.tagLines.orEmpty(),{change(draft.copy(tagLines=it.take(1980)))},Modifier.fillMaxWidth(),label={Text("标签（每行一个）")},maxLines=5) }
-            item { ShadowTextField(draft.url, { change(draft.copy(url = it)) }, Modifier.fillMaxWidth(), label = { Text("链接") }, singleLine = true) }
+            item { ShadowTextField(draft.url, { change(draft.copy(url = it)) }, Modifier.fillMaxWidth(), label = { Text("链接") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), imeAction = ImeAction.Next) }
         }
         if (draft.action != LibraryAction.Position) item { ShadowTextField(draft.note, { change(draft.copy(note = it)) }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 8,
             label = { Text(if (draft.action == LibraryAction.Revise) "修订说明（选填）" else "笔记内容") }) }

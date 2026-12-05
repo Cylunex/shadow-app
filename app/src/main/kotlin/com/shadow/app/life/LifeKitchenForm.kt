@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import androidx.compose.ui.text.input.ImeAction
 import com.shadow.app.ShadowCheckRow
 import com.shadow.app.ShadowDateField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -20,12 +21,15 @@ import java.time.LocalDate
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun KitchenForm(model: LifeKitchenModel, draft: KitchenDraft) {
     val change = { key: String, value: String -> model.change(draft.field(key,value)) }
-    val field: @Composable (String,String) -> Unit = { key,label ->
+    @Composable fun field(key: String, label: String, next: Boolean = false) {
         ShadowTextField(value = draft.value(key),onValueChange = { change(key,it) },modifier = Modifier.fillMaxWidth(),
             label = { Text(label) }, singleLine = key != "instructions" && key != "note",
             maxLines = if (key == "instructions") 7 else if (key == "note") 3 else 1,
-            keyboardOptions = KeyboardOptions(keyboardType = if (key in setOf("portions", "qty", "servings", "ingredientQty"))
-                KeyboardType.Decimal else KeyboardType.Text))
+            keyboardOptions = KeyboardOptions(keyboardType = when (key) {
+                "portions", "qty", "servings", "ingredientQty" -> KeyboardType.Decimal
+                "url" -> KeyboardType.Uri
+                else -> KeyboardType.Text
+            }), imeAction = if (next) ImeAction.Next else ImeAction.Unspecified)
     }
     val adding = draft.action == KitchenAction.Build || draft.action == KitchenAction.Recipe
     var choices by remember { mutableStateOf(false) }
@@ -56,7 +60,7 @@ import java.time.LocalDate
                     }
                 }
                 if (draft.value("recipe").isNotBlank()) item { TextButton(onClick = { model.change(draft.field("recipe","").field("recipeRevision","")) }) { Text("解除食谱关联") } }
-                item { field("entryTitle","计划菜品") }
+                item { field("entryTitle","计划菜品",next=true) }
                 item { field("portions","计划份数") }
                 item { OutlinedButton(onClick = model::addEntry) { Text("加入餐单") } }
             }
@@ -67,11 +71,11 @@ import java.time.LocalDate
                 item { Text("额外购物项",style = MaterialTheme.typography.titleMedium) }
             }
             KitchenAction.Stock -> {
-                item { field("title","食材名称") }; item { field("qty","库存数量") }; item { field("unit","单位") }
+                item { field("title","食材名称",next=true) }; item { field("qty","库存数量",next=true) }; item { field("unit","单位") }
                 item { ShadowDateField(draft.value("expires"), "到期日（可选）") { change("expires", it) } }; item { field("note","批次备注（选填）") }
             }
             KitchenAction.Recipe -> {
-                item { field("title","食谱名称") }; item { field("servings","基准份数") }
+                item { field("title","食谱名称",next=true) }; item { field("servings","基准份数") }
                 if (draft.baseId == null) item { RecipeImportBox(draft,model::change) }
                 else {
                     item { ImportChoice("食谱状态",draft.value("state"),mapOf("active" to "使用中","archived" to "归档")) { change("state",it) } }
@@ -88,8 +92,8 @@ import java.time.LocalDate
                     TextButton(onClick = { model.change(draft.copy(ingredients = draft.ingredients.filterIndexed { i,_ -> i != index })) }) { Text("移除") }
                 }
             }
-            item { field("ingredient",if (draft.action == KitchenAction.Build) "购买品名" else "食材名称") }
-            item { field("ingredientQty","数量（选填）") }; item { field("ingredientUnit","单位（随数量填写）") }
+            item { field("ingredient",if (draft.action == KitchenAction.Build) "购买品名" else "食材名称",next=true) }
+            item { field("ingredientQty","数量（选填）",next=true) }; item { field("ingredientUnit","单位（随数量填写）") }
             item { OutlinedButton(onClick = model::addIngredient) { Text(if (draft.action == KitchenAction.Build) "加入购物项" else "加入食材") } }
         }
         if (draft.action == KitchenAction.Recipe) { item { field("instructions","做法（选填）") }; item { field("url","来源链接（选填）") } }

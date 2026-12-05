@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import androidx.compose.ui.text.input.ImeAction
 import com.shadow.app.ShadowTimeField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -455,9 +456,10 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
 @Composable private fun CaptureForm(model:LifeCaptureModel,action:CaptureEdit){
     val f=model.fields
     fun set(key:String,value:Any){model.set(JSONObject(f.toString()).put(key,value))}
-    @Composable fun field(key:String,label:String,enabled:Boolean=true){
+    @Composable fun field(key:String,label:String,enabled:Boolean=true,next:Boolean=false){
         ShadowTextField(if (f.isNull(key)) "" else f.optString(key), { set(key, it) }, Modifier.fillMaxWidth(),
-            enabled = enabled, label = { Text(label) },
+            enabled = enabled && !model.busy, label = { Text(label) }, singleLine = key != "text",
+            imeAction = if (next) ImeAction.Next else ImeAction.Unspecified,
             keyboardOptions = KeyboardOptions(keyboardType = if (key in setOf("minutes", "daily_audio_minutes",
                 "daily_screenshots", "audio_keep_days", "screen_keep_days")) KeyboardType.Number else KeyboardType.Text))
     }
@@ -499,7 +501,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             }
             CaptureEdit.Goal->item{
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    field("title","目标名称");field("minutes","目标分钟数")
+                    field("title","目标名称",next=true);field("minutes","目标分钟数")
                     TravelTabs(mapOf("day" to "每天","week" to "每周"),f.getString("period")){set("period",it)}
                     TravelTabs(mapOf("at_least" to "至少","at_most" to "最多"),f.getString("direction")){set("direction",it)}
                     TravelTabs(mapOf("" to "所有行为")+behaviors,f.travelText("behavior").orEmpty()){set("behavior",it)}
@@ -519,8 +521,8 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             CaptureEdit.Policy->item{
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     toggle("process_recordings","处理录音");toggle("process_screenshots","处理截图")
-                    field("daily_audio_minutes","每日录音额度（分钟）");field("daily_screenshots","每日截图额度（张）")
-                    field("audio_keep_days","原音保留天数（留空长期保留）");field("screen_keep_days","屏幕材料保留天数（留空长期保留）")
+                    field("daily_audio_minutes","每日录音额度（分钟）",next=true);field("daily_screenshots","每日截图额度（张）",next=true)
+                    field("audio_keep_days","原音保留天数（留空长期保留）",next=true);field("screen_keep_days","屏幕材料保留天数（留空长期保留）")
                     Text("缩短期限后，已转写原音和未保护的屏幕材料可能在下次清理时删除。")
                 }
             }

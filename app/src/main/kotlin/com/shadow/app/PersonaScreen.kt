@@ -1,5 +1,6 @@
 package com.shadow.app
 
+import androidx.compose.ui.text.input.ImeAction
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -97,9 +98,9 @@ import com.shadow.bot.*
             ShadowCard(padding = 16.dp) {
                 Text("人设设定", style = MaterialTheme.typography.titleMedium)
                 ShadowTextField(card.name, { value -> update { it.copy(name = value.take(60)) } }, enabled = !busy,
-                    label = { Text("人设卡名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    label = { Text("人设卡名称") }, singleLine = true, imeAction = ImeAction.Next, modifier = Modifier.fillMaxWidth())
                 ShadowTextField(card.displayName, { value -> update { it.copy(displayName = value.take(100)) } }, enabled = !busy,
-                    label = { Text("显示名字") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    label = { Text("显示名字") }, singleLine = true, imeAction = ImeAction.Next, modifier = Modifier.fillMaxWidth())
                 ShadowTextField(card.instructions, { value -> update { it.copy(instructions = value.take(12000)) } }, enabled = !busy,
                     label = { Text("性格、表达与轻量角色设定") }, supportingText = { Text("${card.instructions.length} / 12000") },
                     minLines = 4, maxLines = 8, modifier = Modifier.fillMaxWidth())

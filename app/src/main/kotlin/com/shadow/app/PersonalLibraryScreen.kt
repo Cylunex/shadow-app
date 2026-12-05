@@ -1,5 +1,10 @@
 package com.shadow.app
 
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
@@ -256,12 +261,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 
 @Composable private fun PersonalNoteEditor(draft: LibraryEditor, busy: Boolean, onChange: (LibraryEditor) -> Unit) {
     val note = draft.note
+    val bodyFocus = remember { FocusRequester() }
     val colors = MaterialTheme.colorScheme
     val titleStyle = MaterialTheme.typography.headlineMedium.copy(color = colors.onBackground, fontWeight = FontWeight.SemiBold)
     val bodyStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onBackground)
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         BasicTextField(note.title, { if (it.length <= PersonalLibraryFile.maxTitle) onChange(draft.copy(note = note.copy(title = it))) },
             enabled = !busy, singleLine = true, textStyle = titleStyle, cursorBrush = SolidColor(colors.primary),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            keyboardActions = KeyboardActions(onNext = { bodyFocus.requestFocus() }),
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "标题" }, decorationBox = { input ->
                 Box {
                     if (note.title.isEmpty()) Text("标题", style = titleStyle, color = colors.onSurfaceVariant)
@@ -271,7 +279,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
         HorizontalDivider(thickness = .5.dp, color = colors.outlineVariant)
         BasicTextField(note.body, { if (it.length <= PersonalLibraryFile.maxBody) onChange(draft.copy(note = note.copy(body = it))) },
             enabled = !busy, textStyle = bodyStyle, cursorBrush = SolidColor(colors.primary),
-            modifier = Modifier.fillMaxWidth().weight(1f).semantics { contentDescription = "正文" }, decorationBox = { input ->
+            modifier = Modifier.fillMaxWidth().weight(1f).focusRequester(bodyFocus).semantics { contentDescription = "正文" }, decorationBox = { input ->
                 Box {
                     if (note.body.isEmpty()) Text("正文", style = bodyStyle, color = colors.onSurfaceVariant)
                     input()

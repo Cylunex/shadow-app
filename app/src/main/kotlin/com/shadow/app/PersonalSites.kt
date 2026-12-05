@@ -1,5 +1,6 @@
 package com.shadow.app
 
+import androidx.compose.ui.text.input.ImeAction
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -86,7 +87,7 @@ internal fun openPersonalSite(context: Context, address: URI, onError: (String) 
         AlertDialog(onDismissRequest = { if (!saving) editing = false }, title = { Text("添加站点") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ShadowTextField(title, { title = it.take(PersonalLibraryFile.maxTitle) }, enabled = !saving,
-                    label = { Text("站点名称") }, singleLine = true)
+                    label = { Text("站点名称") }, singleLine = true, imeAction = ImeAction.Next)
                 ShadowTextField(url, { url = it }, enabled = !saving, label = { Text("网址") },
                     placeholder = { Text("https://example.com") }, singleLine = true,
                     isError = url.isNotBlank() && address == null,

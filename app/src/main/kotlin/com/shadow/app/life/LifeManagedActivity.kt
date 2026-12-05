@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import androidx.compose.ui.text.input.ImeAction
 import com.shadow.app.ShadowDateField
 import com.shadow.app.ShadowTimeField
 
@@ -304,9 +305,10 @@ internal fun LazyListScope.managedProject(row: JSONObject, begin: (ManagedEdit, 
 
 private fun LazyListScope.managedForm(edit: ManagedEdit, fields: Map<String,String>, busy: Boolean,
     change: (String,String) -> Unit, save: () -> Unit, owner: ProductSession) {
-    fun textField(key: String, label: String, max: Int, multiline: Boolean = false) {
+    fun textField(key: String, label: String, max: Int, multiline: Boolean = false, next: Boolean = false) {
         item(key) { ShadowTextField(fields[key].orEmpty(), { if (it.length <= max) change(key,it) }, Modifier.fillMaxWidth(),
-            label = { Text(label) }, singleLine = !multiline, minLines = if (multiline) 2 else 1, enabled = !busy) }
+            label = { Text(label) }, singleLine = !multiline, minLines = if (multiline) 2 else 1, enabled = !busy,
+            imeAction = if (next) ImeAction.Next else ImeAction.Unspecified) }
     }
     fun dateField(key: String, label: String) {
         item(key) { LifeDateField(fields[key].orEmpty(),label,!busy) { change(key,it) } }
@@ -316,8 +318,8 @@ private fun LazyListScope.managedForm(edit: ManagedEdit, fields: Map<String,Stri
     }
     when (edit) {
         ManagedEdit.Item -> {
-            textField("name","物品名称",200)
-            textField("location","存放位置",200)
+            textField("name","物品名称",200,next=true)
+            textField("location","存放位置",200,next=true)
             textField("path","分层位置（每行一层）",410,true)
             dateField("started_on","购入或开始日期")
             dateField("return_by","可退至")
@@ -330,7 +332,7 @@ private fun LazyListScope.managedForm(edit: ManagedEdit, fields: Map<String,Stri
             textField("note","事件说明",2000,true)
         }
         ManagedEdit.Project -> {
-            textField("title","项目名称",200)
+            textField("title","项目名称",200,next=true)
             textField("goal","项目目标",2000,true)
             choices("state","项目状态",projectStates)
             dateField("starts_on","开始日期")

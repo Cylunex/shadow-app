@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import androidx.compose.ui.text.input.ImeAction
 import com.shadow.app.ShadowCheckRow
 import com.shadow.app.ShadowLocalDateTimeField
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -134,7 +135,11 @@ class LifeReservationActivity : ComponentActivity() {
                                     ShadowLocalDateTimeField(form.optString(key), label.removeSuffix("时间"),
                                         enabled = active, zone = current.zone, chooseOffset = true) { model.change(key, it) }
                                 }
-                                for ((key,label) in reservationFields) item { ReservationText(label,form,key,active) { model.change(key,it) } }
+                                for ((key,label) in reservationFields) item {
+                                    ReservationText(label, form, key, active, next = key != reservationFields.keys.last()) {
+                                        model.change(key,it)
+                                    }
+                                }
                                 if (row == null) {
                                     item { ShadowCheckRow("同时记录已实际支付的票价", form.optBoolean("hasFare"), { model.change("hasFare", it) }, enabled = active) }
                                     if (form.optBoolean("hasFare")) {
@@ -168,7 +173,8 @@ class LifeReservationActivity : ComponentActivity() {
         }
     }
 }
-@Composable private fun ReservationText(label:String,form:JSONObject,key:String,active:Boolean,money:Boolean=false,change:(String)->Unit) {
+@Composable private fun ReservationText(label:String,form:JSONObject,key:String,active:Boolean,money:Boolean=false,next:Boolean=false,change:(String)->Unit) {
     ShadowTextField(form.optString(key),change,Modifier.fillMaxWidth(),enabled=active,singleLine=true,label={Text(label)},
-        keyboardOptions = KeyboardOptions(keyboardType = if (money) KeyboardType.Decimal else KeyboardType.Text))
+        keyboardOptions = KeyboardOptions(keyboardType = if (money) KeyboardType.Decimal else KeyboardType.Text),
+        imeAction = if (next) ImeAction.Next else ImeAction.Unspecified)
 }

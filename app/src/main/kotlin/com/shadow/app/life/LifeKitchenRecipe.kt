@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import androidx.compose.ui.text.input.ImeAction
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowCheckRow
@@ -62,7 +63,8 @@ internal fun recipeFromJsonLd(raw:String,url:String):KitchenDraft {
     Column{
         TextButton(onClick={show=!show}){Text(if(show)"收起来源导入" else "从 Recipe JSON-LD 填入食谱")}
         if(show){
-            ShadowTextField(url,{url=it},Modifier.fillMaxWidth(),label={Text("来源网页（选填）")},singleLine=true)
+            ShadowTextField(url,{url=it},Modifier.fillMaxWidth(),label={Text("来源网页（选填）")},singleLine=true, imeAction = ImeAction.Next,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
             ShadowTextField(raw,{if(it.length<=200_000)raw=it},Modifier.fillMaxWidth(),label={Text("粘贴 Recipe JSON-LD")},maxLines=6)
             OutlinedButton(onClick={runCatching{recipeFromJsonLd(raw,url)}.onSuccess{change(it);show=false;raw="";message=null}.onFailure{message=it.message ?: "无法读取这份食谱。"}}){
                 Text(if(draft.ingredients.isEmpty() && draft.value("title").isEmpty())"预览到表单" else "用来源内容替换表单")
@@ -88,7 +90,8 @@ internal fun recipeFromJsonLd(raw:String,url:String):KitchenDraft {
             val labels=linkedMapOf("name" to "名称","quantity" to "数量","unit" to "单位","free_text" to "来源写法")
             labels.putAll(nutrientFields);labels["evidence_note"]="称量或估算依据"
             for ((k, l) in labels) ShadowTextField(if (fields.isNull(k)) "" else fields.optString(k),
-                { update(k, it) }, Modifier.fillMaxWidth(), label = { Text(l) },
+                { update(k, it) }, Modifier.fillMaxWidth(), label = { Text(l) }, singleLine = k != "evidence_note",
+                imeAction = if (k != "evidence_note") ImeAction.Next else ImeAction.Unspecified,
                 keyboardOptions = KeyboardOptions(keyboardType = if (k == "quantity" || k in nutrientFields) KeyboardType.Decimal else KeyboardType.Text))
             ImportChoice("净重依据",fields.optString("weight_basis"),mapOf("" to "未指定","measured_net" to "实际称量","payment_derived" to "按付款推算")){update("weight_basis",it)}
             ShadowCheckRow("估算值", fields.optBoolean("estimate"), { update("estimate", it) })

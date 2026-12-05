@@ -1,5 +1,8 @@
 package com.shadow.app.life
 
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import com.shadow.app.Mark
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowRow
@@ -78,7 +81,7 @@ class LifeHomeHealthSettingsActivity:ComponentActivity(){
                                         titleMaxLines = 2, open = { choice = metricKey })
                                 }
                             }
-                            item{ShadowTextField(custom,{custom=it},Modifier.fillMaxWidth(),label={Text("其他指标编号")})
+                            item{ShadowTextField(custom,{custom=it},Modifier.fillMaxWidth(),label={Text("其他指标编号")},singleLine=true)
                                 TextButton(onClick={choice=custom.trim()},enabled=HomeHealthPreferences.metric.matches(custom.trim())){Text("设置此指标")}}
                         }
                     }else{
@@ -92,9 +95,11 @@ class LifeHomeHealthSettingsActivity:ComponentActivity(){
                             item{Text(homeMetricLabel(metric),style=MaterialTheme.typography.titleLarge)}
                             item{Row{Checkbox(visible,{visible=it});Text("在健康概览与趋势列表中显示",Modifier.padding(top=12.dp))}}
                             base?.let{item{Text("当前参考 · "+it.basis+"  "+listOfNotNull(it.low?.let{v->"≥ "+v},it.high?.let{v->(if(it.highExclusive)"< " else "≤ ")+v}).joinToString("，")+" "+it.unit)}}
-                            item{ShadowTextField(low,{low=it},Modifier.fillMaxWidth(),label={Text(if(goal)"个人目标" else "下限（可留空）")})}
-                            if(!goal)item{ShadowTextField(high,{high=it},Modifier.fillMaxWidth(),label={Text("上限（可留空）")})}
-                            item{ShadowTextField(unit,{unit=it},Modifier.fillMaxWidth(),label={Text("原记录使用的单位")})}
+                            item{ShadowTextField(low,{low=it},Modifier.fillMaxWidth(),label={Text(if(goal)"个人目标" else "下限（可留空）")},singleLine=true, imeAction=ImeAction.Next,
+                                keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))}
+                            if(!goal)item{ShadowTextField(high,{high=it},Modifier.fillMaxWidth(),label={Text("上限（可留空）")},singleLine=true, imeAction=ImeAction.Next,
+                                keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))}
+                            item{ShadowTextField(unit,{unit=it},Modifier.fillMaxWidth(),label={Text("原记录使用的单位")},singleLine=true)}
                             item{
                                 fun apply(range:HomeHealthRange?){
                                     if(saving)return

@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
@@ -61,6 +62,8 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -78,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -220,6 +224,7 @@ import androidx.compose.ui.text.input.VisualTransformation
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default, keyboardActions: KeyboardActions = KeyboardActions.Default,
     singleLine: Boolean = false, minLines: Int = 1, maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
+    imeAction: ImeAction = ImeAction.Unspecified,
 ) {
     val colors = MaterialTheme.colorScheme
     val interactions = remember { MutableInteractionSource() }
@@ -232,12 +237,25 @@ import androidx.compose.ui.text.input.VisualTransformation
         else -> colors.outlineVariant
     }, tween(150), label = "输入框边缘")
     val semantics = if (isError) Modifier.semantics { error("输入内容有误") } else Modifier
+    val action = when {
+        imeAction != ImeAction.Unspecified -> imeAction
+        keyboardOptions.imeAction != ImeAction.Unspecified -> keyboardOptions.imeAction
+        singleLine -> ImeAction.Done
+        else -> ImeAction.Default
+    }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun finishEditing() { focus.clearFocus(); keyboard?.hide() }
+    val actions = if (keyboardActions == KeyboardActions.Default) KeyboardActions(
+        onDone = { finishEditing() },
+        onNext = { if (!focus.moveFocus(FocusDirection.Next)) finishEditing() },
+    ) else keyboardActions
     BasicTextField(value, onValueChange, modifier = modifier.then(semantics)
         .defaultMinSize(minWidth = TextFieldDefaults.MinWidth, minHeight = TextFieldDefaults.MinHeight),
         enabled = enabled, readOnly = readOnly, interactionSource = interactions,
         textStyle = LocalTextStyle.current.copy(color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = .38f)),
         cursorBrush = SolidColor(if (isError) colors.error else colors.primary),
-        visualTransformation = visualTransformation, keyboardOptions = keyboardOptions, keyboardActions = keyboardActions,
+        visualTransformation = visualTransformation, keyboardOptions = keyboardOptions.copy(imeAction = action), keyboardActions = actions,
         singleLine = singleLine, minLines = minLines, maxLines = maxLines,
         decorationBox = { field ->
             TextFieldDefaults.DecorationBox(value = value, innerTextField = field, enabled = enabled, singleLine = singleLine,
