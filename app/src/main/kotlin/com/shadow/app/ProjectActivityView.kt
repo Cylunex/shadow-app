@@ -34,7 +34,7 @@ import com.shadow.bot.ProjectDirectory
                     val messages = activity.messages.filter { partner == null || it.entryId == partner }
                     val works = activity.works.filter { partner == null || it.entryId == partner }
                     if (partners.size > 1) item {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             ShadowFilterChip(partner == null, { selectedPartner = null }, label = { Text("全部伙伴") })
                             for ((id, name) in partners) ShadowFilterChip(partner == id, { selectedPartner = id },
                                 label = { Text(name.ifBlank { "伙伴" }) })
@@ -70,7 +70,7 @@ import com.shadow.bot.ProjectDirectory
     ShadowCard(modifier = modifier, onClick = { expanded = !expanded }, padding = 16.dp,
         color = if (fromUser) Mark.Assistant.wash else MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 if (status != null) WorkStatusPill(status)
                 Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

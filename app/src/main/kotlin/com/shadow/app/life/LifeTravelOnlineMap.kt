@@ -68,7 +68,8 @@ private class TravelMapMemory {
     val memory = remember(layer) { TravelMapMemory() }
     var expanded by rememberSaveable{mutableStateOf(false)}
     val state=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-    if(expanded)Dialog(onDismissRequest={expanded=false},properties=DialogProperties(usePlatformDefaultWidth=false)){
+    if(expanded)Dialog(onDismissRequest={expanded=false},properties=DialogProperties(usePlatformDefaultWidth=false,
+        securePolicy=androidx.compose.ui.window.SecureFlagPolicy.SecureOn)){
         Surface(Modifier.fillMaxSize()){BoxWithConstraints(Modifier.safeDrawingPadding()){
             val height=(maxHeight*0.73f).coerceAtLeast(180.dp)
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())){

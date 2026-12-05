@@ -29,7 +29,7 @@ import androidx.compose.ui.unit.dp
     var action by remember(detail?.item?.id) { mutableStateOf("") }
     var correction by remember(detail?.item?.id) { mutableStateOf(detail?.item?.text.orEmpty()) }
     Column(Modifier.fillMaxSize()) {
-        if (detail == null && browsing) Column(Modifier.padding(horizontal = 20.dp)) {
+        if (detail == null && browsing) Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp)) {
             ShadowSearchBar(query, { query = it.take(200) }, "搜索全部有效记忆",
                 onSubmit = { vm.searchMemories(query, browser.kind) }, onClear = { query = ""; vm.searchMemories("", browser.kind) })
             ShadowChipRow(Modifier.padding(top = 6.dp)) {
@@ -49,7 +49,7 @@ import androidx.compose.ui.unit.dp
                 ShadowCard(Modifier.shadowExpansion(), padding = 16.dp) {
                     Text(kinds[detail.item.kind] ?: "记忆", style = MaterialTheme.typography.labelLarge, color = Mark.Assistant.ink)
                     SelectionContainer { Text(detail.item.text, style = MaterialTheme.typography.titleLarge) }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("correct" to "更正", "quiet" to "少提", "forget" to "遗忘").forEach { (value, label) ->
                             ShadowFilterChip(action == value, { action = if (action == value) "" else value }, label = { Text(label) })
                         }

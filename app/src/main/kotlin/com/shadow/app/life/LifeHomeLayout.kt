@@ -6,10 +6,15 @@ import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import java.security.MessageDigest
@@ -55,21 +60,19 @@ internal class LifeHomeLayout(context:Context,account:String,subject:String) {
         Text("自定义生活首页",Modifier.padding(horizontal=16.dp),style=MaterialTheme.typography.titleLarge)
         LazyColumn(Modifier.weight(1f,fill=false)) {
             itemsIndexed(tiles,key={ _,tile -> tile.section.name }) { index,tile ->
-                Column(Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
-                    Row(verticalAlignment=Alignment.CenterVertically) {
-                        Text(tile.section.title,Modifier.weight(1f))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tile.section.title, style = MaterialTheme.typography.titleSmall)
                         if(tile.section.compactable) ShadowFilterChip(selected=tile.compact,onClick={
                             update(tiles.toMutableList().apply { set(index,tile.copy(compact=!tile.compact)) })
-                        },label={Text("紧凑")})
+                        }, label = { Text("紧凑") }, compact = true)
                     }
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically) {
                     fun move(delta:Int) { update(tiles.toMutableList().apply { add(index+delta,removeAt(index)) }) }
-                    TextButton(onClick = { move(-1) },enabled = index>0) { Text("上移") }
-                    TextButton(onClick = { move(1) },enabled = index<tiles.lastIndex) { Text("下移") }
-                    Checkbox(checked = tile.visible,onCheckedChange = { visible ->
+                    IconButton(onClick = { move(-1) }, enabled = index > 0) { Icon(Icons.Outlined.KeyboardArrowUp, "上移${tile.section.title}") }
+                    IconButton(onClick = { move(1) }, enabled = index < tiles.lastIndex) { Icon(Icons.Outlined.KeyboardArrowDown, "下移${tile.section.title}") }
+                    Switch(checked = tile.visible, modifier = Modifier.semantics { contentDescription = "显示${tile.section.title}" }, onCheckedChange = { visible ->
                         update(tiles.toMutableList().apply { set(index,tile.copy(visible=visible)) })
                     })
-                    }
                 }
             }
         }

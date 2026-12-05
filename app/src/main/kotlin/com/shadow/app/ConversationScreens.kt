@@ -376,7 +376,8 @@ import kotlinx.coroutines.launch
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MarkTile(when (ref.projectId) { "life" -> Mark.Life; "foliant" -> Mark.Investment; else -> Mark.Library })
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(ref.projectId.uppercase() + if (title.isNotBlank() && title != ref.label) " · ${ref.label}" else "",
+                val project = when (ref.projectId) { "life" -> "生活"; "foliant" -> "投资"; else -> "资料" }
+                Text(project + if (title.isNotBlank() && title != ref.label) " · ${ref.label}" else "",
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(title.ifBlank { ref.label }, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
@@ -436,7 +437,7 @@ import kotlinx.coroutines.launch
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("选择文字", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 TextButton(onClick = { selecting = false }) { Text("完成") }

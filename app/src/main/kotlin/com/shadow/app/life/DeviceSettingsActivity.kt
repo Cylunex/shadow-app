@@ -565,11 +565,11 @@ private fun scaleBirthdayIso(input: String): String {
             }) { Text("保存档案") }
             TextButton(onClick = { editing = false }) { Text("取消") }
         }
-        if (configured && !confirmClear) TextButton(onClick = { confirmClear = true }) { Text("清除本账号档案") }
+        if (configured && !confirmClear) TextButton(onClick = { confirmClear = true }) { Text("清除本账号档案", color = MaterialTheme.colorScheme.error) }
         if (confirmClear) {
             Text("清除本机档案后，之后称重将跳过体成分估算。")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { if (onSave(ScaleProfileSettings())) editing = false }) { Text("确认清除") }
+                OutlinedButton(onClick = { if (onSave(ScaleProfileSettings())) editing = false }) { Text("确认清除", color = MaterialTheme.colorScheme.error) }
                 TextButton(onClick = { confirmClear = false }) { Text("保留档案") }
             }
         }

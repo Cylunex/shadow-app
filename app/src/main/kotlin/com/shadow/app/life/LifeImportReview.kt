@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowCheckRow
 import com.shadow.app.ShadowDateField
 import com.shadow.app.ShadowLocalDateTimeField
@@ -51,7 +52,11 @@ internal fun ImportBatchPage(m: LifeImportModel,b: ImportBatch,open: (String)->U
     val pages = ((rows.size + 19) / 20).coerceAtLeast(1)
     val index = page.coerceIn(0,pages-1)
     Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        ImportChoice("候选状态",status,importStatuses) { status=it }
+        com.shadow.app.ShadowChipRow {
+            importStatuses.forEach { (key, label) ->
+                com.shadow.app.ShadowFilterChip(status == key, { status = key }, { Text(label) })
+            }
+        }
         if (selected.length()>0) {
             Text("选中 ${selected.length()} 笔",style=MaterialTheme.typography.titleMedium)
             val allow = selected.keys().asSequence().all { id -> b.rows.singleOrNull { it.id==id && it.revision==selected.getInt(id) }?.bulkConfirmable==true }
@@ -66,7 +71,7 @@ internal fun ImportBatchPage(m: LifeImportModel,b: ImportBatch,open: (String)->U
         }
         if(rows.isEmpty()) ShadowEmptyState(Mark.Money, "此筛选下没有候选账目。")
         rows.drop(index*20).take(20).forEach { r -> key(r.id) {
-            OutlinedCard(modifier=Modifier.fillMaxWidth(),onClick={ open(r.id) }) {
+            ShadowCard(onClick = { open(r.id) }, padding = 0.dp) {
                 Row(Modifier.padding(12.dp)) {
                     Column(Modifier.weight(1f)) {
                         Text(rowTitle(r),style=MaterialTheme.typography.titleMedium)

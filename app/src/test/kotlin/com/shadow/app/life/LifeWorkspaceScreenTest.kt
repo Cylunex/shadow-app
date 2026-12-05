@@ -149,10 +149,12 @@ class LifeWorkspaceScreenTest {
             photos = listOf(MealSource("餐照", "assetv_food", isMealPhoto = true), MealSource("订单截图", "assetv_receipt")))
         val state = mutableStateOf(signedIn().copy(meals = listOf(meal), sessionGeneration = 1L))
         val reads = mutableListOf<Pair<String, Int>>()
+        val receiptFailures = mutableSetOf<Int>()
         compose.setContent {
             Screen(state, LifeWorkspacePage.Meals, photoPreview = { mealId, asset, size ->
                 assertEquals(meal.id, mealId)
                 reads.add(asset to size)
+                if (asset == "assetv_receipt" && receiptFailures.add(size)) error("模拟图片读取失败")
                 Bitmap.createBitmap(80, 60, Bitmap.Config.ARGB_8888).apply {
                     eraseColor(if (asset == "assetv_food") 0xffba6635.toInt() else 0xffd8d0b8.toInt())
                 }
@@ -178,12 +180,17 @@ class LifeWorkspaceScreenTest {
         screenshot("meal-linked-photos-320.png")
         compose.onNodeWithContentDescription("餐照缩略图").performClick()
         compose.onNodeWithContentDescription("餐照预览").assertIsDisplayed()
+        compose.onNodeWithText("下一张").performClick()
+        compose.onNodeWithText("暂时无法读取这张图片。").assertIsDisplayed()
+        compose.onNodeWithText("重试").performClick()
+        compose.onNodeWithContentDescription("订单截图预览").assertIsDisplayed()
         compose.runOnIdle {
             assertTrue("assetv_food" to 512 in reads)
             assertTrue("assetv_food" to 2048 in reads)
+            assertEquals(2, reads.count { it == "assetv_receipt" to 512 })
             state.value = state.value.copy(mealsCachedAt = 1L)
         }
-        compose.onNodeWithContentDescription("餐照预览").assertDoesNotExist()
+        compose.onNodeWithContentDescription("订单截图预览").assertDoesNotExist()
         compose.onNodeWithText("2 张关联图片，联网后可查看。").assertIsDisplayed()
     }
 

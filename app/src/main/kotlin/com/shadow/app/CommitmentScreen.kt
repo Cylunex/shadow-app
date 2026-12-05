@@ -47,6 +47,7 @@ import java.time.ZoneId
             } }
             if (browse) item {
                 ShadowSearchBar(query, { if (it.length <= 200) query = it }, "搜索目标、结果和等待条件",
+                    modifier = Modifier.padding(top = 8.dp),
                     onSubmit = { if (enabled) vm.searchCommitments(query, data.status) },
                     onClear = { query = ""; if (enabled) vm.searchCommitments("", data.status) })
             }
@@ -125,7 +126,7 @@ import java.time.ZoneId
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("事项操作", style = MaterialTheme.typography.titleLarge)
             Text(when { item.kind == "page_watch" -> "按约定跟踪页面；到期后需在聊天中重新委托。"; item.completion == "user_judgment" -> "是否完成由你判断。"; item.completion == "ongoing" -> "持续跟进，一次工作结束不代表目标完成。"; else -> "完成状态以实际工作交付为准。" }, style = MaterialTheme.typography.bodySmall)

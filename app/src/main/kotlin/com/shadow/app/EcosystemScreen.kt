@@ -298,7 +298,7 @@ internal class RecentReading<T> {
                 if (ref != null) {
                     NativeRecordRow(ref, row) { onOpen(ref) }
                 } else if (picking) {
-                    ListItem(headlineContent = { Text(row.title) }, supportingContent = { Text("此摘要未提供可插入的记录。") })
+                    ShadowCard(padding = 12.dp) { Text(row.title, style = MaterialTheme.typography.titleMedium); DataCaption("此摘要未提供可插入的记录。") }
                 } else {
                     ProjectRecordCard("${project.name} · ${project.preview}", row,
                         onCollect = onCollect, onDiscuss = onDiscuss)

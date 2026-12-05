@@ -115,7 +115,7 @@ import java.time.LocalDate
             keyboardOptions = KeyboardOptions(keyboardType = if (key in diningNutrients ||
                 key in setOf("quantity", "grams", "price", "perGrams", "stapleFee")) KeyboardType.Decimal else KeyboardType.Text))
     }
-    @Composable fun options(key:String,options:Map<String,String>){ FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+    @Composable fun options(key:String,options:Map<String,String>){ FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)){
         options.forEach{(k,label)->ShadowFilterChip(selected=values.diningText(key)==k,onClick={set(key,k)},label={Text(label)},enabled=editable)}
     } }
     val tags=values.getJSONArray("groups").let{ a->List(a.length(),a::getString).toSet() }

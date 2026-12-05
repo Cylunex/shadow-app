@@ -191,7 +191,7 @@ class LifeDiningActivity : ComponentActivity() {
                          if (preference.isNotEmpty()) item { Text(diningPreferences[preference] ?: preference, style = MaterialTheme.typography.titleMedium) }
                          items(group) { record ->
                             if (page == "menu") DiningMenuDish(record) { open("dish",food=record.getString("id")) }
-                            else OutlinedCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
+                            else ShadowCard(padding = 0.dp) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 when(page){
                                     "prefs" -> TextButton(onClick={open("pref",pref=record.getString("id"))}) { Text(record.getString("shop_name")+" · "+record.getString("dish_name")+" · "+diningPreferences[record.getString("preference")]) }
                                     "stats" -> {

@@ -2,6 +2,7 @@ package com.shadow.app.life
 
 import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowCard
+import com.shadow.app.Mark
 import androidx.compose.ui.Alignment
 
 import androidx.compose.foundation.horizontalScroll
@@ -37,10 +38,12 @@ internal val trainingDifficulty = mapOf("easy" to "入门","moderate" to "进阶
 }
 
 @Composable internal fun TrainingRestTimer(remaining: Long, enabled: Boolean, change: ((JSONObject) -> Unit) -> Unit) {
-    ShadowCard(padding = 8.dp) {
+    ShadowCard(padding = 12.dp, color = Mark.Health.wash) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("组间休息 · $remaining 秒", Modifier.weight(1f),
-                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("组间休息", style = MaterialTheme.typography.labelMedium, color = Mark.Health.ink)
+                Text("$remaining 秒", style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+            }
             TextButton(onClick = { change { it.remove("restUntil") } }, enabled = enabled) { Text("结束休息") }
         }
     }

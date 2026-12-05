@@ -41,19 +41,6 @@ import androidx.compose.ui.unit.dp
             if (page == null && growth.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             if (page == null && growth.error == null && state.bot.syncIssue != null) item { Text("连接暂时不可用，恢复后会重新读取手记。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (page != null) {
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        BotAvatar(page.personaName, page.personaId)
-                        Text("${page.personaName}的手记", style = MaterialTheme.typography.headlineSmall)
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    ShadowChipRow {
-                        ShadowFilterChip(!reading, { readingChoice = false }, compact = true,
-                            label = { Text("相处习惯 ${page.habits.size}", style = MaterialTheme.typography.labelMedium) })
-                        ShadowFilterChip(reading, { readingChoice = true }, compact = true,
-                            label = { Text("阅读看法 ${page.views.size}", style = MaterialTheme.typography.labelMedium) })
-                    }
-                }
                 if (!reading) {
                     if (page.habits.isEmpty()) item { ShadowEmptyState(Mark.Assistant, "还没有可沿用的相处习惯。") }
                     val habits = page.habits.withIndex().groupBy { it.value.scope }.entries.sortedBy {
@@ -91,8 +78,23 @@ import androidx.compose.ui.unit.dp
             }
         }
     }
-    ShadowRefresh(growth.loading, vm::reloadGrowth, "刷新成长手记", Modifier.fillMaxSize(), enabled = canRead) {
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp), content = growthItems)
+    Column(Modifier.fillMaxSize()) {
+        if (page != null) Column(Modifier.fillMaxWidth().padding(start = 20.dp, top = 12.dp, end = 20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                BotAvatar(page.personaName, page.personaId)
+                Text("${page.personaName}的手记", style = MaterialTheme.typography.headlineSmall)
+            }
+            Spacer(Modifier.height(12.dp))
+            ShadowChipRow {
+                ShadowFilterChip(!reading, { readingChoice = false }, compact = true,
+                    label = { Text("相处习惯 ${page.habits.size}", style = MaterialTheme.typography.labelMedium) })
+                ShadowFilterChip(reading, { readingChoice = true }, compact = true,
+                    label = { Text("阅读看法 ${page.views.size}", style = MaterialTheme.typography.labelMedium) })
+            }
+        }
+        ShadowRefresh(growth.loading, vm::reloadGrowth, "刷新成长手记", Modifier.weight(1f).fillMaxWidth(), enabled = canRead) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp), content = growthItems)
+        }
     }
 }

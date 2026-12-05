@@ -94,10 +94,12 @@ import com.shadow.bot.BotState
             if (works.isNotEmpty()) item { Text("手机关闭后，已接收的事项仍会继续。", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (!browsing) item { Text("当前服务仅显示最近 100 项；升级服务后可搜索更早的事项。", style = MaterialTheme.typography.labelSmall) }
             else if (browser.loaded) item {
-                if (works.isNotEmpty() || browser.next != null) Text("已显示 ${works.size} / ${browser.total} 项",
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (browser.next != null && works.size < 600) TextButton(onClick = vm::moreWorks, enabled = !browser.loading && browser.error == null) { Text("加载更多事项") }
-                if (browser.next != null && works.size >= 600) Text("已达本次浏览上限，请用关键词或状态缩小范围。", style = MaterialTheme.typography.bodySmall)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (works.isNotEmpty() || browser.next != null) Text("已显示 ${works.size} / ${browser.total} 项",
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (browser.next != null && works.size < 600) TextButton(onClick = vm::moreWorks, enabled = !browser.loading && browser.error == null) { Text("加载更多事项") }
+                    if (browser.next != null && works.size >= 600) Text("已达本次浏览上限，请用关键词或状态缩小范围。", style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
         ShadowRefresh(browsing && browser.loading, vm::reloadWorks, "刷新事项", Modifier.weight(1f).fillMaxWidth(),
@@ -142,7 +144,8 @@ import com.shadow.bot.BotState
     }
     val detail = state.bot.workDetail?.takeIf { it.work.id == state.viewedWorkId }
     if (detail == null) {
-        Text(if (state.bot.busy) "正在读取事项…" else "暂时无法显示该事项，请刷新或返回。", Modifier.padding(24.dp))
+        if (state.bot.busy) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { BusyMark(Mark.Assistant, 28.dp) }
+        else Text("暂时无法显示该事项，请刷新或返回。", Modifier.padding(24.dp))
         return
     }
     val work = detail.work
@@ -181,7 +184,7 @@ import com.shadow.bot.BotState
                         val canExport = artifact.downloadable && "artifactDownload" in state.bot.capabilities
                         if (canPreview || !canExport) Text(if (canPreview) "查看内容" else "在工作台查看",
                             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (canExport) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (canExport) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(onClick = { saving = artifact; save.launch(artifact.name) }) { Text("保存") }
                             TextButton(onClick = { vm.exportArtifact(artifact) }) { Text("分享") }
                         }
@@ -236,9 +239,11 @@ import com.shadow.bot.BotState
             }
         }
         if ("work.cancel" in detail.allowedActions) item {
-            AssistantAction("停止后续执行", { vm.submitWork("work.cancel") }, enabled = !state.bot.busy && !state.bot.needsLogin && pending.isEmpty(),
-                destructive = true, modifier = Modifier.fillMaxWidth())
-            Text("已产生的结果和外部操作会保留。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AssistantAction("停止后续执行", { vm.submitWork("work.cancel") }, enabled = !state.bot.busy && !state.bot.needsLogin && pending.isEmpty(),
+                    destructive = true, modifier = Modifier.fillMaxWidth())
+                Text("已产生的结果和外部操作会保留。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         if (detail.runs.isNotEmpty()) item {
             TextButton(onClick = { runsExpanded = !runsExpanded }, modifier = Modifier.fillMaxWidth()) {
@@ -261,8 +266,12 @@ import com.shadow.bot.BotState
 
 @Composable internal fun ArtifactScreen(state: ScreenState) {
     val artifact = state.bot.artifactText?.takeIf { it.id == state.viewedArtifactId && it.workId == state.viewedWorkId }
+    if (artifact == null && state.bot.busy) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { BusyMark(Mark.Assistant, 28.dp) }
+        return
+    }
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (artifact == null) item { Text(if (state.bot.busy) "正在读取成果…" else "成果暂不可用，请返回事项重新查看。") }
+        if (artifact == null) item { Text("成果暂不可用，请返回事项重新查看。") }
         else {
             item { Text(artifact.name, style = MaterialTheme.typography.titleLarge) }
             item { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }

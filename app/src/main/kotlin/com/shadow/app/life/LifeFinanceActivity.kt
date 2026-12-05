@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowRefresh
 import com.shadow.app.ShadowTopAppBar
 
 import com.shadow.app.ShadowEmptyState
@@ -64,38 +65,41 @@ class LifeFinanceActivity:ComponentActivity(){
                     navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
                     scrollBehavior = topBarScroll)
             }) { pad ->
-                if (model.busy) LinearProgressIndicator(Modifier.padding(pad).fillMaxWidth())
-                else pages.SaveableStateProvider("${model.section}/${model.period}/${model.id}/${model.edit}") {
-                  val scroll = rememberScrollState()
-                  val ledgerOverview = model.section == LifeFinanceSection.Overview && model.page != null && model.owner != null &&
-                      model.edit == null && model.receipt == null
-                  val content = Modifier.fillMaxSize().padding(pad).imePadding()
-                  Column(if (ledgerOverview) content else content.verticalScroll(scroll).padding(20.dp),
-                      verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    if (!ledgerOverview) model.error?.let { JournalError(it, model::reload) }
-                    val current=model.owner
-                    if(current!=null&&!model.busy){
-                        val receipt=model.receipt
-                        when{
-                            receipt!=null->{
-                                Text(when(receipt.status){JournalStatus.COMMITTED->"已保存到生活账号";JournalStatus.QUEUED->"已存本机，等待同步";JournalStatus.FAILED->if(receipt.conflict)"原记录已更新" else "保存失败"},style=MaterialTheme.typography.titleLarge)
-                                if(receipt.status==JournalStatus.COMMITTED)Button(onClick=model::verify){Text("查看已保存的记录")}
-                                if(receipt.status==JournalStatus.FAILED){Text(receipt.message);if(receipt.conflict||receipt.canCorrect)
-                                    OutlinedButton(onClick=model::discard){Text("重新读取并填写")} else OutlinedButton(onClick=model::retry){Text("重试同步")}}
-                            }
-                            model.edit!=null->FinanceEditor(model,remember(current){FinanceStore(application as ShadowApp,current)})
-                            model.page!=null->{
-                                FinanceContent(model,requireNotNull(model.page),{ filter ->
-                                    launch(LifeCollectionsActivity.ledgerIntent(this@LifeFinanceActivity, current, filter))
-                                },{section,id,parent->
-                                    launch(intent(this@LifeFinanceActivity,current,section,id,model.period.atDay(1)).putExtra("parent",parent))
-                                },{ target->launch(LifeDayDetailActivity.intent(this@LifeFinanceActivity,current,target)) })
-                                val kind=model.section.kind;val id=model.id
-                                if(kind!=null&&id!=null)LifeRecordDiscussion(this@LifeFinanceActivity,current,ResourceRef("life.$kind",id))
+                val canRefresh = model.owner != null && model.edit == null && model.receipt == null
+                ShadowRefresh(canRefresh && model.busy, model::reload, "刷新账本", Modifier.fillMaxSize().padding(pad), enabled = canRefresh) {
+                    if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    else pages.SaveableStateProvider("${model.section}/${model.period}/${model.id}/${model.edit}") {
+                      val scroll = rememberScrollState()
+                      val ledgerOverview = model.section == LifeFinanceSection.Overview && model.page != null && model.owner != null &&
+                          model.edit == null && model.receipt == null
+                      val content = Modifier.fillMaxSize().imePadding()
+                      Column(if (ledgerOverview) content else content.verticalScroll(scroll).padding(20.dp),
+                          verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        if (!ledgerOverview) model.error?.let { JournalError(it, model::reload) }
+                        val current=model.owner
+                        if(current!=null&&!model.busy){
+                            val receipt=model.receipt
+                            when{
+                                receipt!=null->{
+                                    Text(when(receipt.status){JournalStatus.COMMITTED->"已保存到生活账号";JournalStatus.QUEUED->"已存本机，等待同步";JournalStatus.FAILED->if(receipt.conflict)"原记录已更新" else "保存失败"},style=MaterialTheme.typography.titleLarge)
+                                    if(receipt.status==JournalStatus.COMMITTED)Button(onClick=model::verify){Text("查看已保存的记录")}
+                                    if(receipt.status==JournalStatus.FAILED){Text(receipt.message);if(receipt.conflict||receipt.canCorrect)
+                                        OutlinedButton(onClick=model::discard){Text("重新读取并填写")} else OutlinedButton(onClick=model::retry){Text("重试同步")}}
+                                }
+                                model.edit!=null->FinanceEditor(model,remember(current){FinanceStore(application as ShadowApp,current)})
+                                model.page!=null->{
+                                    FinanceContent(model,requireNotNull(model.page),{ filter ->
+                                        launch(LifeCollectionsActivity.ledgerIntent(this@LifeFinanceActivity, current, filter))
+                                    },{section,id,parent->
+                                        launch(intent(this@LifeFinanceActivity,current,section,id,model.period.atDay(1)).putExtra("parent",parent))
+                                    },{ target->launch(LifeDayDetailActivity.intent(this@LifeFinanceActivity,current,target)) })
+                                    val kind=model.section.kind;val id=model.id
+                                    if(kind!=null&&id!=null)LifeRecordDiscussion(this@LifeFinanceActivity,current,ResourceRef("life.$kind",id))
+                                }
                             }
                         }
+                      }
                     }
-                  }
                 }
             }
         }}

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -310,11 +311,12 @@ class LifeInboxActivity : ComponentActivity() {
     }
     val settingsVisible = showSettings && account != null
     androidx.activity.compose.BackHandler(settingsVisible) { showSettings = false }
-    Scaffold(topBar = { ShadowTopAppBar(title = { Text(if (settingsVisible) "提醒设置" else "提醒收件箱") }, navigationIcon = {
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = { ShadowTopAppBar(title = { Text(if (settingsVisible) "提醒设置" else "提醒收件箱") }, navigationIcon = {
         IconButton(onClick = { if (settingsVisible) showSettings = false else onExit() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
     }, actions = {
         if (!showSettings && state.preferences != null) TextButton(onClick = { showSettings = true }) { Text("设置") }
-    }) }) { padding ->
+    }, scrollBehavior = scroll) }) { padding ->
         val entries: LazyListScope.() -> Unit = {
             if (state.busy && account == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             if (state.signedOut) item {

@@ -131,6 +131,25 @@ import com.shadow.bot.provides
                     }
                 })
             },
+            bottomBar = {
+                val entries = index?.value
+                if (entries != null && entries.items.isNotEmpty()) {
+                    ReaderPager("${entries.offset + 1}–${entries.offset + entries.items.size} / ${entries.total} 项",
+                        previousLabel = "上一页目录", nextLabel = "下一页目录",
+                        previous = if (offset > 0) ({ version = entries.version; offset = (offset - 40).coerceAtLeast(0) }) else null,
+                        next = entries.next?.let { next -> { version = entries.version; offset = next } })
+                } else if (current != null && (current.parts > 1 || current.previous != null || current.next != null)) {
+                    val hasEarlierPart = part > 0
+                    val hasLaterPart = part + 1 < current.parts
+                    ReaderPager(if (current.parts > 1) "正文 ${part + 1} / ${current.parts}" else "",
+                        previousLabel = if (hasEarlierPart) "上页正文" else "上一章",
+                        nextLabel = if (hasLaterPart) "下页正文" else "下一章",
+                        previous = if (hasEarlierPart) ({ hash = current.hash; part-- })
+                            else current.previous?.let { previous -> { select(previous) } },
+                        next = if (hasLaterPart) ({ hash = current.hash; part++ })
+                            else current.next?.let { next -> { select(next) } })
+                }
+            },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
                 Column(Modifier.widthIn(max = 680.dp).fillMaxSize()) {
@@ -157,10 +176,6 @@ import com.shadow.bot.provides
                                         }
                                     }
                                 }
-                                ReaderPager("${entries.offset + 1}–${entries.offset + entries.items.size} / ${entries.total} 项",
-                                    previousLabel = "上一页目录", nextLabel = "下一页目录",
-                                    previous = if (offset > 0) ({ version = entries.version; offset = (offset - 40).coerceAtLeast(0) }) else null,
-                                    next = entries.next?.let { next -> { version = entries.version; offset = next } })
                             }
                         }
                         current != null -> {
@@ -174,17 +189,6 @@ import com.shadow.bot.provides
                                             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp, lineHeight = 32.sp))
                                     }
                                 }
-                            }
-                            val hasEarlierPart = part > 0
-                            val hasLaterPart = part + 1 < current.parts
-                            if (current.parts > 1 || current.previous != null || current.next != null) {
-                                ReaderPager(if (current.parts > 1) "正文 ${part + 1} / ${current.parts}" else "",
-                                    previousLabel = if (hasEarlierPart) "上页正文" else "上一章",
-                                    nextLabel = if (hasLaterPart) "下页正文" else "下一章",
-                                    previous = if (hasEarlierPart) ({ hash = current.hash; part-- })
-                                        else current.previous?.let { previous -> { select(previous) } },
-                                    next = if (hasLaterPart) ({ hash = current.hash; part++ })
-                                        else current.next?.let { next -> { select(next) } })
                             }
                         }
                         chapterRead != null -> Box(Modifier.padding(20.dp)) {
@@ -207,7 +211,7 @@ import com.shadow.bot.provides
     Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
         .clickable(role = Role.Button, onClick = open).heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
     }
 }
@@ -216,9 +220,9 @@ import com.shadow.bot.provides
     previous: (() -> Unit)?, next: (() -> Unit)?,
 ) {
     Surface(color = MaterialTheme.colorScheme.surface) {
-        Column {
+        Column(Modifier.navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { previous?.invoke() }, enabled = previous != null) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, previousLabel)
                 }

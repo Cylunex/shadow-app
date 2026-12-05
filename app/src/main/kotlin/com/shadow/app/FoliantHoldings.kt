@@ -119,11 +119,15 @@ private fun stockCostTotal(rows: List<JSONObject>): BigDecimal? {
                                 var start = -90f
                                 for ((index, cost) in costs.withIndex()) {
                                     val sweep = cost.divide(total, java.math.MathContext.DECIMAL64).toFloat() * 360f
-                                    if (sweep > 0) drawArc(colors[index], start, sweep, false, style = Stroke(width = 10.dp.toPx()))
+                                    val gap = if (costs.size > 1) minOf(2f, sweep / 2f) else 0f
+                                    if (sweep > 0) drawArc(colors[index], start + gap / 2f, sweep - gap, false, style = Stroke(width = 10.dp.toPx()))
                                     start += sweep
                                 }
                             }
-                            Text("${holdings.size} 只", style = MaterialTheme.typography.titleMedium)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("${holdings.size}", style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
+                                Text("只股票", style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                     for ((index, row) in leaders.withIndex()) {
@@ -226,7 +230,7 @@ private enum class StockSort(val label: String) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val horizontalScroll = rememberScrollState()
         val viewport = maxWidth - 32.dp
-        val tableWidth = maxOf(viewport, 328.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))
+        val tableWidth = maxOf(viewport, 404.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))
         val table = Modifier.horizontalScroll(horizontalScroll).width(tableWidth)
         LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
             item {
@@ -263,10 +267,13 @@ private enum class StockSort(val label: String) {
                 }
             }
             items(visible, key = { it.getString("code") }) { row ->
-                Column(table) {
-                    val symbol = row.getString("code")
-                    StockHoldingRow(row, symbol) { navigate("stock/" + Uri.encode(symbol)) }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Box {
+                    Column(table) {
+                        val symbol = row.getString("code")
+                        StockHoldingRow(row, symbol) { navigate("stock/" + Uri.encode(symbol)) }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    ScrollEdges(horizontalScroll, width = 8.dp)
                 }
             }
         }
@@ -341,9 +348,9 @@ private enum class StockSort(val label: String) {
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         FolioTableCell(name ?: symbol, stockSubtitle, Modifier.weight(1.2f), singleLine = true)
         FolioTableCell(pnl?.signedInvestmentAmount() ?: "—", pnlPercent?.let { it.signedInvestmentAmount() + "%" },
-            Modifier.weight(1f), endAligned = true, secondaryColor = pnlColor, primaryColor = pnlColor, singleLine = true)
-        FolioTableCell(quantity, null, Modifier.weight(.75f), endAligned = true, singleLine = true)
-        FolioTableCell(cost, secondaryCost, Modifier.weight(1.05f), endAligned = true, singleLine = true)
+            Modifier.weight(1f), endAligned = true, secondaryColor = pnlColor, primaryColor = pnlColor)
+        FolioTableCell(quantity, null, Modifier.weight(.75f), endAligned = true)
+        FolioTableCell(cost, secondaryCost, Modifier.weight(1.05f), endAligned = true)
     }
 }
 
@@ -394,21 +401,23 @@ private enum class StockSort(val label: String) {
                 amount.divide(denominator, 6, RoundingMode.HALF_UP) else null
             ShadowCard(onClick = { navigate("fund/" + Uri.encode(symbol)) }, padding = 16.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(row.folioText("name") ?: symbol, style = MaterialTheme.typography.titleMedium)
-                    Text("$symbol · " + row.folioValue("shares", " 份", 6),
-                        style = MaterialTheme.typography.bodySmall)
-                    Text("市值 " + (amount?.moneyText()?.plus(" 元") ?: "暂无"),
-                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
-                    row.folioNumber("pnl")?.let { pnl ->
-                        Text("持有盈亏 " + pnl.signedInvestmentAmount() + " 元", color = investmentChangeColor(pnl),
-                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
-                    }
+                    ShadowSplitRow(leading = {
+                        Text(row.folioText("name") ?: symbol, style = MaterialTheme.typography.titleMedium)
+                        Text("$symbol · " + row.folioValue("shares", " 份", 6), style = MaterialTheme.typography.bodySmall)
+                        navStatus[row.folioText("state")]?.let { FolioBadge(it, row.folioText("state") == "ready") }
+                    }, trailing = {
+                        Text("市值 " + (amount?.investmentAmount()?.plus(" 元") ?: "暂无"),
+                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+                        row.folioNumber("pnl")?.let { pnl ->
+                            Text("持有盈亏 " + pnl.signedInvestmentAmount() + " 元", color = investmentChangeColor(pnl),
+                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                        }
+                    })
                     if (share != null) {
                         Text("已估值市值占比 " + share.movePointRight(2).display(1) + "%",
                             style = MaterialTheme.typography.labelMedium)
                         CostShareBar(share)
                     }
-                    navStatus[row.folioText("state")]?.let { FolioBadge(it, row.folioText("state") == "ready") }
                 }
             }
         }

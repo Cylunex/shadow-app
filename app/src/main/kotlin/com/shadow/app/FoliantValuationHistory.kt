@@ -116,11 +116,19 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                     else {
                         val point = history[index]
                         item { SnapshotHeader(point) }
-                        item { FolioMetrics("持仓成本（元）" to point.cost.snapshotAmount(),
-                            "持仓盈亏率" to point.percent, "持仓股票数" to point.count.investmentText(), changes = mapOf("持仓盈亏率" to point.pnlRatio)) }
+                        item {
+                            ShadowCard(padding = 12.dp) {
+                                FolioMetrics("持仓成本（元）" to point.cost.snapshotAmount(), "持仓盈亏率" to point.percent,
+                                    "持仓股票数" to point.count.investmentText(), changes = mapOf("持仓盈亏率" to point.pnlRatio))
+                            }
+                        }
                         if (index > 0 && point.valueChange != null) item {
-                            InvestmentFact("快照记录的市值变动（元）", point.valueChange.snapshotAmount(), investmentChangeColor(point.valueChange))
-                            Text("${history[index - 1].day} 至 ${point.day}", style = MaterialTheme.typography.bodySmall)
+                            ShadowCard(padding = 14.dp) {
+                                val change = point.valueChange.setScale(2, RoundingMode.HALF_UP)
+                                InvestmentFact("快照记录的市值变动（元）",
+                                    (if (change.signum() > 0) "+" else "") + change.investmentAmount(), investmentChangeColor(change))
+                                Text("${history[index - 1].day} 至 ${point.day}", style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                 }
@@ -185,7 +193,8 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
 }
 
 @Composable private fun SnapshotHeader(point: FoliantSnapshot) {
-    FolioBanner("股票组合市值（元）", point.marketValue?.snapshotAmount(), listOf("估值日期 · ${point.day}"), emptyLabel = "暂无估值")
+    FolioBanner("股票组合市值（元）", point.marketValue?.let { "¥" + it.investmentAmount() },
+        listOf("估值日期 · ${point.day}"), emptyLabel = "暂无估值", emphasizedAmount = true)
 }
 
 internal const val MIN_TREND_POINTS = 4
@@ -357,7 +366,7 @@ internal fun investmentDatesAreAdjacent(older: LocalDate, newer: LocalDate, skip
                     drawLine(zeroLine.copy(alpha = .75f), Offset(inset, zeroY), Offset(size.width - inset, zeroY), 1.dp.toPx())
                     for ((a, b) in segments) {
                         if (positions[a]?.y == zeroY && positions[b]?.y == zeroY) {
-                            drawLine(neutral, requireNotNull(positions[a]), requireNotNull(positions[b]), stroke.width)
+                            drawLine(neutral, requireNotNull(positions[a]), requireNotNull(positions[b]), stroke.width, cap = StrokeCap.Round)
                         }
                     }
                 }
@@ -373,7 +382,7 @@ internal fun investmentDatesAreAdjacent(older: LocalDate, newer: LocalDate, skip
                         val dot = pointInk(requireNotNull(points[index].second))
                         drawCircle(dot, if (points.size <= 30) 2.8.dp.toPx() else 1.3.dp.toPx(), position)
                         if (points[index].first == day) {
-                            drawLine(dot.copy(alpha = .45f), position, Offset(position.x, bottom), 1.dp.toPx(),
+                            drawLine(dot.copy(alpha = .45f), Offset(position.x, top), Offset(position.x, bottom), 1.dp.toPx(),
                                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())))
                             drawCircle(dot, 4.8.dp.toPx(), position)
                             drawCircle(surface, 2.4.dp.toPx(), position)
@@ -382,8 +391,8 @@ internal fun investmentDatesAreAdjacent(older: LocalDate, newer: LocalDate, skip
                 }
             }
             if (span.signum() != 0) {
-                Text("高 ${format(ceiling)}$unit", Modifier.align(Alignment.TopStart), style = axisText, color = muted)
-                Text("低 ${format(floor)}$unit", Modifier.align(Alignment.BottomStart), style = axisText, color = muted)
+                Text("高 ${format(high)}$unit", Modifier.align(Alignment.TopStart), style = axisText, color = muted)
+                Text("低 ${format(low)}$unit", Modifier.align(Alignment.BottomStart), style = axisText, color = muted)
             }
         }
         if (first != last) {

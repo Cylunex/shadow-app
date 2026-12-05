@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
@@ -38,7 +39,7 @@ internal fun JSONObject.readings(vararg fields: Triple<String, String, String>) 
     }
 }
 
-@Composable internal fun LabReading(row: JSONObject, source: String, open: () -> Unit) {
+@Composable internal fun LabReading(row: JSONObject, source: String, divider: Boolean = true, open: () -> Unit) {
     val reference = row.reviewText("reference")
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -47,12 +48,13 @@ internal fun JSONObject.readings(vararg fields: Triple<String, String, String>) 
             Text(source, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             reference?.let { Text("参考范围 $it", style = MaterialTheme.typography.bodySmall) }
         }
-        Text(labValue(row), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        Text(labValue(row), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+            textAlign = TextAlign.End, color = MaterialTheme.colorScheme.primary)
     }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    if (divider) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
-@Composable internal fun NutrientReading(key: String, entry: JSONObject) {
+@Composable internal fun NutrientReading(key: String, entry: JSONObject, divider: Boolean = true) {
     val (label, unit) = dietNutrients.getValue(key)
     val known = entry.getInt("known_items")
     val estimates = entry.getInt("estimated_items")
@@ -61,7 +63,8 @@ internal fun JSONObject.readings(vararg fields: Triple<String, String, String>) 
             Text(label, style = MaterialTheme.typography.titleSmall)
             Text("有值 $known 项 · 含估算 $estimates 项", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text(entry.reviewText("known_total")?.let { "${it.decimalText()} $unit" } ?: "未记录", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Text(entry.reviewText("known_total")?.let { "${it.decimalText()} $unit" } ?: "未记录", Modifier.weight(1f),
+            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"), textAlign = TextAlign.End)
     }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    if (divider) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }

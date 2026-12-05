@@ -199,7 +199,7 @@ class MainActivity : ComponentActivity() {
         else -> false
     }
     val investmentIdentity by FoliantClient.identityChanges.collectAsState()
-    val frameScope = listOf(vm.overviewSessionKey, investmentIdentity, state.bot.selected, state.bot.projectDirectory,
+    val frameScope = listOf(vm.overviewSessionKey, investmentIdentity, state.bot.projectDirectory,
         state.connecting, state.bot.connected, state.bot.offline, state.bot.needsLogin, state.bot.syncIssue)
     val resource = state.destination as? Destination.Resource
     val nativeResource = resource != null &&
@@ -277,6 +277,9 @@ class MainActivity : ComponentActivity() {
                     Destination.Memories -> if ("memoryBrowse" in state.bot.capabilities && state.bot.memoryBrowser.detail == null) {
                         ShadowRefreshButton("刷新记忆", canRead && !state.bot.memoryBrowser.loading, vm::reloadMemories)
                     }
+                    Destination.Growth -> if ("growth" in state.bot.capabilities) {
+                        ShadowRefreshButton("刷新成长手记", canRead && !state.bot.growth.loading, vm::reloadGrowth)
+                    }
                     Destination.Browser -> {
                         val page = state.bot.currentBrowserPage
                         if (page != null) BrowserPageTextAction(page)
@@ -291,9 +294,10 @@ class MainActivity : ComponentActivity() {
     }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()) {
             val error = state.notice ?: state.bot.error.takeUnless { state.destination == Destination.Library }
-            NoticeBanner(error, state.bot.needsLogin) {
+            val retry: (() -> Unit)? = if (state.notice == null || state.bot.needsLogin) ({
                 if (state.bot.needsLogin) vm.navigate(Destination.Settings) else vm.refresh()
-            }
+            }) else null
+            NoticeBanner(error, state.bot.needsLogin, retry)
             ShadowPageTransition(state.destination, direction, Modifier.weight(1f).fillMaxWidth(), frameScope) {
                 when (val destination = state.destination) {
                     Destination.Ecosystem -> overviewPages.SaveableStateProvider("overview-" + vm.overviewSessionKey) { EcosystemScreen(state, vm, projectBrowser) }
@@ -327,7 +331,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun NoticeBanner(message: String?, needsLogin: Boolean, retry: () -> Unit) {
+@Composable private fun NoticeBanner(message: String?, needsLogin: Boolean, retry: (() -> Unit)?) {
     var dismissed by remember(message, needsLogin) { mutableStateOf(false) }
     AnimatedContent(message.takeUnless { dismissed }, transitionSpec = {
         (fadeIn() + slideInVertically { -it / 2 }) togetherWith (fadeOut() + slideOutVertically { -it / 2 })
@@ -342,7 +346,7 @@ class MainActivity : ComponentActivity() {
                         Icon(Icons.Outlined.Info, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(visible, Modifier.weight(1f).padding(start = 8.dp, top = 6.dp, bottom = 6.dp)
                             .semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = retry) { Text(if (needsLogin) "重连" else "刷新") }
+                        if (retry != null) TextButton(onClick = retry) { Text(if (needsLogin) "重连" else "刷新") }
                         IconButton(onClick = { dismissed = true }) { Icon(Icons.Outlined.Close, "关闭提示", Modifier.size(18.dp)) }
                     }
                 }
@@ -487,7 +491,7 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
             item { TextButton(onClick = { vm.navigate(Destination.Profile) }) { Text("管理 Shadow 账号") } }
         } else {
             item { Text("连接我的助手", style = MaterialTheme.typography.headlineSmall) }
-            item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ShadowFilterChip(selected = !direct, onClick = { direct = false }, label = { Text("Losna / DSH") }, enabled = !state.connecting)
                 ShadowFilterChip(selected = direct, onClick = { direct = true }, label = { Text("助手网关") }, enabled = !state.connecting)
             } }

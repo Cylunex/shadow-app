@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
@@ -52,9 +53,10 @@ class LifeReservationActivity : ComponentActivity() {
             val launchChild = rememberLifeChildLauncher(this@LifeReservationActivity)
             val current = model.record
             val account = model.owner
-            Scaffold(topBar = { ShadowTopAppBar(title = { Text(if (current?.row == null) "新增预订" else "预订登记") }, navigationIcon = {
+            val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+            Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = { ShadowTopAppBar(title = { Text(if (current?.row == null) "新增预订" else "预订登记") }, navigationIcon = {
                 IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
-            }) }) { padding ->
+            }, scrollBehavior = scroll) }) { padding ->
                 LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(), contentPadding = PaddingValues(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     val receipt = model.receipt
@@ -101,12 +103,14 @@ class LifeReservationActivity : ComponentActivity() {
                             } }
                             if (row.mealText("source_id") != null) item { Text("已关联原始凭据") }
                             item {
-                                if (current.canEdit) {
-                                    FilledTonalButton(onClick = { model.edit(false) }) { Text("修改预订") }
-                                    if (row.optString("state") != "cancelled") TextButton(onClick = { model.edit(true) }) { Text("登记取消") }
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (current.canEdit) {
+                                        FilledTonalButton(onClick = { model.edit(false) }) { Text("修改预订") }
+                                        if (row.optString("state") != "cancelled") TextButton(onClick = { model.edit(true) }) { Text("登记取消") }
+                                    }
+                                    val ref = DayRecordTarget("travel","reservation",row.getString("id"),current.tripId).cardRef()
+                                    if (ref != null) LifeRecordDiscussion(this@LifeReservationActivity,account,ref)
                                 }
-                                val ref = DayRecordTarget("travel","reservation",row.getString("id"),current.tripId).cardRef()
-                                if (ref != null) LifeRecordDiscussion(this@LifeReservationActivity,account,ref)
                             }
                         } else if (row == null && !current.canEdit) {
                             item { Text("你在这个旅程中只有查看权限。") }

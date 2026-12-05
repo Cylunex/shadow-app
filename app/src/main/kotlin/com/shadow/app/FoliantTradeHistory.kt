@@ -411,10 +411,10 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                 val stamp = TradeTime.parse(row.folioText("trade_time"))
                 val side = row.folioText("trade_type") ?: "方向未记录"
                 LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    item { FolioBanner(row.folioText("name") ?: "成交记录", row.folioNumber("amount")?.let { it.investmentText() + " 元" },
+                    item { FolioBanner(row.folioText("name") ?: "成交记录", row.folioNumber("amount")?.let { it.investmentAmount() + " 元" },
                         listOfNotNull(row.folioText("code")), emptyLabel = "金额未提供") }
                     item {
-                        ShadowCard {
+                        ShadowCard(padding = 12.dp) {
                             Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 InvestmentFact("成交方向", side, investmentTradeColor(side))
                                 InvestmentFact("成交时间（北京时间）", "${stamp.day}  ${stamp.time}")

@@ -71,13 +71,14 @@ import java.time.temporal.ChronoUnit
                                 shape = RoundedCornerShape(8.dp),
                                 border = if (on == today) BorderStroke(1.dp, Mark.Health.ink) else null,
                                 color = when { selected == key -> MaterialTheme.colorScheme.secondaryContainer
-                                    mark.isNotEmpty() -> MaterialTheme.colorScheme.primaryContainer
+                                    sum > 0 -> MaterialTheme.colorScheme.primaryContainer
+                                    mark.isNotEmpty() -> MaterialTheme.colorScheme.surfaceContainerHigh
                                     else -> MaterialTheme.colorScheme.surfaceContainerLow },
                             ) {
                                 Column(Modifier.heightIn(min = 48.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                     Text(day.toString(), style = MaterialTheme.typography.bodyMedium,
                                         color = if (on > today) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .5f)
-                                        else MaterialTheme.colorScheme.onSurface)
+                                        else LocalContentColor.current)
                                     if (mark.isNotEmpty()) Text(mark,style = MaterialTheme.typography.labelSmall)
                                 }
                             }

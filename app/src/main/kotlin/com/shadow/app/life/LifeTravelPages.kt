@@ -271,6 +271,7 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
 
 @Composable internal fun TravelFormPage(model:LifeTravelModel,data:TravelData,edit:TravelEdit){
     val form=model.form
+    var dateWarning by remember(edit, form.optString("date")) { mutableStateOf<String?>(null) }
     fun set(k:String,v:String)=model.field(k,v)
     val input: @Composable (String,String,Int) -> Unit={key,label,limit->
         val value = form.travelText(key).orEmpty()
@@ -317,14 +318,19 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
         item{Text(edit.title,style=MaterialTheme.typography.headlineSmall)}
         if(!form.has("editStop") && edit in setOf(TravelEdit.Trip,TravelEdit.CorrectTrip,TravelEdit.Day,TravelEdit.Diary,TravelEdit.Segment,TravelEdit.Destination))item{
             val label = if (edit in setOf(TravelEdit.Trip, TravelEdit.CorrectTrip)) "开始日期" else "日期"
-            ShadowDateField(form.getString("date"), label, clearable = false) { d ->
-                if(edit==TravelEdit.CorrectTrip || data.trip==null || d>=data.trip!!.getString("starts_on") && d<=data.trip!!.getString("ends_on")){
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              ShadowDateField(form.getString("date"), label, clearable = false) { d ->
+                val trip = data.trip
+                if (edit == TravelEdit.CorrectTrip || trip == null || d >= trip.getString("starts_on") && d <= trip.getString("ends_on")) {
+                    dateWarning = null
                     val f=JSONObject(form.toString()).put("date",d)
                     if(edit==TravelEdit.Day){val base=data.day(d);f.put("base",base?.getString("id")).put("revision",base?.getInt("revision"))}
                     if(edit==TravelEdit.Diary){f.remove("visit");f.remove("materials")}
                     if(edit==TravelEdit.Destination)f.put("revision",data.rows("destinations").find{it.getString("on_date")==d}?.travelText("revision"))
                     model.set(f)
-                }
+                } else dateWarning = "请选择旅程日期范围内的一天。"
+              }
+              dateWarning?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
         }
         when(edit){

@@ -46,6 +46,8 @@ import com.shadow.app.BotTheme
 import com.shadow.app.ShadowChipRow
 import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowRefresh
+import com.shadow.app.ShadowTopAppBar
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.shadow.life.CaptureAppPermissions
 import com.shadow.life.ProductSession
 import org.json.JSONObject
@@ -65,6 +67,7 @@ class LifeCaptureActivity:ComponentActivity(){
     private val model by viewModels<LifeCaptureModel>()
     private val archive by viewModels<CaptureArchiveModel>()
     override fun onResume(){super.onResume();model.resume()}
+    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState);window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);enableEdgeToEdge()
         setContent{BotTheme{
@@ -92,9 +95,11 @@ class LifeCaptureActivity:ComponentActivity(){
             val showSections = model.owner != null && model.receipt == null && !model.removed &&
                 model.command == null && model.edit == null && model.target == null
             val allowSearch = "life.capture_search" in model.caps
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background){ Column(Modifier.safeDrawingPadding().fillMaxSize()){
-                Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
+            val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background){ Column(Modifier.fillMaxSize()
+                .nestedScroll(scroll.nestedScrollConnection)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
+                ShadowTopAppBar(title = {
                     Text(model.edit?.label ?: when (model.target?.kind) {
                         "recording" -> "录音详情"
                         "activity_capture" -> "活动来源"
@@ -104,7 +109,10 @@ class LifeCaptureActivity:ComponentActivity(){
                             "search" -> "搜索来源"
                             else -> "采集工作区"
                         }
-                    }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    })
+                }, navigationIcon = {
+                    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
+                }, scrollBehavior = scroll, actions = {
                     if (showSections) {
                         if (section != "sources") IconButton(onClick = { selectSection("sources") }) {
                             Icon(Icons.Outlined.Settings, "采集来源")
@@ -115,7 +123,7 @@ class LifeCaptureActivity:ComponentActivity(){
                     } else if (model.owner != null && model.edit == null && !sourceSettings) IconButton(onClick = model::resume, enabled = !model.busy) {
                         Icon(Icons.Outlined.Refresh, "刷新采集")
                     }
-                }
+                })
                 val owner = model.owner
                 if (showSections && section !in setOf("sources", "search")) CaptureSectionSelector(section, ::selectSection)
                 if (!sourceSettings || owner == null) {
@@ -301,7 +309,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                 }
                 items(rules) { row ->
                     ShadowCard(padding = 14.dp) {
-                        Text(row.getString("app_package"), style = MaterialTheme.typography.titleSmall)
+                        Text(lifeApplicationName(row.getString("app_package")), style = MaterialTheme.typography.titleSmall)
                         DataCaption(listOfNotNull(capturePlatforms[row.getString("platform")], row.getString("source_account"),
                             if (row.getBoolean("enabled")) "已启用" else "已关闭",
                             "自动记账".takeIf { row.getBoolean("auto_accounting") }).joinToString(" · "))
@@ -390,7 +398,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             }
             "activity_capture"->{
                 item {
-                    row.travelText("app_package")?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
+                    row.travelText("app_package")?.let { Text(lifeApplicationName(it), style = MaterialTheme.typography.labelMedium) }
                     if (row.getString("device_id") == "recording_processor") TravelButton("打开原始录音") { open("recording", row.getString("source_id")) }
                     row.travelText("library_item_id")?.let { id -> TravelButton("打开资料原件") { open("library_item", id) } }
                     row.travelText("capture_order_id")?.let { id -> TravelButton("查看归集订单") { open("capture_order", id) } }
@@ -465,35 +473,39 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
         when(action){
             CaptureEdit.Transcript->item{Text(secTime(f.getInt("start"))+" — "+secTime(f.getInt("end")));field("text","转写")}
             CaptureEdit.Rule->item{
-                if(f.getInt("revision")==0){
-                    val apps=linkedMapOf("com.eg.android.AlipayGphone" to "支付宝","com.tencent.mm" to "微信","com.taobao.taobao" to "淘宝","com.jingdong.app.mall" to "京东","com.sankuai.meituan.takeoutnew" to "美团外卖","me.ele" to "饿了么")
-                    TravelTabs(apps,f.optString("app_package")){pkg->
-                        val platform=when(pkg){"com.eg.android.AlipayGphone"->"alipay";"com.tencent.mm"->"wechat";"com.taobao.taobao"->"taobao";"com.jingdong.app.mall"->"jd";"com.sankuai.meituan.takeoutnew"->"meituan";else->"generic"}
-                        model.set(JSONObject(f.toString()).put("app_package",pkg).put("platform",platform).put("local",false).put("screen",false).put("shake",false))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if(f.getInt("revision")==0){
+                        val apps=linkedMapOf("com.eg.android.AlipayGphone" to "支付宝","com.tencent.mm" to "微信","com.taobao.taobao" to "淘宝","com.jingdong.app.mall" to "京东","com.sankuai.meituan.takeoutnew" to "美团外卖","me.ele" to "饿了么")
+                        TravelTabs(apps,f.optString("app_package")){pkg->
+                            val platform=when(pkg){"com.eg.android.AlipayGphone"->"alipay";"com.tencent.mm"->"wechat";"com.taobao.taobao"->"taobao";"com.jingdong.app.mall"->"jd";"com.sankuai.meituan.takeoutnew"->"meituan";else->"generic"}
+                            model.set(JSONObject(f.toString()).put("app_package",pkg).put("platform",platform).put("local",false).put("screen",false).put("shake",false))
+                        }
                     }
+                    ShadowTextField(f.optString("app_package"),{pkg->model.set(JSONObject(f.toString()).put("app_package",pkg).put("local",false).put("screen",false).put("shake",false))},
+                        enabled=f.getInt("revision")==0,modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("应用包名")})
+                    TravelTabs(capturePlatforms,f.getString("platform")){p->model.set(JSONObject(f.toString()).put("platform",p)
+                        .put("local",f.optBoolean("local") && p in setOf("wechat","alipay")))}
+                    field("source_account","来源账号");toggle("enabled","归集订单")
+                    toggle("auto_accounting","识别到付款后自动记账",f.getBoolean("enabled"))
+                    TravelHeading("本机屏幕采集")
+                    Text("需在系统无障碍设置中授权 Shadow。开启屏幕文字后，该应用的可读页面会归入本账号。")
+                    toggle("screen","采集该应用的可读屏幕文字")
+                    if(f.optString("app_package") in CaptureAppPermissions.shakePackages)
+                        toggle("shake","在该应用摇动手机收录单笔订单")
+                    if(f.getString("platform") in setOf("wechat","alipay"))
+                        toggle("local","在本机识别该应用的付款结果",f.getBoolean("enabled")&&f.getBoolean("auto_accounting"))
                 }
-                ShadowTextField(f.optString("app_package"),{pkg->model.set(JSONObject(f.toString()).put("app_package",pkg).put("local",false).put("screen",false).put("shake",false))},
-                    enabled=f.getInt("revision")==0,modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("应用包名")})
-                TravelTabs(capturePlatforms,f.getString("platform")){p->model.set(JSONObject(f.toString()).put("platform",p)
-                    .put("local",f.optBoolean("local") && p in setOf("wechat","alipay")))}
-                field("source_account","来源账号");toggle("enabled","归集订单")
-                toggle("auto_accounting","识别到付款后自动记账",f.getBoolean("enabled"))
-                TravelHeading("本机屏幕采集")
-                Text("需在系统无障碍设置中授权 Shadow。开启屏幕文字后，该应用的可读页面会归入本账号。")
-                toggle("screen","采集该应用的可读屏幕文字")
-                if(f.optString("app_package") in CaptureAppPermissions.shakePackages)
-                    toggle("shake","在该应用摇动手机收录单笔订单")
-                if(f.getString("platform") in setOf("wechat","alipay"))
-                    toggle("local","在本机识别该应用的付款结果",f.getBoolean("enabled")&&f.getBoolean("auto_accounting"))
             }
             CaptureEdit.Goal->item{
-                field("title","目标名称");field("minutes","目标分钟数")
-                TravelTabs(mapOf("day" to "每天","week" to "每周"),f.getString("period")){set("period",it)}
-                TravelTabs(mapOf("at_least" to "至少","at_most" to "最多"),f.getString("direction")){set("direction",it)}
-                TravelTabs(mapOf("" to "所有行为")+behaviors,f.travelText("behavior").orEmpty()){set("behavior",it)}
-                TravelTabs(mapOf("" to "所有领域")+domains,f.travelText("life_domain").orEmpty()){set("life_domain",it)}
-                model.owner?.let{CaptureProjectPicker(model,it,f.travelText("project_id").orEmpty()){id->set("project_id",id)}}
-                if(f.has("id"))toggle("active","启用目标")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    field("title","目标名称");field("minutes","目标分钟数")
+                    TravelTabs(mapOf("day" to "每天","week" to "每周"),f.getString("period")){set("period",it)}
+                    TravelTabs(mapOf("at_least" to "至少","at_most" to "最多"),f.getString("direction")){set("direction",it)}
+                    TravelTabs(mapOf("" to "所有行为")+behaviors,f.travelText("behavior").orEmpty()){set("behavior",it)}
+                    TravelTabs(mapOf("" to "所有领域")+domains,f.travelText("life_domain").orEmpty()){set("life_domain",it)}
+                    model.owner?.let{CaptureProjectPicker(model,it,f.travelText("project_id").orEmpty()){id->set("project_id",id)}}
+                    if(f.has("id"))toggle("active","启用目标")
+                }
             }
             CaptureEdit.Manual -> item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -504,20 +516,35 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             }
             CaptureEdit.Expense->item{Text("将按当前账号可核对的付款金额、时间与交易身份补记消费。同一付款已有记录时会复用。")}
             CaptureEdit.Policy->item{
-                toggle("process_recordings","处理录音");toggle("process_screenshots","处理截图")
-                field("daily_audio_minutes","每日录音额度（分钟）");field("daily_screenshots","每日截图额度（张）")
-                field("audio_keep_days","原音保留天数（留空长期保留）");field("screen_keep_days","屏幕材料保留天数（留空长期保留）")
-                Text("缩短期限后，已转写原音和未保护的屏幕材料可能在下次清理时删除。")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    toggle("process_recordings","处理录音");toggle("process_screenshots","处理截图")
+                    field("daily_audio_minutes","每日录音额度（分钟）");field("daily_screenshots","每日截图额度（张）")
+                    field("audio_keep_days","原音保留天数（留空长期保留）");field("screen_keep_days","屏幕材料保留天数（留空长期保留）")
+                    Text("缩短期限后，已转写原音和未保护的屏幕材料可能在下次清理时删除。")
+                }
             }
             CaptureEdit.Cleanup->item{Text("依照当前账号保存期限，清理最多 50 条过期屏幕材料及 50 段过期原音。手动保留的内容继续保存。")}
             CaptureEdit.DeleteRecording->item{Text("删除原音与关联转写后，采集和回顾将无法再读取这段录音。")}
             CaptureEdit.Archive->item{Text("将此条采集的正文和来源保存到生活资料。")}
             CaptureEdit.DeleteActivity->item{Text("确认删除本条采集的正文和衍生材料？独立的记账记录继续保留。")}
             CaptureEdit.Review->item{TravelTabs(periods,f.getString("period")){set("period",it)}}
-            CaptureEdit.Classify->item{TravelHeading("行为");TravelTabs(behaviors,f.getString("behavior")){set("behavior",it)}
-                TravelHeading("生活领域");TravelTabs(domains,f.getString("life_domain")){set("life_domain",it)};model.owner?.let{CaptureProjectPicker(model,it,f.travelText("project_id").orEmpty()){id->set("project_id",id)}};if(model.record?.travelText("app_package")!=null)toggle("remember_app","设置为此应用的默认分类")}
+            CaptureEdit.Classify -> item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TravelHeading("行为")
+                    TravelTabs(behaviors, f.getString("behavior")) { set("behavior", it) }
+                    TravelHeading("生活领域")
+                    TravelTabs(domains, f.getString("life_domain")) { set("life_domain", it) }
+                    model.owner?.let { CaptureProjectPicker(model, it, f.travelText("project_id").orEmpty()) { id -> set("project_id", id) } }
+                    if (model.record?.travelText("app_package") != null) toggle("remember_app", "设置为此应用的默认分类")
+                }
+            }
             else->Unit
         }
-        item{Button(onClick=model::save,enabled=!model.busy){Text(action.label)}}
+        item {
+            val destructive = action in setOf(CaptureEdit.DeleteActivity, CaptureEdit.DeleteRecording, CaptureEdit.Cleanup)
+            Button(onClick = model::save, enabled = !model.busy,
+                colors = if (destructive) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError) else ButtonDefaults.buttonColors()) { Text(action.label) }
+        }
     }
 }

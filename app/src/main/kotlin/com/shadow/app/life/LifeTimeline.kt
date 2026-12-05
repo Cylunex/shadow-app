@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -161,8 +162,9 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
             owner = null
         }
     }
-    Scaffold(topBar = {
-        ShadowTopAppBar(title = { Text("生活时间线") }, navigationIcon = {
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = {
+        ShadowTopAppBar(title = { Text("生活时间线") }, scrollBehavior = scroll, navigationIcon = {
             IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
         }, actions = {
             val current = owner

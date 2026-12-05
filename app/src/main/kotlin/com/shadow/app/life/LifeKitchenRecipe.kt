@@ -113,7 +113,10 @@ internal fun recipeFromJsonLd(raw:String,url:String):KitchenDraft {
     if(step in steps.indices)DisposableEffect(view){val prior=view.keepScreenOn;view.keepScreenOn=true;onDispose{view.keepScreenOn=prior}}
     Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
         if(step in steps.indices){
-            Text("第 ${step+1} 步 / 共 ${steps.size} 步",style=MaterialTheme.typography.titleMedium);Text(steps[step],style=MaterialTheme.typography.headlineSmall)
+            com.shadow.app.ShadowCard(padding = 18.dp, highlight = com.shadow.app.Mark.Meal) {
+                Text("第 ${step+1} 步 / 共 ${steps.size} 步", style = MaterialTheme.typography.labelLarge, color = com.shadow.app.Mark.Meal.ink)
+                Text(steps[step], style = MaterialTheme.typography.headlineSmall)
+            }
             Row{TextButton(onClick={step--}){Text(if(step==0)"食材" else "上一步")};Button(onClick={step=if(step==steps.lastIndex)-1 else step+1}){Text(if(step==steps.lastIndex)"完成烹饪" else "下一步")}}
         }else{
             ShadowTextField(servings,{servings=it.take(25)},Modifier.fillMaxWidth(),label={Text("想做几份")},singleLine=true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))

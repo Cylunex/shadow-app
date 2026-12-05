@@ -16,6 +16,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -101,7 +103,7 @@ class ShareDestinationActivity : ComponentActivity() {
                 TextButton(onClick = close) { Text("取消") }
             }
             if (text.isNotBlank() || share.uris.isNotEmpty()) {
-                ShadowCard(padding = 12.dp, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                ShadowCard(padding = 12.dp, color = MaterialTheme.colorScheme.surfaceContainer) {
                     if (text.isNotBlank()) {
                         Text(text.take(180) + if (text.length > 180) "…" else "",
                             maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
@@ -126,13 +128,17 @@ class ShareDestinationActivity : ComponentActivity() {
         .clickable(enabled = unavailable == null, role = Role.Button, onClick = onClick)
         .heightIn(min = 56.dp).padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        MarkTile(if (unavailable == null) mark else Mark.Profile)
+        if (unavailable == null) MarkTile(mark)
+        else Surface(Modifier.size(38.dp), shape = MaterialTheme.shapes.medium, color = colors.surfaceContainerHigh) {
+            Box(contentAlignment = Alignment.Center) { MarkIcon(mark, Modifier.size(20.dp), tint = colors.onSurfaceVariant) }
+        }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium,
                 color = if (unavailable == null) colors.onSurface else colors.onSurfaceVariant)
             if (unavailable != null) Text(unavailable, style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant)
         }
+        if (unavailable == null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = colors.outline)
     }
 }
 

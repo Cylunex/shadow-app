@@ -10,6 +10,7 @@ import com.shadow.app.ShadowFilterChip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import com.shadow.app.Mark
 import androidx.compose.runtime.*
@@ -149,7 +150,7 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
         val totals = meal.reviewRows("totals")
         if (totals.isNotEmpty()) item { ShadowCard(padding = 14.dp) {
             Text("全餐营养", style = MaterialTheme.typography.titleMedium)
-            for (r in totals) NutrientReading(r.getString("nutrient"),r)
+            totals.forEachIndexed { index, row -> NutrientReading(row.getString("nutrient"), row, index < totals.lastIndex) }
         } }
         if (foods.isNotEmpty()) item { Text("各项食物 · ${foods.size}", style = MaterialTheme.typography.titleMedium) }
         items(foods){r-> ShadowCard(padding = 14.dp) {
@@ -190,13 +191,13 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
             if (mainNutrients.isNotEmpty()) item {
                 ShadowCard(padding = 14.dp) {
                     Text("营养摄入", style = MaterialTheme.typography.titleMedium)
-                    mainNutrients.forEach { (key, entry) -> NutrientReading(key, entry) }
+                    mainNutrients.forEachIndexed { index, (key, entry) -> NutrientReading(key, entry, index < mainNutrients.lastIndex) }
                 }
             }
             if (traceNutrients.isNotEmpty()) item {
                 ShadowCard(padding = 14.dp) {
                     Text("微量营养素", style = MaterialTheme.typography.titleMedium)
-                    traceNutrients.forEach { entry -> NutrientReading(entry.getString("nutrient"), entry) }
+                    traceNutrients.forEachIndexed { index, entry -> NutrientReading(entry.getString("nutrient"), entry, index < traceNutrients.lastIndex) }
                 }
             }
             val foodGroups = r.reviewRows("food_groups")
@@ -260,7 +261,9 @@ private fun JSONObject.labels(key:String):String=optJSONArray(key)?.let {arr->
             if(report==null)items(rows.groupBy{it.getString("report_id")}.toList()){(id,tests)->
                 val first=tests.first()
                 ReviewRow(first.getString("report_title"),"${first.getString("tested_on")} · 本页 ${tests.size} 项"){report=id}
-            }else items(rows){row->LabReading(row, "${row.getString("tested_on")} · 第 ${row.getInt("page")} 页"){open(row.getString("id"))}}
+            } else itemsIndexed(rows) { index, row ->
+                LabReading(row, "${row.getString("tested_on")} · 第 ${row.getInt("page")} 页", index < rows.lastIndex) { open(row.getString("id")) }
+            }
             item{Row{
                 if(offset>0)TextButton(onClick={offset=(offset-40).coerceAtLeast(0)}){Text("上一页")}
                 raw.reviewText("next_offset")?.let{next->TextButton(onClick={offset=next.toInt()}){Text("下一页")}}

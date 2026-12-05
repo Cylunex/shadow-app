@@ -97,14 +97,14 @@ import java.time.LocalDate
             item { ShadowTextField(draft.optString("title"), { value -> model.change { it.put("title",value) } },Modifier.fillMaxWidth(),
                 enabled = enabled,singleLine = true,label = { Text("计划名称") }) }
             if (base != null) item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     trainingStates.forEach { (key,label) -> ShadowFilterChip(draft.optString("state") == key,{model.change { it.put("state",key) }},{Text(label)},enabled=enabled) }
                 }
             }
             if (base == null || base.editableMenu && base.schedule is JSONObject) item {
                 Text("每周训练日",style=MaterialTheme.typography.titleMedium)
                 val days = draft.getJSONArray("weekdays").let { values -> List(values.length()) { values.getInt(it) } }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     trainingWeek.forEachIndexed { index,label ->
                         val day = index+1
                         ShadowFilterChip(day in days,{
@@ -122,14 +122,17 @@ import java.time.LocalDate
             }
             items(selected,key = { "selected/$it" }) { id ->
                 choices.find { it.getString("id") == id }?.let { exercise ->
-                    Row { TrainingExerciseInfo(exercise); TextButton(onClick = {toggle(exercise)},enabled = enabled && base?.editableMenu != false) { Text("移出计划") } }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TrainingExerciseInfo(exercise, Modifier.weight(1f))
+                        TextButton(onClick = { toggle(exercise) }, enabled = enabled && base?.editableMenu != false) { Text("移出计划") }
+                    }
                 }
             }
         } else {
             item {
                 Text(draft.mealText("planTitle") ?: "自由训练",style = MaterialTheme.typography.titleLarge)
                 Text(draft.getString("date") + " · " + draft.getString("zone"))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     trainingFocus.forEach { (key,label) -> ShadowFilterChip(draft.getString("focus") == key,{model.change { it.put("focus",key) }},{Text(label)},enabled = enabled) }
                 }
             }

@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.sp
 import com.shadow.app.Mark
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowRow
+import com.shadow.app.shadowExpansion
 import com.shadow.app.dayLabel
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -140,9 +141,9 @@ internal fun ScaleMeasurementPanel(
             ShadowCard(padding = 12.dp) {
                 ShadowRow(Mark.Scale, if (showSetup) "收起秤设置" else "体脂秤与身体档案",
                     note = if (!showSetup && profileConfigured == false) "尚未设置本账号档案，补全后可按阻抗估算体成分。" else "",
-                    titleMaxLines = 2, open = { showSetup = !showSetup })
+                    titleMaxLines = 2, expanded = showSetup, open = { showSetup = !showSetup })
             }
-            if (showSetup) scaleSetup()
+            Column(Modifier.shadowExpansion()) { if (showSetup) scaleSetup() }
             if (liveWeight == null && latest?.scaleLastWeight != null) {
                 ShadowCard {
                     Text("同次测量", style = MaterialTheme.typography.titleMedium)

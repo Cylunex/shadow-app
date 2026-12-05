@@ -3,6 +3,7 @@ package com.shadow.app.life
 import com.shadow.app.ShadowDateField
 import com.shadow.app.ShadowTimeField
 
+import com.shadow.app.ShadowRefresh
 import com.shadow.app.ShadowTopAppBar
 
 import com.shadow.app.ShadowTextField
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -90,89 +92,100 @@ class LifeManagedActivity : ComponentActivity() {
         if (edit != null && model.recordId != null && model.owner != null) model.leaveEditor() else exit()
     }
     BackHandler(onBack = back)
-    Scaffold(topBar = { ShadowTopAppBar(title = { Text(title) }, navigationIcon = {
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = { ShadowTopAppBar(title = { Text(title) }, navigationIcon = {
         IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
-    }) }) { padding ->
-        key(edit, model.recordId) { LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(), contentPadding = PaddingValues(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            if (model.owner == null) {
-                item { val error = model.error
-                    if (error == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else JournalError(error, model::foreground) }
-            } else if (edit != null) {
-                val receipt = model.receipt
-                if (!model.ready || model.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                model.error?.let { e -> item {
-                    if (receipt != null || !model.ready) JournalError(e, model::retry)
-                    else Text(e, color = MaterialTheme.colorScheme.error)
-                } }
-                if (receipt != null) {
-                    item { Text(receipt.message, style = MaterialTheme.typography.titleMedium) }
-                    if (receipt.status != JournalStatus.COMMITTED) item {
-                        TextButton(onClick = model::retry, enabled = !model.busy) { Text("重新同步") }
-                    }
-                    if (receipt.conflict || receipt.canCorrect) item {
-                        Button(onClick = model::revise, enabled = !model.busy) {
-                            Text(if (receipt.conflict) "载入新版并重新编辑" else "修改后重新提交")
-                        }
-                    }
-                } else if (model.ready) {
-                    managedForm(edit, model.fields, model.busy, model::field, model::save, requireNotNull(model.owner))
-                }
-            } else {
-                if (model.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                if (pendingMilestone == null) model.error?.let { e -> item { JournalError(e, model::refresh) } }
-                else item {
+    }, scrollBehavior = scroll) }) { padding ->
+        val canRefresh = edit == null && model.owner != null && pendingMilestone == null
+        ShadowRefresh(canRefresh && model.busy, model::refresh, "刷新记录", Modifier.fillMaxSize().padding(padding), enabled = canRefresh) {
+            key(edit, model.recordId) { LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (model.owner == null) {
+                    item { val error = model.error
+                        if (error == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else JournalError(error, model::foreground) }
+                } else if (edit != null) {
                     val receipt = model.receipt
-                    val error = model.error
-                    when {
-                        error != null -> JournalError(error, when {
-                            receipt != null -> model::retry
-                            model.ready -> model::save
-                            else -> model::foreground
-                        })
-                        receipt != null -> DataCaption(receipt.message)
-                        model.busy || !model.ready -> DataCaption("正在提交里程碑…")
-                        else -> TextButton(onClick = model::save) { Text("继续提交里程碑") }
-                    }
-                    if (receipt != null && receipt.status != JournalStatus.COMMITTED) {
-                        when {
-                            receipt.conflict -> TextButton(onClick = model::revise, enabled = !model.busy) { Text("读取最新项目") }
-                            receipt.canCorrect -> TextButton(onClick = model::revise, enabled = !model.busy) { Text("修改后重新提交") }
-                            error == null -> TextButton(onClick = model::retry, enabled = !model.busy) { Text("重新同步") }
+                    if (!model.ready || model.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    model.error?.let { e -> item {
+                        if (receipt != null || !model.ready) JournalError(e, model::retry)
+                        else Text(e, color = MaterialTheme.colorScheme.error)
+                    } }
+                    if (receipt != null) {
+                        item { Text(receipt.message, style = MaterialTheme.typography.titleMedium) }
+                        if (receipt.status != JournalStatus.COMMITTED) item {
+                            TextButton(onClick = model::retry, enabled = !model.busy) { Text("重新同步") }
                         }
-                    }
-                }
-                model.message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary) } }
-                model.row?.let { source ->
-                    item { Text(source.getString(if (item) "name" else "title"), style = MaterialTheme.typography.headlineSmall) }
-                    item { OutlinedButton(onClick = {
-                        val kind = if (item) "owned_item" else "project"
-                        detail(dayRecordForCard(kind, source.getString("id"), null))
-                    }) { Text("查看详情") } }
-                    if (item) {
-                        managedItem(source, model::begin, model.busy, detail)
-                        if (source.reviewRows("documents").isNotEmpty()) item { Text("随附资料", style = MaterialTheme.typography.titleMedium) }
-                        for (doc in source.reviewRows("documents")) item {
-                            val role = itemDocumentRoles[doc.getString("role")] ?: "资料"
-                            ReviewRow(doc.reviewText("title") ?: role,"$role · 原件第 ${doc.getInt("library_revision")} 版") {
-                                openSource("library_item",doc.getString("library_item_id"),doc.getInt("library_revision"))
+                        if (receipt.conflict || receipt.canCorrect) item {
+                            Button(onClick = model::revise, enabled = !model.busy) {
+                                Text(if (receipt.conflict) "载入新版并重新编辑" else "修改后重新提交")
                             }
                         }
-                    } else {
-                        managedProject(source, model::begin, model.busy || pendingMilestone != null,
-                            complete = model::completeMilestone, pendingMilestone = pendingMilestone)
-                        for (link in source.reviewRows("links")) item {
-                            val kind=link.getString("ref_kind")
-                            val names=mapOf("library_item" to "资料","meal" to "餐食","money_entry" to "收支","recurring_plan" to "周期计划",
-                                "trip" to "行程","owned_item" to "物品","recipe" to "食谱","health_plan" to "健康计划")
-                            val rev=link.getInt("ref_revision")
-                            ReviewRow(names[kind] ?: kind,link.getString("role")+" · 第 $rev 版",
-                                if(kind=="health_plan") null else ({openSource(kind,link.getString("ref_id"),rev)}))
+                    } else if (model.ready) {
+                        managedForm(edit, model.fields, model.busy, model::field, model::save, requireNotNull(model.owner))
+                    }
+                } else {
+                    if (model.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    if (pendingMilestone == null) model.error?.let { e -> item { JournalError(e, model::refresh) } }
+                    else item {
+                        val receipt = model.receipt
+                        val error = model.error
+                        when {
+                            error != null -> JournalError(error, when {
+                                receipt != null -> model::retry
+                                model.ready -> model::save
+                                else -> model::foreground
+                            })
+                            receipt != null -> DataCaption(receipt.message)
+                            model.busy || !model.ready -> DataCaption("正在提交里程碑…")
+                            else -> TextButton(onClick = model::save) { Text("继续提交里程碑") }
+                        }
+                        if (receipt != null && receipt.status != JournalStatus.COMMITTED) {
+                            when {
+                                receipt.conflict -> TextButton(onClick = model::revise, enabled = !model.busy) { Text("读取最新项目") }
+                                receipt.canCorrect -> TextButton(onClick = model::revise, enabled = !model.busy) { Text("修改后重新提交") }
+                                error == null -> TextButton(onClick = model::retry, enabled = !model.busy) { Text("重新同步") }
+                            }
+                        }
+                    }
+                    model.message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary) } }
+                    model.row?.let { source ->
+                        item { Text(source.getString(if (item) "name" else "title"), style = MaterialTheme.typography.headlineSmall) }
+                        item { OutlinedButton(onClick = {
+                            val kind = if (item) "owned_item" else "project"
+                            detail(dayRecordForCard(kind, source.getString("id"), null))
+                        }) { Text("查看详情") } }
+                        if (item) {
+                            managedItem(source, model::begin, model.busy, detail)
+                            if (source.reviewRows("documents").isNotEmpty()) item { Text("随附资料", style = MaterialTheme.typography.titleMedium) }
+                            for (doc in source.reviewRows("documents")) item {
+                                val role = itemDocumentRoles[doc.getString("role")] ?: "资料"
+                                ReviewRow(doc.reviewText("title") ?: role,"$role · 原件第 ${doc.getInt("library_revision")} 版") {
+                                    openSource("library_item",doc.getString("library_item_id"),doc.getInt("library_revision"))
+                                }
+                            }
+                        } else {
+                            managedProject(source, model::begin, model.busy || pendingMilestone != null,
+                                complete = model::completeMilestone, pendingMilestone = pendingMilestone)
+                            for (link in source.reviewRows("links")) item {
+                                val kind=link.getString("ref_kind")
+                                val names=mapOf("library_item" to "资料","meal" to "餐食","money_entry" to "收支","recurring_plan" to "周期计划",
+                                    "trip" to "行程","owned_item" to "物品","recipe" to "食谱","health_plan" to "健康计划")
+                                val rev=link.getInt("ref_revision")
+                                val role = when (val value = link.getString("role")) {
+                                    "source" -> "来源"
+                                    "evidence" -> "凭据"
+                                    "reference" -> "参考"
+                                    "related" -> "关联记录"
+                                    else -> value
+                                }
+                                ReviewRow(names[kind] ?: "关联记录", "$role · 第 $rev 版",
+                                    if(kind=="health_plan") null else ({openSource(kind,link.getString("ref_id"),rev)}))
+                            }
                         }
                     }
                 }
-            }
-        } }
+            } }
+        }
     }
 }
 
@@ -232,14 +245,16 @@ internal fun LazyListScope.managedProject(row: JSONObject, begin: (ManagedEdit, 
     for ((group, edit, states) in listOf(Triple("milestones",ManagedEdit.Milestone,milestoneStates),Triple("actions",ManagedEdit.Action,actionStates))) {
         val children = row.children(group)
         item {
-            val progress = row.lifeProgress(group)
-            val counted = progress?.takeIf { it.total > 0 }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(counted?.let { "${edit.label} ${it.completed} / ${it.total}" } ?: edit.label,
-                    Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = { begin(edit, null) },enabled = !busy) { Text("新增${edit.label}") }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val progress = row.lifeProgress(group)
+                val counted = progress?.takeIf { it.total > 0 }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(counted?.let { "${edit.label} ${it.completed} / ${it.total}" } ?: edit.label,
+                        Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = { begin(edit, null) },enabled = !busy) { Text("新增${edit.label}") }
+                }
+                if (counted != null) LifeProgressBar(counted)
             }
-            if (counted != null) LifeProgressBar(counted)
         }
         itemsIndexed(children, key = { _, entry -> group + entry.getString("id") }) { index, entry ->
             val state = entry.getString("state")

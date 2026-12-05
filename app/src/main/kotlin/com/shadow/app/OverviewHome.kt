@@ -4,6 +4,10 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -204,7 +208,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
             verticalArrangement = Arrangement.spacedBy(14.dp), content = overviewItems)
     }
     if (sheet != null) ModalBottomSheet(sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), onDismissRequest = { sheet = null }, containerColor = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (sheet == "services") {
                 Text("全部入口", style = MaterialTheme.typography.headlineMedium)
@@ -364,9 +368,12 @@ private fun Reading.tileNote(kind: Indicator): String =
 }
 
 @Composable internal fun ReadingSkeleton() {
+    val transition = rememberInfiniteTransition(label = "读取占位")
+    val opacity by transition.animateFloat(.62f, 1f,
+        infiniteRepeatable(tween(950), RepeatMode.Reverse), label = "占位透明度")
     Column(Modifier.fillMaxWidth().semantics { contentDescription = "正在读取" }.padding(vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Spacer(Modifier.fillMaxWidth(.48f).height(15.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape))
-        Spacer(Modifier.fillMaxWidth(.31f).height(9.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape))
+        Spacer(Modifier.fillMaxWidth(.48f).height(15.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = opacity), CircleShape))
+        Spacer(Modifier.fillMaxWidth(.31f).height(9.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = opacity), CircleShape))
     }
 }

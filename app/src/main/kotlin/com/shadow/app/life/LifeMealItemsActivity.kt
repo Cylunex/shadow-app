@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.attachmentSize
+import com.shadow.app.fileTypeTitle
 import com.shadow.app.ShadowCheckRow
 
 import com.shadow.app.ShadowTopAppBar
@@ -129,12 +131,12 @@ class LifeMealItemsActivity : ComponentActivity() {
                 else ReviewRow(payment.label.ifBlank { "关联收支" }, "", { openPayment(payment) })
             }
         }
-        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { begin(MealAction.LinkPayment, null) }) { Text("关联已有支出") }
             OutlinedButton(onClick = { begin(MealAction.Payment, null) }) { Text("补记实际付款") }
         } }
         item { Text("餐照与凭据", style = MaterialTheme.typography.titleLarge) }
-        if (data.sources.any { it.imageId != null }) item { MealPhotoGallery(data.sources, preview) }
+        if (data.sources.any { it.imageId != null }) item { MealPhotoGallery(data.sources, showHeading = false, preview = preview) }
         items(data.sources.filter { it.imageId == null }) { source -> Text(source.label) }
         item { OutlinedButton(onClick = { begin(MealAction.Photo, null) }) { Text("添加餐照") } }
     }
@@ -241,7 +243,7 @@ class LifeMealItemsActivity : ComponentActivity() {
                 JournalDateSelector(LocalDate.parse(draft.getString("photoDate")), { model.change("photoDate", it.toString()) }, step = false)
                 TextButton(onClick = model::clearImage, enabled = editable) { Text("移除所选照片") }
             }
-            FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick=takePhoto,enabled=editable){ Text("拍摄餐照") }
                 OutlinedButton(onClick=pickPhoto,enabled=editable){ Text("从系统相册选择") }
             }
@@ -259,7 +261,7 @@ class LifeMealItemsActivity : ComponentActivity() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun MealChoiceRow(choices: Map<String,String>, selected: String, editable: Boolean, onSelect: (String) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         choices.forEach { (code, label) -> ShadowFilterChip(selected == code, { onSelect(code) }, label = { Text(label) }, enabled = editable) }
     }
 }
@@ -292,7 +294,7 @@ class LifeMealItemsActivity : ComponentActivity() {
         } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { error = "未能读取，请重新搜索。" }
         loading = false
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             TextButton(onClick = close) { Text("返回编辑") }
             fun search(value: String) {
@@ -312,7 +314,7 @@ class LifeMealItemsActivity : ComponentActivity() {
         originals?.let { (row, files) ->
             item { Text(row.title) }
             items(files, key = { "image-" + it.id }) { file -> OutlinedButton(onClick = { model.chooseImage(row, file); close() }) {
-                Text("${file.mime} · ${file.bytes} 字节 · ${file.digest.take(8)}")
+                Text("${fileTypeTitle(file.mime)} · ${attachmentSize(file.bytes)}")
             } }
         }
         if (!loading && rows.isEmpty()) item { Text(if (photo) "本页没有可选资料。" else "本页没有支出记录。") }

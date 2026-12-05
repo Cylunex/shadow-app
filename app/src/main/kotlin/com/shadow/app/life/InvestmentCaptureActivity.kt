@@ -34,6 +34,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -229,110 +230,117 @@ class InvestmentCaptureActivity : ComponentActivity() {
                     },
                     dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("保留采集") } },
                 )
-                Column(Modifier.safeDrawingPadding().fillMaxSize().padding(horizontal = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ShadowTopAppBar(title = {
-                        Text(scene?.title ?: "投资列表", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            autoSize = TextAutoSize.StepBased(12.sp, 20.sp))
-                    },
-                        navigationIcon = {
-                            IconButton(onClick = ::finish, enabled = !saving) {
-                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, if (page == null) "返回" else "返回来源应用")
-                            }
+                val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+                Scaffold(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection),
+                    containerColor = MaterialTheme.colorScheme.background, topBar = {
+                        ShadowTopAppBar(title = {
+                            Text(scene?.title ?: "投资列表", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                autoSize = TextAutoSize.StepBased(12.sp, 20.sp))
                         },
-                        actions = {
-                            if (active != null && draftVersion != null && submissionId == null && capture != null) {
-                                IconButton(enabled = !saving, onClick = { confirmDiscard = true }) {
-                                    Icon(Icons.Outlined.Delete, "取消整次采集", tint = MaterialTheme.colorScheme.error)
+                            navigationIcon = {
+                                IconButton(onClick = ::finish, enabled = !saving) {
+                                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, if (page == null) "返回" else "返回来源应用")
                                 }
-                            }
-                        },
-                        windowInsets = WindowInsets(0, 0, 0, 0))
-                    if (capture == null && error == null) BusyMark(Mark.Investment, 28.dp)
-                    if (active != null && capture != null) {
-                        val key = remember(active, capture) { capture.evidence.command(active).first }
-                        val state by remember(active, key) { journal.submission(active, key) }.collectAsState(null)
-                        val status = state
-                        val showDraftActions = submissionId == null && (status == null || draftVersion != null)
-                        val evidence = capture.evidence
-                        val canImport = evidence.scene == InvestmentScene.Trades && active.captureUsesShadowSession()
-                        val needsDate = remember(evidence) { canImport && evidence.needsTradeDate() }
-                        var dateText by rememberSaveable(key) { mutableStateOf("") }
-                        val confirmedDate = remember(dateText) { runCatching { LocalDate.parse(dateText) }.getOrNull() }
-                        val tradeImport = remember(evidence, confirmedDate) {
-                            if (canImport && (!needsDate || confirmedDate != null))
-                                runCatching { evidence.capturedTradeImport(confirmedDate) } else null
+                            },
+                            actions = {
+                                if (active != null && draftVersion != null && submissionId == null && capture != null) {
+                                    IconButton(enabled = !saving, onClick = { confirmDiscard = true }) {
+                                        Icon(Icons.Outlined.Delete, "取消整次采集", tint = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            },
+                            scrollBehavior = scroll)
+                }) { padding ->
+                    Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
+                        .padding(start = 18.dp, end = 18.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (capture == null && error == null) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            BusyMark(Mark.Investment, 28.dp)
                         }
-                        var screen by rememberSaveable(key) { mutableIntStateOf(-1) }
-                        val slice = capture.screens.getOrNull(screen)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("${evidence.date} · ${capture.screens.size} 屏 · ${evidence.rows.size} 行",
-                                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.align(Alignment.CenterVertically))
-                            if (capture.screens.size > 1) {
-                                var selecting by remember { mutableStateOf(false) }
-                                Box {
-                                    TextButton(onClick = { selecting = true }) { Text(if (slice == null) "按采集屏查看" else "第 ${screen + 1} 屏") }
-                                    DropdownMenu(selecting, { selecting = false }) {
-                                        DropdownMenuItem(text = { Text("全部 ${evidence.rows.size} 行") }, onClick = { screen = -1; selecting = false })
-                                        capture.screens.forEachIndexed { i, page ->
-                                            DropdownMenuItem(text = { Text("第 ${i + 1} 屏 · 第 ${page.start + 1}–${page.endExclusive} 行") },
-                                                onClick = { screen = i; selecting = false })
+                        if (active != null && capture != null) {
+                            val key = remember(active, capture) { capture.evidence.command(active).first }
+                            val state by remember(active, key) { journal.submission(active, key) }.collectAsState(null)
+                            val status = state
+                            val showDraftActions = submissionId == null && (status == null || draftVersion != null)
+                            val evidence = capture.evidence
+                            val canImport = evidence.scene == InvestmentScene.Trades && active.captureUsesShadowSession()
+                            val needsDate = remember(evidence) { canImport && evidence.needsTradeDate() }
+                            var dateText by rememberSaveable(key) { mutableStateOf("") }
+                            val confirmedDate = remember(dateText) { runCatching { LocalDate.parse(dateText) }.getOrNull() }
+                            val tradeImport = remember(evidence, confirmedDate) {
+                                if (canImport && (!needsDate || confirmedDate != null))
+                                    runCatching { evidence.capturedTradeImport(confirmedDate) } else null
+                            }
+                            var screen by rememberSaveable(key) { mutableIntStateOf(-1) }
+                            val slice = capture.screens.getOrNull(screen)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("${evidence.date} · ${capture.screens.size} 屏 · ${evidence.rows.size} 行",
+                                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.align(Alignment.CenterVertically))
+                                if (capture.screens.size > 1) {
+                                    var selecting by remember { mutableStateOf(false) }
+                                    Box {
+                                        TextButton(onClick = { selecting = true }) { Text(if (slice == null) "按采集屏查看" else "第 ${screen + 1} 屏") }
+                                        DropdownMenu(selecting, { selecting = false }) {
+                                            DropdownMenuItem(text = { Text("全部 ${evidence.rows.size} 行") }, onClick = { screen = -1; selecting = false })
+                                            capture.screens.forEachIndexed { i, page ->
+                                                DropdownMenuItem(text = { Text("第 ${i + 1} 屏 · 第 ${page.start + 1}–${page.endExclusive} 行") },
+                                                    onClick = { screen = i; selecting = false })
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-                        warning?.let { Text("本屏未合并。$it", color = MaterialTheme.colorScheme.error) }
-                        when {
-                            status?.status == JournalStatus.COMMITTED -> TextButton(onClick = { openOriginal(active, key) }) { Text("查看已收存的原资料") }
-                            status?.status == JournalStatus.FAILED -> {
-                                Text(status.message, color = MaterialTheme.colorScheme.error)
-                                OutlinedButton(enabled = !saving, onClick = { work { journal.retry(active, key) } }) { Text("重新同步") }
-                            }
-                            status != null || submissionId != null -> Text("已保存到本机，等待同步到生活资料。")
-                        }
-                        val visible = if (slice == null) evidence.rows else evidence.rows.subList(slice.start, slice.endExclusive)
-                        val visibleList = androidx.compose.runtime.key(screen) { rememberLazyListState() }
-                        LazyColumn(Modifier.weight(1f), state = visibleList, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            itemsIndexed(visible) { index, row ->
-                                InvestmentEvidenceRow(evidence.scene, evidence.columns.zip(row), (slice?.start ?: 0) + index)
-                            }
-                        }
-                        if (submissionId == null) {
-                            OutlinedButton(onClick = { continueOnSource(active, capture) }, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
-                                Text(if (warning == null) "继续采下一屏" else "返回调整滚动位置")
-                            }
-                        }
-                        foliantReceipt?.let { Text(it) }
-                        if (needsDate && foliantReceipt == null) {
-                            ShadowDateField(dateText, "填写缺失的成交日期", !saving, initialDate = evidence.date) {
-                                dateText = it
-                            }
-                            if (dateText.isBlank()) TextButton(onClick = { dateText = evidence.date.toString() },
-                                enabled = !saving) { Text("确认使用采集日 ${evidence.date}") }
-                        }
-                        tradeImport?.exceptionOrNull()?.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        val tradePayload = tradeImport?.getOrNull()
-                        if (tradePayload != null && foliantReceipt == null) {
-                            Button(onClick = { importTrades(active, capture, tradePayload) }, enabled = !saving,
-                                modifier = Modifier.fillMaxWidth()) {
-                                Text(if (saving) "正在处理" else "录入 Foliant · ${tradePayload.count} 笔")
-                            }
-                        }
-                        if (showDraftActions) {
-                            val save = { work { submit(active, capture) } }
-                            if (tradePayload == null) {
-                                Button(onClick = save, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
-                                    Text(if (saving) "正在保存" else "收存这 ${evidence.rows.size} 行")
+                            warning?.let { Text("本屏未合并。$it", color = MaterialTheme.colorScheme.error) }
+                            when {
+                                status?.status == JournalStatus.COMMITTED -> TextButton(onClick = { openOriginal(active, key) }) { Text("查看已收存的原资料") }
+                                status?.status == JournalStatus.FAILED -> {
+                                    Text(status.message, color = MaterialTheme.colorScheme.error)
+                                    OutlinedButton(enabled = !saving, onClick = { work { journal.retry(active, key) } }) { Text("重新同步") }
                                 }
-                            } else {
-                                OutlinedButton(onClick = save, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
-                                    Text("收存到生活资料")
+                                status != null || submissionId != null -> Text("已保存到本机，等待同步到生活资料。")
+                            }
+                            val visible = if (slice == null) evidence.rows else evidence.rows.subList(slice.start, slice.endExclusive)
+                            val visibleList = androidx.compose.runtime.key(screen) { rememberLazyListState() }
+                            LazyColumn(Modifier.weight(1f), state = visibleList, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                itemsIndexed(visible) { index, row ->
+                                    InvestmentEvidenceRow(evidence.scene, evidence.columns.zip(row), (slice?.start ?: 0) + index)
                                 }
                             }
+                            if (submissionId == null) {
+                                OutlinedButton(onClick = { continueOnSource(active, capture) }, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (warning == null) "继续采下一屏" else "返回调整滚动位置")
+                                }
+                            }
+                            foliantReceipt?.let { Text(it) }
+                            if (needsDate && foliantReceipt == null) {
+                                ShadowDateField(dateText, "填写缺失的成交日期", !saving, initialDate = evidence.date) {
+                                    dateText = it
+                                }
+                                if (dateText.isBlank()) TextButton(onClick = { dateText = evidence.date.toString() },
+                                    enabled = !saving) { Text("确认使用采集日 ${evidence.date}") }
+                            }
+                            tradeImport?.exceptionOrNull()?.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                            val tradePayload = tradeImport?.getOrNull()
+                            if (tradePayload != null && foliantReceipt == null) {
+                                Button(onClick = { importTrades(active, capture, tradePayload) }, enabled = !saving,
+                                    modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (saving) "正在处理" else "录入 Foliant · ${tradePayload.count} 笔")
+                                }
+                            }
+                            if (showDraftActions) {
+                                val save = { work { submit(active, capture) } }
+                                if (tradePayload == null) {
+                                    Button(onClick = save, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                                        Text(if (saving) "正在保存" else "收存这 ${evidence.rows.size} 行")
+                                    }
+                                } else {
+                                    OutlinedButton(onClick = save, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                                        Text("收存到生活资料")
+                                    }
+                                }
+                            }
                         }
+                        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     }
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             }
         } }

@@ -92,8 +92,9 @@ internal data class CaptureFilePickers(val out:(String)->Unit,val open:()->Unit)
                 Text("${index.from} 至 ${index.until.minusDays(1)} · ${index.count} 条活动 · ${index.originals.size} 份原件")
                 if(!index.bound)Text("这是未记录账号来源的归档。确认所选资料属于当前账号后可恢复。")
                 for(asset in index.originals.take(listCount)){
-                    Row(verticalAlignment=Alignment.CenterVertically){Checkbox(asset.id in model.selected,{model.choose(asset.id)},enabled=!model.busy)
-                        Text((index.labels[asset.id]?:"原件")+" · "+asset.mime+" · ${asset.bytes/1024} KiB")}
+                    val label = index.labels[asset.id] ?: "原件"
+                    com.shadow.app.ShadowCheckRow("$label · ${com.shadow.app.fileTypeTitle(asset.mime)} · ${com.shadow.app.attachmentSize(asset.bytes)}",
+                        asset.id in model.selected, { model.choose(asset.id) }, enabled = !model.busy)
                 }
                 if(index.originals.size>listCount)TravelButton("更多原件"){listCount+=20}
                 Text("将恢复全部活动与勾选的原件。付款材料只恢复为来源记录。")

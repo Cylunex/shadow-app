@@ -160,13 +160,7 @@ internal fun recordKindTitle(kind: String) = when (kind) {
                     com.shadow.app.MarkTile(mark, 36.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         DataCaption(listOfNotNull(row.kindLabel, row.date, row.state).joinToString(" · "))
-                        val title = if (row.target?.kind == "activity_capture" && androidPackage.matches(row.title)) {
-                            val packages = androidx.compose.ui.platform.LocalContext.current.packageManager
-                            androidx.compose.runtime.remember(packages, row.title) {
-                                try { packages.getApplicationLabel(packages.getApplicationInfo(row.title, 0)).toString() }
-                                catch (_: android.content.pm.PackageManager.NameNotFoundException) { "应用使用记录" }
-                            }
-                        } else row.title
+                        val title = if (row.target?.kind == "activity_capture" && androidPackage.matches(row.title)) lifeApplicationName(row.title) else row.title
                         RecordTitle(title)
                         row.supporting?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     }
@@ -186,6 +180,24 @@ private fun itemDeadlineDate(raw: String): String = runCatching { LocalDate.pars
     ?.takeIf { it.year == LocalDate.now().year }?.let { "${it.monthValue}月${it.dayOfMonth}日" } ?: raw
 
 private val androidPackage = Regex("""[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+""")
+
+@Composable internal fun lifeApplicationName(packageName: String): String {
+    val packages = androidx.compose.ui.platform.LocalContext.current.packageManager
+    return androidx.compose.runtime.remember(packages, packageName) {
+        try { packages.getApplicationLabel(packages.getApplicationInfo(packageName, 0)).toString() }
+        catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+            when (packageName) {
+                "com.tencent.mm" -> "微信"
+                "com.eg.android.AlipayGphone" -> "支付宝"
+                "com.taobao.taobao" -> "淘宝"
+                "com.jingdong.app.mall" -> "京东"
+                "com.sankuai.meituan.takeoutnew" -> "美团外卖"
+                "me.ele" -> "饿了么"
+                else -> "未知应用"
+            }
+        }
+    }
+}
 
 @Composable private fun RecordTitle(title: String) { Text(title, style = MaterialTheme.typography.titleMedium) }
 @Composable private fun MoneyAmount(amount: String) {

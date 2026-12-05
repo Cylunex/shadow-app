@@ -21,7 +21,10 @@ import com.shadow.bot.*
 
 @Composable internal fun PersonaEditor(state: ScreenState, vm: BotViewModel) {
     val draft = state.personaDraft ?: state.persona
-    if (draft == null) { Text("正在读取人设…", Modifier.padding(24.dp)); return }
+    if (draft == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { BusyMark(Mark.Assistant, 28.dp) }
+        return
+    }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), vm::importPersona)
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json"), vm::exportPersona)
     PersonaForm(draft, state.bot.busy, vm::editPersona, vm::savePersona,

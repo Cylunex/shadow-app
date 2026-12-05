@@ -462,11 +462,15 @@ internal fun LifeWorkspaceContent(
                             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp), content = journalItems)
                     }
-                    if (selectedMeal == null && !showQueue && page in setOf(LifeWorkspacePage.Today, LifeWorkspacePage.Meals)) {
+                    if (selectedMeal == null && !showQueue && page != LifeWorkspacePage.QuickRecord) {
                         ShadowRefresh(state.loading, {
                             onRefresh()
                             if (page == LifeWorkspacePage.Today) homeRevision++
-                        }, if (page == LifeWorkspacePage.Meals) "刷新餐食" else "刷新生活记录", Modifier.fillMaxSize()) {
+                        }, when (page) {
+                            LifeWorkspacePage.Meals -> "刷新餐食"
+                            LifeWorkspacePage.Weight -> "刷新体重"
+                            else -> "刷新生活记录"
+                        }, Modifier.fillMaxSize()) {
                             journalContent()
                         }
                     } else journalContent()

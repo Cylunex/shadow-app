@@ -72,7 +72,7 @@ internal fun PersonalAction.referenceValues(key: String, row: JSONObject): Map<S
         catch (e: Exception) { error = e.message ?: "暂时无法读取记录。" }
         finally { loading = false }
     }
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ShadowSearchBar(search, { search = it }, "筛选已载入的记录")
         val options = result.mapNotNull { row ->
             val values = source.referenceValues(field.key, row)

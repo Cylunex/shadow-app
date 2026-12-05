@@ -74,7 +74,7 @@ import kotlinx.coroutines.delay
             }
             if (device.active && confirmingDevice == device.id) {
                 Text("撤销后，此设备的 Bot 凭证、通知和伙伴语音将失效。统一账号及浏览器登录分别管理。", style = MaterialTheme.typography.bodyMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton(onClick = { confirmingDevice = null }) { Text("取消") }
                     Button(onClick = { confirmingDevice = null; vm.revokeDevice(device) },
                         enabled = !state.deviceBusy && !state.deviceLoading && !state.connecting,

@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowRefresh
 import com.shadow.app.ShadowTopAppBar
 
 import com.shadow.app.ShadowEmptyState
@@ -30,6 +31,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
 import com.shadow.life.ProductSession
@@ -84,9 +86,10 @@ class LifeCollectionsActivity : ComponentActivity() {
             }
             val back = { if (domain == null || initialSection != null) finish() else domain = null }
             BackHandler(onBack = back)
-            Scaffold(topBar = { ShadowTopAppBar(title = { Text(if (selectExpense) "选择原支出" else ledger?.title ?: domain?.title ?: "浏览生活记录") }, navigationIcon = {
+            val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+            Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = { ShadowTopAppBar(title = { Text(if (selectExpense) "选择原支出" else ledger?.title ?: domain?.title ?: "浏览生活记录") }, navigationIcon = {
                 IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
-            }) }) { padding ->
+            }, scrollBehavior = scroll) }) { padding ->
                 val active = owner
                 val section = domain
                 Box(Modifier.padding(padding)) {
@@ -283,71 +286,73 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
             offset = list.firstVisibleItemScrollOffset
             open(row)
         }
-        LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
-            item(key = "search") {
-                val hint = when (section) {
-                    LifeCollection.Plans -> "筛选最近项目"
-                    LifeCollection.Search -> "搜索生活记录"
-                    else -> "搜索${section.title}"
+        ShadowRefresh(busy && loadedDepth == 0, { revision++ }, "刷新记录", Modifier.fillMaxSize(), enabled = !needsQuery && !busy) {
+            LazyColumn(state = list, modifier = Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(12.dp)) {
+                item(key = "search") {
+                    val hint = when (section) {
+                        LifeCollection.Plans -> "筛选最近项目"
+                        LifeCollection.Search -> "搜索生活记录"
+                        else -> "搜索${section.title}"
+                    }
+                    ShadowSearchBar(text, { text = it.take(200) }, hint, onSubmit = search,
+                        onClear = { text = ""; search() })
                 }
-                ShadowSearchBar(text, { text = it.take(200) }, hint, onSubmit = search,
-                    onClear = { text = ""; search() })
-            }
-            if (browse != null) item(key = "filters") {
-                LifeBrowseControls(facts, domain, period, { facts = it }, { domain = it }, { period = it })
-            }
-            if (showTypes) item(key = "types") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ShadowFilterChip(libraryType == null, { libraryType = null }, label = { Text("全部") })
-                    libraryTypes.forEach { (key, option) ->
-                        ShadowFilterChip(libraryType == key, { libraryType = key }, label = { Text(option.first) })
+                if (browse != null) item(key = "filters") {
+                    LifeBrowseControls(facts, domain, period, { facts = it }, { domain = it }, { period = it })
+                }
+                if (showTypes) item(key = "types") {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ShadowFilterChip(libraryType == null, { libraryType = null }, label = { Text("全部") })
+                        libraryTypes.forEach { (key, option) ->
+                            ShadowFilterChip(libraryType == key, { libraryType = key }, label = { Text(option.first) })
+                        }
                     }
                 }
-            }
-            if (cachedAt != null) item(key = "offline") {
-                Column {
-                    LifeOfflineLabel(cachedAt)
-                    TextButton(onClick = { revision++ }) { Text("重新联网读取") }
-                }
-            }
-            if (showActions) item(key = "actions") { actions?.invoke() }
-            if (showAttention) item(key = "attention") {
-                Column {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (filter in filters) ShadowFilterChip(attention == filter, {
-                            attention = filter
-                            list.requestScrollToItem(0)
-                        }, { Text(filter.title) })
+                if (cachedAt != null) item(key = "offline") {
+                    Column {
+                        LifeOfflineLabel(cachedAt)
+                        TextButton(onClick = { revision++ }) { Text("重新联网读取") }
                     }
-                    if (limited) DataCaption(if (section == LifeCollection.Items) "在本次加载的物品中筛选" else "在本次加载的项目中筛选")
                 }
-            }
-            items(content, key = { it.key }) { band ->
-                if (band.heading != null) {
-                    Text(band.heading, Modifier.padding(top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.titleMedium)
-                } else if (imageOnly) Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (photo in band.rows) Box(Modifier.weight(1f)) {
-                        LibraryImageTile(photo, if (cachedAt == null) thumbnail else null,
-                            if (photo.library || photo.target != null) ({ openRecord(photo) }) else null)
+                if (showActions) item(key = "actions") { actions?.invoke() }
+                if (showAttention) item(key = "attention") {
+                    Column {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (filter in filters) ShadowFilterChip(attention == filter, {
+                                attention = filter
+                                list.requestScrollToItem(0)
+                            }, { Text(filter.title) })
+                        }
+                        if (limited) DataCaption(if (section == LifeCollection.Items) "在本次加载的物品中筛选" else "在本次加载的项目中筛选")
                     }
-                    if (band.rows.size < columns) Spacer(Modifier.weight(1f))
-                } else {
-                    val row = band.rows.single()
-                    CollectionRecord(row,
-                        preview = row.thumbnail?.takeIf { cachedAt == null }?.let { id -> thumbnail?.let { draw -> { draw(id, Modifier.size(56.dp)) } } },
-                        open = if (row.library || row.target != null) ({ openRecord(row) }) else null,
-                        showProjectState = section != LifeCollection.Plans)
                 }
-            }
-            item(key = "status") {
-                when {
-                    needsQuery -> Text("输入关键词查找餐食、收支、健康、行程或资料。", Modifier.padding(12.dp))
-                    busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                    error != null -> JournalError(requireNotNull(error)) { retry++ }
-                    next != null -> TextButton(onClick = { requestedDepth = loadedDepth + 1 }) { Text("更多记录") }
-                    visibleRows.isEmpty() && rows.isNotEmpty() -> ShadowEmptyState(lifeDomainMark(section.domain), "已加载的记录中没有符合此筛选条件的结果。")
-                    limited -> Text(if (section == LifeCollection.Plans) "服务仅提供最近 50 个项目。" else "仅显示本次查询的前 100 项，可缩小搜索范围。")
-                    rows.isEmpty() -> ShadowEmptyState(lifeDomainMark(section.domain), if (query.isBlank()) "还没有${section.title}记录。" else "没有找到符合条件的记录。")
+                items(content, key = { it.key }) { band ->
+                    if (band.heading != null) {
+                        Text(band.heading, Modifier.padding(top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.titleMedium)
+                    } else if (imageOnly) Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (photo in band.rows) Box(Modifier.weight(1f)) {
+                            LibraryImageTile(photo, if (cachedAt == null) thumbnail else null,
+                                if (photo.library || photo.target != null) ({ openRecord(photo) }) else null)
+                        }
+                        if (band.rows.size < columns) Spacer(Modifier.weight(1f))
+                    } else {
+                        val row = band.rows.single()
+                        CollectionRecord(row,
+                            preview = row.thumbnail?.takeIf { cachedAt == null }?.let { id -> thumbnail?.let { draw -> { draw(id, Modifier.size(56.dp)) } } },
+                            open = if (row.library || row.target != null) ({ openRecord(row) }) else null,
+                            showProjectState = section != LifeCollection.Plans)
+                    }
+                }
+                item(key = "status") {
+                    when {
+                        needsQuery -> Text("输入关键词查找餐食、收支、健康、行程或资料。", Modifier.padding(12.dp))
+                        busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        error != null -> JournalError(requireNotNull(error)) { retry++ }
+                        next != null -> TextButton(onClick = { requestedDepth = loadedDepth + 1 }) { Text("更多记录") }
+                        visibleRows.isEmpty() && rows.isNotEmpty() -> ShadowEmptyState(lifeDomainMark(section.domain), "已加载的记录中没有符合此筛选条件的结果。")
+                        limited -> Text(if (section == LifeCollection.Plans) "服务仅提供最近 50 个项目。" else "仅显示本次查询的前 100 项，可缩小搜索范围。")
+                        rows.isEmpty() -> ShadowEmptyState(lifeDomainMark(section.domain), if (query.isBlank()) "还没有${section.title}记录。" else "没有找到符合条件的记录。")
+                    }
                 }
             }
         }

@@ -48,14 +48,15 @@ internal fun highlightedMessage(text: String, query: String, style: SpanStyle): 
     var query by remember(state.bot.selected) { mutableStateOf(state.bot.searchQuery) }
     val keyboard = LocalSoftwareKeyboardController.current
     fun search() { if (query.isNotBlank() && !state.bot.busy) { keyboard?.hide(); vm.searchMessages(query.trim()) } }
-    Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 8.dp)) {
+    Column(Modifier.fillMaxSize().imePadding().padding(start = 20.dp, end = 20.dp, top = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ShadowSearchBar(query, { query = it.take(200) }, "搜索这个聊天的全部记录", autofocus = state.bot.searchQuery.isEmpty(), submitEnabled = query.isNotBlank() && !state.bot.busy, onSubmit = ::search)
-        if (query.isBlank() || query.trim() != state.bot.searchQuery) {
+        if (state.bot.searchQuery.isBlank()) {
             Box(Modifier.padding(top = 20.dp)) { ShadowEmptyState(Mark.Assistant, "输入关键词，在当前聊天中查找消息。") }
             return@Column
         }
         if (state.bot.searchDone && state.bot.searchResults.isNotEmpty()) Text("已找到 ${state.bot.searchResults.size} 条${if (state.bot.searchCursor != null) "，可继续加载" else ""}",
-            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 12.dp))
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (!state.bot.searchDone && state.bot.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             if (state.bot.searchDone && state.bot.searchResults.isEmpty()) item { ShadowEmptyState(Mark.Assistant, "没有找到相关消息，试试其他关键词。") }

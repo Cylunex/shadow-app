@@ -5,6 +5,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,8 +19,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -101,7 +106,8 @@ internal fun attachmentMark(mediaType: String) = if (mediaType.startsWith("image
     }
     if (preview == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(if (state.attachmentLoading) "正在读取附件…" else "附件暂不可用，请返回后重试。", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (state.attachmentLoading) BusyMark(Mark.Library, 28.dp)
+            else Text("附件暂不可用，请返回后重试。", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         return
     }
@@ -140,12 +146,28 @@ internal fun attachmentMark(mediaType: String) = if (mediaType.startsWith("image
     }
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         AttachmentInfo(attachment)
-        val bitmap = decoded?.getOrNull()
-        if (bitmap != null) Surface(Modifier.weight(1f).fillMaxWidth(), shape = MaterialTheme.shapes.large, border = shadowCardBorder()) {
-            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
-                Image(bitmap, attachment.name, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
+        Surface(Modifier.weight(1f).fillMaxWidth(), shape = MaterialTheme.shapes.large, border = shadowCardBorder()) {
+            BoxWithConstraints(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
+                val bitmap = decoded?.getOrNull()
+                if (bitmap == null) BusyMark(Mark.Photo, 28.dp)
+                else {
+                    var zoom by remember(preview) { mutableFloatStateOf(1f) }
+                    var pan by remember(preview) { mutableStateOf(Offset.Zero) }
+                    val density = androidx.compose.ui.platform.LocalDensity.current
+                    val width = with(density) { maxWidth.toPx() }
+                    val height = with(density) { maxHeight.toPx() }
+                    val transform = rememberTransformableState { factor, move, _ ->
+                        zoom = (zoom * factor).coerceIn(1f, 5f)
+                        val maxX = width * (zoom - 1f) / 2
+                        val maxY = height * (zoom - 1f) / 2
+                        pan = Offset((pan.x + move.x).coerceIn(-maxX, maxX), (pan.y + move.y).coerceIn(-maxY, maxY))
+                    }
+                    Image(bitmap, attachment.name, Modifier.fillMaxSize().transformable(transform, canPan = { zoom > 1f })
+                        .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y },
+                        contentScale = ContentScale.Fit)
+                }
             }
-        } else LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
         Button(onClick = saveOriginal, modifier = Modifier.fillMaxWidth()) { Text("保存原件") }
     }
 }

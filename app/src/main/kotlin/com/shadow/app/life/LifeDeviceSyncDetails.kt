@@ -60,16 +60,17 @@ internal fun changeRecordingPause(context: Context, owner: DeviceOwner, pause: B
         } catch (_: RuntimeException) { error = "采集状态已变化，请打开设备页核对。" }
     }
     Surface(color = MaterialTheme.colorScheme.primaryContainer) {
+        val controls = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimaryContainer)
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             if (recording != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = open, modifier = Modifier.weight(1f)) {
+                TextButton(onClick = open, modifier = Modifier.weight(1f), colors = controls) {
                     Text(when (recording) { "paused" -> "录音已暂停"; "finishing" -> "正在保存录音"; else -> "正在录音" })
                 }
-                TextButton(onClick = { stop(DeviceCapture.Recording) }, enabled = recording != "finishing") { Text("结束录音") }
+                TextButton(onClick = { stop(DeviceCapture.Recording) }, enabled = recording != "finishing", colors = controls) { Text("结束录音") }
             }
             if (location) Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = open, modifier = Modifier.weight(1f)) { Text("正在记录停留地点") }
-                TextButton(onClick = { stop(DeviceCapture.Location) }) { Text("结束地点记录") }
+                TextButton(onClick = open, modifier = Modifier.weight(1f), colors = controls) { Text("正在记录停留地点") }
+                TextButton(onClick = { stop(DeviceCapture.Location) }, colors = controls) { Text("结束地点记录") }
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
@@ -163,7 +164,7 @@ internal fun deviceSources(data: JSONObject, zone: ZoneId = ZoneId.systemDefault
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("清理已结束的本机记录？") },
         text = { Text("将移除已完成和失败的队列记录及其本机附件。清理后，失败项无法再从此队列重试。待传、核对中和仍被任务使用的记录会保留。") },
-        confirmButton = { TextButton(onClick = { confirm = false; update(true) }) { Text("确认清理") } },
+        confirmButton = { TextButton(onClick = { confirm = false; update(true) }) { Text("确认清理", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } })
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {

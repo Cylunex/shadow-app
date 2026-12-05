@@ -183,12 +183,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
                 val results = remember(vm.notes, query) { vm.notes.filter { it.matches(query) } }
                 LazyColumn(state = shelfList, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item {
-                        val links = remember(vm.notes) { vm.notes.count { personalSiteAddress(it.body) != null } }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ShadowFilterChip(true, {}, label = { Text("全部资料 ${vm.notes.size}") })
-                            ShadowFilterChip(false, { sites = true }, label = { Text("我的站点 $links") })
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val links = remember(vm.notes) { vm.notes.count { personalSiteAddress(it.body) != null } }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ShadowFilterChip(true, {}, label = { Text("全部资料 ${vm.notes.size}") })
+                                ShadowFilterChip(false, { sites = true }, label = { Text("我的站点 $links") })
+                            }
+                            if (vm.notes.isNotEmpty()) ShadowSearchBar(query, { query = it }, "搜索标题或正文")
                         }
-                        if (vm.notes.isNotEmpty()) ShadowSearchBar(query, { query = it }, "搜索标题或正文")
                     }
                     if (results.isEmpty()) item {
                         ShadowEmptyState(Mark.Library, if (vm.notes.isEmpty())
@@ -224,7 +226,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
                     })
                     DropdownMenuItem(text = { Text("编辑笔记") }, onClick = { menu = false; onEdit() })
                     DropdownMenuItem(text = { Text("加入助手草稿") }, onClick = { menu = false; onDiscuss() })
-                    DropdownMenuItem(text = { Text("移除笔记") }, onClick = { menu = false; onRemove() })
+                    DropdownMenuItem(text = { Text("移除笔记", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onRemove() })
                 }
             }
         }
@@ -245,7 +247,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
             if (address != null) Button({ openPersonalSite(context, address, notice) }) { Text("打开网站") }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        FlowRow(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AssistantAction("编辑笔记", edit, enabled = !busy)
             AssistantAction("加入助手草稿", discuss, enabled = !busy)
         }

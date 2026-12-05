@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.shadow.app.ShadowTopAppBar
 import com.shadow.app.ShadowEmptyState
 
 import com.shadow.app.Mark
@@ -70,7 +72,7 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
                     owner=active
                 }catch(c:CancellationException){throw c}catch(e:Exception){authError=e.message}
             }
-            Surface(Modifier.fillMaxSize()){
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background){
                 val session=owner
                 if(session==null)Column(Modifier.safeDrawingPadding().padding(16.dp)){
                     TextButton(onClick=::finish){Text("返回生活")}
@@ -84,6 +86,7 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
         }}
     }
 }
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun FeatureSearch(services:List<LifeFeature>,session:ProductSession,back:()->Unit,
     date:LocalDate=LocalDate.now(),load:suspend (String,String?)->CollectionPage,open:(Intent)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current
@@ -150,11 +153,12 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
     }
     val colors = MaterialTheme.colorScheme
     val groups = remember(matching, featured) { matching.filterNot { it.key == featured?.key }.groupBy { it.group } }
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).imePadding()) {
+        ShadowTopAppBar(title = { Text("全部功能", Modifier.semantics { heading() }) }, navigationIcon = {
             IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回生活") }
-            Text("全部功能", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-        }
+        }, scrollBehavior = scroll)
         ShadowSearchBar(input, { input = it.take(200) }, "搜索功能或记录", Modifier.padding(horizontal = 16.dp))
         key(query) {
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

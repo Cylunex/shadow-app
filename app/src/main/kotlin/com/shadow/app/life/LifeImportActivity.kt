@@ -2,6 +2,7 @@ package com.shadow.app.life
 
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 
+import com.shadow.app.ShadowRefresh
 import com.shadow.app.ShadowTopAppBar
 
 import com.shadow.app.ShadowEmptyState
@@ -33,6 +34,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
@@ -90,9 +92,10 @@ class LifeImportActivity : ComponentActivity() {
                 m.candidateId != null -> "候选账目"; m.fileId != null -> "账单原件"; m.batchId != null -> "账单批次"
                 monthly -> "按月核对账单"; creating -> "导入账单"; else -> "账单导入"
             }
-            Scaffold(topBar = { ShadowTopAppBar(title = { Text(title) },navigationIcon = {
+            val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+            Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = { ShadowTopAppBar(title = { Text(title) },navigationIcon = {
                 IconButton(onClick=back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
-            }) }) { padding ->
+            }, scrollBehavior = scroll) }) { padding ->
                 if (owner == null) {
                     Box(Modifier.padding(padding).padding(20.dp)) {
                         m.error?.let { JournalError(it,m::resume) } ?: LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -103,64 +106,67 @@ class LifeImportActivity : ComponentActivity() {
                     else key(m.plans.isNotEmpty(), creating) {
                     val b = m.batch
                     val f = m.file
-                    LazyColumn(Modifier.fillMaxSize().padding(padding).imePadding(),contentPadding=PaddingValues(20.dp),
-                        verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                        if (m.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                        m.error?.let { item { JournalError(it,if(m.plans.isEmpty()) m::resume else m::retry) } }
-                        when {
-                            m.plans.isNotEmpty() -> importReceipts(m,::open)
-                            m.fileId != null && f != null -> {
-                                item { Text(f.getString("source_name"),style=MaterialTheme.typography.headlineSmall)
-                                    Text(if(f.getString("status")=="completed") "已完成" else "有候选待核对")
-                                    Text(importCounts(f)) }
-                                items(f.children("pending_reasons")) { Text("${importIssue(it.getString("code"))} · ${it.getInt("count")} 笔") }
-                                item { LifeRecordDiscussion(host,owner,ResourceRef("life.import_file",m.fileId)) }
-                                items(f.children("batches")) { data -> OutlinedButton(onClick={ target(batch=data.getString("batch_id")) }) {
-                                    Text("查看批次 · ${importCounts(data)}")
-                                } }
-                            }
-                            m.candidateId != null && b != null -> {
-                                val row = b.exact(m.candidateId)
-                                item { ImportCandidatePage(m,b,row,::ledger,{ id -> m.findCandidate(id) { parent -> target(parent,id) } }) }
-                                item { LifeRecordDiscussion(host,owner,ResourceRef("life.import_candidate",row.id,parentId=b.id)) }
-                            }
-                            m.batchId != null && b != null -> {
-                                item { Text(b.header.getString("source_name"),style=MaterialTheme.typography.headlineSmall)
-                                    Text(importCounts(b.header)); Text(importAt(b.header.getString("created_at"))) }
-                                item { LifeRecordDiscussion(host,owner,ResourceRef("life.import_batch",b.id)) }
-                                item { ImportBatchPage(m,b) { target(b.id,it) } }
-                            }
-                            m.fileId != null || m.batchId != null -> Unit
-                            creating -> item { ImportSourcePage(m) { picker.launch(arrayOf("*/*")) } }
-                            else -> {
-                                item {
-                                    ShadowCard(padding = 14.dp) {
-                                        LifeSectionTitle("账单处理")
-                                        Button(onClick = { creating = true }, enabled = !m.busy) { Text("选择账单并导入") }
-                                        OutlinedButton(onClick = { monthly = true }) { Text("按月核对账单") }
-                                    }
+                    val canRefresh = !creating && m.plans.isEmpty()
+                    ShadowRefresh(canRefresh && m.busy, m::resume, "刷新账单导入", Modifier.fillMaxSize().padding(padding), enabled = canRefresh) {
+                        LazyColumn(Modifier.fillMaxSize().imePadding(),contentPadding=PaddingValues(20.dp),
+                            verticalArrangement=Arrangement.spacedBy(14.dp)) {
+                            if (m.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                            m.error?.let { item { JournalError(it,if(m.plans.isEmpty()) m::resume else m::retry) } }
+                            when {
+                                m.plans.isNotEmpty() -> importReceipts(m,::open)
+                                m.fileId != null && f != null -> {
+                                    item { Text(f.getString("source_name"),style=MaterialTheme.typography.headlineSmall)
+                                        Text(if(f.getString("status")=="completed") "已完成" else "有候选待核对")
+                                        Text(importCounts(f)) }
+                                    items(f.children("pending_reasons")) { Text("${importIssue(it.getString("code"))} · ${it.getInt("count")} 笔") }
+                                    item { LifeRecordDiscussion(host,owner,ResourceRef("life.import_file",m.fileId)) }
+                                    items(f.children("batches")) { data -> OutlinedButton(onClick={ target(batch=data.getString("batch_id")) }) {
+                                        Text("查看批次 · ${importCounts(data)}")
+                                    } }
                                 }
-                                item { LifeSectionTitle("导入历史") }
-                                if (!m.busy && m.error==null && m.history.isEmpty()) item { ShadowEmptyState(Mark.Money, "当前生活账号还没有导入批次。") }
-                                items(m.history,key={ it.getString("id") }) { h ->
-                                    OutlinedCard(onClick={ target(batch=h.getString("id")) },modifier=Modifier.fillMaxWidth()) {
-                                        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                                            Text(h.getString("source_name"),style=MaterialTheme.typography.titleMedium)
-                                            DataCaption(listOfNotNull(importAt(h.getString("created_at")),importPlatforms[h.importText("platform")],h.importText("source_account")?.takeUnless { it=="default" }).joinToString(" · "))
-                                            if (h.getInt("pending") > 0) Text("待核对 ${h.getInt("pending")} 笔", style = MaterialTheme.typography.titleMedium, color = Mark.Money.ink)
-                                            DataCaption(importCounts(h, includePending = false))
-                                            if(h.optInt("duplicates")>0) DataCaption("重复提示 ${h.getInt("duplicates")} 笔")
+                                m.candidateId != null && b != null -> {
+                                    val row = b.exact(m.candidateId)
+                                    item { ImportCandidatePage(m,b,row,::ledger,{ id -> m.findCandidate(id) { parent -> target(parent,id) } }) }
+                                    item { LifeRecordDiscussion(host,owner,ResourceRef("life.import_candidate",row.id,parentId=b.id)) }
+                                }
+                                m.batchId != null && b != null -> {
+                                    item { Text(b.header.getString("source_name"),style=MaterialTheme.typography.headlineSmall)
+                                        Text(importCounts(b.header)); Text(importAt(b.header.getString("created_at"))) }
+                                    item { LifeRecordDiscussion(host,owner,ResourceRef("life.import_batch",b.id)) }
+                                    item { ImportBatchPage(m,b) { target(b.id,it) } }
+                                }
+                                m.fileId != null || m.batchId != null -> Unit
+                                creating -> item { ImportSourcePage(m) { picker.launch(arrayOf("*/*")) } }
+                                else -> {
+                                    item {
+                                        ShadowCard(padding = 14.dp) {
+                                            LifeSectionTitle("账单处理")
+                                            Button(onClick = { creating = true }, enabled = !m.busy) { Text("选择账单并导入") }
+                                            OutlinedButton(onClick = { monthly = true }) { Text("按月核对账单") }
                                         }
                                     }
-                                }
-                                if (m.cursor!=null) item { TextButton(onClick=m::more,enabled=!m.busy) { Text("更多历史批次") } }
-                                if (m.local.isNotEmpty()) item { Text("此设备的导入回执",style=MaterialTheme.typography.titleMedium) }
-                                items(m.local,key={ it.second.commandId }) { (cap,row) ->
-                                    Column {
-                                        Text(when(cap) { IMPORT_FILE -> "原件导入"; IMPORT_STAGE -> "建立核对批次"; else -> "候选处理" })
-                                        Text(row.message)
-                                        if (row.status==JournalStatus.COMMITTED) TextButton(onClick={ m.openLocal(row.commandId,::open) }) { Text("查看对应记录") }
-                                        else TextButton(onClick={ m.retryLocal(row.commandId) }) { Text("按原提交重新同步") }
+                                    item { LifeSectionTitle("导入历史") }
+                                    if (!m.busy && m.error==null && m.history.isEmpty()) item { ShadowEmptyState(Mark.Money, "当前生活账号还没有导入批次。") }
+                                    items(m.history,key={ it.getString("id") }) { h ->
+                                        ShadowCard(onClick = { target(batch = h.getString("id")) }, padding = 0.dp) {
+                                            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                                                Text(h.getString("source_name"),style=MaterialTheme.typography.titleMedium)
+                                                DataCaption(listOfNotNull(importAt(h.getString("created_at")),importPlatforms[h.importText("platform")],h.importText("source_account")?.takeUnless { it=="default" }).joinToString(" · "))
+                                                if (h.getInt("pending") > 0) Text("待核对 ${h.getInt("pending")} 笔", style = MaterialTheme.typography.titleMedium, color = Mark.Money.ink)
+                                                DataCaption(importCounts(h, includePending = false))
+                                                if(h.optInt("duplicates")>0) DataCaption("重复提示 ${h.getInt("duplicates")} 笔")
+                                            }
+                                        }
+                                    }
+                                    if (m.cursor!=null) item { TextButton(onClick=m::more,enabled=!m.busy) { Text("更多历史批次") } }
+                                    if (m.local.isNotEmpty()) item { Text("此设备的导入回执",style=MaterialTheme.typography.titleMedium) }
+                                    items(m.local,key={ it.second.commandId }) { (cap,row) ->
+                                        Column {
+                                            Text(when(cap) { IMPORT_FILE -> "原件导入"; IMPORT_STAGE -> "建立核对批次"; else -> "候选处理" })
+                                            Text(row.message)
+                                            if (row.status==JournalStatus.COMMITTED) TextButton(onClick={ m.openLocal(row.commandId,::open) }) { Text("查看对应记录") }
+                                            else TextButton(onClick={ m.retryLocal(row.commandId) }) { Text("按原提交重新同步") }
+                                        }
                                     }
                                 }
                             }
@@ -182,12 +188,14 @@ internal fun importCounts(j: JSONObject, includePending: Boolean = true) = build
 private fun LazyListScope.importReceipts(m: LifeImportModel,open: (ImportAck)->Unit) {
     val states = m.receipts.values
     item {
-        Text(if(m.verified) "处理结果已与 Life 核对" else "导入处理回执",style=MaterialTheme.typography.titleLarge)
-        Text("已提交 ${m.plans.size} 项 · 服务已确认 ${states.count { it?.status==JournalStatus.COMMITTED }} 项")
-        if(m.opened?.duplicate==true) Text("这份账单已经导入，已找到原批次。")
-        states.filterNotNull().map { it.message }.distinct().forEach { Text(it) }
-        if(states.any { it?.conflict==true }) Text("候选已被其他操作修改，需按最新状态重新核对。")
-        if(states.size==m.plans.size && states.any { it==null }) Text("部分候选尚未写入手机队列。已提交的项目仍按各自的回执处理。")
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if(m.verified) "处理结果已与 Life 核对" else "导入处理回执",style=MaterialTheme.typography.titleLarge)
+            Text("已提交 ${m.plans.size} 项 · 服务已确认 ${states.count { it?.status==JournalStatus.COMMITTED }} 项")
+            if(m.opened?.duplicate==true) Text("这份账单已经导入，已找到原批次。")
+            states.filterNotNull().map { it.message }.distinct().forEach { Text(it) }
+            if(states.any { it?.conflict==true }) Text("候选已被其他操作修改，需按最新状态重新核对。")
+            if(states.size==m.plans.size && states.any { it==null }) Text("部分候选尚未写入手机队列。已提交的项目仍按各自的回执处理。")
+        }
     }
     if (m.verified && m.opened!=null && (m.opened?.cap!=IMPORT_RESOLVE || m.plans.size==1))
         item { Button(onClick={ m.opened?.let(open) }) { Text("查看对应记录") } }

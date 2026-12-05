@@ -207,13 +207,11 @@ private fun assistantResourceName(k:String)=mapOf("meal" to "餐食","purchase" 
     TextButton(onClick=m::newAttempt,enabled=!m.busy){Text(if(create)"已核对，再创建会话" else "已核对，继续编写消息")}
 }
 @Composable private fun AssistantFilters(m:LifeAssistantModel){
-    var day by rememberSaveable(m.on){mutableStateOf(m.on)}
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
         if(m.section!="tasks") {
-            ShadowDateField(day, "查看日期", !m.busy, clearable = false) { day = it }
-            TextButton(onClick={m.filter(day,m.all)},enabled=!m.busy){Text("按日期查看")}
+            ShadowDateField(m.on, "查看日期", !m.busy, clearable = false) { m.filter(it, m.all) }
         }
-        ShadowFilterChip(selected = m.all, enabled = !m.busy, onClick = { m.filter(day, !m.all) },
+        ShadowFilterChip(selected = m.all, enabled = !m.busy, onClick = { m.filter(m.on, !m.all) },
             label = { Text(if (m.section == "tasks") "包括已完成和已取消任务" else "包括归档或已失效记录") })
         Button(enabled=!m.busy,onClick={m.edit(null)}){Text("新建${assistantSections[m.section]}")}
     }

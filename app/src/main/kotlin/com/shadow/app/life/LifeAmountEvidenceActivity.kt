@@ -34,6 +34,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -91,7 +92,12 @@ class LifeAmountEvidenceActivity : ComponentActivity() {
                     owner=active
                 }catch(cancel:CancellationException){throw cancel}catch(e:Exception){failure=e.message ?: "无法读取金额依据。"}
             }
-            Scaffold(topBar={ShadowTopAppBar(title={Text("金额依据")},navigationIcon={IconButton(onClick=::finish){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回")}})}){pad->
+            val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+            Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = {
+                ShadowTopAppBar(title = { Text("金额依据") }, navigationIcon = {
+                    IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
+                }, scrollBehavior = scroll)
+            }) { pad ->
                 LazyColumn(Modifier.padding(pad),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                     failure?.let{item{JournalError(it){revision++}}}
                     if(rows==null && failure==null)item{LinearProgressIndicator(Modifier.fillMaxWidth())}

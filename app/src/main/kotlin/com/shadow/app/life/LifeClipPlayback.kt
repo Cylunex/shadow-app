@@ -106,7 +106,13 @@ internal suspend fun <T> useLifeOriginal(app:ShadowApp, owner:ProductSession, as
         if (request != null) {
             val position = progress
             if (position == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-            else LinearProgressIndicator(progress = { position }, modifier = Modifier.fillMaxWidth())
+            else {
+                LinearProgressIndicator(progress = { position }, modifier = Modifier.fillMaxWidth(), drawStopIndicator = {})
+                val seconds = (row.getInt("end_ms") - row.getInt("start_ms")).coerceAtLeast(0) / 1000
+                fun stamp(value: Int) = "%d:%02d".format(value / 60, value % 60)
+                Text("${stamp((position * seconds).toInt())} / ${stamp(seconds)}",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+            }
         }
     }
     error?.let { Text(it,color = MaterialTheme.colorScheme.error) }

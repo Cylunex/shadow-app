@@ -10,8 +10,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,7 +84,8 @@ import java.math.MathContext
         drawLine(colors.outlineVariant, Offset(0f, center.y), Offset(size.width, center.y), 2.dp.toPx())
         drawLine(colors.outline, Offset(mid, 0f), Offset(mid, size.height), 1.dp.toPx())
         val end = Offset(mid * (1 + magnitude), center.y)
-        if (magnitude != 0f) drawLine(changeColor, center, end, 5.dp.toPx(), StrokeCap.Round)
+        if (magnitude != 0f) drawRoundRect(changeColor, topLeft = Offset(minOf(mid, end.x), center.y - 2.5.dp.toPx()),
+            size = Size(kotlin.math.abs(end.x - mid), 5.dp.toPx()), cornerRadius = CornerRadius(2.dp.toPx()))
         else drawCircle(colors.outline, 2.dp.toPx(), center)
     }
 }

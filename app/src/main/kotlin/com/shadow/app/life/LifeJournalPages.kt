@@ -218,7 +218,7 @@ internal fun LazyListScope.mealDetail(meal: JournalMeal, date: LocalDate, onDisc
         else ValuePanel("$label · 已记录摄入",energy.first, Mark.Meal) { Text(energy.second,style = MaterialTheme.typography.bodySmall) }
     }
     if (meal.photos.isNotEmpty()) item(key = "meal-photos:${meal.id}:$photoScope") {
-        if (photoPreview != null) MealPhotoGallery(meal.photos, photoPreview)
+        if (photoPreview != null) MealPhotoGallery(meal.photos, preview = photoPreview)
         else Text("${meal.photos.size} 张关联图片，联网后可查看。", style = MaterialTheme.typography.bodySmall)
     }
     if (meal.foods.isEmpty()) item { Text("这条记录没有食物明细。") }
@@ -246,7 +246,7 @@ internal fun LazyListScope.mealDetail(meal: JournalMeal, date: LocalDate, onDisc
             }
         }
     }
-    if (onVoid!=null) item { TextButton(onClick=onVoid){Text("作废这条餐食记录")} }
+    if (onVoid!=null) item { TextButton(onClick=onVoid){Text("作废这条餐食记录", color = MaterialTheme.colorScheme.error)} }
 }
 
 internal fun LazyListScope.weightHistory(

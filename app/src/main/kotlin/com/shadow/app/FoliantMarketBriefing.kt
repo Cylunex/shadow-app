@@ -103,15 +103,15 @@ private fun JSONObject.quotePercent(): String {
                                 val name = row.quoteLabel("name")
                                 val rank = row.folioNumber("rank")?.investmentText()
                                 ShadowCard(padding = 16.dp) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            rank?.let { FolioBadge("第${it}名", rank == "1") }
-                                            Text(name ?: code, style = MaterialTheme.typography.titleMedium)
-                                        }
+                                    ShadowSplitRow(leading = {
+                                        rank?.let { FolioBadge("第${it}名", rank == "1") }
+                                        Text(name ?: code, style = MaterialTheme.typography.titleMedium)
                                         if (name != null) Text(code, style = MaterialTheme.typography.bodySmall)
+                                    }, trailing = {
                                         Text("综合分 ${row.folioNumber("score").investmentText()}", style = MaterialTheme.typography.titleLarge)
-                                        Text("记录价格（元） ${row.folioNumber("price").investmentText()}", style = MaterialTheme.typography.bodyMedium)
-                                    }
+                                        Text("记录价格（元） ${row.folioNumber("price")?.investmentAmount() ?: "—"}",
+                                            style = MaterialTheme.typography.bodyMedium)
+                                    })
                                 }
                             }
                         }

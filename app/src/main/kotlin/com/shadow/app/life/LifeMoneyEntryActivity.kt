@@ -24,6 +24,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewmodel.compose.SavedStateHandleSaveableApi
 import androidx.lifecycle.viewmodel.compose.saveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -86,9 +87,10 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                     error = (failure as? IllegalStateException)?.message ?: "无法读取生活账号。"
                 }
             }
-            Scaffold(topBar = { ShadowTopAppBar(title = { Text("记收支") }, navigationIcon = {
+            val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+            Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = { ShadowTopAppBar(title = { Text("记收支") }, navigationIcon = {
                 IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
-            }) }) { padding ->
+            }, scrollBehavior = scroll) }) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding)) {
                     val session = owner
                     when {
@@ -116,32 +118,34 @@ class LifeMoneyEntryActivity : ComponentActivity() {
             draft.checking -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             draft.observationError -> item { JournalError("无法读取本机同步状态。") { draft.observe(owner, store, force = true) } }
             status != null -> item {
-                Text(status.message, style = MaterialTheme.typography.titleMedium)
-                if (status.canCorrect) TextButton(enabled = !busy, onClick = {
-                    submitted = false
-                    error = null
-                    draft.draftId = journalCommandId(UUID.randomUUID().toString())
-                    draft.observe(owner, store)
-                }) { Text("修改收支") }
-                if (status.status != JournalStatus.COMMITTED) TextButton(enabled = !busy, onClick = {
-                    busy = true
-                    scope.launch {
-                        try { store.retry(owner, draft.draftId); error = null }
-                        catch (cancel: CancellationException) { throw cancel }
-                        catch (_: Exception) { error = "暂时无法重新同步，请重试。" }
-                        finally { busy = false }
-                    }
-                }) { Text("重新同步") }
-                if (status.status == JournalStatus.COMMITTED) FilledTonalButton(enabled = !busy, onClick = {
-                    scope.launch {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(status.message, style = MaterialTheme.typography.titleMedium)
+                    if (status.canCorrect) TextButton(enabled = !busy, onClick = {
+                        submitted = false
+                        error = null
+                        draft.draftId = journalCommandId(UUID.randomUUID().toString())
+                        draft.observe(owner, store)
+                    }) { Text("修改收支") }
+                    if (status.status != JournalStatus.COMMITTED) TextButton(enabled = !busy, onClick = {
                         busy = true
-                        try { open(requireNotNull(store.committedTarget(owner, status.commandId))) }
-                        catch (cancel: CancellationException) { throw cancel }
-                        catch (_: Exception) { error = "无法读取这次提交的原记录。" }
-                        finally { busy = false }
-                    }
-                }) { Text("查看已保存记录") }
-                Button(onClick = onDone) { Text("返回账本") }
+                        scope.launch {
+                            try { store.retry(owner, draft.draftId); error = null }
+                            catch (cancel: CancellationException) { throw cancel }
+                            catch (_: Exception) { error = "暂时无法重新同步，请重试。" }
+                            finally { busy = false }
+                        }
+                    }) { Text("重新同步") }
+                    if (status.status == JournalStatus.COMMITTED) FilledTonalButton(enabled = !busy, onClick = {
+                        scope.launch {
+                            busy = true
+                            try { open(requireNotNull(store.committedTarget(owner, status.commandId))) }
+                            catch (cancel: CancellationException) { throw cancel }
+                            catch (_: Exception) { error = "无法读取这次提交的原记录。" }
+                            finally { busy = false }
+                        }
+                    }) { Text("查看已保存记录") }
+                    Button(onClick = onDone) { Text("返回账本") }
+                }
             }
             else -> {
                 val enabled = !busy && !submitted

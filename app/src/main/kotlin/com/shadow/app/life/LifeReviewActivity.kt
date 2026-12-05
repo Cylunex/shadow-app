@@ -177,8 +177,7 @@ class LifeReviewActivity : ComponentActivity() {
         LifeReviewSection.Intervals -> if (!detail) {
             for (r in page.rows) {
                 val last=r.reviewRows("history").firstOrNull()
-                Surface(onClick = { open(section, r.getString("id"), model.date) }, modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                ShadowCard(onClick = { open(section, r.getString("id"), model.date) }, padding = 0.dp) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(r.getString("name"), style = MaterialTheme.typography.titleMedium)
                         if (r.optBoolean("archived")) DataCaption("已归档")
@@ -197,7 +196,7 @@ class LifeReviewActivity : ComponentActivity() {
             val intervals = history.mapNotNull { it.reviewText("interval_days")?.toIntOrNull() }
             val longest = intervals.maxOrNull() ?: 0
             for (h in history) {
-                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                ShadowCard(padding = 0.dp) {
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(h.getString("occurred_on"), style = MaterialTheme.typography.titleMedium)
                         h.reviewText("interval_days")?.toIntOrNull()?.let { days ->
@@ -214,7 +213,11 @@ class LifeReviewActivity : ComponentActivity() {
             if (event.reviewRows("history").isEmpty()) Text("截至所选日，还没有发生记录。")
         }
         LifeReviewSection.Labs -> if (!detail) {
-            for (r in page.rows) LabReading(r,"${r.getString("tested_on")} · ${r.getString("report_title")}") { open(section,r.getString("id"),null) }
+            page.rows.forEachIndexed { index, row ->
+                LabReading(row, "${row.getString("tested_on")} · ${row.getString("report_title")}", index < page.rows.lastIndex) {
+                    open(section, row.getString("id"), null)
+                }
+            }
         } else row?.let {
             SectionHeading(it.getString("raw_name")); Text(labValue(it),style=MaterialTheme.typography.headlineMedium)
             Text("检验日期 ${it.getString("tested_on")}"); it.reviewText("reference")?.let{ref->Text("原报告参考范围 $ref")}

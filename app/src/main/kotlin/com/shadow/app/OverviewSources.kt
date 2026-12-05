@@ -136,7 +136,7 @@ internal data class OverviewRow(
                     "记一餐" to { LifeMealItemsActivity.intent(context, current.accountId, current.subjectId, current.generation, day) },
                     "记一笔" to { LifeMoneyEntryActivity.intent(context, current, day) },
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for ((label, intent) in entries) AssistChip(onClick = { launch.value(intent()) },
                         label = { Text(label) }, leadingIcon = { Icon(Icons.Outlined.Add, null, Modifier.size(15.dp)) })
                 }

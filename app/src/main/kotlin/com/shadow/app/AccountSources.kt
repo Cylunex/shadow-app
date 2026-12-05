@@ -2,11 +2,16 @@ package com.shadow.app
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -24,12 +29,19 @@ import kotlinx.coroutines.withContext
     val context = LocalContext.current
     val life = rememberLifeLauncher(vm, state)
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val investmentIdentity by FoliantClient.identityChanges.collectAsState()
+    val app = context.applicationContext as? ShadowApp
+    var lifeIdentity by remember(app) { mutableIntStateOf(0) }
+    DisposableEffect(app) {
+        val unregister = app?.sessions?.onSessionChange { lifeIdentity++ }
+        onDispose { unregister?.invoke() }
+    }
     var lifeStatus by remember { mutableStateOf("正在读取") }
     var foliantStatus by remember { mutableStateOf("正在读取") }
     var foliantConnected by remember { mutableStateOf(false) }
-    LaunchedEffect(lifecycle) {
-        if (!lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
-        val account = withContext(Dispatchers.IO) { runCatching { (context.applicationContext as? ShadowApp)?.sessions?.active() } }
+    LaunchedEffect(lifecycle, lifeIdentity, investmentIdentity, state.connecting) {
+        if (!lifecycle.isAtLeast(Lifecycle.State.RESUMED) || state.connecting) return@LaunchedEffect
+        val account = withContext(Dispatchers.IO) { runCatching { app?.sessions?.active() } }
         lifeStatus = account.fold({ if (it != null) "已连接" else if (shadowAccountConfigured) "待登录" else "服务未配置" }, { "暂不可用" })
         foliantConnected = false
         foliantStatus = try {
@@ -68,15 +80,21 @@ import kotlinx.coroutines.withContext
         }, statusActive = bot.connected && !bot.needsLogin && !bot.offline && bot.syncIssue == null && !state.connecting,
             open = { if (shadowAccountConfigured) vm.enterAssistant() else vm.navigate(Destination.Settings) })
         if (state.baseUrl.isNotEmpty() || lifeStatus == "已连接" || foliantConnected) {
+            ShadowRowDivider()
+            Spacer(Modifier.height(8.dp))
             if (confirming) {
                 Text("退出此手机上的三个来源？原账号的待发记录将在重新登录后恢复。")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { confirming = false; vm.signOutAll() }) {
-                        Text("确认退出本机账号", color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = { confirming = false }) { Text("取消") }
+                    Button(onClick = { confirming = false; vm.signOutAll() }, enabled = !state.connecting,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError)) {
+                        Text("确认退出本机账号")
                     }
-                    TextButton(onClick = { confirming = false }) { Text("取消") }
                 }
-            } else TextButton(onClick = { confirming = true }) { Text("退出统一账号") }
+            } else TextButton(onClick = { confirming = true }, enabled = !state.connecting,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("退出统一账号") }
         }
     }
 }

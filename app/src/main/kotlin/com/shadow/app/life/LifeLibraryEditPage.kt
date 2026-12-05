@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.shadow.app.fileTypeTitle
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -39,6 +41,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LifeLibraryPage(
     host: ComponentActivity, owner: ProductSession, id: String, article: LifeArticle, editor: LifeLibraryEditor,
@@ -125,7 +128,7 @@ internal fun LifeLibraryPage(
     if (investment != null && !readBody) {
         val evidence = investment.evidence
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            LifeLibraryHeading(article.title, host::finish)
+            LifeLibraryHeading(article.title, back = host::finish)
             LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item {
@@ -160,8 +163,10 @@ internal fun LifeLibraryPage(
             else section = "notes"
         }
     }
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        LifeLibraryHeading("生活资料") { if (returnToInvestmentList) readBody = false else host.finish() }
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
+        LifeLibraryHeading("生活资料", scroll = scroll) { if (returnToInvestmentList) readBody = false else host.finish() }
         ShadowTabs(linkedMapOf("body" to "正文", "notes" to "阅读笔记 ${article.notes.size}", "sources" to "原件与来源"),
             section, { if (section != it) { section = it; uiScope.launch { list.scrollToItem(0) } } },
             Modifier.padding(horizontal = 16.dp))
@@ -248,11 +253,13 @@ internal fun LifeLibraryPage(
                     Text("没有随资料附带的原件或来源。", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 items(article.originals, key = { "asset-${it.id}" }) { asset ->
-                    if (asset.mime == "application/pdf" && reportPage != null) TextButton(onClick = { openOriginal(asset.id, reportPage) }) {
-                        Text("查看报告原件第 ${reportPage} 页")
-                    }
-                    OutlinedButton(onClick = { openOriginal(asset.id, 1) }) {
-                        Text("查看原件 · ${asset.mime} · ${(asset.bytes + 1023) / 1024} KB")
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (asset.mime == "application/pdf" && reportPage != null) TextButton(onClick = { openOriginal(asset.id, reportPage) }) {
+                            Text("查看报告原件第 ${reportPage} 页")
+                        }
+                        OutlinedButton(onClick = { openOriginal(asset.id, 1) }) {
+                            Text("查看原件 · ${fileTypeTitle(asset.mime)} · ${(asset.bytes + 1023) / 1024} KB")
+                        }
                     }
                 }
                 if (article.sources.isNotEmpty()) item { Text("原始来源", style = MaterialTheme.typography.titleMedium) }
@@ -308,10 +315,10 @@ internal fun LifeLibraryPage(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun LifeLibraryHeading(title: String, back: () -> Unit) {
+@Composable private fun LifeLibraryHeading(title: String, scroll: TopAppBarScrollBehavior? = null, back: () -> Unit) {
     ShadowTopAppBar(title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
-        windowInsets = WindowInsets(0, 0, 0, 0))
+        windowInsets = if (scroll == null) WindowInsets(0, 0, 0, 0) else TopAppBarDefaults.windowInsets, scrollBehavior = scroll)
 }
 
 @Composable

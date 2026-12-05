@@ -146,24 +146,28 @@ internal data class CaptureSearch(val from:LocalDate,val until:LocalDate,val zon
             ShadowSearchBar(query, { query = it.take(200) }, "原文或标题", onSubmit = ::submit)
         }
         item {
-            TravelButton(if (filters) "收起条件" else "日期与筛选条件") { filters = !filters }
-            if (filters) {
-                ShadowDateField(from, "开始日期", clearable = false) { from = it }
-                ShadowDateField(to, "结束日期（含当天）", clearable = false) { to = it }
-                TravelTabs(mapOf("" to "所有类型") + activityKinds, kind) { kind = it }
-                TravelTabs(mapOf("" to "所有行为") + behaviors, behavior) { behavior = it }
-                TravelTabs(mapOf("" to "所有领域") + domains, domain) { domain = it }
-                ShadowTextField(pkg, { pkg = it.take(300) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("应用包名") })
-                CaptureProjectPicker(model, owner, project) { project = it }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TravelButton(if (filters) "收起条件" else "日期与筛选条件") { filters = !filters }
+                if (filters) {
+                    ShadowDateField(from, "开始日期", clearable = false) { from = it }
+                    ShadowDateField(to, "结束日期（含当天）", clearable = false) { to = it }
+                    TravelTabs(mapOf("" to "所有类型") + activityKinds, kind) { kind = it }
+                    TravelTabs(mapOf("" to "所有行为") + behaviors, behavior) { behavior = it }
+                    TravelTabs(mapOf("" to "所有领域") + domains, domain) { domain = it }
+                    ShadowTextField(pkg, { pkg = it.take(300) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("应用包名") })
+                    CaptureProjectPicker(model, owner, project) { project = it }
+                }
             }
         }
         item {
-            inputError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Button(onClick = ::submit) { Text("搜索采集来源") }
-            if (submitted.isEmpty()) Text("搜索范围 · $from 至 $to", style = MaterialTheme.typography.bodySmall)
-            else Text(listOf("搜索结果", submitted[0] + " 至 " + submitted[1], submitted[2], activityKinds[submitted[3]],
-                behaviors[submitted[4]], domains[submitted[5]]).filterNotNull().filter(String::isNotBlank).joinToString(" · "),
-                style = MaterialTheme.typography.labelLarge)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                inputError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Button(onClick = ::submit) { Text("搜索采集来源") }
+                if (submitted.isEmpty()) Text("搜索范围 · $from 至 $to", style = MaterialTheme.typography.bodySmall)
+                else Text(listOf("搜索结果", submitted[0] + " 至 " + submitted[1], submitted[2], activityKinds[submitted[3]],
+                    behaviors[submitted[4]], domains[submitted[5]]).filterNotNull().filter(String::isNotBlank).joinToString(" · "),
+                    style = MaterialTheme.typography.labelLarge)
+            }
         }
         items(rows, key = { it.getString("id") }) { row ->
             CaptureSourceRow(row.getString("title"), captureClock(model, row.getString("started_at")), Icons.AutoMirrored.Outlined.List) {

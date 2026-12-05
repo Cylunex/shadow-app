@@ -310,7 +310,7 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
     }
     var values by rememberSaveable { mutableStateOf(true) }
     val rows = remember(result, values) { result.folioRows(if (values) "navs" else "transactions") }
-    LazyColumn(contentPadding = PaddingValues(18.dp)) {
+    LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item {
             Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("基金历史", style = MaterialTheme.typography.headlineSmall)
@@ -325,14 +325,10 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
         }
         if (values && rows.isNotEmpty()) item { Column(Modifier.padding(bottom = 8.dp)) { FundChart(rows) } }
         if (rows.isEmpty()) item { ShadowEmptyState(Mark.Investment, if (values) "尚无已保存的披露。" else "这只基金暂无流水。") }
-        itemsIndexed(rows) { index, row ->
+        items(rows) { row ->
             if (values) {
-                val top = if (index == 0) 20.dp else 0.dp
-                val bottom = if (index == rows.lastIndex) 20.dp else 0.dp
-                Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, border = shadowCardBorder(),
-                    shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)) {
-                    Column(Modifier.padding(vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) { FundDisclosureRow(row) }
+                ShadowCard(padding = 0.dp) {
+                    Box(Modifier.padding(vertical = 10.dp)) { FundDisclosureRow(row) }
                 }
             } else {
                 val day = row.folioText("confirmation_date") ?: row.folioText("trade_date")
@@ -343,7 +339,9 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
                             day?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
                         }
                         val fields = listOf("amount" to "金额（元）", "shares" to "份额", "nav" to "成交净值", "fee" to "费用（元）")
-                            .mapNotNull { (key, label) -> row.folioNumber(key)?.let { label to it.investmentText() } }
+                            .mapNotNull { (key, label) -> row.folioNumber(key)?.let {
+                                label to if (key == "amount" || key == "fee") it.investmentAmount() else it.investmentText()
+                            } }
                         if (fields.isEmpty()) DataCaption("金额与份额未提供")
                         else FolioMetrics(*fields.toTypedArray())
                         if (row.folioText("history_status") == "legacy_unverified") Text("历史流水 · 尚未核验",

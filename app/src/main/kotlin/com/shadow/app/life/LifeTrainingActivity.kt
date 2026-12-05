@@ -303,21 +303,23 @@ class LifeTrainingActivity : ComponentActivity() {
         item { discuss() }
     }
 }
-@Composable internal fun TrainingExerciseInfo(exercise: JSONObject) {
+@Composable internal fun TrainingExerciseInfo(exercise: JSONObject, modifier: Modifier = Modifier) {
     var expanded by rememberSaveable(exercise.getString("id")) { mutableStateOf(false) }
-    TextButton(onClick = { expanded = !expanded }) { Text(exercise.getString("name")) }
-    if (expanded) {
-        Text(listOfNotNull(trainingFocus[exercise.getString("focus")],if (exercise.getString("equipment") == "dumbbell") "哑铃" else "徒手",
-            if (exercise.getString("unit") == "seconds") "按秒记录" else "按次记录").joinToString(" · "))
-        Text(exercise.getString("guidance"))
-        Text(exercise.getString("caution"))
-        trainingDifficulty[exercise.optString("difficulty")]?.let { Text("难度 · $it") }
-        val browser=androidx.compose.ui.platform.LocalUriHandler.current
-        val source=exercise.mealText("source_url")?.takeIf { url ->
-            runCatching { java.net.URI(url).let { it.scheme=="https" && it.host!=null && it.rawUserInfo==null } }.getOrDefault(false)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        TextButton(onClick = { expanded = !expanded }) { Text(exercise.getString("name")) }
+        if (expanded) {
+            Text(listOfNotNull(trainingFocus[exercise.getString("focus")],if (exercise.getString("equipment") == "dumbbell") "哑铃" else "徒手",
+                if (exercise.getString("unit") == "seconds") "按秒记录" else "按次记录").joinToString(" · "))
+            Text(exercise.getString("guidance"))
+            Text(exercise.getString("caution"))
+            trainingDifficulty[exercise.optString("difficulty")]?.let { Text("难度 · $it") }
+            val browser=androidx.compose.ui.platform.LocalUriHandler.current
+            val source=exercise.mealText("source_url")?.takeIf { url ->
+                runCatching { java.net.URI(url).let { it.scheme=="https" && it.host!=null && it.rawUserInfo==null } }.getOrDefault(false)
+            }
+            var failed by remember(source){mutableStateOf(false)}
+            if(source!=null)TextButton(onClick={ failed=runCatching { browser.openUri(source) }.isFailure }){Text("打开教学参考")}
+            if(failed)Text("未能打开教学参考，请检查浏览器。")
         }
-        var failed by remember(source){mutableStateOf(false)}
-        if(source!=null)TextButton(onClick={ failed=runCatching { browser.openUri(source) }.isFailure }){Text("打开教学参考")}
-        if(failed)Text("未能打开教学参考，请检查浏览器。")
     }
 }

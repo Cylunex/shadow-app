@@ -15,6 +15,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
@@ -197,7 +198,7 @@ internal fun Modifier.shadowExpansion() = animateContentSize(
 
 @Composable internal fun ShadowRow(mark: Mark, title: String, note: String = "", value: String = "", status: String? = null,
     titleMaxLines: Int = 1, statusActive: Boolean = true, disclose: Boolean = true,
-    leading: (@Composable () -> Unit)? = null, open: (() -> Unit)? = null) {
+    expanded: Boolean? = null, leading: (@Composable () -> Unit)? = null, open: (() -> Unit)? = null) {
     val action = if (open != null) Modifier.clip(MaterialTheme.shapes.medium)
         .clickable(role = Role.Button, onClick = open) else Modifier
     Row(Modifier.fillMaxWidth().then(action).heightIn(min = 48.dp).padding(vertical = 5.dp),
@@ -210,13 +211,20 @@ internal fun Modifier.shadowExpansion() = animateContentSize(
         if (status != null) Surface(shape = CircleShape,
             color = if (statusActive) mark.wash else MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = if (statusActive) mark.ink else MaterialTheme.colorScheme.onSurfaceVariant) {
-            Text(status, Modifier.padding(horizontal = 9.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium)
+            Text(status, Modifier.padding(horizontal = 9.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         } else if (value.isNotBlank()) {
             Text(value, Modifier.widthIn(max = 140.dp), color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.End,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
         }
-        if (open != null && disclose) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
+        if (open != null && disclose) {
+            if (expanded == null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
+            else {
+                val angle by androidx.compose.animation.core.animateFloatAsState(if (expanded) 180f else 0f, label = "展开箭头")
+                Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(18.dp).graphicsLayer { rotationZ = angle }, tint = MaterialTheme.colorScheme.outline)
+            }
+        }
     }
 }
 
@@ -231,6 +239,7 @@ internal fun Modifier.shadowExpansion() = animateContentSize(
     val colors = MaterialTheme.colorScheme
     val requester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
+    val borderColor by androidx.compose.animation.animateColorAsState(if (focused) colors.primary else Color.Transparent, label = "搜索框描边")
     val keyboard = LocalSoftwareKeyboardController.current
     fun submit() {
         if (!submitEnabled) return
@@ -243,7 +252,7 @@ internal fun Modifier.shadowExpansion() = animateContentSize(
         cursorBrush = SolidColor(colors.primary), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { submit() }), decorationBox = { field ->
             Row(Modifier.fillMaxWidth().background(colors.surfaceContainerHigh, CircleShape)
-                .then(if (focused) Modifier.border(1.dp, colors.primary, CircleShape) else Modifier).heightIn(min = 48.dp),
+                .border(1.dp, borderColor, CircleShape).heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 if (onSubmit != null) IconButton(onClick = ::submit, enabled = submitEnabled) { Icon(Icons.Outlined.Search, "搜索") }
                 else Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Search, null, tint = colors.onSurfaceVariant) }

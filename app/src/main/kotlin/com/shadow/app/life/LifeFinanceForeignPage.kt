@@ -20,8 +20,11 @@ import org.json.JSONObject
     fun write(updated:List<JSONObject>){m.change("allocations",JSONArray(updated))}
     rows.forEachIndexed{index,row->
         fun update(key:String,value:String){write(rows.mapIndexed{i,r->if(i==index)JSONObject(r.toString()).put(key,value) else r})}
-        ShadowTextField(row.optString("participant_label"),{update("participant_label",it.take(100))},label={Text("分摊人")},enabled=enabled)
-        ShadowTextField(row.optString("original_amount"),{update("original_amount",it.take(27))},label={Text("原币份额")},enabled=enabled)
+        ShadowTextField(row.optString("participant_label"), { update("participant_label", it.take(100)) },
+            Modifier.fillMaxWidth(), label = { Text("分摊人") }, enabled = enabled)
+        ShadowTextField(row.optString("original_amount"), { update("original_amount", it.take(27)) },
+            Modifier.fillMaxWidth(), label = { Text("原币份额") }, enabled = enabled,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
         TextButton(onClick={write(rows.filterIndexed{i,_->i!=index})},enabled=enabled){Text("移除分摊人")}
     }
     if(rows.size<20)OutlinedButton(onClick={write(rows+JSONObject().put("participant_label","").put("original_amount",""))},enabled=enabled){Text("添加分摊人")}

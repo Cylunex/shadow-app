@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.fileTypeTitle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.draw.clip
@@ -197,7 +198,7 @@ private fun renderOriginal(file: OriginalFile, mime: String, page: Int): Origina
         }
         Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("${asset.mime} · ${(asset.bytes + 1023) / 1024} KB")
+            Text("${fileTypeTitle(asset.mime)} · ${(asset.bytes + 1023) / 1024} KB")
             val current = output
             when {
                 error != null -> { Text(error.orEmpty()); TextButton(onClick = { attempt++ }) { Text("重试") } }

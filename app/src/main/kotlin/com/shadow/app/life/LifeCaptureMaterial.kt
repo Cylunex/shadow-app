@@ -42,9 +42,9 @@ import java.time.LocalDate
     Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
         TravelHeading("本机同步")
         Text("待同步 ${status.waiting} 条、${status.attachments} 份原件 · 已完成 ${status.completed}")
-        sync?.let{v->Row(verticalAlignment=Alignment.CenterVertically){Switch(v,{new->runCatching{
+        sync?.let { checked -> com.shadow.app.ShadowSwitchRow("允许同步本账号采集材料", checked, { new -> runCatching {
             CaptureAppPermissions.sync(app,owner,new);sync=CaptureAppPermissions.sync(app,owner)
-        }.onFailure{note="同步设置保存失败，请重新打开。"}});Text("允许同步本账号采集材料")}}
+        }.onFailure { note = "同步设置保存失败，请重新打开。" } }) }
         if(local.isNotEmpty()){var expand by rememberSaveable{mutableStateOf(false)}
             TravelButton(if(expand)"收起本机材料" else "查看本机待同步材料"){expand=!expand}
             if(expand)for(v in local)Text(v)

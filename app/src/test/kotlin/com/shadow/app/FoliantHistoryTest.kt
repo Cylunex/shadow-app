@@ -254,6 +254,18 @@ class FoliantHistoryTest {
         ui.onNodeWithText("虚线表示两笔记录之间缺少数据").assertIsDisplayed()
     }
 
+    @Test fun lossChartKeepsZeroAsReferenceAndLabelsItsActualHigh() {
+        val start = LocalDate.of(2026, 11, 2)
+        val points = listOf("-8.00", "-2.00", "-4.00", "-3.00").mapIndexed { index, value ->
+            start.plusDays(index.toLong()) to value.toBigDecimal()
+        }
+        ui.setContent { BotTheme { DatedInvestmentChart(points, "持仓盈亏率", "%", showZero = true) { it.toPlainString() } } }
+        ui.onNodeWithText("高 -2.00%").assertIsDisplayed()
+        ui.onNodeWithText("低 -8.00%").assertIsDisplayed()
+        ui.onNodeWithText("参考线 · 0%").assertIsDisplayed()
+        ui.onNodeWithText("高 0.00%").assertDoesNotExist()
+    }
+
     @Test fun leavingTradeDuringAssistantCheckCancelsThePendingShare() {
         var detail by mutableStateOf(true)
         var cancelled = false
