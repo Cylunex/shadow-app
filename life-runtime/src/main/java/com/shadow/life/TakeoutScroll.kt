@@ -12,7 +12,6 @@ import kotlin.coroutines.resumeWithException
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
-import java.time.LocalDate
 import java.util.UUID
 import org.json.JSONObject
 
@@ -190,17 +189,21 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
    checkPage();control.requireFinish()
    val input=OrderCaptureSettings.apply(this@collectTakeoutOrder,account,JSONObject().put("captured_at",now.toString()).put("time_zone",ZoneId.systemDefault().id).put("app_package",pkg).put("batch_id",id))
    withContext(Dispatchers.IO){
-    encoded.forEachIndexed{i,bytes->
+    val capturedOn=now.atZone(ZoneId.systemDefault()).toLocalDate().toString()
+    val attachments=encoded.mapIndexed{i,bytes->
      val attachmentId=if(encoded.size==1)id else "${id}_${i+1}"
      val title=if(encoded.size>1)"订单长截图 · 第 ${i+1}/${encoded.size} 段（含重叠）" else "订单长截图 · $pages 屏"
      val metadata=JSONObject().put("capability","life.capture_screenshot").put("input",JSONObject(input.toString()).put("title",title))
-     check(app.activeCaptureSession().sameCaptureOwner(owner) && CaptureAppPermissions.shake(this@collectTakeoutOrder,owner,pkg)){"采集授权已变化"}
-     app.queue.enqueueAttachment(owner,attachmentId,"cmd_$attachmentId","image/jpeg",LocalDate.now().toString(),title,bytes.inputStream(),File(filesDir,"attachments/$attachmentId.enc"),metadata.toString())
+     CaptureAttachment(attachmentId,bytes,File(filesDir,"attachments/$attachmentId.enc"),capturedOn,title,metadata.toString())
     }
-    SyncScheduler.schedule(this@collectTakeoutOrder,account)
+    app.queue.enqueueAttachmentBatch(owner,attachments) {
+     check(app.activeCaptureSession().sameCaptureOwner(owner) && CaptureAppPermissions.shake(this@collectTakeoutOrder,owner,pkg)){"采集授权已变化"}
+    }
+    android.util.Log.i("LifeShake","Order saved at ${Instant.now()}; batch=$id; parts=${encoded.size}")
+    SyncScheduler.schedule(this@collectTakeoutOrder,account,expedited=true)
    }
    val route=when(input.getString("recognition")){"llm"->"同步后请求所选 LLM 识图，结果见资料详情";"save"->"可在资料详情手动选择 LLM 识图";else->"同步后交给 Losna 识别"}
-   BillShakeStatus.message="已保存 $pages 屏${if(encoded.size>1)"，共 ${encoded.size} 段" else "长截图"}，$route"
+   BillShakeStatus.message="本地已保存 $pages 屏${if(encoded.size>1)"，共 ${encoded.size} 段" else "长截图"}，等待上传。$route。可在 Life 订单查看进度"
   }
  }catch(e:CancellationException){if(control.terminal==OrderCaptureAction.Cancel)BillShakeStatus.message="本次采集已取消，未保存";throw e}
  finally{overlay.close()}

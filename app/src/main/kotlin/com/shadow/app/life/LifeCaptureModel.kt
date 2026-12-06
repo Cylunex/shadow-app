@@ -67,6 +67,20 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
         if (!refreshing && reading?.isActive != true) load(showProgress = false)
     }
 
+    suspend fun refreshOrderProgress(account:ProductSession) {
+        if (owner!=account || reading?.isActive==true || paging?.isActive==true || busy || edit!=null) return
+        val date=day
+        try {
+            val latest=get(account,captureDatePath(date,zone))
+            if (owner==account && date==day && !busy && reading?.isActive!=true && paging?.isActive!=true) {
+                val current=workspace
+                workspace=if(current==null) latest else JSONObject(current.toString())
+                    .put("image_materials",latest.optJSONArray("image_materials"))
+                    .put("orders",latest.optJSONArray("orders"))
+            }
+        } catch(e:CancellationException) { throw e } catch(_:Exception) { /* The last confirmed stages remain visible. */ }
+    }
+
     fun ownerChanged() = load(showProgress = false)
 
     var loadingInitial by mutableStateOf(false); private set

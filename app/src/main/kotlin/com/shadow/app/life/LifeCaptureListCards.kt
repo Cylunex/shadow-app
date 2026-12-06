@@ -29,7 +29,7 @@ import java.time.ZoneId
     val title = fields?.travelText("merchant") ?: fields?.travelText("product") ?: row.getString("external_id")
     val paid = fields?.travelText("paid_amount")
     val meta = listOfNotNull(capturePlatforms[row.getString("platform")] ?: row.getString("platform"),
-        captureState[row.getString("status")] ?: row.getString("status")).joinToString(" · ")
+        row.getString("status").let { if(it=="completed") "已完成" else captureState[it] } ?: row.getString("status")).joinToString(" · ")
     ShadowCard(onClick = open, padding = 0.dp) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             DataCaption(meta)

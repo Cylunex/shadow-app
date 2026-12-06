@@ -38,6 +38,32 @@ class LifeCaptureTest {
         return JSONObject().put("id","recording_fixture").put("revision",4).put("started_at","2026-11-30T11:12:00Z")
             .put("ended_at","2026-11-30T11:12:09Z").put("state","completed").put("spans",lines)
     }
+    @Test fun multipartProgressKeepsLocalQueueSeparateFromReceiptAndRecognition() {
+        val batch="order_"+"d".repeat(32)
+        val now=java.time.Instant.parse("2026-11-30T11:13:00Z")
+        val attachment=com.shadow.life.PendingAttachment("${batch}_2","account","subject","cmd_${batch}_2","unused","image/jpeg",
+            createdAt=now.toEpochMilli(),capturedOn=day.toString(),displayName="订单长截图 · 第 2/2 段（含重叠）")
+        val receipt=com.shadow.life.PendingCommand("cmd_${batch}_2","account","subject","life.capture_screenshot","",createdAt=now.toEpochMilli())
+        fun remote(second:Boolean,status:String)=JSONObject().put("captured_at","2026-11-30T11:12:59Z").put("order_screenshot",
+            JSONObject().put("order_id","capture_order_fixture").put("batch_id",batch).put("part",if(second)2 else 1).put("parts",2)
+                .put("received_at","2026-11-30T11:14:00Z").put("recognition",status).apply {
+                    if(status=="completed") put("recognized_at","2026-11-30T11:15:00Z")
+                })
+        fun rows(local:List<com.shadow.life.PendingAttachment>, writes:List<com.shadow.life.PendingCommand>, vararg originals:JSONObject) =
+            orderCaptureProgress(local,writes,originals.toList(),day,zone).single()
+        val pending=rows(listOf(attachment),listOf(receipt),remote(false,"queued"))
+        assertEquals("pending",pending.stage)
+        assertEquals(2,pending.expected)
+        assertEquals(1,pending.received)
+        assertEquals(now,pending.savedAt)
+        assertEquals("uploading",rows(listOf(attachment.copy(state="uploading")),emptyList(),remote(false,"queued")).stage)
+        assertEquals("running",rows(emptyList(),listOf(receipt.copy(state="committed")),remote(false,"completed"),remote(true,"running")).stage)
+        val completed=rows(emptyList(),emptyList(),remote(false,"completed"),remote(true,"completed"))
+        assertEquals("completed",completed.stage)
+        assertEquals(2,completed.recognized)
+        assertEquals(java.time.Instant.parse("2026-11-30T11:15:00Z"),completed.recognizedAt)
+    }
+
     @Test fun archiveUsesTheOriginalActivityIdentity() {
         val command = captureBody(CaptureEdit.Archive, JSONObject().put("id","activity_original"),
             JSONObject().put("id","activity_other"),day,zone)

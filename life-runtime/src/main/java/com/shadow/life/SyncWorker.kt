@@ -6,6 +6,8 @@ import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -33,11 +35,12 @@ import java.util.concurrent.TimeUnit
 
 object SyncScheduler {
   fun workName(accountId:String)="shadow-sync-$accountId"
-  fun schedule(context:Context,accountId:String,ensureNext:Boolean=true){
+  fun schedule(context:Context,accountId:String,ensureNext:Boolean=true,expedited:Boolean=false){
     val request=OneTimeWorkRequestBuilder<SyncWorker>()
       .setInputData(workDataOf("account_id" to accountId))
       .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
       .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,10,TimeUnit.SECONDS)
+      .apply { if (expedited && android.os.Build.VERSION.SDK_INT>=31) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST) }
       .build()
     WorkManager.getInstance(context).enqueueUniqueWork(workName(accountId),if(ensureNext)ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,request)
   }
@@ -75,13 +78,12 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
     var committedCommands=0
     Log.i(TAG,"sync started")
 
-    reconcileReceipts(app,session,accessToken)?.let{return it}
-
     for(attachment in dao.readyAttachments(accountId,session.subjectId,CaptureLocalSettings.canSync(applicationContext,app,accountId),MAX_ATTACHMENTS_PER_RUN)){
       if(attachment.captureMetadata.isNotBlank()&&!CaptureLocalSettings.canSync(applicationContext,app,accountId))continue
       val file=File(attachment.localPath)
       if(!file.isFile){dao.markAttachment(attachment.id,"failed","file_missing");continue}
       dao.markAttachmentAttempt(attachment.id,"uploading")
+      if (attachment.commandId.startsWith("cmd_order_")) Log.i(TAG,"Order part uploading; id=${attachment.id}")
       var connection:HttpURLConnection?=null
       try{
         val activeConnection=(URL("${session.apiBase}/api/assets").openConnection() as HttpURLConnection).apply{
@@ -107,7 +109,7 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
         val (capability,commandInput)=attachmentSubmission(attachment.commandId,attachment.mediaType,attachment.displayName,
           attachment.capturedOn,attachment.createdAt,app.queue.attachmentMetadata(attachment),assetVersionId)
         val body=JSONObject().put("protocol","shadow.command").put("capability",capability).put("command_id",attachment.commandId).put("input",commandInput).toString()
-        app.queue.enqueueCommand(session,attachment.commandId,capability,body)
+        app.queue.enqueueCommand(session,attachment.commandId,capability,body,createdAt=attachment.createdAt)
         dao.markAttachment(attachment.id,"committed")
         if(!file.exists()||file.delete())dao.clearTerminalAttachment(attachment.id)
       }catch(_:CaptureSyncPaused){dao.markAttachment(attachment.id,"pending")
@@ -116,6 +118,11 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
       }catch(_:Exception){if(attachment.attempts>=7)dao.markAttachment(attachment.id,"failed","transport")else{dao.markAttachment(attachment.id,"unknown");needsRetry=true}
       }finally{connection?.disconnect()}
     }
+
+    // An unrelated deferred receipt must not hold up newly saved screenshots.
+    val reconciliation=reconcileReceipts(app,session,accessToken)
+    if (reconciliation is ListenableWorker.Result.Failure) return reconciliation
+    needsRetry=reconciliation!=null
 
     val pendingCommands=dao.readyCommands(accountId,session.subjectId,CaptureLocalSettings.canSync(applicationContext,app,accountId),MAX_COMMANDS_PER_RUN)
     val handledByBatch=mutableSetOf<String>()
@@ -223,6 +230,7 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
 
   private suspend fun commitVerified(app:ShadowApp,command:PendingCommand,receipt:String){
     try{app.queue.commit(command,receipt)}catch(_:QueueKeyUnavailableException){app.database.commands().commitWithHealthRound(command,"")}
+    if (command.capability=="life.capture_screenshot" && command.commandId.startsWith("cmd_order_")) Log.i(TAG,"Order part received; command=${command.commandId}")
     when{command.commandId.startsWith("cmd_scale_")->app.deviceSync.updateScale(command.accountId,"committed","称重数据已同步到 Life");command.commandId.startsWith("cmd_samsung_")->app.deviceSync.recordSamsungUpload(command.accountId)}
   }
 
@@ -324,6 +332,7 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
     val code=runCatching{JSONObject(body).optString("code")}.getOrDefault("")
     app.database.commands().setCommandState(command.commandId,state,queueHttpIssue(status,code))
     val message=when(code){"conflict"->"服务器拒绝了旧版本或冲突数据，请重新发起同步";"validation"->"数据字段与服务器不兼容，请升级后重新同步";"permission_denied"->"当前账户没有健康数据写入权限";else->"数据上传失败（HTTP $status），请在数据状态中重试"}
+    if (command.capability=="life.capture_screenshot" && command.commandId.startsWith("cmd_order_")) Log.i(TAG,"Order part received; command=${command.commandId}")
     when{command.commandId.startsWith("cmd_scale_")->app.deviceSync.updateScale(command.accountId,"error",message)}
     Log.w(TAG,"command rejected status=$status code=${code.ifBlank{"unknown"}} capability=${command.capability}")
   }

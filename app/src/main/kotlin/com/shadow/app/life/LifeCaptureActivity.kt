@@ -52,6 +52,10 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.shadow.life.CaptureAppPermissions
 import com.shadow.life.ProductSession
 import org.json.JSONObject
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -223,6 +227,21 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
         f.put("screen",pkg.isNotEmpty() && CaptureAppPermissions.screen(model.app,owner,pkg))
         model.begin(CaptureEdit.Rule,f)
     }
+    val dao=model.app.database.commands()
+    val attachments by remember(owner) { dao.observeOrderAttachments(owner.accountId,owner.subjectId) }.collectAsState(emptyList())
+    val commands by remember(owner) { dao.observeRecentCaptures(owner.accountId,owner.subjectId) }.collectAsState(emptyList())
+    val originals=w?.travelRows("image_materials").orEmpty()
+    val orderProgress=remember(attachments,commands,originals,model.day) {
+        orderCaptureProgress(attachments,commands,originals,model.day,model.zone)
+    }
+    val watching=orderProgress.any { it.pending && it.savedAt.isAfter(Instant.now().minusSeconds(3600)) }
+    val lifecycle=LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(owner,section,watching,lifecycle) {
+        if (section!="orders" || !watching) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) { delay(15000); model.refreshOrderProgress(owner) }
+        }
+    }
     var orderFilter by rememberSaveable { mutableStateOf("全部订单") }
     val tabPages = rememberSaveableStateHolder()
     tabPages.SaveableStateProvider(section) {
@@ -232,6 +251,10 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             enabled = !model.loadingInitial && !model.busy) {
         LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         if (section != "archive") item(key="day"){JournalDateSelector(model.day,model::chooseDay);model.message?.let{Text(it)}}
+        if(section=="orders" && orderProgress.isNotEmpty()) {
+            item(key="order-progress-heading"){TravelHeading("长图同步与识别")}
+            items(orderProgress,key={"order-progress/"+it.batchId}){OrderCaptureProgressCard(it,model,runCatching{CaptureAppPermissions.sync(model.app,owner)}.getOrDefault(true))}
+        }
         if (w == null) return@LazyColumn
         when(section){
             "archive"->item{archive();CaptureQueuePanel(model,owner,w)}
@@ -284,7 +307,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             "orders"->{
                 val orders = w.travelRows("orders")
                 val shown = orders.filter { row -> when (orderFilter) {
-                    "待核对" -> row.optBoolean("conflict") || row.travelText("status") == "unknown"
+                    "待核对" -> row.optBoolean("conflict") || row.travelText("status") == "unknown" || row.travelText("fields")?.let{runCatching{JSONObject(it).opt("complete")==false}.getOrDefault(false)}==true
                     "已关联账目" -> row.travelText("record_id") != null
                     else -> true
                 } }
@@ -444,6 +467,15 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     for((key,label) in mapOf("merchant" to "商户","product" to "商品","paid_amount" to "实付","order_amount" to "订单金额","refund_amount" to "退款",
                         "payment_time" to "付款时间","order_time" to "下单时间","order_id" to "订单号","transaction_id" to "交易号"))
                         fields?.travelText(key)?.let{Text("$label · $it")}
+                    fields?.let { details ->
+                        if (details.has("complete") && !details.optBoolean("complete")) Text("仍有截图分段待接收或识别。")
+                        for(product in details.travelRows("items")) Text(listOfNotNull(
+                            product.getString("name"),product.travelText("specification"),product.travelText("quantity")?.let{"×$it"},
+                            product.travelText("paid_amount")?.let{"实付 ¥$it"},product.travelText("unit_price")?.let{"单价 ¥$it"}
+                        ).joinToString(" · "))
+                        details.travelText("packing_fee")?.let{Text("打包费 ¥$it")}
+                        details.travelText("delivery_fee")?.let{Text("配送费 ¥$it")}
+                    }
                     fields?.optJSONObject("takeout")?.let{takeout->
                         Text(if(takeout.optBoolean("amounts_reconciled"))"外卖费用已核对" else "外卖费用待核对")
                         for(dish in takeout.travelRows("items"))Text(listOfNotNull(dish.getString("name")+" ×"+dish.optString("quantity"),dish.travelText("paid_amount")?.let{"实付 ¥$it"}).joinToString(" · "))

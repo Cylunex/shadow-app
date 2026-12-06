@@ -33,9 +33,9 @@ class OfflineQueue(private val database:ShadowDatabase,private val crypto:QueueC
     committedReceipts=committedReceipts,failures=issues.map{QueueFailureGroup(it.source,it.reason,it.count)}
   )}.distinctUntilChanged().flowOn(Dispatchers.IO)
   }
-  suspend fun enqueueCommand(session:ProductSession,commandId:String,capability:String,plainBody:String):Long{
+  suspend fun enqueueCommand(session:ProductSession,commandId:String,capability:String,plainBody:String,createdAt:Long=System.currentTimeMillis()):Long{
     val encrypted=crypto.encryptCommand(session.accountId,session.subjectId,commandId,plainBody)
-    return database.commands().enqueue(PendingCommand(commandId,session.accountId,session.subjectId,capability,encrypted,encryptionVersion=1))
+    return database.commands().enqueue(PendingCommand(commandId,session.accountId,session.subjectId,capability,encrypted,createdAt=createdAt,encryptionVersion=1))
   }
 
   suspend fun enqueueAttachment(session:ProductSession,id:String,commandId:String,mediaType:String,capturedOn:String,displayName:String,input:InputStream,file:File,captureMetadata:String=""):Long{
@@ -53,6 +53,26 @@ class OfflineQueue(private val database:ShadowDatabase,private val crypto:QueueC
     }catch(error:Throwable){
       temporary.delete()
       if(moved)file.delete()
+      throw error
+    }
+  }
+
+  suspend fun enqueueAttachmentBatch(session:ProductSession,attachments:List<CaptureAttachment>,verify:()->Unit) {
+    try {
+      database.withTransaction {
+        for (attachment in attachments) {
+          verify()
+          check(enqueueAttachment(session,attachment.id,"cmd_${attachment.id}","image/jpeg",
+            attachment.capturedOn,attachment.title,attachment.bytes.inputStream(),attachment.file,attachment.metadata)>0L)
+        }
+        verify()
+      }
+    } catch (error:Throwable) {
+      withContext(NonCancellable) {
+        for (attachment in attachments) {
+          if (database.commands().attachment(attachment.id)==null) attachment.file.delete()
+        }
+      }
       throw error
     }
   }
@@ -138,6 +158,10 @@ class OfflineQueue(private val database:ShadowDatabase,private val crypto:QueueC
   }
   companion object { private const val RECENT_RECEIPT_LIMIT=100 }
 }
+
+data class CaptureAttachment(
+  val id:String,val bytes:ByteArray,val file:File,val capturedOn:String,val title:String,val metadata:String
+)
 
 private data class CachedReceipt(val body:String,val receipt:OperationReceipt?)
 
