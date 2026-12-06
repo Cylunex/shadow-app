@@ -79,6 +79,35 @@ class BotScreenTest {
         }
     }
 
+    @Test fun markdownShowsScrollableTablesAndCopiesOnlyTheCode() {
+        val snippet = "val message = \"从回执读取金额\""
+        compose.setContent { BotTheme {
+            MarkdownText("""
+                | 资产 | 状态 |
+                | --- | --- |
+                | 股票 | 可核对 |
+
+                > 第一行
+                > 第二行
+
+                ```kotlin
+                $snippet
+                ```
+            """.trimIndent())
+        } }
+        compose.onNodeWithText("股票").assertIsDisplayed()
+        compose.onNodeWithText("可核对").assertIsDisplayed()
+        compose.onNodeWithText("第一行\n第二行").assertIsDisplayed()
+        compose.onNodeWithText("kotlin").assertIsDisplayed()
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.HorizontalScrollAxisRange)).assertCountEquals(2)
+        screenshot("markdown-table-and-code")
+        compose.onNodeWithText("复制代码").performClick()
+        compose.runOnIdle {
+            val clipboard = compose.activity.getSystemService(android.content.ClipboardManager::class.java)
+            assertEquals(snippet, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        }
+    }
+
     @Test @Config(application = com.shadow.life.ShadowApp::class,
         instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
         shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, com.shadow.app.life.JournalTestKeys::class])
@@ -177,7 +206,7 @@ class BotScreenTest {
             list.performScrollToNode(hasText("编辑"))
             compose.onNodeWithText("编辑").performClick()
             compose.onNodeWithContentDescription("上移今日步数").assertIsNotEnabled()
-            compose.onNodeWithContentDescription("下移股票组合市值").assertIsNotEnabled()
+            compose.onNodeWithContentDescription("下移投资资产").assertIsNotEnabled()
             compose.onNodeWithContentDescription("下移今日步数").performClick()
             compose.onNodeWithText("完成").performClick()
             compose.onNodeWithText("我的").performClick()

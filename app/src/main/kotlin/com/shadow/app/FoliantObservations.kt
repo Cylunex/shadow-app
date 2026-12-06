@@ -35,7 +35,7 @@ private fun JSONObject.scheduleLabel(): String {
 private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true")
 
 @Composable internal fun FundPlanPages(id: String, data: JSONObject, open: (String) -> Unit, back: () -> Unit,
-    feedback: String? = null, choose: ((FundOccurrenceSelection) -> Unit)? = null) {
+    feedback: String? = null, dismissFeedback: () -> Unit = {}, choose: ((FundOccurrenceSelection) -> Unit)? = null) {
     val plans = remember(data) { data.folioRows("plans") }
     val plansById = remember(plans) { plans.associateBy { it.getString("id") } }
     val due = remember(data) { data.folioRows("pending") }
@@ -46,7 +46,14 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
     val selected = if (id.isBlank()) null else plans.find { it.folioText("id") == id }
     LazyColumn(state = if (id.isBlank()) position.getValue(filter) else detailPosition,
         contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (feedback != null) item { DataCaption(feedback) }
+        if (feedback != null) item(key = "fund-occurrence-feedback") {
+            ShadowCard(padding = 12.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { DataCaption(feedback) }
+                    TextButton(onClick = dismissFeedback) { Text("关闭提示") }
+                }
+            }
+        }
         when {
             id.isNotBlank() && selected == null -> item {
                 Text("这项计划已不存在。")

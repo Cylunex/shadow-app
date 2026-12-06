@@ -198,7 +198,7 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
     var handling by remember { mutableStateOf(false) }
     var selectedOccurrence by remember { mutableStateOf<FundOccurrenceSelection?>(null) }
     var receiptError by remember { mutableStateOf<String?>(null) }
-    var receiptNotice by remember { mutableStateOf<String?>(null) }
+    var receiptNotice by remember(route) { mutableStateOf<String?>(null) }
     var changes by remember { mutableIntStateOf(0) }
     var combinedAttempt by remember { mutableIntStateOf(0) }
     var combinedError by remember { mutableStateOf<String?>(null) }
@@ -357,11 +357,13 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
                                 "overview" -> PortfolioOverview(result, available.keys, ::selectPage,
                                     { symbol -> navigate("stock/" + Uri.encode(symbol)) }, onDisconnect,
                                     combined = if (combinedAvailable) ({
-                                        CombinedAssetsCard(data[COMBINED_ASSET_PATH], combinedError) { combinedAttempt++ }
+                                        CombinedAssetsCard(data[COMBINED_ASSET_PATH], combinedError, openStocks = { selectPage("stocks") },
+                                            openFunds = if ("funds" in available) ({ selectPage("funds") }) else null) { combinedAttempt++ }
                                     }) else null)
                                 "stocks", "stock", "funds", "fund" -> HoldingPages(kind, argument, result, refresh, ::navigate, ::back, canRefresh)
                                 "fund-history" -> FundHistoryPage(result, argument)
                                 "plans", "plan" -> FundPlanPages(argument, result, ::navigate, ::back, receiptNotice,
+                                    dismissFeedback = { receiptNotice = null },
                                     choose = if (resolveInstallment != null && canRefresh && !handling) ({
                                         receiptError = null
                                         selectedOccurrence = it

@@ -72,7 +72,7 @@ private fun allocationTotal(rows: List<JSONObject>, amount: (JSONObject) -> BigD
     }
 }
 
-@Composable internal fun InvestmentValuation(data: JSONObject) {
+@Composable internal fun InvestmentValuation(data: JSONObject, emphasized: Boolean = true) {
     val valuation = remember(data) { data.stockValuation() }
     val costLabel = remember(data) {
         val reported = "当前持仓成本 · " + data.folioValue("total_cost", " 元")
@@ -87,8 +87,7 @@ private fun allocationTotal(rows: List<JSONObject>, amount: (JSONObject) -> BigD
         }
     }
     val value = valuation.marketValue?.let { "¥" + it.investmentAmount() }
-    FolioBanner(valuation.marketLabel, value, valuation.marketNotes + costLabel,
-        emptyLabel = "暂无估值", emphasizedAmount = true, highlight = value != null) {
+    val metrics: @Composable () -> Unit = {
         val changes = listOfNotNull(
             valuation.holdingPnl?.let { valuation.holdingPnlLabel to it },
             valuation.dailyPnl?.let { valuation.dailyLabel to it },
@@ -96,6 +95,18 @@ private fun allocationTotal(rows: List<JSONObject>, amount: (JSONObject) -> BigD
         if (changes.isNotEmpty()) {
             FolioMetrics(*changes.map { (label, amount) -> label to (amount.signedInvestmentAmount() + " 元") }.toTypedArray(),
                 changes = changes.toMap())
+        }
+    }
+    if (emphasized) {
+        FolioBanner(valuation.marketLabel, value, valuation.marketNotes + costLabel,
+            emptyLabel = "暂无估值", emphasizedAmount = true, highlight = value != null) { metrics() }
+    } else {
+        ShadowCard(padding = 14.dp) {
+            ShadowSplitRow(leading = { Text("股票 · ${valuation.marketLabel}", style = MaterialTheme.typography.titleSmall) },
+                trailing = { Text(value ?: "暂无估值", style = MaterialTheme.typography.titleMedium) })
+            Text((valuation.marketNotes + costLabel).joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            metrics()
         }
     }
 }
@@ -116,7 +127,7 @@ private fun allocationTotal(rows: List<JSONObject>, amount: (JSONObject) -> BigD
         "intraday" to "盘中观察", "market" to "市场晨报").filter { it.first in available }
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (combined != null) item(key = "combined-assets") { combined() }
-        item { InvestmentValuation(data) }
+        item { InvestmentValuation(data, emphasized = combined == null) }
         if (shortcuts.isNotEmpty()) item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((path, title) in shortcuts) ShadowFilterChip(false, { go(path) }, label = { Text(title) })
@@ -289,7 +300,7 @@ private enum class HoldingSort(val title: String, val field: String = "") {
 
 @Composable private fun StockHoldingList(data: JSONObject, holdings: List<JSONObject>, navigate: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
-    var sort by rememberSaveable { mutableStateOf(HoldingSort.COST) }
+    var sort by rememberSaveable { mutableStateOf(HoldingSort.MARKET) }
     var ascending by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
     val visible = remember(holdings, query, sort, ascending) {

@@ -1,29 +1,59 @@
 package com.shadow.app
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import java.math.BigDecimal
+import java.math.MathContext
 import java.math.RoundingMode
 import org.json.JSONObject
 
 internal const val COMBINED_ASSET_PATH = "portfolio/combined"
 internal const val COMBINED_ASSET_VIEW = "combined-assets"
 
-@Composable internal fun CombinedAssetsCard(data: JSONObject?, error: String?, refresh: () -> Unit) {
-    val rows = remember(data) {
-        if (data?.folioText("currency") == "CNY") runCatching { data.folioRows("components").associateBy { it.getString("kind") } }.getOrNull()
-        else null
-    }
-    if (rows == null) {
+internal data class CombinedAssetSummary(val total: BigDecimal?, val known: BigDecimal?, val rows: Map<String, JSONObject>) {
+    val label get() = if (total == null) "已知资产合计" else "合并总资产"
+    val value get() = total ?: known
+    val note get() = if (total == null) "部分资产待核对" else "按各项数据日期汇总"
+}
+
+internal fun JSONObject.combinedAssetSummary(): CombinedAssetSummary? {
+    if (folioText("currency") != "CNY") return null
+    val rows = runCatching { folioRows("components").associateBy { it.getString("kind") } }.getOrNull() ?: return null
+    return CombinedAssetSummary(folioNumber("total"), folioNumber("known_total"), rows)
+}
+
+@Composable internal fun CombinedAssetsCard(data: JSONObject?, error: String?, openStocks: () -> Unit,
+    openFunds: (() -> Unit)?, refresh: () -> Unit) {
+    val summary = remember(data) { data?.combinedAssetSummary() }
+    if (summary == null) {
         ShadowCard(padding = 16.dp) {
             Text("合并资产总览", style = MaterialTheme.typography.titleMedium)
             if (data == null && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -34,30 +64,49 @@ internal const val COMBINED_ASSET_VIEW = "combined-assets"
         }
         return
     }
-    val total = data?.folioNumber("total")
-    val known = data?.folioNumber("known_total")
-    val visibleTotal = total ?: known
-    val details = if (total == null) listOf("部分资产待核对，以下为已有金额及其估值日期。")
-        else listOf("股票、基金和已核验现金按各自数据日期汇总。")
-    FolioBanner(if (total == null) "已知资产合计" else "合并总资产", visibleTotal?.let { "¥" + it.investmentAmount() },
-        details, emptyLabel = "暂无可汇总金额", emphasizedAmount = true, highlight = visibleTotal != null) {
-        HorizontalDivider(thickness = .5.dp)
-        for ((kind, label) in listOf("stocks" to "股票", "funds" to "基金", "cash" to "现金")) {
-            val row = rows[kind]
-            val amount = row?.folioNumber("amount")
-            val weight = if (known != null && known.signum() > 0 && amount != null) amount.movePointRight(2).divide(known, 1, RoundingMode.HALF_UP) else null
-            ShadowSplitRow(leading = {
-                Text(label, style = MaterialTheme.typography.titleSmall)
-                val note = combinedComponentNote(kind, row)
-                if (note.isNotEmpty()) {
-                    Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val colors = MaterialTheme.colorScheme
+    val assets = listOf("stocks" to "股票", "funds" to "基金", "cash" to "现金")
+    val palette = listOf(Mark.Investment.ink, colors.tertiary, colors.secondary)
+    val segments = assets.map { (kind, _) -> summary.rows[kind]?.folioNumber("amount") ?: BigDecimal.ZERO }
+    // Use the component amounts for the shape so currency rounding never leaves a gap in the bar.
+    val segmentTotal = segments.sumOf { it }
+    val note = if (summary.total == null && segmentTotal.signum() > 0) "${summary.note}，占比按已知资产计算" else summary.note
+    FolioBanner(summary.label, summary.value?.let { "¥" + it.investmentAmount() },
+        listOf(note), emptyLabel = "暂无可汇总金额", emphasizedAmount = true, highlight = summary.value != null) {
+        if (segmentTotal.signum() > 0) {
+            Canvas(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
+                var left = 0f
+                segments.forEachIndexed { index, amount ->
+                    val width = amount.divide(segmentTotal, MathContext.DECIMAL64).toFloat() * size.width
+                    if (width > 0f) drawRect(palette[index], Offset(left, 0f), Size(width, size.height))
+                    left += width
                 }
-            }, trailing = {
-                Text(amount?.let { "¥" + it.investmentAmount() } ?: "待核对",
-                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
-                if (weight != null) Text("${weight.investmentText()}%${if (total == null) " 已知占比" else ""}",
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            })
+            }
+        } else HorizontalDivider(thickness = .5.dp)
+        for ((index, entry) in assets.withIndex()) {
+            val (kind, label) = entry
+            val row = summary.rows[kind]
+            val amount = row?.folioNumber("amount")
+            val weight = if (segmentTotal.signum() > 0 && amount != null) amount.movePointRight(2).divide(segmentTotal, 1, RoundingMode.HALF_UP) else null
+            val open = when (kind) { "stocks" -> openStocks; "funds" -> openFunds; else -> null }
+            val action = if (open == null) Modifier else Modifier.clip(MaterialTheme.shapes.small)
+                .clickable(role = Role.Button, onClickLabel = "查看${label}持仓", onClick = open).heightIn(min = 48.dp)
+            Column(Modifier.fillMaxWidth().then(action).padding(vertical = 4.dp)) {
+                ShadowSplitRow(leading = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(7.dp).background(palette[index], CircleShape))
+                        Text(label, style = MaterialTheme.typography.titleSmall)
+                        if (open != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+                    }
+                    val note = combinedComponentNote(kind, row)
+                    if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                }, trailing = {
+                    Text(amount?.let { "¥" + it.investmentAmount() } ?: "待核对",
+                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
+                    if (weight != null) Text("${weight.investmentText()}%",
+                        style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                })
+            }
         }
         if (error != null) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("显示上次读取的数据 · $error", style = MaterialTheme.typography.bodySmall)
@@ -69,7 +118,7 @@ internal const val COMBINED_ASSET_VIEW = "combined-assets"
 private fun combinedComponentNote(kind: String, row: JSONObject?): String {
     if (row == null) return "数据待提供"
     if (kind == "cash") return when (row.folioText("reason")) {
-        "confirmed" -> row.folioText("as_of_to")?.let { "余额日期 $it" } ?: "现金余额待核验"
+        "confirmed" -> shortDay(row.folioText("as_of_to"))?.let { "余额日期 $it" } ?: "现金余额待核验"
         "ambiguous" -> "同日有多笔余额待核对"
         "missing" -> "暂无已核验现金余额"
         else -> "现金余额暂不可读"
@@ -79,8 +128,8 @@ private fun combinedComponentNote(kind: String, row: JSONObject?): String {
     if (count < 0) return "持仓暂不可读"
     val known = row.optInt("valued_count")
     val excluded = row.optInt("excluded_count")
-    val from = row.folioText("as_of_from")
-    val to = row.folioText("as_of_to")
+    val from = shortDay(row.folioText("as_of_from"))
+    val to = shortDay(row.folioText("as_of_to"))
     return listOfNotNull(
         "有估值 $known / $count 只",
         if (excluded > 0) "$excluded 只跨账本待核对" else null,

@@ -291,7 +291,7 @@ private fun Reading.tileNote(kind: Indicator): String =
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 MarkIcon(kind.mark, Modifier.size(17.dp))
-                Text(kind.label, style = MaterialTheme.typography.labelLarge)
+                Text(reading?.label ?: kind.label, style = MaterialTheme.typography.labelLarge)
             }
             if (reading == null) ReadingSkeleton() else {
                 if (reading.value.isNotBlank()) Text(reading.displayValue(), color = MaterialTheme.colorScheme.onSurface,
@@ -311,7 +311,7 @@ private fun Reading.tileNote(kind: Indicator): String =
     val colors = MaterialTheme.colorScheme
     if (!lead) {
         ShadowCard(onClick = open, padding = 14.dp) {
-            ShadowRow(kind.mark, kind.label, reading?.tileNote(kind).orEmpty(), reading?.displayValue().orEmpty())
+            ShadowRow(kind.mark, reading?.label ?: kind.label, reading?.tileNote(kind).orEmpty(), reading?.displayValue().orEmpty())
             if (reading == null) ReadingSkeleton()
             if (reading?.failed == true) TextButton(onClick = retry) { Text("重试") }
             LifeOfflineLabel(reading?.cachedAt)
@@ -329,7 +329,7 @@ private fun Reading.tileNote(kind: Indicator): String =
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MarkIcon(kind.mark, Modifier.size(18.dp))
-                    Text(kind.label, style = MaterialTheme.typography.labelLarge, color = ink)
+                    Text(reading?.label ?: kind.label, style = MaterialTheme.typography.labelLarge, color = ink)
                 }
                 if (reading == null) ReadingSkeleton()
                 else if (reading.value.isNotBlank()) {

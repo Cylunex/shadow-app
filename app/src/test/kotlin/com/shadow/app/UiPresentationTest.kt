@@ -40,6 +40,10 @@ class UiPresentationTest {
 
             > 引用
 
+            | 项目 | 状态 |
+            | --- | --- |
+            | 原计划 | ~~取消~~ |
+
             ```kotlin
             val marks = "**原文**"
             ```
@@ -49,6 +53,8 @@ class UiPresentationTest {
         assertTrue(rendered.text.contains("标题\n\n粗体 与 行内代码"))
         assertTrue(rendered.text.contains("3. 第一项\n4. 第二项"))
         assertTrue(rendered.text.contains("│ 引用"))
+        assertTrue(rendered.text.contains("项目  状态\n原计划  取消"))
+        assertTrue(rendered.spanStyles.any { it.item.textDecoration == androidx.compose.ui.text.style.TextDecoration.LineThrough })
         assertTrue(rendered.text.contains("val marks = \"**原文**\""))
         val links = rendered.getLinkAnnotations(0, rendered.length)
         assertEquals(listOf("https://example.com/file"), links.map { (it.item as androidx.compose.ui.text.LinkAnnotation.Url).url })

@@ -54,20 +54,28 @@ class FoliantWorkspaceTest {
     private fun back() = ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
 
     @Test fun combinedOverviewKeepsMissingCashSeparateFromTheKnownSum() {
-        render(read = { path, _ -> when (path) {
+        val read: FoliantRead = { path, _ -> when (path) {
             "portfolio" -> JSONObject(portfolio).apply { getJSONArray("mobile_views").put("combined-assets") }
             "portfolio/combined" -> JSONObject("""{"currency":"CNY","status":"partial","known_total":"225.00","total":null,"components":[
                 {"kind":"stocks","amount":"150","position_count":2,"valued_count":2,"dated_count":2,"as_of_to":"2026-11-28"},
                 {"kind":"funds","amount":"75","position_count":1,"valued_count":1,"dated_count":1,"as_of_to":"2026-11-26"},
                 {"kind":"cash","amount":null,"reason":"missing"}]}""")
+            "funds" -> JSONObject("""{"holdings":[]}""")
             else -> error(path)
-        } })
+        } }
+        val home = kotlinx.coroutines.runBlocking { investmentReading(read) }
+        assertEquals("已知资产合计", home.label)
+        assertEquals("225.00", home.value)
+        render(read = read)
         scroll("已知资产合计")
         ui.onNodeWithText("¥225.00").assertIsDisplayed()
         capture("合并资产总览")
         scroll("暂无已核验现金余额")
         ui.onNodeWithText("合并总资产").assertDoesNotExist()
         ui.onNodeWithText("¥0.00").assertDoesNotExist()
+        scroll("基金")
+        ui.onNode(hasText("基金") and hasClickAction()).performClick()
+        ui.onNodeWithText("基金持仓").assertIsDisplayed()
     }
 
     @Test fun fundSkipSendsTheSelectedRevisionAndReloadsPendingRows() {
@@ -92,7 +100,7 @@ class FoliantWorkspaceTest {
         scroll("确认实际成交")
         ui.onNodeWithText("确认实际成交").performClick()
         ui.onNodeWithText("确认入账").performClick()
-        ui.onNodeWithText("请填写有效的实际金额", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("请填写有效的成交净值", substring = true).assertIsDisplayed()
         ui.onNodeWithText("取消").performClick()
         assertTrue(captured.isEmpty())
         scroll("跳过本期")
@@ -101,6 +109,9 @@ class FoliantWorkspaceTest {
         ui.waitUntil(5000) { reads == 2 }
         scroll("暂无待确认期次。")
         ui.onNodeWithText("已跳过本期定投。").assertExists()
+        scroll("关闭提示")
+        ui.onNodeWithText("关闭提示").performClick()
+        ui.onNodeWithText("已跳过本期定投。").assertDoesNotExist()
         val request = captured.single()
         assertEquals(occurrence, request.occurrenceId)
         assertEquals(revision, request.body.getString("revision"))
@@ -113,6 +124,14 @@ class FoliantWorkspaceTest {
         val execution = java.time.LocalDate.parse("2024-01-02")
         val target = FundOccurrenceTarget("a".repeat(64), "b".repeat(64), "示例", execution, "100.00".toBigDecimal(),
             listOf(FundOccurrenceAction.Confirm))
+        val defaults = FundReceiptDraft.from(target)
+        assertEquals("100", defaults.amount)
+        assertEquals("0", defaults.fee)
+        assertEquals("", defaults.confirmation)
+        assertEquals("40", defaults.copy(nav = "2.45", fee = "2").suggestedShares())
+        val nextApplication = defaults.copy(navDate = "2024-01-04").withApplicationDate("2024-01-03")
+        assertEquals("2024-01-04", nextApplication.navDate)
+        assertEquals("2024-01-03", nextApplication.settlement)
         val valid = FundReceiptDraft(amount = "100.00", nav = "2.45", shares = "40", fee = "2",
             application = "2024-01-02", navDate = "2024-01-02", confirmation = "2024-01-03", settlement = "2024-01-02")
         val receipt = valid.receipt(target, execution.plusDays(1))
@@ -143,8 +162,8 @@ class FoliantWorkspaceTest {
         scroll("全部持仓")
         ui.onNodeWithText("全部持仓").performClick()
         ui.onNodeWithContentDescription("搜索名称或代码").performTextInput("证券乙")
-        scroll("按成本金额")
-        ui.onNodeWithText("按成本金额").performClick()
+        scroll("按市值")
+        ui.onNodeWithText("按市值").performClick()
         ui.onNodeWithText("证券代码").performClick()
         ui.onNodeWithText("升序").assert(sortDirection("升序"))
         scroll("证券乙")
@@ -197,8 +216,8 @@ class FoliantWorkspaceTest {
     fun stockSortUsesRawValuesAndKeepsMissingValuesLast() {
         val data = JSONObject(portfolio).apply {
             val positions = getJSONArray("holdings")
-            positions.getJSONObject(0).put("pnl", "-5.64").put("today_change_pct", "-0.015")
-            positions.getJSONObject(1).put("pnl", "123456.78").put("today_change_pct", "0.008")
+            positions.getJSONObject(0).put("mv", "80").put("pnl", "-5.64").put("today_change_pct", "-0.015")
+            positions.getJSONObject(1).put("mv", "72").put("pnl", "123456.78").put("today_change_pct", "0.008")
             positions.put(JSONObject().put("code", "333333").put("name", "证券丙"))
         }
         ui.setContent { BotTheme { HoldingPages("stocks", "", data, {}, {}, {}) } }
@@ -212,8 +231,8 @@ class FoliantWorkspaceTest {
             ui.onNodeWithText(next).performClick()
         }
         ui.onNodeWithText("降序").assert(sortDirection("降序"))
-        assertOrder("证券乙", "证券甲", "证券丙")
-        select("成本金额", "累计盈亏")
+        assertOrder("证券甲", "证券乙", "证券丙")
+        select("市值", "累计盈亏")
         val layouts = mutableListOf<TextLayoutResult>()
         ui.onNodeWithText("+12.35万 元", useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertEquals(1, layouts.single().lineCount)
@@ -389,6 +408,9 @@ class FoliantWorkspaceTest {
         scroll("全部持仓")
         ui.onNodeWithText("全部持仓").performClick()
         ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("成本已知 1 / 2 只", substring = true))
+        scroll("按市值")
+        ui.onNodeWithText("按市值").performClick()
+        ui.onNodeWithText("成本金额").performClick()
         scroll("证券甲")
         ui.onNode(hasText("证券甲") and hasText("持仓成本 —")).assertIsDisplayed()
     }

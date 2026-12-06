@@ -1,16 +1,17 @@
 package com.shadow.app
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
@@ -59,6 +60,20 @@ internal data class FundReceiptDraft(
     val application: String = "", val navDate: String = "", val confirmation: String = "", val settlement: String = "",
     val reference: String = "",
 ) {
+    fun withApplicationDate(date: String) = copy(application = date,
+        navDate = if (navDate == application) date else navDate, settlement = if (settlement == application) date else settlement)
+
+    fun suggestedShares(): String? {
+        val paid = amount.toBigDecimalOrNull() ?: return null
+        val price = nav.toBigDecimalOrNull() ?: return null
+        val charge = fee.toBigDecimalOrNull() ?: return null
+        if (!decimalInput.matches(amount) || !decimalInput.matches(nav) || !decimalInput.matches(fee) ||
+            paid <= charge || price.signum() <= 0) return null
+        val shares = (paid - charge).divide(price, 4, RoundingMode.HALF_UP)
+        return shares.takeIf { it.signum() > 0 && (paid - (price * it + charge).setScale(2, RoundingMode.HALF_UP)).abs() <= moneyTolerance }
+            ?.stripTrailingZeros()?.toPlainString()
+    }
+
     fun receipt(target: FundOccurrenceTarget, today: LocalDate = LocalDate.now(ZoneId.of("Asia/Shanghai"))): JSONObject {
         fun number(raw: String, places: Int, digits: Int, label: String, allowZero: Boolean = false): BigDecimal {
             val value = raw.toBigDecimalOrNull()?.stripTrailingZeros()
@@ -94,13 +109,22 @@ internal data class FundReceiptDraft(
             .put("confirmation_date", confirmed.toString()).put("settlement_date", settled.toString())
             .put("external_id", source)
     }
+
+    companion object {
+        fun from(target: FundOccurrenceTarget): FundReceiptDraft {
+            val date = target.execution.toString()
+            return FundReceiptDraft(amount = target.remaining.stripTrailingZeros().toPlainString(), fee = "0",
+                application = date, navDate = date, settlement = date)
+        }
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun FundOccurrenceDialog(selection: FundOccurrenceSelection, busy: Boolean, serverError: String?,
     close: () -> Unit, submit: (FundOccurrenceDecision) -> Unit) {
     val target = selection.target
     val action = selection.action
-    var draft by remember(selection) { mutableStateOf(FundReceiptDraft(application = target.execution.toString())) }
+    var draft by remember(selection) { mutableStateOf(FundReceiptDraft.from(target)) }
     var problem by remember(selection) { mutableStateOf<String?>(null) }
     fun send() {
         problem = null
@@ -117,36 +141,45 @@ internal data class FundReceiptDraft(
         ShadowTextField(value, { change(it.take(24)) }, Modifier.fillMaxWidth(), enabled = !busy,
             label = { Text(label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
     }
-    AlertDialog(onDismissRequest = { if (!busy) close() },
-        title = { Text(action.title) },
-        text = {
+    val installment = "${target.name} · ${shortDay(target.execution.toString())}"
+    if (action == FundOccurrenceAction.Skip) {
+        AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text(action.title) }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${target.name} · ${target.execution}")
-                    if (action == FundOccurrenceAction.Skip) {
-                        Text("跳过后，本期从待确认列表移除。")
-                    } else {
-                        Text("按渠道回执填写。剩余待确认 ${target.remaining.investmentAmount()} 元。")
-                        number(draft.amount, "实际金额（元，含费用）") { draft = draft.copy(amount = it) }
-                        number(draft.nav, "成交净值") { draft = draft.copy(nav = it) }
-                        number(draft.shares, "成交份额") { draft = draft.copy(shares = it) }
-                        number(draft.fee, "费用（无费用填 0）") { draft = draft.copy(fee = it) }
-                        ShadowDateField(draft.application, "申请日", !busy, clearable = false, initialDate = target.execution) { draft = draft.copy(application = it) }
-                        ShadowDateField(draft.navDate, "净值日", !busy, clearable = false, initialDate = target.execution) { draft = draft.copy(navDate = it) }
-                        ShadowDateField(draft.confirmation, "确认日", !busy, clearable = false, initialDate = target.execution) { draft = draft.copy(confirmation = it) }
-                        ShadowDateField(draft.settlement, "扣款日", !busy, clearable = false, initialDate = target.execution) { draft = draft.copy(settlement = it) }
-                        ShadowTextField(draft.reference, { draft = draft.copy(reference = it.take(96)) }, Modifier.fillMaxWidth(),
-                            enabled = !busy, singleLine = true, label = { Text("渠道回执编号（选填）") })
-                    }
+                Text(installment)
+                Text("跳过后，本期从待确认列表移除。")
+            }
+        }, confirmButton = { Button(onClick = ::send, enabled = !busy) { Text(if (busy) "处理中…" else "确认跳过") } },
+            dismissButton = { TextButton(onClick = close, enabled = !busy) { Text("取消") } })
+        return
+    }
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !busy })
+    ModalBottomSheet(onDismissRequest = { if (!busy) close() }, sheetState = sheet, sheetGesturesEnabled = !busy) {
+        Column(Modifier.fillMaxHeight(.96f).padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(action.title, style = MaterialTheme.typography.headlineSmall)
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(installment, style = MaterialTheme.typography.titleSmall)
+                Text("剩余待确认 ${target.remaining.investmentAmount()} 元。请按渠道回执核对预填值。",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                number(draft.amount, "实际金额（元，含费用）") { draft = draft.copy(amount = it) }
+                number(draft.fee, "费用（元）") { draft = draft.copy(fee = it) }
+                number(draft.nav, "成交净值") { draft = draft.copy(nav = it) }
+                number(draft.shares, "成交份额") { draft = draft.copy(shares = it) }
+                draft.suggestedShares()?.takeIf { it.toBigDecimalOrNull() != draft.shares.toBigDecimalOrNull()?.stripTrailingZeros() }?.let { estimate ->
+                    TextButton(onClick = { draft = draft.copy(shares = estimate) }, enabled = !busy) { Text("填入估算份额 $estimate") }
                 }
-                (problem ?: serverError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                ShadowDateField(draft.application, "申请日", !busy, clearable = false, initialDate = target.execution) { draft = draft.withApplicationDate(it) }
+                ShadowDateField(draft.navDate, "净值日", !busy, clearable = false, initialDate = target.execution) { draft = draft.copy(navDate = it) }
+                ShadowDateField(draft.confirmation, "确认日", !busy, clearable = false, initialDate = target.execution) { draft = draft.copy(confirmation = it) }
+                ShadowDateField(draft.settlement, "扣款日", !busy, clearable = false, initialDate = target.execution) { draft = draft.copy(settlement = it) }
+                ShadowTextField(draft.reference, { draft = draft.copy(reference = it.take(96)) }, Modifier.fillMaxWidth(),
+                    enabled = !busy, singleLine = true, label = { Text("渠道回执编号（选填）") })
             }
-        },
-        confirmButton = {
-            Button(onClick = ::send, enabled = !busy) {
-                Text(if (busy) "处理中…" else if (action == FundOccurrenceAction.Confirm) "确认入账" else "确认跳过")
+            (problem ?: serverError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = close, enabled = !busy) { Text("取消") }
+                Button(onClick = ::send, enabled = !busy) { Text(if (busy) "处理中…" else "确认入账") }
             }
-        },
-        dismissButton = { TextButton(onClick = close, enabled = !busy) { Text("取消") } })
+        }
+    }
 }

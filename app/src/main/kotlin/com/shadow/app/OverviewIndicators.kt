@@ -11,13 +11,25 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 internal enum class Indicator(val label: String, val mark: Mark) {
-    Steps("今日步数", Mark.Health), Spending("今日净支出", Mark.Money), Portfolio("股票组合市值", Mark.Investment)
+    Steps("今日步数", Mark.Health), Spending("今日净支出", Mark.Money), Portfolio("投资资产", Mark.Investment)
 }
 
 internal data class Reading(
     val value: String = "", val unit: String = "", val note: String = "", val cachedAt: Long? = null,
-    val failed: Boolean = false, val goalProgress: Float? = null,
+    val failed: Boolean = false, val goalProgress: Float? = null, val label: String? = null,
 )
+
+internal suspend fun investmentReading(read: FoliantRead): Reading {
+    val reader = FoliantBrowseReader(read)
+    val portfolio = reader.read("portfolio", "")
+    if (reader.features?.contains(COMBINED_ASSET_VIEW) == true) {
+        val summary = checkNotNull(reader.read(COMBINED_ASSET_PATH, "").combinedAssetSummary())
+        return Reading(summary.value?.investmentAmount().orEmpty(), "元", summary.note, label = summary.label)
+    }
+    val valuation = portfolio.stockValuation()
+    return Reading(valuation.marketValue?.investmentAmount().orEmpty(), "元",
+        if (valuation.marketValue == null) "暂无估值" else valuation.marketNotes.joinToString(" · "), label = "股票 · ${valuation.marketLabel}")
+}
 
 internal fun indicatorOrder(saved: String?): List<Indicator> {
     val known = saved.orEmpty().split(",").mapNotNull { key -> Indicator.entries.find { it.name == key } }
@@ -80,11 +92,8 @@ internal data class OverviewReadings(val values: Map<Indicator, Reading>, val re
             if (!resumed) return@produceState
             val reading = if (!FoliantClient.configured) Reading(note = "暂无估值") else try {
                 val grant = FoliantClient.activeGrant(context)
-                if (grant == null) Reading(note = "登录后查看") else {
-                    val valuation = FoliantClient.read(context, "portfolio", grant.generation).stockValuation()
-                    val amount = valuation.marketValue
-                    if (amount == null) Reading(note = "暂无估值") else Reading(amount.investmentAmount(), "元",
-                        valuation.marketNotes.joinToString(" · "))
+                if (grant == null) Reading(note = "登录后查看") else investmentReading { path, query ->
+                    FoliantClient.read(context, path, grant.generation, query)
                 }
             } catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) { Reading(note = domainReadError(error), failed = true) }
