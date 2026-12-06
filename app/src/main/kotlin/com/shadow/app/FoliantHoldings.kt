@@ -101,7 +101,7 @@ private fun allocationTotal(rows: List<JSONObject>, amount: (JSONObject) -> BigD
 }
 
 @Composable internal fun PortfolioOverview(data: JSONObject, available: Set<String>, go: (String) -> Unit, openStock: (String) -> Unit,
-    disconnect: (() -> Unit)?) {
+    disconnect: (() -> Unit)?, combined: (@Composable () -> Unit)? = null) {
     val rows = remember(data) { data.folioRows("holdings") }
     val valued = remember(rows) { rows.filter { it.folioNumber("mv")?.signum()?.let { sign -> sign >= 0 } == true } }
     val totalMarket = remember(valued) { allocationTotal(valued) { it.folioNumber("mv") } }
@@ -115,6 +115,7 @@ private fun allocationTotal(rows: List<JSONObject>, amount: (JSONObject) -> BigD
     val shortcuts = listOf("snapshots" to "估值走势", "plans" to "定投计划",
         "intraday" to "盘中观察", "market" to "市场晨报").filter { it.first in available }
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (combined != null) item(key = "combined-assets") { combined() }
         item { InvestmentValuation(data) }
         if (shortcuts.isNotEmpty()) item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

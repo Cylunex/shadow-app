@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.InputStream
 import java.net.URI
 import java.util.UUID
 
@@ -24,6 +25,7 @@ internal object FoliantClient {
     val identityChanges = changes.asStateFlow()
     const val redirect = "com.shadow.app:/foliant/oauth2redirect"
     const val scope = "openid profile offline_access portfolio.read"
+    private const val occurrenceScope = "portfolio.fund.occurrence.write"
     private const val file = "foliant-session"
     private val mutex = Mutex()
     private var sharedGrant: Pair<Triple<String, String, Long>, FoliantGrant>? = null
@@ -88,7 +90,9 @@ internal object FoliantClient {
             value.getString("scope").split(" ").filter(String::isNotBlank).toSet() == scope.split(" ").toSet()) {
             "投资服务登录配置不匹配。"
         }
-        return NativeLoginConfig(api, issuer, client, resource)
+        val fundScope = value.folioText("fund_occurrence_scope")
+        check(fundScope == null || fundScope == occurrenceScope) { "定投授权配置不匹配。" }
+        return NativeLoginConfig(api, issuer, client, resource, fundScope?.let { "$scope $it" })
     }
 
     suspend fun admit(store: SecureStateStore, token: String, auth: String, attempt: String) = withContext(Dispatchers.IO) {
@@ -105,17 +109,27 @@ internal object FoliantClient {
         }
     }
 
-    suspend fun read(context: Context, path: String, generation: String, query: String = ""): JSONObject = withContext(Dispatchers.IO) {
+    suspend fun read(context: Context, path: String, generation: String, query: String = ""): JSONObject =
+        withGrant(context, generation, reading = true) { bearer, ledger, root -> request(path, bearer, query, ledger, root) }
+
+    suspend fun resolveOccurrence(context: Context, generation: String, decision: FundOccurrenceDecision): JSONObject =
+        withGrant(context, generation, reading = false) { bearer, ledger, root ->
+            request("fund-occurrences/${decision.occurrenceId}/action", bearer, ledger = ledger, root = root,
+                body = decision.body, requestKey = decision.requestKey)
+        }
+
+    private suspend fun withGrant(context: Context, generation: String, reading: Boolean,
+        send: suspend (String, String, String) -> JSONObject): JSONObject = withContext(Dispatchers.IO) {
         if (useSharedAccount) {
             val owner = context.shadowAccount() ?: throw ApiFailure(401, "请登录 Shadow 后查看投资账本。")
             val current = activeGrant(context)?.takeIf { it.generation == generation }
                 ?: throw ApiFailure(401, "Shadow 登录已切换，请重新打开投资账本。")
             try {
-                return@withContext get(path, owner.shadowAccessToken(context), query, current.ledger, sharedRoot(owner)).also {
+                return@withContext send(owner.shadowAccessToken(context), current.ledger, sharedRoot(owner)).also {
                     owner.requireCurrent(context)
                 }
             } catch (error: ApiFailure) {
-                if (error.status in setOf(401, 403)) mutex.withLock {
+                if (error.status == 401 || reading && error.status == 403) mutex.withLock {
                     if (sharedGrant?.second == current) sharedGrant = null
                 }
                 throw error
@@ -129,11 +143,11 @@ internal object FoliantClient {
                 if (fresh.authState != saved.getString("auth")) store.writePrivate(file, saved.put("auth", fresh.authState).toString())
                 fresh.token to saved.getString("ledger")
             }
-            get(path, bearer, query, ledger).also {
+            send(bearer, ledger, "$base/api/mobile/v1").also {
                 if (grant(store)?.getString("generation") != generation) throw ApiFailure(401, "投资账号已切换。")
             }
         } catch (denied: ApiFailure) {
-            if (denied.status == 401 || denied.status == 403) mutex.withLock {
+            if (denied.status == 401 || reading && denied.status == 403) mutex.withLock {
                 if (grant(store)?.getString("generation") == generation) {
                     store.writePrivate(file, "{}")
                     changes.value++
@@ -143,38 +157,68 @@ internal object FoliantClient {
         }
     }
 
-    private suspend fun get(path: String, bearer: String? = null, query: String = "", ledger: String? = null,
-        root: String = "$base/api/mobile/v1"): JSONObject = withContext(Dispatchers.IO) {
+    private suspend fun get(path: String, bearer: String? = null, root: String = "$base/api/mobile/v1"): JSONObject =
+        request(path, bearer, root = root)
+
+    private suspend fun request(path: String, bearer: String?, query: String = "", ledger: String? = null, root: String,
+        body: JSONObject? = null, requestKey: String? = null): JSONObject = withContext(Dispatchers.IO) {
         val uri = URI(root)
         require(uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null && uri.query == null && uri.fragment == null)
-        require(path in setOf("config", "me", "portfolio", "trades", "snapshots", "funds", "fund-plans", "intraday", "market-briefing") ||
-            path.matches(Regex("funds/[0-9]{6}/history|trades/[1-9][0-9]{0,18}|trades[?]cursor=v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")))
+        if (body == null) {
+            require(path in setOf("config", "me", "portfolio", "portfolio/combined", "trades", "snapshots", "funds", "fund-plans", "intraday", "market-briefing") ||
+                path.matches(Regex("funds/[0-9]{6}/history|trades/[1-9][0-9]{0,18}|trades[?]cursor=v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")))
+        } else {
+            require(path.matches(Regex("fund-occurrences/[a-f0-9]{64}/action")) && bearer != null && ledger != null &&
+                requestKey?.matches(Regex("dca_[a-f0-9]{32}")) == true)
+        }
         require(query.length <= 120 && (query.isEmpty() || path.substringBefore('?') == "trades"))
         val address = "$root/$path".toUri().buildUpon().apply { if (query.isNotBlank()) appendQueryParameter("q", query.trim()) }.build()
         val connection = OidcConnections.openConnection(address)
         try {
             connection.setRequestProperty("Accept", "application/json")
             if (bearer != null) connection.setRequestProperty("Authorization", "Bearer $bearer")
-            val status = connection.responseCode
-            if (status != 200) throw ApiFailure(status, when (status) {
-                401 -> if (useSharedAccount) "Shadow 登录未通过验证，请从账号页重新登录。" else "投资授权已过期，请重新登录。"
-                403 -> "此身份未获本人账本读取权限。"
-                404 -> if (path.startsWith("trades/")) "找不到这笔投资记录。" else "当前投资服务尚未提供这一页。"
-                else -> "暂时无法读取投资服务。"
-            })
-            if (ledger != null && connection.getHeaderField("X-Foliant-Source") != ledger)
-                throw ApiFailure(403, "账本绑定已变化，请重新授权。")
-            val bytes = java.io.ByteArrayOutputStream()
-            connection.inputStream.use { input ->
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val n = input.read(buffer)
-                    if (n < 0) break
-                    require(bytes.size() + n <= 2_000_000)
-                    bytes.write(buffer, 0, n)
-                }
+            if (body != null) {
+                val bytes = body.toString().toByteArray(Charsets.UTF_8)
+                require(bytes.size <= 4096)
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.setFixedLengthStreamingMode(bytes.size)
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.setRequestProperty("X-Foliant-Source", ledger)
+                connection.setRequestProperty("Idempotency-Key", requestKey)
+                connection.outputStream.use { it.write(bytes) }
             }
-            JSONObject(bytes.toString("UTF-8"))
+            val status = connection.responseCode
+            val sourceMatches = ledger == null || connection.getHeaderField("X-Foliant-Source") == ledger
+            if (status != 200) {
+                val detail = if (body != null && sourceMatches && status in setOf(404, 409, 422)) runCatching {
+                    connection.errorStream?.use { input ->
+                        input.readFoliantJson(2048).folioText("detail")
+                    }
+                }.getOrNull() else null
+                throw ApiFailure(status, detail ?: when (status) {
+                    401 -> if (useSharedAccount) "Shadow 登录未通过验证，请从账号页重新登录。" else "投资授权已过期，请重新登录。"
+                    403 -> if (body != null) "当前投资授权不允许处理定投期次。" else "此身份未获本人账本读取权限。"
+                    404 -> if (path.startsWith("trades/")) "找不到这笔投资记录。" else "当前投资服务尚未提供这一页。"
+                    409 -> "这期定投已变化，请刷新后核对。"
+                    422 -> "请核对成交金额、净值、份额和日期。"
+                    else -> if (body == null) "暂时无法读取投资服务。" else "暂时无法确认处理结果，请刷新后核对这期定投。"
+                })
+            }
+            if (!sourceMatches) throw ApiFailure(if (body == null) 403 else 401, "账本绑定已变化，请重新授权。")
+            connection.inputStream.use { it.readFoliantJson(2_000_000) }
         } finally { connection.disconnect() }
     }
+}
+
+private fun InputStream.readFoliantJson(limit: Int): JSONObject {
+    val bytes = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(minOf(8192, limit))
+    while (true) {
+        val count = read(buffer)
+        if (count < 0) break
+        require(bytes.size() + count <= limit)
+        bytes.write(buffer, 0, count)
+    }
+    return JSONObject(bytes.toString("UTF-8"))
 }

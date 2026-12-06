@@ -107,9 +107,12 @@ class LifeSystemIntegrationTest {
         val config = JSONObject().put("issuer", issuer).put("client_id", client).put("resource", base)
             .put("redirect_uri", FoliantClient.redirect).put("scope", FoliantClient.scope)
         assertEquals(client, FoliantClient.validateConfig(config, base, issuer, client, base).clientId)
+        val delegated = JSONObject(config.toString()).put("fund_occurrence_scope", "portfolio.fund.occurrence.write")
+        assertEquals(FoliantClient.scope + " portfolio.fund.occurrence.write",
+            FoliantClient.validateConfig(delegated, base, issuer, client, base).authorizationScope)
         for ((field, value) in listOf("issuer" to base, "client_id" to "losna",
             "resource" to issuer, "redirect_uri" to "com.shadow.app:/oauth2redirect",
-            "scope" to FoliantClient.scope + " trade.write")) {
+            "scope" to FoliantClient.scope + " trade.write", "fund_occurrence_scope" to "trade.write")) {
             assertThrows(IllegalStateException::class.java) {
                 FoliantClient.validateConfig(JSONObject(config.toString()).put(field, value), base, issuer, client, base)
             }

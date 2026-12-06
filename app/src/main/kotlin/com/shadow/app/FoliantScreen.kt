@@ -36,7 +36,7 @@ private val investmentPages = linkedMapOf("overview" to "概览", "stocks" to "�
 
 private val pageFeatures = mapOf("snapshots" to "snapshots", "funds" to "funds", "plans" to "fund-plans",
     "intraday" to "intraday", "market" to "market-briefing")
-private val optionalEndpoints = pageFeatures.values.toSet() + "fund-history"
+private val optionalEndpoints = pageFeatures.values.toSet() + setOf("fund-history", COMBINED_ASSET_VIEW)
 
 // Earlier servers deny unknown paths with 403. Discover optional views on an authorized existing route.
 internal class FoliantBrowseReader(private val direct: FoliantRead) {
@@ -49,7 +49,11 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
     }.orEmpty()
 
     suspend fun read(path: String, query: String): JSONObject {
-        val feature = if (path.startsWith("funds/")) "fund-history" else path
+        val feature = when {
+            path == COMBINED_ASSET_PATH -> COMBINED_ASSET_VIEW
+            path.startsWith("funds/") -> "fund-history"
+            else -> path
+        }
         if (feature in optionalEndpoints) {
             val supported = features ?: mutex.withLock {
                 features ?: advertised(direct("me", "")).also { features = it }
@@ -129,6 +133,7 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
                             onDenied = { issue = it.message; grant = null },
                             onDisconnect = if (FoliantClient.useSharedAccount) null else ({ scope.launch { FoliantClient.logout(store) } }),
                             onExit = onExit,
+                            resolveInstallment = { FoliantClient.resolveOccurrence(context, current.generation, it) },
                             onAsk = { row ->
                                 val ref = runCatching { ResourceRef("foliant.trade", "${row.getLong("id")}_${current.ledger}") }.getOrNull()
                                 val directory = vm.state.value.bot.projectDirectory
@@ -174,19 +179,90 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun FoliantWorkspace(start: String, read: FoliantRead, onDenied: (ApiFailure) -> Unit,
-    onDisconnect: (() -> Unit)?, onExit: () -> Unit, onAsk: suspend (JSONObject) -> Unit) {
+    onDisconnect: (() -> Unit)?, onExit: () -> Unit, onAsk: suspend (JSONObject) -> Unit,
+    resolveInstallment: (suspend (FundOccurrenceDecision) -> JSONObject)? = null) {
     var stack by rememberSaveable(start) { mutableStateOf(listOf(start)) }
     val history = rememberSaveableStateHolder()
     val tradePages = remember { object : LinkedHashMap<Pair<String, String>, JSONObject>(16, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, String>, JSONObject>?) = size > 64
     } }
     val data = remember { mutableStateMapOf<String, JSONObject>() }
+    val loadedRevisions = remember { mutableStateMapOf<String, Int>() }
     val latestRead by rememberUpdatedState(read)
     val reader = remember { FoliantBrowseReader { path, query -> latestRead(path, query) } }
     val available = investmentPages.filterKeys { pageFeatures[it]?.let { feature -> reader.features?.contains(feature) } != false }
     val route = stack.last()
     val kind = route.substringBefore('/')
     val argument = Uri.decode(route.substringAfter('/', ""))
+    val scope = rememberCoroutineScope()
+    var handling by remember { mutableStateOf(false) }
+    var selectedOccurrence by remember { mutableStateOf<FundOccurrenceSelection?>(null) }
+    var receiptError by remember { mutableStateOf<String?>(null) }
+    var receiptNotice by remember { mutableStateOf<String?>(null) }
+    var changes by remember { mutableIntStateOf(0) }
+    var combinedAttempt by remember { mutableIntStateOf(0) }
+    var combinedError by remember { mutableStateOf<String?>(null) }
+    val portfolio = data["portfolio"]
+    val combinedAvailable = reader.features?.contains(COMBINED_ASSET_VIEW) == true
+    LaunchedEffect(kind, portfolio, combinedAvailable, changes, combinedAttempt) {
+        if (kind != "overview" || portfolio == null || !combinedAvailable) return@LaunchedEffect
+        combinedError = null
+        try { data[COMBINED_ASSET_PATH] = reader.read(COMBINED_ASSET_PATH, "") }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (denied: ApiFailure) {
+            if (denied.status == 401 || denied.status == 403) { data.clear(); onDenied(denied) }
+            else combinedError = denied.message
+        } catch (_: Exception) { combinedError = "暂时无法读取合并资产。" }
+    }
+    fun finishOccurrence(message: String) {
+        selectedOccurrence = null
+        receiptNotice = message
+        data.remove("funds")
+        for (key in data.keys.filter { it.startsWith("funds/") }) data.remove(key)
+        data.remove(COMBINED_ASSET_PATH)
+        changes++
+    }
+    fun submitOccurrence(decision: FundOccurrenceDecision) {
+        val resolve = resolveInstallment ?: return
+        if (handling) return
+        handling = true
+        receiptError = null
+        scope.launch {
+            try {
+                val reply = resolve(decision)
+                check(reply.folioText("occurrence_id") == decision.occurrenceId)
+                val status = reply.folioText("status")
+                val message = when (decision.action) {
+                    FundOccurrenceAction.Skip -> {
+                        check(status == "cancelled")
+                        "已跳过本期定投。"
+                    }
+                    FundOccurrenceAction.Confirm -> {
+                        check(status == "confirmed" || status == "partial")
+                        val paid = checkNotNull(reply.folioNumber("confirmed_amount")).investmentAmount()
+                        if (status == "confirmed") "本期已确认入账，共 $paid 元。" else "回执已入账，本期累计确认 $paid 元。"
+                    }
+                }
+                finishOccurrence(message)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: ApiFailure) {
+                when (error.status) {
+                    401 -> { selectedOccurrence = null; data.clear(); onDenied(error) }
+                    422 -> receiptError = error.message
+                    else -> finishOccurrence(error.message ?: "暂时无法确认处理结果，请核对期次。")
+                }
+            } catch (_: Exception) {
+                finishOccurrence("暂时无法确认处理结果，正在重新读取期次。请核对后再操作。")
+            } finally {
+                handling = false
+            }
+        }
+    }
+    selectedOccurrence?.let { selection ->
+        FundOccurrenceDialog(selection, handling, receiptError,
+            close = { selectedOccurrence = null; receiptError = null }, submit = ::submitOccurrence)
+    }
     fun navigate(path: String) { if (stack.last() != path) stack = stack + path }
     fun selectPage(page: String) { stack = if (page == "overview") listOf(page) else listOf("overview", page) }
     fun back() { if (stack.size > 1) stack = stack.dropLast(1) else onExit() }
@@ -275,12 +351,21 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
                             "intraday" -> "刷新盘中观察"
                             else -> null
                         }
-                        FoliantDataset(endpoint, data, reader::read, onDenied, refreshLabel) { result, refresh, canRefresh ->
+                        val revision = changes.takeIf { kind in setOf("plan", "plans", "funds", "fund", "fund-history") } ?: 0
+                        FoliantDataset(endpoint, data, loadedRevisions, reader::read, onDenied, refreshLabel, revision) { result, refresh, canRefresh ->
                             when (kind) {
-                                "overview" -> PortfolioOverview(result, available.keys, ::selectPage, { symbol -> navigate("stock/" + Uri.encode(symbol)) }, onDisconnect)
+                                "overview" -> PortfolioOverview(result, available.keys, ::selectPage,
+                                    { symbol -> navigate("stock/" + Uri.encode(symbol)) }, onDisconnect,
+                                    combined = if (combinedAvailable) ({
+                                        CombinedAssetsCard(data[COMBINED_ASSET_PATH], combinedError) { combinedAttempt++ }
+                                    }) else null)
                                 "stocks", "stock", "funds", "fund" -> HoldingPages(kind, argument, result, refresh, ::navigate, ::back, canRefresh)
                                 "fund-history" -> FundHistoryPage(result, argument)
-                                "plans", "plan" -> FundPlanPages(argument, result, ::navigate, ::back)
+                                "plans", "plan" -> FundPlanPages(argument, result, ::navigate, ::back, receiptNotice,
+                                    choose = if (resolveInstallment != null && canRefresh && !handling) ({
+                                        receiptError = null
+                                        selectedOccurrence = it
+                                    }) else null)
                                 "intraday" -> IntradayPage(result)
                             }
                         }
@@ -291,16 +376,20 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
     }
 }
 
-@Composable private fun FoliantDataset(path: String, cache: MutableMap<String, JSONObject>, read: FoliantRead,
-    onDenied: (ApiFailure) -> Unit, refreshLabel: String?, body: @Composable (JSONObject, () -> Unit, Boolean) -> Unit) {
+@Composable private fun FoliantDataset(path: String, cache: MutableMap<String, JSONObject>, loadedRevisions: MutableMap<String, Int>, read: FoliantRead,
+    onDenied: (ApiFailure) -> Unit, refreshLabel: String?, revision: Int,
+    body: @Composable (JSONObject, () -> Unit, Boolean) -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(cache[path] == null) }
     var message by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(path, attempt) {
-        if (attempt == 0 && cache.containsKey(path)) return@LaunchedEffect
+    LaunchedEffect(path, attempt, revision) {
+        if (attempt == 0 && loadedRevisions[path] == revision && cache.containsKey(path)) return@LaunchedEffect
         loading = true
         message = null
-        try { cache[path] = read(path, "") }
+        try {
+            cache[path] = read(path, "")
+            loadedRevisions[path] = revision
+        }
         catch (cancel: CancellationException) { throw cancel }
         catch (error: ApiFailure) {
             if (error.status == 401 || error.status == 403) { cache.clear(); onDenied(error) }
@@ -327,8 +416,9 @@ internal class FoliantBrowseReader(private val direct: FoliantRead) {
             }
         }
         cache[path]?.let { result ->
-            if (refreshLabel != null) ShadowRefresh(loading, refresh, refreshLabel, Modifier.fillMaxSize()) { body(result, refresh, !loading) }
-            else body(result, refresh, !loading)
+            val current = !loading && loadedRevisions[path] == revision
+            if (refreshLabel != null) ShadowRefresh(loading, refresh, refreshLabel, Modifier.fillMaxSize()) { body(result, refresh, current) }
+            else body(result, refresh, current)
         }
     }
 }

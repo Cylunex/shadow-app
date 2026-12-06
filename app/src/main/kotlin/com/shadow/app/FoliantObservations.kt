@@ -34,7 +34,8 @@ private fun JSONObject.scheduleLabel(): String {
 
 private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true")
 
-@Composable internal fun FundPlanPages(id: String, data: JSONObject, open: (String) -> Unit, back: () -> Unit) {
+@Composable internal fun FundPlanPages(id: String, data: JSONObject, open: (String) -> Unit, back: () -> Unit,
+    feedback: String? = null, choose: ((FundOccurrenceSelection) -> Unit)? = null) {
     val plans = remember(data) { data.folioRows("plans") }
     val plansById = remember(plans) { plans.associateBy { it.getString("id") } }
     val due = remember(data) { data.folioRows("pending") }
@@ -45,6 +46,7 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
     val selected = if (id.isBlank()) null else plans.find { it.folioText("id") == id }
     LazyColumn(state = if (id.isBlank()) position.getValue(filter) else detailPosition,
         contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (feedback != null) item { DataCaption(feedback) }
         when {
             id.isNotBlank() && selected == null -> item {
                 Text("这项计划已不存在。")
@@ -74,7 +76,7 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
                 item { Text("待确认期次", style = MaterialTheme.typography.titleLarge) }
                 val rows = due.filter { it.folioText("plan_id") == id }
                 if (rows.isEmpty()) item { ShadowEmptyState(Mark.Investment, "暂无待确认期次。") }
-                installmentAgenda(rows, plansById)
+                installmentAgenda(rows, plansById, choose = choose)
             }
             else -> {
                 item {
@@ -91,7 +93,7 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
                 }
                 if (filter == "待确认") {
                     if (due.isEmpty()) item { ShadowEmptyState(Mark.Investment, "暂无待确认期次。") }
-                    installmentAgenda(due, plansById) { plan -> open("plan/" + plan.getLong("id")) }
+                    installmentAgenda(due, plansById, choose) { plan -> open("plan/" + plan.getLong("id")) }
                 } else {
                     val rows = if (filter == "全部") plans else plans.filter { it.planEnabled() }
                     if (rows.isEmpty()) item { ShadowEmptyState(Mark.Investment,
@@ -115,7 +117,7 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
 }
 
 private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<String, JSONObject>,
-    openPlan: ((JSONObject) -> Unit)? = null) {
+    choose: ((FundOccurrenceSelection) -> Unit)?, openPlan: ((JSONObject) -> Unit)? = null) {
     val days = rows.groupBy { it.folioText("execution_date") }.entries.sortedBy { it.key ?: "\uffff" }
     for ((day, scheduled) in days) {
         item {
@@ -125,10 +127,10 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<S
                 Text("${scheduled.size} 期", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        items(scheduled) { row ->
+        items(scheduled, key = { it.folioText("occurrence_id") ?: it.toString() }) { row ->
             val code = row.folioText("code")
             val plan = plans[row.folioText("plan_id")]?.takeIf { code == null || code == it.folioText("code") }
-            InstallmentRow(row, plan, if (plan != null && openPlan != null) ({ openPlan(plan) }) else null)
+            InstallmentRow(row, plan, if (plan != null && openPlan != null) ({ openPlan(plan) }) else null, choose)
         }
     }
 }
@@ -140,7 +142,8 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<S
     }
 }
 
-@Composable private fun InstallmentRow(row: JSONObject, plan: JSONObject?, open: (() -> Unit)?) {
+@Composable private fun InstallmentRow(row: JSONObject, plan: JSONObject?, open: (() -> Unit)?,
+    choose: ((FundOccurrenceSelection) -> Unit)?) {
     val scheduled = row.folioText("scheduled_date")
     val execution = row.folioText("execution_date")
     val status = if (row.folioText("status") == "partial") "部分确认" else "待确认"
@@ -150,6 +153,13 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<S
             Text(row.folioValue("amount", " 元") + " · " + status, style = MaterialTheme.typography.bodyLarge)
             if (scheduled != null && scheduled != execution) Text("原计划 $scheduled", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            row.folioNumber("confirmed_amount")?.takeIf { it.signum() > 0 }?.let {
+                DataCaption("已确认 ${it.investmentAmount()} 元")
+            }
+            val target = remember(row) { row.fundOccurrenceTarget() }
+            if (choose != null && target != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (action in target.actions) TextButton(onClick = { choose(FundOccurrenceSelection(target, action)) }) { Text(action.title) }
+            }
         }
     }
 }

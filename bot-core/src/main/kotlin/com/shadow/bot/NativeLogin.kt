@@ -4,7 +4,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
 
 const val OIDC_REDIRECT = "com.shadow.app:/oauth2redirect"
-data class NativeLoginConfig(val base: String, val issuer: String, val clientId: String, val resource: String) {
+data class NativeLoginConfig(val base: String, val issuer: String, val clientId: String, val resource: String,
+    val authorizationScope: String? = null) {
     companion object {
         fun parse(base: String, json: JSONObject): NativeLoginConfig {
             val normalized = HttpProductApi.normalizeBase(base)

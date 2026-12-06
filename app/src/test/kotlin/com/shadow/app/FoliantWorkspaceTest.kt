@@ -30,10 +30,11 @@ class FoliantWorkspaceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
     private val portfolio = """{"mobile_views":["funds","fund-history","fund-plans","snapshots","intraday","market-briefing"],"holdings_count":2,"total_cost":60,"valuation":{"total_mv":74.36,"snap_date":"2026-11-20"},"holdings":[
         {"code":"111111","name":"证券甲","quantity":10,"cost_price":2},{"code":"222222","name":"证券乙","quantity":8,"cost_price":5}]}"""
-    private fun render(start: String = "overview", read: FoliantRead, denied: (ApiFailure) -> Unit = { fail(it.message) }) {
+    private fun render(start: String = "overview", read: FoliantRead, denied: (ApiFailure) -> Unit = { fail(it.message) },
+        resolve: (suspend (FundOccurrenceDecision) -> JSONObject)? = null) {
         ui.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.55f)) {
-                BotTheme { FoliantWorkspace(start, read, denied, {}, {}, {}) }
+                BotTheme { FoliantWorkspace(start, read, denied, {}, {}, {}, resolve) }
             }
         }
     }
@@ -51,6 +52,76 @@ class FoliantWorkspaceTest {
         image.recycle()
     }
     private fun back() = ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+
+    @Test fun combinedOverviewKeepsMissingCashSeparateFromTheKnownSum() {
+        render(read = { path, _ -> when (path) {
+            "portfolio" -> JSONObject(portfolio).apply { getJSONArray("mobile_views").put("combined-assets") }
+            "portfolio/combined" -> JSONObject("""{"currency":"CNY","status":"partial","known_total":"225.00","total":null,"components":[
+                {"kind":"stocks","amount":"150","position_count":2,"valued_count":2,"dated_count":2,"as_of_to":"2026-11-28"},
+                {"kind":"funds","amount":"75","position_count":1,"valued_count":1,"dated_count":1,"as_of_to":"2026-11-26"},
+                {"kind":"cash","amount":null,"reason":"missing"}]}""")
+            else -> error(path)
+        } })
+        scroll("已知资产合计")
+        ui.onNodeWithText("¥225.00").assertIsDisplayed()
+        capture("合并资产总览")
+        scroll("暂无已核验现金余额")
+        ui.onNodeWithText("合并总资产").assertDoesNotExist()
+        ui.onNodeWithText("¥0.00").assertDoesNotExist()
+    }
+
+    @Test fun fundSkipSendsTheSelectedRevisionAndReloadsPendingRows() {
+        val occurrence = "a".repeat(64)
+        val revision = "b".repeat(64)
+        val captured = mutableListOf<FundOccurrenceDecision>()
+        var reads = 0
+        render("plans", read = { path, _ -> when (path) {
+            "me" -> JSONObject("""{"mobile_views":["fund-plans"]}""")
+            "fund-plans" -> {
+                reads++
+                val pending = if (captured.isEmpty()) """[{"occurrence_id":"$occurrence","revision":"$revision","name":"示例定投",
+                    "execution_date":"2024-01-02","amount":100,"status":"pending","actions":["confirm","skip"]}]""" else "[]"
+                JSONObject("""{"plans":[],"pending":$pending}""")
+            }
+            else -> error(path)
+        } }, resolve = { request ->
+            captured += request
+            JSONObject().put("occurrence_id", occurrence).put("status", "cancelled").put("confirmed_amount", "0.00")
+        })
+        ui.onNodeWithText("待确认").performClick()
+        scroll("确认实际成交")
+        ui.onNodeWithText("确认实际成交").performClick()
+        ui.onNodeWithText("确认入账").performClick()
+        ui.onNodeWithText("请填写有效的实际金额", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("取消").performClick()
+        assertTrue(captured.isEmpty())
+        scroll("跳过本期")
+        ui.onNodeWithText("跳过本期").performClick()
+        ui.onNodeWithText("确认跳过").performClick()
+        ui.waitUntil(5000) { reads == 2 }
+        scroll("暂无待确认期次。")
+        ui.onNodeWithText("已跳过本期定投。").assertExists()
+        val request = captured.single()
+        assertEquals(occurrence, request.occurrenceId)
+        assertEquals(revision, request.body.getString("revision"))
+        assertEquals("skip", request.body.getString("action"))
+        assertFalse(request.body.has("receipt"))
+        assertTrue(request.requestKey.matches(Regex("dca_[a-f0-9]{32}")))
+    }
+
+    @Test fun fundReceiptRequiresConsistentDatedEvidenceBeforeSending() {
+        val execution = java.time.LocalDate.parse("2024-01-02")
+        val target = FundOccurrenceTarget("a".repeat(64), "b".repeat(64), "示例", execution, "100.00".toBigDecimal(),
+            listOf(FundOccurrenceAction.Confirm))
+        val valid = FundReceiptDraft(amount = "100.00", nav = "2.45", shares = "40", fee = "2",
+            application = "2024-01-02", navDate = "2024-01-02", confirmation = "2024-01-03", settlement = "2024-01-02")
+        val receipt = valid.receipt(target, execution.plusDays(1))
+        assertEquals("100", receipt.getString("amount"))
+        assertEquals("2024-01-03", receipt.getString("confirmation_date"))
+        assertTrue(runCatching { valid.copy(nav = "3").receipt(target, execution.plusDays(1)) }.isFailure)
+        assertTrue(runCatching { valid.copy(fee = "").receipt(target, execution.plusDays(1)) }.isFailure)
+        assertTrue(runCatching { valid.receipt(target, execution) }.isFailure)
+    }
 
     @Test fun openFilteredHoldingAndReturnFromItsTradesToOriginalSearch() {
         val calls = mutableListOf<Pair<String,String>>()

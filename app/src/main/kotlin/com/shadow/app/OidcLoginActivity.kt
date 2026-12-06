@@ -110,7 +110,8 @@ class OidcLoginActivity : ComponentActivity() {
                         require(document.optJSONArray("code_challenge_methods_supported")?.let { (0 until it.length()).any { i -> it.getString(i) == "S256" } } == true)
                         require(!document.optBoolean("require_pushed_authorization_requests")) { "当前认证要求暂不支持的登录方式。" }
                         val request = AuthorizationRequest.Builder(discovery, config.clientId, ResponseTypeValues.CODE, Uri.parse(if (foliant) FoliantClient.redirect else OIDC_REDIRECT))
-                            .setScope(if (foliant) FoliantClient.scope else "openid profile offline_access").setAdditionalParameters(mapOf("resource" to config.resource)).build()
+                            .setScope(config.authorizationScope ?: if (foliant) FoliantClient.scope else "openid profile offline_access")
+                            .setAdditionalParameters(mapOf("resource" to config.resource)).build()
                         check(request.codeVerifier != null && request.nonce != null && request.state != null)
                         check(com.shadow.auth.BrowserLogin.owns(this@OidcLoginActivity, domain, attemptId))
                         store.writePrivate(attemptFile, JSONObject().put("id", attemptId).put("created", System.currentTimeMillis())
