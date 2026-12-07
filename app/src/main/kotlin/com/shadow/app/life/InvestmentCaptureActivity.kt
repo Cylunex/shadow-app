@@ -142,6 +142,7 @@ class InvestmentCaptureActivity : ComponentActivity() {
     private var owner by mutableStateOf<ProductSession?>(null)
     private var pages by mutableStateOf<InvestmentPages?>(null)
     private var draftVersion by mutableStateOf<String?>(null)
+    private var savedImportOptions = InvestmentImportOptions()
     private var submissionId by mutableStateOf<String?>(null)
     private var savingId: String? = null
     private var submittedDraftVersion: String? = null
@@ -190,13 +191,14 @@ class InvestmentCaptureActivity : ComponentActivity() {
                     val stored = receipt?.let { storedPages(active, it) }
                     // Room may publish the receipt before the old Activity finishes clearing the draft.
                     if (stored != null && submittedVersion != null) store.clearSubmitted(submittedVersion)
-                    val draft = if (stored == null) store.read() else null
+                    val draft = store.read()?.takeIf { stored == null || it.pages.evidence == stored.evidence }
                     draft to stored
                 }
                 withContext(Dispatchers.IO) { check(isOwner(app.sessions.active())) }
                 owner = active
                 if (submitted == null) submissionId = null else submittedDraftVersion = null
                 draftVersion = draft?.version
+                savedImportOptions = draft?.importOptions ?: InvestmentImportOptions()
                 warning = null
                 val captured = page
                 pages = when {
@@ -274,11 +276,12 @@ class InvestmentCaptureActivity : ComponentActivity() {
                             val evidence = capture.evidence
                             val canImport = evidence.scene == InvestmentScene.Trades && active.captureUsesShadowSession()
                             var chooseRows by rememberSaveable(key) { mutableStateOf(false) }
-                            var excludedRows by rememberSaveable(key) { mutableStateOf(emptyList<Int>()) }
+                            var excludedRows by rememberSaveable(key) { mutableStateOf(savedImportOptions.excludedRows.toList()) }
                             val excluded = remember(excludedRows) { excludedRows.toSet() }
                             val needsDate = remember(evidence, excluded) { canImport && evidence.needsTradeDate(excluded) }
-                            var dateText by rememberSaveable(key) { mutableStateOf("") }
+                            var dateText by rememberSaveable(key) { mutableStateOf(savedImportOptions.confirmedDate?.toString().orEmpty()) }
                             val confirmedDate = remember(dateText) { runCatching { LocalDate.parse(dateText) }.getOrNull() }
+                            val importOptions = InvestmentImportOptions(excluded, confirmedDate)
                             val tradeImport = remember(evidence, confirmedDate, excluded) {
                                 if (canImport && (!needsDate || confirmedDate != null))
                                     runCatching { evidence.capturedTradeImport(confirmedDate, excluded) } else null
@@ -331,7 +334,7 @@ class InvestmentCaptureActivity : ComponentActivity() {
                                 }
                             }
                             if (submissionId == null) {
-                                OutlinedButton(onClick = { continueOnSource(active, capture) }, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(onClick = { continueOnSource(active, capture, importOptions) }, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
                                     Text(if (warning == null) "继续采下一屏" else "返回调整滚动位置")
                                 }
                             }
@@ -346,7 +349,7 @@ class InvestmentCaptureActivity : ComponentActivity() {
                             tradeImport?.exceptionOrNull()?.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                             val tradePayload = tradeImport?.getOrNull()
                             if (tradePayload != null && foliantReceipt == null) {
-                                Button(onClick = { importTrades(active, capture, tradePayload) }, enabled = !saving,
+                                Button(onClick = { importTrades(active, capture, tradePayload, importOptions) }, enabled = !saving,
                                     modifier = Modifier.fillMaxWidth()) {
                                     Text(if (saving) "正在处理" else "录入 Foliant · ${tradePayload.count} 笔")
                                 }
@@ -383,10 +386,10 @@ class InvestmentCaptureActivity : ComponentActivity() {
         }
     }
 
-    private fun continueOnSource(active: ProductSession, capture: InvestmentPages) = work {
+    private fun continueOnSource(active: ProductSession, capture: InvestmentPages, options: InvestmentImportOptions) = work {
         if (warning == null) withContext(Dispatchers.IO) {
             check(isOwner(app.sessions.active())) { "账号或采集设置已变化。" }
-            InvestmentDraftStore(app, active, capture.evidence.scene).persist(draftVersion, capture)
+            InvestmentDraftStore(app, active, capture.evidence.scene).persist(draftVersion, capture, options)
         }
         val opened = if (page == null) runCatching {
             packageManager.getLaunchIntentForPackage(capture.evidence.scene.pkg)?.let { startActivity(it); true } == true
@@ -410,17 +413,15 @@ class InvestmentCaptureActivity : ComponentActivity() {
         return InvestmentPages.restore(source).also { check(it.evidence.command(active).first == key && it.evidence.scene == scene) }
     }
 
-    private fun importTrades(active: ProductSession, capture: InvestmentPages, request: CapturedTradeImport) = work {
+    private fun importTrades(active: ProductSession, capture: InvestmentPages, request: CapturedTradeImport,
+        options: InvestmentImportOptions) = work {
         val key = capture.evidence.command(active).first
-        withContext(Dispatchers.IO) {
+        // The receipt in Life does not record the row selection or date used for Foliant.
+        val version = withContext(Dispatchers.IO) {
             check(isOwner(app.sessions.active())) { "生活账号已切换。" }
+            InvestmentDraftStore(app, active, capture.evidence.scene).persist(draftVersion, capture, options)
         }
-        if (submissionId != key) {
-            // Seal even a single screen before contacting Foliant. Draft ownership survives reauthentication.
-            draftVersion = withContext(Dispatchers.IO) {
-                InvestmentDraftStore(app, active, capture.evidence.scene).persist(draftVersion, capture)
-            }
-        }
+        draftVersion = version
         val receipt = try { request.record(app, active) }
         catch (failure: ApiFailure) {
             if (failure.status != 401) throw failure
@@ -434,6 +435,10 @@ class InvestmentCaptureActivity : ComponentActivity() {
         FoliantClient.ledgerChanged()
         foliantReceipt = request.summary(receipt)
         if (submissionId != key) submit(active, capture)
+        else {
+            withContext(Dispatchers.IO) { InvestmentDraftStore(app, active, capture.evidence.scene).clearSubmitted(version) }
+            draftVersion = null
+        }
     }
 
     private suspend fun submit(active: ProductSession, capture: InvestmentPages) {

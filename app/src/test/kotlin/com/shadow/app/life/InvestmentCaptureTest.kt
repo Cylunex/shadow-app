@@ -155,7 +155,9 @@ class InvestmentCaptureTest {
         InvestmentShake.set(app, alice, InvestmentScene.Trades, true)
         runBlocking { store.persist(null, first) }
         val stale = runBlocking { store.read()!! }
-        runBlocking { store.persist(stale.version, first) }
+        assertEquals(InvestmentImportOptions(), stale.importOptions)
+        val options = InvestmentImportOptions(setOf(1), java.time.LocalDate.parse("2026-11-21"))
+        runBlocking { store.persist(stale.version, first, options) }
         assertThrows(IllegalStateException::class.java) { runBlocking { store.finish(stale.version) {} } }
         val newer = runBlocking { store.read()!! }
         runBlocking { store.clearSubmitted(stale.version) }
@@ -165,8 +167,10 @@ class InvestmentCaptureTest {
         assertNull(runBlocking { InvestmentDraftStore(app, bob, InvestmentScene.Trades).read() })
         val reopened = testLifeSession(app, "shake-alice")
         val recovered = InvestmentDraftStore(app, reopened, InvestmentScene.Trades)
+        assertEquals(options, runBlocking { recovered.read() }?.importOptions)
         ActivityScenario.launch<InvestmentCaptureActivity>(InvestmentCaptureActivity.forDraft(app, reopened, InvestmentScene.Trades)).use {
             await("收存这 2 行")
+            compose.onNodeWithText("第 2 行 · 已跳过录入").assertExists()
             compose.onNodeWithContentDescription("取消整次采集").performClick()
             compose.onNodeWithText("保留采集").performClick()
             assertNotNull(runBlocking { recovered.read() })

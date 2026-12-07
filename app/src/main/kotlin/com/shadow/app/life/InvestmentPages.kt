@@ -5,6 +5,7 @@ import com.shadow.life.InvestmentScene
 import com.shadow.life.ProductSession
 import com.shadow.life.QueueCrypto
 import com.shadow.life.ShadowApp
+import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -92,7 +93,20 @@ internal data class InvestmentPages(
     }
 }
 
-internal data class InvestmentDraft(val version: String, val pages: InvestmentPages)
+internal data class InvestmentImportOptions(val excludedRows: Set<Int> = emptySet(), val confirmedDate: LocalDate? = null) {
+    fun json() = JSONObject().put("excluded_rows", JSONArray(excludedRows.sorted()))
+        .put("confirmed_date", confirmedDate?.toString())
+
+    companion object {
+        fun restore(value: JSONObject?) = if (value == null) InvestmentImportOptions() else {
+            val rows = value.getJSONArray("excluded_rows")
+            InvestmentImportOptions((0 until rows.length()).mapTo(mutableSetOf()) { rows.getInt(it) },
+                value.optString("confirmed_date").takeIf(String::isNotBlank)?.let(LocalDate::parse))
+        }
+    }
+}
+
+internal data class InvestmentDraft(val version: String, val pages: InvestmentPages, val importOptions: InvestmentImportOptions)
 
 // KTX edit returns Unit. Keep the durable commit result so failed saves leave the draft open.
 @android.annotation.SuppressLint("UseKtx")
@@ -108,17 +122,21 @@ internal class InvestmentDraftStore(private val app: ShadowApp, private val owne
         val json = JSONObject(crypto.decryptLocal(owner.accountId, owner.subjectId, key, sealed))
         val pages = InvestmentPages.restore(json.getString("source"))
         check(pages.evidence.scene == scene)
-        return InvestmentDraft(json.getString("version"), pages)
+        val options = InvestmentImportOptions.restore(json.optJSONObject("import_options"))
+        check(options.excludedRows.all { it in pages.evidence.rows.indices })
+        return InvestmentDraft(json.getString("version"), pages, options)
     }
 
     suspend fun read() = lock.withLock { current() }
 
-    suspend fun persist(version: String?, pages: InvestmentPages) = lock.withLock {
+    suspend fun persist(version: String?, pages: InvestmentPages, options: InvestmentImportOptions = InvestmentImportOptions()) = lock.withLock {
         checkVersion(version)
         require(pages.evidence.scene == scene)
+        require(options.excludedRows.all { it in pages.evidence.rows.indices })
         val newVersion = UUID.randomUUID().toString()
-        val encoded = JSONObject().put("version", newVersion).put("source", pages.source().toString()).toString()
-        val sealed = crypto.encryptLocal(owner.accountId, owner.subjectId, key, encoded)
+        val encoded = JSONObject().put("version", newVersion).put("source", pages.source().toString())
+        if (options.excludedRows.isNotEmpty() || options.confirmedDate != null) encoded.put("import_options", options.json())
+        val sealed = crypto.encryptLocal(owner.accountId, owner.subjectId, key, encoded.toString())
         check(prefs.edit().putString(key, sealed).commit()) { "草稿未能保存到本机。" }
         newVersion
     }

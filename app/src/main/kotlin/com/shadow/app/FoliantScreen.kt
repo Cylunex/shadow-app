@@ -206,20 +206,35 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
     var combinedError by remember { mutableStateOf<String?>(null) }
     var combinedLoading by remember { mutableStateOf(false) }
     val combinedAvailable = reader.features?.contains(COMBINED_ASSET_VIEW) == true
+    suspend fun readCombined(): JSONObject {
+        val attempt = combinedAttempt
+        val result = try { reader.read(COMBINED_ASSET_PATH, "") }
+        catch (failure: ApiFailure) {
+            when (failure.status) {
+                401 -> { data.clear(); loadedRevisions.clear() }
+                403, 404, 410 -> {
+                    data.remove(COMBINED_ASSET_PATH)
+                    loadedRevisions.remove(COMBINED_ASSET_PATH)
+                }
+            }
+            throw failure
+        }
+        data[COMBINED_ASSET_PATH] = result
+        loadedRevisions[COMBINED_ASSET_PATH] = revision
+        lastCombinedAttempt = attempt
+        combinedError = null
+        return result
+    }
     LaunchedEffect(kind, combinedAvailable, revision, combinedAttempt) {
         if (kind != "overview" || !combinedAvailable) return@LaunchedEffect
         if (lastCombinedAttempt == combinedAttempt && loadedRevisions[COMBINED_ASSET_PATH] == revision &&
             data.containsKey(COMBINED_ASSET_PATH)) return@LaunchedEffect
         combinedLoading = true
         combinedError = null
-        try {
-            data[COMBINED_ASSET_PATH] = reader.read(COMBINED_ASSET_PATH, "")
-            loadedRevisions[COMBINED_ASSET_PATH] = revision
-            lastCombinedAttempt = combinedAttempt
-        }
+        try { readCombined() }
         catch (cancel: CancellationException) { throw cancel }
         catch (denied: ApiFailure) {
-            if (denied.status == 401) { data.clear(); onDenied(denied) }
+            if (denied.status == 401) onDenied(denied)
             else combinedError = denied.message
         } catch (_: Exception) { combinedError = "暂时无法读取合并资产。" }
         finally { combinedLoading = false }
@@ -371,7 +386,8 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                     }
                     "snapshots" -> FoliantPerformanceView(reader::read, onDenied, goBack, revision)
                     "market" -> FoliantMarketBriefingView(reader::read, onDenied, revision, ::openObservedStock)
-                    "cash" -> FoliantReadPage(COMBINED_ASSET_PATH, reader::read, onDenied, revision = revision,
+                    "cash" -> FoliantReadPage(COMBINED_ASSET_PATH, { _, _ -> readCombined() },
+                        onDenied = { if (it.status == 401) onDenied(it) }, revision = revision,
                         header = { refresh, canRefresh ->
                             InvestmentTopBar(goBack, title = title, scrollBehavior = scroll,
                                 actions = { ShadowRefreshButton("刷新现金余额", canRefresh, refresh) })

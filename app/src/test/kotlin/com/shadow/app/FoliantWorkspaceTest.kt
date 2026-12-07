@@ -103,6 +103,34 @@ class FoliantWorkspaceTest {
         ui.onNodeWithContentDescription("返回").performTouchInput { click() }
         ui.onNodeWithText("投资概览").assertIsDisplayed()
         ui.onNodeWithText("账本现金余额").assertDoesNotExist()
+        scroll("现金")
+        ui.onNode(hasText("现金") and hasText("¥104.00")).assertIsDisplayed()
+        assertEquals(4, cashReads)
+    }
+
+    @Test fun aForbiddenCombinedReadRetractsTheCashBalanceAndLeavesStockAccessAvailable() {
+        var allowed = true
+        val deniedMessage = "当前账本未开放合并资产。"
+        render(read = { path, _ -> when (path) {
+            "portfolio" -> JSONObject(portfolio).apply { getJSONArray("mobile_views").put(COMBINED_ASSET_VIEW) }
+            COMBINED_ASSET_PATH -> {
+                if (!allowed) throw ApiFailure(403, deniedMessage)
+                JSONObject("""{"currency":"CNY","total":"125","components":[{"kind":"cash","amount":"125"}]}""")
+            }
+            else -> error(path)
+        } })
+        scroll("现金")
+        ui.onNode(hasText("现金") and hasClickAction()).assertIsDisplayed().performClick()
+        ui.onNodeWithText("¥125.00").assertIsDisplayed()
+        ui.runOnIdle { allowed = false }
+        ui.onNodeWithContentDescription("刷新现金余额").performClick()
+        ui.onNodeWithText(deniedMessage).assertIsDisplayed()
+        ui.onNodeWithText("¥125.00").assertDoesNotExist()
+        back()
+        scroll(deniedMessage)
+        ui.onNodeWithText("¥125.00").assertDoesNotExist()
+        ui.onNode(hasText("持仓") and hasClickAction()).performClick()
+        ui.onNodeWithText("股票持仓").assertIsDisplayed()
     }
 
     @Test fun overviewFallsBackToStocksWhenAdvertisedCombinedAssetsAreUnavailable() {
