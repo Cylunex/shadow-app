@@ -95,7 +95,7 @@ class LifeAssistantActivity:ComponentActivity() {
                 IconButton(onClick=back){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回")}
             })}){padding->
                 if(owner==null) Box(Modifier.padding(padding).padding(20.dp)){
-                    m.error?.let{JournalError(it,m::resume)} ?: LinearProgressIndicator(Modifier.fillMaxWidth())
+                    m.error?.let{JournalError(it,m::retryRead)} ?: LinearProgressIndicator(Modifier.fillMaxWidth())
                 } else drafts.SaveableStateProvider(listOf(owner.accountId,owner.subjectId,owner.generation).joinToString("|")) {
                     fun go(section:String,id:String?=null,evidence:String?=null){child(intent(host,owner,section,id,evidence))}
                     var prompt by rememberSaveable(m.thread){mutableStateOf("")}
@@ -125,7 +125,7 @@ class LifeAssistantActivity:ComponentActivity() {
                     Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                         if (m.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = history, contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                            m.error?.let{item{JournalError(it,m::resume)}}
+                            m.error?.let{item{JournalError(it,m::retryRead)}}
                             if (receipt == null && m.form == null && m.focusedEntry == null && m.thread == null && intent.getStringExtra("entryId") == null) item {
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     assistantSections.forEach { (section, label) ->

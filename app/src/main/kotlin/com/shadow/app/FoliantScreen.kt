@@ -198,8 +198,8 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
     val scope = rememberCoroutineScope()
     var handling by remember { mutableStateOf(false) }
     var selectedOccurrence by rememberSaveable(start, stateSaver = fundSelectionSaver) { mutableStateOf<FundOccurrenceSelection?>(null) }
-    var receiptError by rememberSaveable { mutableStateOf<String?>(null) }
-    var receiptConflict by rememberSaveable { mutableStateOf(false) }
+    var receiptError by rememberSaveable(start) { mutableStateOf<String?>(null) }
+    var receiptConflict by rememberSaveable(start) { mutableStateOf(false) }
     var receiptNotice by remember(route) { mutableStateOf<String?>(null) }
     var combinedAttempt by remember { mutableIntStateOf(0) }
     var lastCombinedAttempt by remember { mutableIntStateOf(-1) }
@@ -224,8 +224,13 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
         } catch (_: Exception) { combinedError = "暂时无法读取合并资产。" }
         finally { combinedLoading = false }
     }
+    fun selectOccurrence(selection: FundOccurrenceSelection?) {
+        selectedOccurrence = selection
+        receiptError = null
+        receiptConflict = false
+    }
     fun finishOccurrence(message: String) {
-        selectedOccurrence = null
+        selectOccurrence(null)
         receiptNotice = message
         data.remove("funds")
         for (key in data.keys.filter { it.startsWith("funds/") }) data.remove(key)
@@ -258,7 +263,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                 throw cancel
             } catch (error: ApiFailure) {
                 when (error.status) {
-                    401 -> { selectedOccurrence = null; data.clear(); onDenied(error) }
+                    401 -> { selectOccurrence(null); data.clear(); onDenied(error) }
                     409 -> {
                         receiptConflict = true
                         receiptError = "定投期次已变化。请返回核对最新状态后再操作。"
@@ -278,7 +283,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
     }
     selectedOccurrence?.let { selection ->
         FundOccurrenceDialog(selection, handling, receiptError,
-            close = { selectedOccurrence = null; receiptError = null; receiptConflict = false },
+            close = { selectOccurrence(null) },
             submit = ::submitOccurrence, conflict = receiptConflict)
     }
     fun navigate(path: String) { if (stack.last() != path) stack = stack + path }
@@ -405,10 +410,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                                 "fund-history" -> FundHistoryPage(result, argument)
                                 "plans", "plan" -> FundPlanPages(argument, result, ::navigate, ::back, receiptNotice,
                                     dismissFeedback = { receiptNotice = null },
-                                    choose = if (resolveInstallment != null && canRefresh && !handling) ({
-                                        receiptError = null
-                                        selectedOccurrence = it
-                                    }) else null)
+                                    choose = if (resolveInstallment != null && canRefresh && !handling) ::selectOccurrence else null)
                                 "intraday" -> IntradayPage(result, ::openObservedStock)
                             }
                         }

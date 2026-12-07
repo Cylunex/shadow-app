@@ -3,6 +3,8 @@ package com.shadow.app.life
 import android.os.Looper
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
 import com.shadow.app.TestLifeMasterKeys
@@ -14,6 +16,8 @@ import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -71,6 +75,11 @@ class LifeAssistantTest {
         val atEof = mutableListOf<Int>()
         "event: run.page\nid: 1\ndata: $item".byteInputStream().readRunPages { atEof += it.getInt("next_after") }
         assertEquals(listOf(1), atEof)
+        val missingCursor = JSONObject(item.toString()).apply { remove("next_after") }
+        val incompleteFrames = listOf("id: 1\ndata: $missingCursor", "data: $item\nid:", "data: $item\nid: 12")
+        for (frame in incompleteFrames) {
+            "event: run.page\n$frame".byteInputStream().readRunPages { fail("Incomplete frame: $frame") }
+        }
         assertEquals(listOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 30_000L),
             (1..6).map(::assistantStreamRetryDelay))
     }
@@ -159,6 +168,92 @@ class LifeAssistantTest {
         val until=System.nanoTime()+12_000_000_000L
         do{shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16));if(compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty())return;Thread.sleep(10)}while(System.nanoTime()<until)
         fail("缺少 $label "+compose.onRoot().printToString())
+    }
+
+    @Test fun resumeRetainsSendFailureAndOnlyObservesAfterRetryableHistoryErrors() {
+        val app = RuntimeEnvironment.getApplication() as ShadowApp
+        val acceptingRun = AtomicBoolean(false)
+        val historyStatus = AtomicInteger(200)
+        val historyReads = AtomicInteger()
+        val startedSend = CountDownLatch(1)
+        val respondToSend = CountDownLatch(1)
+        val observedDuring = CopyOnWriteArrayList<Int>()
+        ServerSocket(0, 8, InetAddress.getByName("127.0.0.1")).use { server ->
+            val owner = testLifeSession(app, "resume-assistant").copy(apiBase = "http://127.0.0.1:${server.localPort}")
+            app.sessions.save(owner)
+            val runPage = page(committed(owner.subjectId))
+            val worker = thread(isDaemon = true) {
+                try {
+                    while (!server.isClosed) server.accept().use { socket ->
+                        val input = socket.getInputStream().bufferedReader()
+                        val request = input.readLine()
+                        val headers = generateSequence(input::readLine).takeWhile(String::isNotEmpty).toList()
+                        val (status, body) = when (request.substringBeforeLast(' ')) {
+                            "POST /api/threads/$t/runs" -> {
+                                val length = headers.single { it.startsWith("Content-Length:", ignoreCase = true) }.substringAfter(':').trim().toInt()
+                                repeat(length) { input.read() }
+                                startedSend.countDown()
+                                check(respondToSend.await(8, TimeUnit.SECONDS))
+                                422 to JSONObject()
+                            }
+                            "GET /api/threads/$t/runs" -> 200 to JSONObject().put("items", JSONArray().apply {
+                                if (acceptingRun.get()) put(runPage.getJSONObject("run"))
+                            })
+                            "GET /api/threads/$t/messages?limit=30" -> {
+                                historyReads.incrementAndGet()
+                                historyStatus.get() to JSONObject().put("items", JSONArray())
+                            }
+                            "GET /api/runs/$r?after=0&limit=100" -> {
+                                observedDuring += historyStatus.get()
+                                200 to runPage
+                            }
+                            else -> 404 to JSONObject()
+                        }
+                        val bytes = body.toString().toByteArray()
+                        socket.getOutputStream().apply {
+                            write("HTTP/1.1 $status Response\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                            write(bytes)
+                            flush()
+                        }
+                    }
+                } catch (closed: SocketException) { if (!server.isClosed) throw closed }
+            }
+            try {
+                ActivityScenario.launch<LifeAssistantActivity>(LifeAssistantActivity.intent(app, owner, threadId = t)).use { scene ->
+                    lateinit var model: LifeAssistantModel
+                    scene.onActivity { model = ViewModelProvider(it)[LifeAssistantModel::class.java] }
+                    fun await(check: () -> Boolean) = compose.waitUntil(10_000) {
+                        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+                        check()
+                    }
+                    await { model.owner == owner && !model.busy }
+                    scene.onActivity { model.send("draft") { fail("Rejected send completed") } }
+                    await { startedSend.count == 0L }
+                    val readsBeforeResume = historyReads.get()
+                    scene.moveToState(Lifecycle.State.STARTED)
+                    scene.moveToState(Lifecycle.State.RESUMED)
+                    respondToSend.countDown()
+                    await { historyReads.get() > readsBeforeResume && !model.busy }
+                    assertEquals("生活服务未接受本次请求，请核对输入。", model.error)
+
+                    historyStatus.set(403)
+                    acceptingRun.set(true)
+                    scene.onActivity { model.retryRead() }
+                    await { !model.busy && model.error == "当前生活账号无权查看这条记录。" }
+                    assertNull(model.run)
+                    assertTrue(observedDuring.isEmpty())
+
+                    historyStatus.set(503)
+                    scene.onActivity { model.retryRead() }
+                    await { model.run?.id == r }
+                    assertEquals(listOf(503), observedDuring)
+                }
+            } finally {
+                respondToSend.countDown()
+                server.close()
+                worker.join(2_000)
+            }
+        }
     }
     @Test fun taskFilterTogglesTerminalRecordsAndPreservesTheCurrentAndNextSteps() {
         val app = RuntimeEnvironment.getApplication() as ShadowApp

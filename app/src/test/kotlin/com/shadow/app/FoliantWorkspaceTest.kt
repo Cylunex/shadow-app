@@ -78,6 +78,33 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("基金持仓").assertIsDisplayed()
     }
 
+    @Test fun cashDetailKeepsRefreshAndBackAboveTheScrollableBody() {
+        var cashReads = 0
+        render(read = { path, _ -> when (path) {
+            "portfolio" -> JSONObject(portfolio).apply { getJSONArray("mobile_views").put(COMBINED_ASSET_VIEW) }
+            COMBINED_ASSET_PATH -> {
+                val balance = 100 + ++cashReads
+                JSONObject("""{"currency":"CNY","total":"$balance","components":[
+                    {"kind":"cash","amount":"$balance","reason":"confirmed","as_of_to":"2026-11-28"}]}""")
+            }
+            else -> error(path)
+        } })
+        scroll("现金")
+        ui.onNode(hasText("现金") and hasClickAction()).performClick()
+        val refresh = ui.onNodeWithContentDescription("刷新现金余额").assertIsDisplayed()
+        val body = ui.onNodeWithText("账本现金余额").assertIsDisplayed()
+        assertTrue(body.getUnclippedBoundsInRoot().top >= refresh.getUnclippedBoundsInRoot().bottom)
+        ui.onNodeWithText("¥102.00").assertIsDisplayed()
+        refresh.performTouchInput { click() }
+        ui.onNodeWithText("¥103.00").assertIsDisplayed()
+        ui.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+            .performTouchInput { swipeDown() }
+        ui.onNodeWithText("¥104.00").assertIsDisplayed()
+        ui.onNodeWithContentDescription("返回").performTouchInput { click() }
+        ui.onNodeWithText("投资概览").assertIsDisplayed()
+        ui.onNodeWithText("账本现金余额").assertDoesNotExist()
+    }
+
     @Test fun overviewFallsBackToStocksWhenAdvertisedCombinedAssetsAreUnavailable() {
         val requests = mutableListOf<String>()
         val reading = kotlinx.coroutines.runBlocking {

@@ -19,8 +19,12 @@ open class ShadowApp:Application(){
   val queue by lazy { OfflineQueue(database) }
   val deviceSync by lazy { DeviceSyncStatusStore(this) }
   private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val localWriteHandler = CoroutineExceptionHandler { _, failure ->
+    android.util.Log.w("ShadowLife", "Local write failed (${failure.javaClass.simpleName})")
+  }
 
-  fun launchLocalWrite(write: suspend () -> Unit) = applicationScope.launch(Dispatchers.Main.immediate) { write() }
+  fun launchLocalWrite(write: suspend () -> Unit) =
+    applicationScope.launch(Dispatchers.Main.immediate + localWriteHandler) { write() }
 
   override fun onCreate() {
     super.onCreate()

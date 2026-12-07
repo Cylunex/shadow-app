@@ -16,6 +16,9 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.util.UUID
 
+private fun Throwable?.isRetryableAssistantRead() = this is LifeConnectionUnavailable ||
+    this is LifeHttpFailure && (status == 408 || status == 429 || status in 500..599)
+
 internal class LifeAssistantModel(application: Application,private val saved: SavedStateHandle): AndroidViewModel(application) {
     private val app=application as ShadowApp
     private val store=AndroidLifeJournalStore(app)
@@ -46,7 +49,9 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
     var known by mutableStateOf(false);private set
     var verified by mutableStateOf(false);private set
     var busy by mutableStateOf(false);private set
-    var error by mutableStateOf<String?>(null);private set
+    private var readError by mutableStateOf<String?>(null)
+    private var actionError by mutableStateOf<String?>(null)
+    val error get() = readError ?: actionError
     var selectedReceipt by mutableStateOf<AssistantOperation?>(null);private set
     private var work: Job?=null
     private var observer: Job?=null
@@ -54,14 +59,15 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
     private suspend fun get(o: ProductSession,path: String)=readLifeApi(app,o,path) { it.readLifeJson(12*1024*1024) }
     private suspend fun post(o: ProductSession,name: String,body: JSONObject)=assistantPost(app,o,"/api/agent/foundation/$name",body)
     private fun issue(e: Exception)=if(e is IllegalStateException || e is IllegalArgumentException) e.localizedMessage ?: "助手记录暂不可用。" else "连接中断，请重新读取会话或资料。"
+    private fun clearErrors() { readError = null; actionError = null }
     private fun action(work: suspend (ProductSession)->Unit) {
         val o=owner ?: return
         if(busy) return
-        busy=true;error=null
+        busy=true;clearErrors()
         this.work=viewModelScope.launch {
             try { withContext(Dispatchers.IO){app.checkLifeAccount(o)};work(o) }
             catch(c: CancellationException){throw c}
-            catch(e: Exception){if(still(o)) error=issue(e) else owner=null}
+            catch(e: Exception){if(still(o)) actionError=issue(e) else owner=null}
             finally { busy=false }
         }
     }
@@ -81,7 +87,7 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
         saved["section"] = nextSection
         items = emptyList()
         next = null
-        error = null
+        clearErrors()
         all = false
         saved["all"] = false
         resume()
@@ -89,6 +95,11 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
     }
 
     fun returnToInitialSection() = selectSection(initialSection)
+
+    fun retryRead() {
+        clearErrors()
+        resume()
+    }
 
     fun resume() {
         visible = true
@@ -102,12 +113,13 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
                     owner = null; focusedEntry = null; focusedMessage = null; run = null; pendingAnswerRunId = null; persistedAnswerRunId = null
                     items = emptyList(); threads = emptyList(); messages = emptyList(); runs = emptyList()
                     selectedReceipt = null; evidence = emptyList(); submission = null; known = false; verified = false
+                    clearErrors()
                     error("生活账号已切换，请从当前账号重新打开。")
                 }
                 // An in-flight send or stop may change which run needs observing.
                 work?.join()
                 withContext(Dispatchers.IO) { app.checkLifeAccount(o) }
-                busy = true; error = null
+                busy = true; readError = null
                 require(section in assistantSections && (thread==null || section=="threads"));owner=o
                 when {
                     section!="threads" && saved.get<String>("entryId")!=null -> {
@@ -132,21 +144,25 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
                     else -> {
                         val index = runCatching { readRuns(o) }
                         val id = index.getOrElse { failure ->
-                            when (failure) {
-                                is LifeConnectionUnavailable -> saved.get<String>("run")
-                                is LifeHttpFailure -> saved.get<String>("run").takeUnless { failure.status in setOf(403, 404) }
+                            when {
+                                failure.isRetryableAssistantRead() -> saved.get<String>("run")
+                                failure is LifeHttpFailure && failure.status in setOf(403, 404) -> null
                                 else -> throw failure
                             }
                         }
                         val finished = id?.takeIf { index.isSuccess && runStatus(it)?.let { status -> status != "running" } == true }
-                        try { history(o, null, finished) }
-                        finally { if (isActive) id?.let { observeRun(o, it) } }
+                        val refreshed = runCatching { history(o, null, finished) }
+                        if (isActive) {
+                            if (id != null && (refreshed.isSuccess || refreshed.exceptionOrNull().isRetryableAssistantRead())) observeRun(o, id)
+                            else observer?.cancel()
+                        }
+                        refreshed.getOrThrow()
                         saved.get<String>("focusMessage")?.let { focusedMessage = readFocusedMessage(o, thread, assistantId(it)) }
                         index.getOrThrow()
                     }
                 }
             } catch(c:CancellationException){throw c}
-            catch(e:Exception){ error=issue(e) }
+            catch(e:Exception){ readError=issue(e) }
             finally { if (work?.isActive != true) busy = false }
         }
     }
@@ -232,7 +248,7 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
                                 current.more || current.status == "running"
                             }.collect {}
                         } catch (failure: LifeHttpFailure) {
-                            if (failure.status !in setOf(404, 408, 429) && failure.status !in 500..599) throw failure
+                            if (failure.status != 404 && !failure.isRetryableAssistantRead()) throw failure
                             if (failure.status == 404) supportsStream = false
                             streamRetryAt = SystemClock.elapsedRealtime() + assistantStreamRetryDelay(++streamFailures)
                             continue
@@ -248,7 +264,7 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
                             delay((1_250L * failures).coerceAtMost(8_000L))
                             continue
                         } catch (failure: LifeHttpFailure) {
-                            if (failure.status !in setOf(408, 429) && failure.status !in 500..599) throw failure
+                            if (!failure.isRetryableAssistantRead()) throw failure
                             delay((1_250L * ++failures).coerceAtMost(8_000L))
                             continue
                         }
@@ -267,7 +283,7 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
                     if (owner == o && saved.get<String>("run") == id) run = replay
                 }
             } catch(c:CancellationException){throw c}
-            catch(e:Exception){ if(still(o))error=issue(e) else { owner=null; pendingAnswerRunId=null; run=null } }
+            catch(e:Exception){ if(still(o))readError=issue(e) else { owner=null; actionError=null; pendingAnswerRunId=null; run=null } }
         }
     }
     fun selectRun(id:String) { val o=owner ?:return; if(runs.any{it.getString("id")==id})observeRun(o,id) }
@@ -299,7 +315,7 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
             throw e
         }
     }
-    fun checkAttempt(){resume()}
+    fun checkAttempt(){retryRead()}
     fun newAttempt(){uncertain=false;saved["attempt"]=false}
     fun stop()=action{o->
         val active=requireNotNull(run);require(active.status=="running")
@@ -333,16 +349,16 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
     fun edit(row:JSONObject?) {
         val o=owner?:return
         val value=assistantForm(section,row,UUID.randomUUID().toString())
-        storeForm(value);saved["cmd"]=journalCommandId(UUID.randomUUID().toString());error=null;watchQueue(o)
+        storeForm(value);saved["cmd"]=journalCommandId(UUID.randomUUID().toString());clearErrors();watchQueue(o)
     }
     fun field(k:String,v:Any?) {
         val f=form?:return;if(!known || submission!=null || busy)return
         val next=JSONObject(f.toString());if(v==null)next.remove(k)else next.put(k,v)
-        storeForm(next);error=null
+        storeForm(next);clearErrors()
     }
     fun cancelForm(){
         if(busy || !known || submission?.let{!verified && !it.canCorrect && !it.conflict}==true)return
-        queue?.cancel();storeForm(null);saved.remove<String>("cmd");resume()
+        queue?.cancel();storeForm(null);saved.remove<String>("cmd");retryRead()
     }
     fun search(q:String)=action{o->
         require(q.isNotBlank() && q.trim().length<=200){"请填写来源关键词。"}
@@ -392,7 +408,7 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
                     check(target!=null){"服务端已保存，当前资料版本暂时无法读取。"}; verified=true
                 }
             }}catch(c:CancellationException){throw c}
-            catch(e:Exception){if(still(o))error=issue(e) else owner=null}
+            catch(e:Exception){if(still(o))readError=issue(e) else owner=null}
         }
     }
 }

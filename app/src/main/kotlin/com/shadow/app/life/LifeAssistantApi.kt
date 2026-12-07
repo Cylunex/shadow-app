@@ -103,11 +103,18 @@ internal fun InputStream.readRunPages(checkActive: () -> Unit = {}, page: (JSONO
     fun emitFrame(atEof: Boolean) {
         checkActive()
         if (name == "run.page") {
-            val result = if (atEof) {
-                val data = payload ?: return
-                try { JSONObject(data) } catch (_: JSONException) { return }
-            } else JSONObject(requireNotNull(payload))
-            check(id == result.getInt("next_after")) { "运行事件与续读位置不一致。" }
+            val data = if (atEof) payload ?: return else requireNotNull(payload)
+            val result: JSONObject
+            val after: Int
+            try {
+                result = JSONObject(data)
+                after = result.getInt("next_after")
+            } catch (failure: JSONException) {
+                if (atEof) return
+                throw failure
+            }
+            if (atEof && id != after) return
+            check(id == after) { "运行事件与续读位置不一致。" }
             page(result)
         }
         name = null

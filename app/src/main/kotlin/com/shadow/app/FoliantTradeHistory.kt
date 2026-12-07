@@ -418,24 +418,26 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
             attempt++
         }
     }
-    header(refresh, !loading)
-    if (data != null) {
-        val retained: @Composable () -> Unit = {
-            Column(Modifier.fillMaxSize()) {
-                error?.let { message ->
-                    TextButton(onClick = refresh) { Text("$message 点击重试", color = MaterialTheme.colorScheme.error) }
+    Column(Modifier.fillMaxSize()) {
+        header(refresh, !loading)
+        if (data != null) {
+            val retained: @Composable () -> Unit = {
+                Column(Modifier.fillMaxSize()) {
+                    error?.let { message ->
+                        TextButton(onClick = refresh) { Text("$message 点击重试", color = MaterialTheme.colorScheme.error) }
+                    }
+                    Box(Modifier.weight(1f)) { content(data, refresh, !loading) }
                 }
-                androidx.compose.foundation.layout.Box(Modifier.weight(1f)) { content(data, refresh, !loading) }
             }
-        }
-        if (pullRefreshLabel != null) ShadowRefresh(loading, refresh, pullRefreshLabel, Modifier.fillMaxSize()) { retained() }
-        else retained()
-    }
-    else Column(Modifier.fillMaxWidth().padding(16.dp)) {
-        val message = error
-        if (message == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else {
-            Text(message, color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = refresh) { Text("重试") }
+            val body = Modifier.weight(1f).fillMaxWidth()
+            if (pullRefreshLabel != null) ShadowRefresh(loading, refresh, pullRefreshLabel, body) { retained() }
+            else Box(body) { retained() }
+        } else Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            val message = error
+            if (message == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else {
+                Text(message, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = refresh) { Text("重试") }
+            }
         }
     }
 }

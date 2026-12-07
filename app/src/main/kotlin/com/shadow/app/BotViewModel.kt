@@ -815,6 +815,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             Destination.Commitments -> openCommitments()
             Destination.Growth -> openGrowth()
             Destination.Persona -> if (mutable.value.persona == null) loadPersona()
+            Destination.Settings -> if ("deviceSessions" in mutable.value.bot.capabilities) loadDevices()
             else -> Unit
         }
     }
