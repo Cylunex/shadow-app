@@ -44,6 +44,13 @@ internal data class AssistantOperation(val id: String,val command: String,val ca
         }
     }
 }
+internal fun assistantInstant(value: String) = runCatching {
+    java.time.OffsetDateTime.parse(value.replace(' ', 'T')).toInstant()
+}.getOrNull()
+
+internal fun assistantStreamRetryDelay(failures: Int): Long =
+    (2_000L shl (failures - 1).coerceIn(0, 4)).coerceAtMost(30_000L)
+
 internal data class AssistantRun(val id: String,val thread: String,val status: String,val sequence: Int = 0,val answer: String = "",val prompt: String = "",
     val operations: List<AssistantOperation> = emptyList(),val more: Boolean = false,val synced: Boolean = false) {
     fun page(raw: JSONObject, subject: String): AssistantRun {

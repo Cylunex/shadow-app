@@ -99,7 +99,8 @@ internal suspend fun novelTextBlocks(text: String): List<IntRange> {
             if (ready) NovelReaderDialog(directory, online && lifecycle.isAtLeast(Lifecycle.State.STARTED), { open = false },
                 { version, offset -> vm.novelContents(directory, ref, version, offset) },
                 { version, chapter, part, hash -> vm.novelText(directory, ref, version, chapter, part, hash) },
-                bookTitle = title, initialPosition = position, savePosition = { vm.saveNovelPosition(directory, ref, it) })
+                bookTitle = title, initialPosition = position, savePosition = { vm.saveNovelPosition(directory, ref, it) },
+                forgetPosition = { vm.forgetNovelPosition(directory, ref, it) })
         }
     }
 }
@@ -111,6 +112,7 @@ internal suspend fun novelTextBlocks(text: String): List<IntRange> {
     bookTitle: String = "",
     initialPosition: NovelReadingPosition? = null,
     savePosition: (NovelReadingPosition) -> Unit = {},
+    forgetPosition: (String) -> Unit = {},
 ) {
     var version by rememberSaveable { mutableStateOf(initialPosition?.version) }
     var offset by rememberSaveable { mutableIntStateOf(initialPosition?.directoryOffset ?: 0) }
@@ -123,9 +125,6 @@ internal suspend fun novelTextBlocks(text: String): List<IntRange> {
         chapter = id
         part = 0
         hash = null
-    }
-    fun back() {
-        if (chapter == null) close() else select(null)
     }
     val selected = chapter
     val edition = version
@@ -168,6 +167,25 @@ internal suspend fun novelTextBlocks(text: String): List<IntRange> {
     val canTurn = readablePage && loaded != null && chapterRead.error == null && !chapterRead.loading
     val scrollRequest = page?.request ?: request
     var restorePosition by remember { mutableStateOf(initialPosition != null) }
+    val invalidEdition = edition?.takeIf { (index?.status ?: chapterRead?.status) in setOf(404, 409, 410) }
+    val forget by rememberUpdatedState(forgetPosition)
+    LaunchedEffect(invalidEdition) { invalidEdition?.let(forget) }
+    fun resetEdition() {
+        invalidEdition?.let(forget)
+        version = null
+        offset = 0
+        restorePosition = false
+        select(null)
+    }
+    fun retry() {
+        if (invalidEdition != null) resetEdition()
+        revision++
+    }
+    fun back() {
+        if (chapter == null) close()
+        else if (invalidEdition != null) resetEdition()
+        else select(null)
+    }
     val savedLocation = initialPosition?.takeIf { restorePosition && it.chapter == scrollRequest?.chapter && it.part == scrollRequest.part }
     val bodyScroll = key(scrollRequest?.chapter, scrollRequest?.part) {
         rememberLazyListState(savedLocation?.block ?: 0, savedLocation?.scrollOffset ?: 0)
@@ -262,12 +280,12 @@ internal suspend fun novelTextBlocks(text: String): List<IntRange> {
                         !readable -> Text("连接恢复后可继续阅读。", Modifier.padding(20.dp))
                         index != null -> {
                             val entries = index.value
-                            if (entries == null) Box(Modifier.padding(20.dp)) { ReaderStatus(index) { revision++ } }
+                            if (entries == null) Box(Modifier.padding(20.dp)) { ReaderStatus(index, retry = ::retry) }
                             else if (entries.items.isEmpty() && index.error == null && !index.loading) {
                                 Box(Modifier.padding(20.dp)) { ShadowEmptyState(Mark.Library, "当前版本暂无章节。") }
                             } else {
                                 if (index.loading || index.error != null) {
-                                    Box(Modifier.padding(horizontal = 20.dp)) { ReaderStatus(index) { revision++ } }
+                                    Box(Modifier.padding(horizontal = 20.dp)) { ReaderStatus(index, retry = ::retry) }
                                 }
                                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = directoryScroll,
                                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)) {
@@ -312,15 +330,7 @@ internal suspend fun novelTextBlocks(text: String): List<IntRange> {
                             }
                         }
                         chapterRead != null -> Box(Modifier.padding(20.dp)) {
-                            ReaderStatus(chapterRead) {
-                                if (chapterRead.status in setOf(404, 409, 410)) {
-                                    version = null
-                                    offset = 0
-                                    restorePosition = false
-                                    select(null)
-                                }
-                                revision++
-                            }
+                            ReaderStatus(chapterRead, retry = ::retry)
                         }
                     }
                 }

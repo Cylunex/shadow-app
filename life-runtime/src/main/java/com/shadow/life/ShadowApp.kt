@@ -20,6 +20,8 @@ open class ShadowApp:Application(){
   val deviceSync by lazy { DeviceSyncStatusStore(this) }
   private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+  fun launchLocalWrite(write: suspend () -> Unit) = applicationScope.launch(Dispatchers.Main.immediate) { write() }
+
   override fun onCreate() {
     super.onCreate()
     applicationScope.launch {

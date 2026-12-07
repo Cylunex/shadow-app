@@ -334,7 +334,7 @@ import kotlinx.coroutines.launch
         }
         if (attachments.isNotEmpty()) AttachmentDrafts(attachments, vm)
         if (state.directGateway && "chat" !in bot.capabilities) Text("当前网关未开放消息发送。", Modifier.padding(16.dp))
-        else Composer(text, attachments, "attachments" in bot.capabilities, !bot.busy && !bot.needsLogin && bot.selected != null,
+        else Composer(text, attachments, "attachments" in bot.capabilities, !state.connecting && !bot.busy && !bot.needsLogin && bot.selected != null,
             canPickResource = "nativeResources" in bot.capabilities, hasResource = resource != null, onPickResource = { vm.navigate(Destination.ResourcePicker) },
             onChange = vm::draft, onSend = { followingLatest = true; vm.send(text) }, onFiles = { vm.addAttachments(it) }, onDictate = vm::dictate, onVoiceStart = vm::beginDictation, onVoiceError = vm::shareError)
     }
@@ -370,7 +370,7 @@ import kotlinx.coroutines.launch
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Surface(shape = RoundedCornerShape(26.dp), color = colors.surface, border = BorderStroke(1.dp, edge)) {
             Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.Bottom) {
-                Box {
+                if (hasMessage || canPickResource || canAttach) Box {
                     IconButton(onClick = { attachmentMenu = true }, enabled = enabled, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Outlined.Add, if (canPickResource) "添加附件或项目卡片" else "添加图片或文件")
                     }

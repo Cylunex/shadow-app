@@ -149,6 +149,8 @@ class FoliantWorkspaceTest {
         assertEquals("0", defaults.fee)
         assertEquals("", defaults.confirmation)
         assertEquals("40", defaults.copy(nav = "2.45", fee = "2").suggestedShares())
+        assertEquals("100", defaults.copy(nav = "1", shares = "").unfilledSuggestedShares())
+        assertNull(defaults.copy(nav = "1", shares = "100.00").unfilledSuggestedShares())
         val nextApplication = defaults.copy(navDate = "2024-01-04").withApplicationDate("2024-01-03")
         assertEquals("2024-01-04", nextApplication.navDate)
         assertEquals("2024-01-03", nextApplication.settlement)
@@ -165,6 +167,38 @@ class FoliantWorkspaceTest {
         assertEquals("153.84", grouped.receipt(larger, execution.plusDays(1)).getString("shares"))
         assertTrue(runCatching { grouped.copy(shares = "153.83").receipt(larger, execution.plusDays(1)) }.isFailure)
         assertTrue(runCatching { grouped.copy(amount = "10,00.00").receipt(larger, execution.plusDays(1)) }.isFailure)
+    }
+
+    @Test fun staleFundOccurrenceReloadsTheAgendaAndCannotResubmitTheOldRevision() {
+        val occurrence = "a".repeat(64)
+        val old = "b".repeat(64)
+        val fresh = "c".repeat(64)
+        var reads = 0
+        val sent = mutableListOf<String>()
+        render("plans", read = { path, _ ->
+            when (path) {
+                "me" -> JSONObject("""{"mobile_views":["fund-plans"]}""")
+                "fund-plans" -> {
+                    val revision = if (++reads == 1) old else fresh
+                    JSONObject("""{"plans":[],"pending":[{"occurrence_id":"$occurrence","revision":"$revision",
+                        "name":"示例定投","amount":"100","execution_date":"2024-01-02","status":"pending","actions":["skip"]}]}""")
+                }
+                else -> error(path)
+            }
+        }, resolve = { decision ->
+            sent += decision.body.getString("revision")
+            throw com.shadow.bot.ApiFailure(409, "定投期次已变化")
+        })
+        scroll("跳过本期")
+        ui.onNodeWithText("跳过本期").performClick()
+        ui.onNodeWithText("确认跳过").performClick()
+        ui.waitUntil(5000) { reads == 2 }
+        ui.onNodeWithText("确认跳过").assertIsNotEnabled()
+        ui.onNodeWithText("返回核对期次").performClick()
+        scroll("跳过本期")
+        ui.onNodeWithText("跳过本期").performClick()
+        ui.onNodeWithText("确认跳过").performClick()
+        assertEquals(listOf(old, fresh), sent)
     }
 
     @Test fun openFilteredHoldingAndReturnFromItsTradesToOriginalSearch() {

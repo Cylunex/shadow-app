@@ -22,7 +22,8 @@ import org.json.JSONObject
 internal data class LifeBrowseSnapshot<T>(val value: T, val cachedAt: Long? = null)
 
 // Used only by browsing surfaces. Receipts, capability checks, binary originals and edit seeds require a live read.
-internal suspend fun readLifeBrowseJson(app: ShadowApp, session: ProductSession, path: String): LifeBrowseSnapshot<JSONObject> =
+internal suspend fun readLifeBrowseJson(app: ShadowApp, session: ProductSession, path: String,
+    allowCached: Boolean = true): LifeBrowseSnapshot<JSONObject> =
     withContext(Dispatchers.IO) {
         app.checkLifeAccount(session)
         val cache = try { app.readCache } catch (_: Exception) { null }
@@ -36,6 +37,7 @@ internal suspend fun readLifeBrowseJson(app: ShadowApp, session: ProductSession,
                 }
                 LifeBrowseSnapshot(value)
             } catch (unavailable: LifeConnectionUnavailable) {
+                if (!allowCached) throw unavailable
                 app.checkLifeAccount(session)
                 val (body, at) = cache?.read(session, path) ?: throw unavailable
                 LifeBrowseSnapshot(JSONObject(body), at)

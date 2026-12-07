@@ -68,13 +68,14 @@ internal fun Session.onShadowLosnaBase(base: String): Session {
 
 internal const val shadowDeviceAttempt = "shadow-losna-device"
 
-internal suspend fun connectShadowLosna(context: Context, store: SecureStateStore, owner: ProductSession, previous: Session?): Session {
+internal suspend fun connectShadowLosna(context: Context, store: SecureStateStore, owner: ProductSession,
+    previous: Session?, replaceDevice: Boolean = false): Session {
     val root = owner.shadowApiOrigin()
     val bearer = owner.shadowAccessToken(context)
-    val expiredDevice = previous?.takeIf(Session::usesShadowAccount)?.device?.takeIf { it.expiresAt <= System.currentTimeMillis() }
+    val replacedDevice = previous?.takeIf(Session::usesShadowAccount)?.device?.takeIf { replaceDevice || it.expiresAt <= System.currentTimeMillis() }
     val attempt = store.readPrivate(shadowDeviceAttempt)?.let(::JSONObject)
     val key = attempt?.takeIf { it.optString("account") == owner.accountId && it.optLong("generation") == owner.generation &&
-        expiredDevice?.token?.endsWith("." + it.optString("key")) != true }?.getString("key") ?: run {
+        replacedDevice?.token?.endsWith("." + it.optString("key")) != true }?.getString("key") ?: run {
         val secret = ByteArray(32).also(SecureRandom()::nextBytes)
         Base64.encodeToString(secret, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING).also {
             owner.requireCurrent(context)

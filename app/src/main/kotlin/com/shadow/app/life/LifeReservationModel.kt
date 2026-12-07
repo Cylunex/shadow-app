@@ -86,16 +86,19 @@ internal class ReservationModel(application: Application, private val saved: Sav
                         readLifeApi(app, account, "/api/capabilities/travel.add_reservation") { reservationSupportsForeignFare(it.readLifeJson()) }
                     } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { false }
                 }
-                if (record?.row != null && record?.canEdit == true) {
-                    canVoid = try {
-                        readLifeApi(app, account, "/api/capabilities/$VOID_RESERVATION") {
-                            it.readLifeJson().optString("name") == VOID_RESERVATION
-                        }
-                    } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { false }
-                }
+                record?.let { checkVoidCapability(account, it) }
             } catch (cancel: CancellationException) { throw cancel }
             catch (failure: Exception) { error = displayError(failure) }
         }
+    }
+
+    private suspend fun checkVoidCapability(account: ProductSession, reservation: ReservationRecord) {
+        val supported = reservation.row != null && reservation.canEdit && try {
+            readLifeApi(app, account, "/api/capabilities/$VOID_RESERVATION") {
+                it.readLifeJson().optString("name") == VOID_RESERVATION
+            }
+        } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { false }
+        if (owner.matchesInboxOwner(account) && record === reservation) canVoid = supported
     }
 
     val draftChanged: Boolean
@@ -196,6 +199,7 @@ internal class ReservationModel(application: Application, private val saved: Sav
                 if (owner.matchesInboxOwner(account) && command == idempotencyKey) {
                     if (!wasVoid) record = confirmed
                     verified = true
+                    if (!wasVoid) checkVoidCapability(account, confirmed)
                 }
             } catch (cancel: CancellationException) { throw cancel }
             catch (failure: Exception) { error = displayError(failure) }

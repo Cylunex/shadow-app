@@ -7,10 +7,19 @@ import com.shadow.life.fresh
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONObject
 
 internal fun ShadowApp.checkLifeAccount(expected: ProductSession) {
@@ -52,6 +61,12 @@ internal fun ShadowApp.checkLifeReadStatus(session: ProductSession, path: String
     }
 }
 
+internal val lifeReadClient = OkHttpClient.Builder()
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .readTimeout(30, TimeUnit.SECONDS)
+    .build()
+
 internal suspend fun <T> readLifeApi(
     app: ShadowApp, session: ProductSession, path: String, body: JSONObject? = null,
     onHeaders: ((length: Long, etag: String?) -> Unit)? = null, readTimeoutMillis: Int = 30_000,
@@ -59,31 +74,43 @@ internal suspend fun <T> readLifeApi(
 ): T = withContext(Dispatchers.IO) {
     require(path.startsWith("/api/"))
     val token = app.lifeReadToken(session)
-    val connection = URL(session.apiBase.trimEnd('/') + path).openConnection() as HttpURLConnection
+    val request = Request.Builder().url(session.apiBase.trimEnd('/') + path)
+        .header("Authorization", "Bearer $token")
+    if (onHeaders != null) request.header("Accept-Encoding", "identity")
+    if (body != null) request.post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+    val client = if (readTimeoutMillis == 30_000) lifeReadClient
+        else lifeReadClient.newBuilder().readTimeout(readTimeoutMillis.toLong(), TimeUnit.MILLISECONDS).build()
     try {
-        connection.instanceFollowRedirects = false
-        connection.connectTimeout = 10_000
-        connection.readTimeout = readTimeoutMillis
-        connection.setRequestProperty("Authorization", "Bearer $token")
-        if (body != null) {
-            val bytes = body.toString().toByteArray(Charsets.UTF_8)
-            connection.requestMethod = "POST"
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            connection.setFixedLengthStreamingMode(bytes.size)
-            connection.outputStream.use { it.write(bytes) }
+        client.newCall(request.build()).readWhileActive { response ->
+            app.checkLifeReadStatus(session, path, response.code)
+            val content = requireNotNull(response.body)
+            onHeaders?.invoke(content.contentLength(), response.header("ETag"))
+            content.byteStream().use(read).also { app.checkLifeAccount(session) }
         }
-        app.checkLifeReadStatus(session, path, connection.responseCode)
-        onHeaders?.invoke(connection.contentLengthLong, connection.getHeaderField("ETag"))
-        connection.inputStream.use(read).also { app.checkLifeAccount(session) }
     } catch (failure: javax.net.ssl.SSLException) {
         throw IllegalStateException("无法验证生活服务的安全连接。", failure)
     } catch (_: IOException) {
         throw LifeConnectionUnavailable("读取中断，请检查连接后重试。")
-    } finally {
-        connection.disconnect()
     }
 }
+
+private suspend fun <T> Call.readWhileActive(read: (Response) -> T): T =
+    coroutineScope {
+        val reading = async {
+            try { execute().use(read) }
+            catch (failure: IOException) {
+                currentCoroutineContext().ensureActive()
+                throw failure
+            }
+        }
+        try { reading.await() }
+        finally {
+            if (!reading.isCompleted) {
+                reading.cancel()
+                cancel()
+            }
+        }
+    }
 
 internal fun InputStream.readLifeJson(maxBytes: Int = 4 * 1024 * 1024): JSONObject {
     val data = ByteArrayOutputStream()

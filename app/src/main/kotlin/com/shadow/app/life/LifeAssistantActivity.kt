@@ -336,12 +336,8 @@ private fun assistantResourceName(k:String)=mapOf("meal" to "餐食","purchase" 
     LifeRecordDiscussion(host,owner,com.shadow.bot.ResourceRef("life.$kind",id))
 }
 
-private fun assistantClock(value: String?): String? = value?.let {
-    runCatching {
-        java.time.OffsetDateTime.parse(it.replace(' ', 'T')).atZoneSameInstant(java.time.ZoneId.systemDefault())
-            .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))
-    }.getOrNull()
-}
+private fun assistantClock(value: String?): String? = value?.let(::assistantInstant)?.atZone(java.time.ZoneId.systemDefault())
+    ?.format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))
 
 @Composable private fun AssistantMessage(fromUser: Boolean, message: String, time: String? = null,
     streaming: Boolean = false, discussion: @Composable () -> Unit) {

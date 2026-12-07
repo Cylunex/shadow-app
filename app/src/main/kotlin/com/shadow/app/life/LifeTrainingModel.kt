@@ -155,9 +155,11 @@ internal class TrainingModel(application: Application, private val saved: SavedS
             flushDraft()
         }
     }
-    private suspend fun writeDraft(current: ProductSession, editorSlot: String, source: JSONObject?) {
+    private suspend fun writeDraft(current: ProductSession, editorSlot: String, replaceEditor: Boolean = false,
+        value: () -> JSONObject?) {
         draftWrite.withLock {
             check(owner == current && loadedSlot == editorSlot)
+            val source = value()
             if (source === persistedSource) return
             val previous = persistedDraft
             val snapshot = source?.trainingCopy()
@@ -167,6 +169,7 @@ internal class TrainingModel(application: Application, private val saved: SavedS
                 if (owner == current && loadedSlot == editorSlot && persistedDraft === previous) {
                     persistedDraft = snapshot
                     persistedSource = source
+                    if (replaceEditor) draft = source
                 }
             }
         }
@@ -176,16 +179,16 @@ internal class TrainingModel(application: Application, private val saved: SavedS
         val editorSlot = loadedSlot ?: return true
         val current = owner ?: return false
         return try {
-            writeDraft(current, editorSlot, draft)
+            writeDraft(current, editorSlot) { draft }
             true
         } catch (cancel: CancellationException) { throw cancel }
         catch (failed: Exception) { error = message(failed); false }
     }
 
     fun pause() {
-        if (!busy && loadedSlot != null && draft !== persistedSource) {
+        if (loadedSlot != null && draft !== persistedSource) {
             draftSave?.cancel()
-            draftSave = viewModelScope.launch { flushDraft() }
+            draftSave = app.launchLocalWrite { flushDraft() }
         }
     }
 
@@ -230,9 +233,8 @@ internal class TrainingModel(application: Application, private val saved: SavedS
         busy = true
         viewModelScope.launch {
             try {
-                writeDraft(current, editorSlot, frozen)
+                writeDraft(current, editorSlot, replaceEditor = true) { frozen }
                 if (owner != current || loadedSlot != editorSlot) return@launch
-                draft = frozen
                 store.enqueue(current,command,payload)
                 if (owner == current && loadedSlot == editorSlot) observe(current)
             }
@@ -296,7 +298,7 @@ internal class TrainingModel(application: Application, private val saved: SavedS
         busy = true
         viewModelScope.launch {
             try {
-                try { writeDraft(current, editorSlot, null) }
+                try { writeDraft(current, editorSlot, replaceEditor = true) { null } }
                 catch (_: TrainingDraftConflict) { /* A newer draft belongs to the other editor. */ }
                 if (owner != current || loadedSlot != editorSlot) return@launch
                 resetLoadedEditor()
@@ -317,9 +319,8 @@ internal class TrainingModel(application: Application, private val saved: SavedS
             busy = true
             viewModelScope.launch {
                 try {
-                    writeDraft(current, editorSlot, next)
+                    writeDraft(current, editorSlot, replaceEditor = true) { next }
                     if (owner == current && loadedSlot == editorSlot) {
-                        draft = next
                         observe(current)
                     }
                 } catch (cancel: CancellationException) { throw cancel }

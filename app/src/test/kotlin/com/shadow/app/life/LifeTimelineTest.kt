@@ -75,7 +75,7 @@ class LifeTimelineTest {
     @Test fun timelineOnlyFormatsRealMoneyTimestamps() {
         val body = page(listOf("money_record_a", "money_record_b"), null)
         body.getJSONArray("items").getJSONObject(0).put("has_exact_time", true)
-            .put("happened_at", "2026-11-21T03:30:00Z")
+            .put("happened_at", "2026-11-21T12:30:00+09:00")
         val day = readDaySlice(body, date, zone)
         assertEquals(listOf("11:30", null), day.items.map { it.time })
     }

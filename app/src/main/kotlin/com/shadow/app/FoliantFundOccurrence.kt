@@ -100,6 +100,10 @@ internal data class FundReceiptDraft(
             ?.stripTrailingZeros()?.toPlainString()
     }
 
+    fun unfilledSuggestedShares(): String? = suggestedShares()?.takeIf { estimate ->
+        shares.receiptNumber()?.compareTo(estimate.toBigDecimal()) != 0
+    }
+
     fun receipt(target: FundOccurrenceTarget, today: LocalDate = LocalDate.now(ZoneId.of("Asia/Shanghai"))): JSONObject {
         fun number(raw: String, places: Int, digits: Int, label: String, allowZero: Boolean = false): BigDecimal {
             val value = raw.receiptNumber()?.stripTrailingZeros()
@@ -152,7 +156,7 @@ private val fundReceiptSaver = listSaver<FundReceiptDraft, String>(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun FundOccurrenceDialog(selection: FundOccurrenceSelection, busy: Boolean, serverError: String?,
-    close: () -> Unit, submit: (FundOccurrenceDecision) -> Unit) {
+    close: () -> Unit, submit: (FundOccurrenceDecision) -> Unit, conflict: Boolean = false) {
     val target = selection.target
     val action = selection.action
     var draft by rememberSaveable(selection, stateSaver = fundReceiptSaver) { mutableStateOf(FundReceiptDraft.from(target)) }
@@ -160,6 +164,7 @@ private val fundReceiptSaver = listSaver<FundReceiptDraft, String>(
     var lastPayload by rememberSaveable(selection) { mutableStateOf<String?>(null) }
     var lastRequestKey by rememberSaveable(selection) { mutableStateOf<String?>(null) }
     fun send() {
+        if (conflict || busy) return
         problem = null
         val body = JSONObject().put("action", action.wire).put("revision", target.revision)
         if (action == FundOccurrenceAction.Confirm) {
@@ -178,6 +183,7 @@ private val fundReceiptSaver = listSaver<FundReceiptDraft, String>(
             label = { Text(label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), imeAction = ImeAction.Next)
     }
     val installment = "${target.name} · ${shortDay(target.execution.toString())}"
+    val closeLabel = if (conflict) "返回核对期次" else "取消"
     if (action == FundOccurrenceAction.Skip) {
         AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text(action.title) }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -185,8 +191,8 @@ private val fundReceiptSaver = listSaver<FundReceiptDraft, String>(
                 Text("跳过后，本期从待确认列表移除。")
                 serverError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
-        }, confirmButton = { Button(onClick = ::send, enabled = !busy) { Text(if (busy) "处理中…" else "确认跳过") } },
-            dismissButton = { TextButton(onClick = close, enabled = !busy) { Text("取消") } })
+        }, confirmButton = { Button(onClick = ::send, enabled = !busy && !conflict) { Text(if (busy) "处理中…" else "确认跳过") } },
+            dismissButton = { TextButton(onClick = close, enabled = !busy) { Text(closeLabel) } })
         return
     }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !busy })
@@ -202,7 +208,7 @@ private val fundReceiptSaver = listSaver<FundReceiptDraft, String>(
                 number(draft.fee, "费用（元）") { draft = draft.copy(fee = it) }
                 number(draft.nav, "成交净值") { draft = draft.copy(nav = it) }
                 number(draft.shares, "成交份额") { draft = draft.copy(shares = it) }
-                draft.suggestedShares()?.takeIf { it.receiptNumber() != draft.shares.receiptNumber()?.stripTrailingZeros() }?.let { estimate ->
+                draft.unfilledSuggestedShares()?.let { estimate ->
                     TextButton(onClick = { draft = draft.copy(shares = estimate) }, enabled = !busy) { Text("填入估算份额 $estimate") }
                 }
                 ShadowDateField(draft.application, "申请日", !busy, clearable = false, initialDate = target.execution) { draft = draft.withApplicationDate(it) }
@@ -216,10 +222,10 @@ private val fundReceiptSaver = listSaver<FundReceiptDraft, String>(
                 ShadowTextField(draft.reference, { draft = draft.copy(reference = it.take(96)) }, Modifier.fillMaxWidth(),
                     enabled = !busy, singleLine = true, label = { Text("渠道回执编号（选填）") })
             }
-            (problem ?: serverError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            (serverError.takeIf { conflict } ?: problem ?: serverError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = close, enabled = !busy) { Text("取消") }
-                Button(onClick = ::send, enabled = !busy) { Text(if (busy) "处理中…" else "确认入账") }
+                TextButton(onClick = close, enabled = !busy) { Text(closeLabel) }
+                Button(onClick = ::send, enabled = !busy && !conflict) { Text(if (busy) "处理中…" else "确认入账") }
             }
         }
     }

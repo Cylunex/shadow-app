@@ -15,6 +15,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -65,6 +68,11 @@ class LifeAssistantTest {
         assertThrows(IllegalStateException::class.java) {
             "event: run.page\nid: 3\ndata: $item\n\n".byteInputStream().readRunPages {}
         }
+        val atEof = mutableListOf<Int>()
+        "event: run.page\nid: 1\ndata: $item".byteInputStream().readRunPages { atEof += it.getInt("next_after") }
+        assertEquals(listOf(1), atEof)
+        assertEquals(listOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 30_000L),
+            (1..6).map(::assistantStreamRetryDelay))
     }
     @Test fun cancellingAStreamClosesTheSocketWhileItWaitsForTheNextFrame() {
         val app = RuntimeEnvironment.getApplication() as ShadowApp
@@ -88,6 +96,46 @@ class LifeAssistantTest {
                 val first = runBlocking { withTimeout(6_000) { assistantRunPages(app, owner, r, 0).first() } }
                 assertEquals(1, first.getInt("next_after"))
                 assertTrue("The idle connection should close well before its read timeout", disconnected.await(3, TimeUnit.SECONDS))
+            } finally {
+                server.close()
+                worker.join(5_500)
+            }
+        }
+    }
+
+    @Test fun cancellingAnOrdinaryReadClosesTheSocketBeforeTheBodyTimeout() {
+        val app = RuntimeEnvironment.getApplication() as ShadowApp
+        ServerSocket(0, 8, InetAddress.getByName("127.0.0.1")).use { server ->
+            val owner = testLifeSession(app, "cancel-life-read").copy(apiBase = "http://127.0.0.1:${server.localPort}")
+            app.sessions.save(owner)
+            val readingBody = CompletableDeferred<Unit>()
+            val disconnected = CountDownLatch(1)
+            val worker = thread(isDaemon = true) {
+                server.accept().use { socket ->
+                    socket.soTimeout = 5_000
+                    val input = socket.getInputStream().bufferedReader()
+                    while (!input.readLine().isNullOrEmpty()) Unit
+                    socket.getOutputStream().apply {
+                        write("HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n{".toByteArray())
+                        flush()
+                    }
+                    if (input.read() == -1) disconnected.countDown()
+                }
+            }
+            try {
+                runBlocking {
+                    withTimeout(6_000) {
+                        val read = async {
+                            readLifeApi(app, owner, "/api/health") {
+                                readingBody.complete(Unit)
+                                it.readLifeJson()
+                            }
+                        }
+                        readingBody.await()
+                        read.cancelAndJoin()
+                    }
+                }
+                assertTrue(disconnected.await(2, TimeUnit.SECONDS))
             } finally {
                 server.close()
                 worker.join(5_500)

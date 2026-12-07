@@ -165,7 +165,7 @@ private fun JSONObject.templates() = getJSONArray("items").mealRows().map(MealTe
         try {
             val result = store.committedReceipt(owner, receipt.commandId, SAVE_TEMPLATE)
             val item = result.getJSONArray("resources").mealRows().single { it.getString("type") == "meal_template" }
-            val refreshed = readLifeApi(app, owner, templatePath) { it.readLifeJson().templates() }
+            val refreshed = readLifeBrowseJson(app, owner, templatePath, allowCached = false).value.templates()
             check(refreshed.any { it.id == item.getString("id") && it.revision >= item.getInt("revision") }) { "已提交，最新模板暂未读到。" }
             templates = refreshed; cachedAt = null
             closeEditor()
@@ -174,7 +174,13 @@ private fun JSONObject.templates() = getJSONArray("items").mealRows().map(MealTe
         catch (failure: Exception) { error = failure.message ?: "暂时无法核对模板回执。" }
     }
     val back = rememberDraftBack(editing && receipt == null && (name != initialName || modified), busy) {
-        if (editing && !sourceEditor && receipt == null) closeEditor() else exit()
+        if (editing && (!sourceEditor || receipt != null)) {
+            if (receipt != null) {
+                notice = receipt.message
+                reload++
+            }
+            closeEditor()
+        } else exit()
     }
     BackHandler(onBack = back)
     Scaffold(topBar = { MealTemplateBar(back) }) { padding ->

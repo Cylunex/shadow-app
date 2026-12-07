@@ -75,6 +75,7 @@ internal fun orderCaptureProgress(
             "queued" in remoteStates -> "queued"
             "failed" in remoteStates -> "recognition_failed"
             remote.size == expected && remoteStates.all { it == "saved" } -> "saved"
+            remote.size == expected && remoteStates.all { it in setOf("saved", "completed") } -> "partly_saved"
             "unavailable" in remoteStates -> "unavailable"
             else -> "received"
         }
@@ -99,12 +100,14 @@ internal fun orderCaptureProgress(
         "recognition_failed" -> "部分截图识别失败"
         "completed" -> "识别完成"
         "saved" -> "服务端已收到，仅保存原件"
+        "partly_saved" -> "部分截图已识别，其余仅保存原件"
         "unavailable" -> "服务端已收到，暂未能安排识别"
         else -> "服务端已收到，等待识别"
     }
     ShadowCard(padding = 12.dp) {
         Text(stage)
-        val count = if (progress.received < progress.expected || progress.stage == "saved") progress.received else progress.recognized
+        val count = if (progress.received < progress.expected || progress.stage in setOf("saved", "partly_saved"))
+            progress.received else progress.recognized
         LinearProgressIndicator(progress = { (count.toFloat() / progress.expected).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
         DataCaption("已收到 ${progress.received}/${progress.expected} 段 · 已识别 ${progress.recognized}/${progress.expected} 段")
         val saved = (if(progress.savedLocally) "本地入队 " else "采集 ") + captureClock(model, progress.savedAt.toString())

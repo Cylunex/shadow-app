@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
@@ -173,6 +174,40 @@ class FoliantHistoryTest {
         ui.runOnIdle { detail = true }
         ui.onNodeWithText("成交编号与所选记录不同，请重新读取。").assertExists()
         ui.onNodeWithText("问助手").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w392dp-h800dp-mdpi")
+    fun aRefreshWithSixNonmatchingPagesReplacesTheOldResultBeforeMore() {
+        var updated = false
+        val reads = mutableListOf<String>()
+        ui.setContent { BotTheme {
+            FoliantTradesBrowser("000001", { path, _ ->
+                reads += path
+                val page = path.substringAfterLast('.', "0").toInt()
+                val row = when {
+                    !updated -> trade(10).put("trade_type", "卖出")
+                    page < 6 -> trade(20 + page)
+                    else -> trade(30).put("trade_type", "卖出")
+                }
+                JSONObject().put("records", JSONArray().put(row))
+                    .put("next_cursor", if (updated && page < 6) "v1.123.${page + 1}" else JSONObject.NULL)
+            }, {}, { fail(it.message) })
+        } }
+        ui.onNodeWithText("全部方向").performClick()
+        ui.onNode(hasText("卖出") and hasAnyAncestor(isPopup())).performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("示例股票 10").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("示例股票 10").assertExists()
+        ui.runOnIdle { updated = true; reads.clear() }
+        val refresh = ui.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions)).fetchSemanticsNode()
+            .config[SemanticsActions.CustomActions].single { it.label == "刷新成交记录" }
+        ui.runOnIdle { assertTrue(refresh.action()) }
+        ui.onNodeWithText("更多成交").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("示例股票 10").assertDoesNotExist()
+        assertEquals(6, reads.size)
+        ui.onNodeWithText("更多成交").performClick()
+        ui.onNodeWithText("示例股票 30").assertExists()
+        ui.onNodeWithText("示例股票 10").assertDoesNotExist()
     }
 
     @Test fun valueHistoryUsesSnapshotDatesAndSeparatesCostProfitFromChangesInMarketValue() {

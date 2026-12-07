@@ -219,7 +219,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                 if (!FoliantClient.configured && foliant == null) DataCaption(if (directory == null) unavailable else "当前连接未开放投资记录。")
             } else {
                 SectionTitle("卡片顺序", "完成") { sheet = null }
-                DataCaption("有读数的卡片按此顺序优先展示在页首。")
+                DataCaption("排序首项显示在页首。")
                 order.forEachIndexed { index, kind ->
                     if (index > 0) ShadowRowDivider()
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -278,7 +278,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
 
 private fun Reading.displayValue() = when {
     value.isEmpty() -> ""
-    unit == "CNY" || unit == "元" -> if (value.startsWith('-')) "-¥" + value.drop(1) else "¥" + value
+    unit == "CNY" || unit == "元" -> yuanText(value)
     else -> listOf(value, unit).filter(String::isNotBlank).joinToString(" ")
 }
 

@@ -275,6 +275,9 @@ internal fun Modifier.shadowExpansion() = animateContentSize(
     }
 }
 
+internal fun yuanText(value: String): String =
+    if (value.startsWith('-')) "-¥" + value.drop(1) else "¥$value"
+
 internal fun recordAmountText(value: String, currency: String?): String {
     val raw = value.trim()
     val suffix = raw.substringAfterLast(' ', "")
@@ -284,7 +287,7 @@ internal fun recordAmountText(value: String, currency: String?): String {
     val unit = suffix.ifEmpty { currency.orEmpty() }
     val text = number.investmentText()
     return when (unit.uppercase(Locale.ROOT)) {
-        "CNY", "RMB", "人民币", "元" -> "¥$text"
+        "CNY", "RMB", "人民币", "元" -> yuanText(text)
         "" -> text
         else -> "$text $unit"
     }

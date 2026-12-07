@@ -326,6 +326,7 @@ class InvestmentCaptureActivity : ComponentActivity() {
                                         com.shadow.app.ShadowCheckRow("录入第 ${rowIndex + 1} 行", rowIndex !in excluded,
                                             { include -> excludedRows = if (include) excludedRows - rowIndex else excludedRows + rowIndex }, enabled = !saving)
                                     }
+                                    if (!chooseRows && rowIndex in excluded) DataCaption("第 ${rowIndex + 1} 行 · 已跳过录入")
                                     InvestmentEvidenceRow(evidence.scene, evidence.columns.zip(row), rowIndex)
                                 }
                             }
@@ -410,15 +411,29 @@ class InvestmentCaptureActivity : ComponentActivity() {
     }
 
     private fun importTrades(active: ProductSession, capture: InvestmentPages, request: CapturedTradeImport) = work {
-        check(isOwner(app.sessions.active())) { "生活账号已切换。" }
+        val key = capture.evidence.command(active).first
+        withContext(Dispatchers.IO) {
+            check(isOwner(app.sessions.active())) { "生活账号已切换。" }
+        }
+        if (submissionId != key) {
+            // Seal even a single screen before contacting Foliant. Draft ownership survives reauthentication.
+            draftVersion = withContext(Dispatchers.IO) {
+                InvestmentDraftStore(app, active, capture.evidence.scene).persist(draftVersion, capture)
+            }
+        }
         val receipt = try { request.record(app, active) }
+        catch (failure: ApiFailure) {
+            if (failure.status != 401) throw failure
+            error = "采集内容已保存。请重新登录 Shadow，再从投资采集草稿继续。"
+            return@work
+        }
         catch (e: java.io.IOException) {
             error = "暂未确认 Foliant 入账，重试会核对已录入的成交。"
             return@work
         }
         FoliantClient.ledgerChanged()
         foliantReceipt = request.summary(receipt)
-        if (submissionId != capture.evidence.command(active).first) submit(active, capture)
+        if (submissionId != key) submit(active, capture)
     }
 
     private suspend fun submit(active: ProductSession, capture: InvestmentPages) {

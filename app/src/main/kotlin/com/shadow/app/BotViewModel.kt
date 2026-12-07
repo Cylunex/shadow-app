@@ -53,6 +53,8 @@ sealed interface Destination {
 }
 internal val Destination.isHomeTab: Boolean
     get() = this == Destination.Ecosystem || this == Destination.Profile || this == Destination.Conversations
+internal val Destination.clearsChatSelection: Boolean
+    get() = isHomeTab || this == Destination.OverviewSearch
 typealias AttachmentDraft = com.shadow.bot.AttachmentDraft
 data class ReplyWait(val entryId: String, val lastReplyId: String?)
 
@@ -85,8 +87,12 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     private var attachedSession: Session? = null
     private var collector: Job? = null
     private var polling: Job? = null
+    private var attachRead: Job? = null
+    private var foregroundRead: Job? = null
     private var foreground = false
     private var shadowConnection: Job? = null
+    private var triedAutomaticConnection = false
+    private var lastSelectedEntry: String? = null
     private val connectivity = application.getSystemService(android.net.ConnectivityManager::class.java)
     private var monitoringNetwork = false
     private val networkCallback = object : android.net.ConnectivityManager.NetworkCallback() {
@@ -135,7 +141,13 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         return value.takeIf { key == novelProgressKey(directory, book) }
     }
 
-    internal fun saveNovelPosition(directory: ProjectDirectory, book: ResourceRef, position: NovelReadingPosition) {
+    internal fun saveNovelPosition(directory: ProjectDirectory, book: ResourceRef, position: NovelReadingPosition) =
+        editNovelPosition(directory, book) { position.json() }
+
+    internal fun forgetNovelPosition(directory: ProjectDirectory, book: ResourceRef, edition: String) =
+        editNovelPosition(directory, book) { current -> current?.takeUnless { it.optString("version") == edition } }
+
+    private fun editNovelPosition(directory: ProjectDirectory, book: ResourceRef, edit: (JSONObject?) -> JSONObject?) {
         val key = novelProgressKey(directory, book) ?: return
         viewModelScope.launch {
             novelProgressLock.withLock {
@@ -143,12 +155,13 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 withContext(Dispatchers.IO) {
                     runCatching {
                         val all = store.readPrivate("novel-progress")?.let(::JSONObject) ?: JSONObject()
-                        val next = position.json()
-                        if (all.optJSONObject(key)?.toString() == next.toString()) return@runCatching
+                        val previous = all.optJSONObject(key)
+                        val next = edit(previous)
+                        if (previous?.toString() == next?.toString()) return@runCatching
                         all.remove(key)
                         val oldKeys = all.keys().asSequence().toList()
                         for (old in oldKeys.take((oldKeys.size - 127).coerceAtLeast(0))) all.remove(old)
-                        all.put(key, next)
+                        if (next != null) all.put(key, next)
                         store.writePrivate("novel-progress", all.toString())
                     }
                 }
@@ -456,6 +469,8 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     private fun clearAttachedConnection() {
         mutable.value.attachmentPreview?.close()
         collector?.cancel()
+        attachRead?.cancel()
+        foregroundRead?.cancel()
         detailLoad?.cancel()
         polling?.cancel()
         mutation?.cancel()
@@ -465,6 +480,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         summaries.clear()
         repository = null
         attachedSession = null
+        lastSelectedEntry = null
         dictationEntry = null
         personaEditorEpoch++
         personaImportTarget = null
@@ -501,6 +517,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         runCatching { BackgroundChecks.bind(getApplication(), attachedSession, session, coldStart) }
         mutable.value.attachmentPreview?.close()
         attachedSession = session
+        attachRead?.cancel()
         detailLoad?.cancel()
         dictationEntry = null
         personaEditorEpoch++
@@ -518,7 +535,9 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             else -> previous.destination
         }
         val restoreWork = sameOwner && restoredPage in setOf(Destination.WorkDetail, Destination.ArtifactPreview)
-        val repo = BotRepository(api, store, previous.bot.selected.takeIf { sameOwner },
+        val entry = (previous.bot.selected ?: lastSelectedEntry).takeIf { sameOwner && !restoredPage.clearsChatSelection }
+        lastSelectedEntry = entry
+        val repo = BotRepository(api, store, entry,
             previous.viewedWorkId.takeIf { restoreWork },
             previous.viewedArtifactId.takeIf { restoreWork && restoredPage == Destination.ArtifactPreview })
         repository = repo
@@ -543,6 +562,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             attachmentDrafts = saved.attachmentDrafts.mapValues { (_, drafts) -> drafts.map { if (it.uploaded != null) it else it.copy(status = "failed", error = "连接已恢复，请重试上传。") } },
             attachmentPreview = null)
         collector = viewModelScope.launch { repo.state.collect { bot ->
+            if (!bot.needsLogin && !mutable.value.destination.clearsChatSelection) lastSelectedEntry = bot.selected
             if (bot.needsLogin || bot.projectDirectory != recentDirectory) summaries.clear()
             if (bot.needsLogin || spokenText != null && bot.messages.none { it.text == spokenText } || spokenMessage != null && bot.messages.none { it.id == spokenMessage && it.role == "assistant" }) stopSpeaking()
             val current = if (bot.needsLogin) mutable.value.copy(bot = bot, devices = emptyList(), persona = null, personaDraft = null)
@@ -556,7 +576,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 attachmentPreview = current.attachmentPreview?.takeIf { !bot.needsLogin && visibleAttachment(current, it.attachment.id, bot.selected) })
         } }
         val epoch = navigationEpoch
-        viewModelScope.launch {
+        attachRead = viewModelScope.launch {
             repo.refresh()
             if (!sameOwner || repository !== repo || epoch != navigationEpoch || !repo.state.value.connected ||
                 repo.state.value.offline || repo.state.value.needsLogin) return@launch
@@ -568,27 +588,42 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 Destination.Commitments -> openCommitments()
                 Destination.Growth -> openGrowth()
                 Destination.MessageContext -> previous.bot.messageContext?.anchor?.let { repo.openMessageContext(it) }
+                Destination.Settings -> if ("deviceSessions" in repo.state.value.capabilities) loadDevices()
                 else -> Unit
             }
         }
         startPolling()
     }
 
-    internal fun connectShadowAssistant() {
+    internal fun connectShadowAssistant() { startShadowConnection() }
+
+    private fun recoverShadowConnection(): Boolean {
+        if (triedAutomaticConnection || !startShadowConnection()) return false
+        triedAutomaticConnection = true
+        return true
+    }
+
+    private fun startShadowConnection(): Boolean {
         if (!shadowAccountConfigured || shadowConnection?.isActive == true || mutable.value.connecting ||
-            mutable.value.storageError || mutable.value.bot.busy || mutation?.isActive == true) return
+            mutable.value.storageError || mutable.value.bot.busy || mutation?.isActive == true) return false
         val app = getApplication<Application>()
-        val owner = app.shadowAccount() ?: return
-        val previous = runCatching { store.read() }.getOrElse { return }.session
+        val owner = app.shadowAccount() ?: return false
+        val previous = runCatching { store.read() }.getOrElse { return false }.session
+        val rejected = mutable.value.bot.needsLogin && previous?.usesShadowAccount() == true
         if (previous?.gateway != null || previous?.usesShadowAccount() == true && previous.belongsTo(owner) &&
-            requireNotNull(previous.device).expiresAt > System.currentTimeMillis()) return
+            requireNotNull(previous.device).expiresAt > System.currentTimeMillis() && !rejected) return false
+        val origin = mutable.value.destination
+        val oldRepo = repository
+        mutable.value = mutable.value.copy(connecting = true, notice = null)
+        attachRead?.cancel()
+        foregroundRead?.cancel()
+        polling?.cancel()
+        detailLoad?.cancel()
         shadowConnection = viewModelScope.launch {
-            mutable.value = mutable.value.copy(connecting = true, notice = null)
-            polling?.cancel()
             try {
                 attachedSession?.let { check(flushText(it)) }
                 val cleaned = withContext(Dispatchers.IO) {
-                    val next = connectShadowLosna(app, store, owner, previous)
+                    val next = connectShadowLosna(app, store, owner, previous, replaceDevice = rejected)
                     val migrated = previous?.onShadowLosnaBase(next.baseUrl)
                     store.update { current ->
                         owner.requireCurrent(app)
@@ -604,9 +639,18 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 mutable.value = mutable.value.copy(notice = error.message ?: "暂时无法用 Shadow 登录连接助手。")
             } finally {
                 mutable.value = mutable.value.copy(connecting = false)
+                if (repository === oldRepo && mutable.value.destination != origin && oldRepo != null) {
+                    val destination = mutable.value.destination
+                    val epoch = navigationEpoch
+                    if (destination.clearsChatSelection && oldRepo.state.value.selected != null) {
+                        viewModelScope.launch { oldRepo.select(null, stillRequested = { repository === oldRepo && epoch == navigationEpoch }) }
+                    }
+                    if (foreground && !oldRepo.state.value.needsLogin) refreshVisibleBrowser(destination)
+                }
                 startPolling()
             }
         }
+        return true
     }
     fun beginUnifiedLogin(address: String): String? {
         if (mutable.value.connecting || mutable.value.storageError || mutable.value.bot.busy || mutation?.isActive == true) return null
@@ -614,7 +658,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             val base = HttpProductApi.normalizeBase(address)
             val saved = store.read()
             require(saved.pending.isEmpty() || saved.session?.let { it.baseUrl == base && it.gateway == null } == true) { "请先处理原服务的待发记录。" }
-            polling?.cancel(); detailLoad?.cancel()
+            attachRead?.cancel(); foregroundRead?.cancel(); polling?.cancel(); detailLoad?.cancel()
             uploads.values.forEach { it.cancel() }; uploads.clear()
             mutable.value = mutable.value.copy(connecting = true, notice = null)
             base
@@ -724,36 +768,55 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         } catch (_: Exception) { mutable.value = mutable.value.copy(notice = "未能清除本地会话，请稍后重试。") }
     }
     fun foreground(active: Boolean) {
-        if (!active) attachedSession?.let { owner -> viewModelScope.launch { flushText(owner) } }
-        if (!active) { stopSpeaking(); repository?.clearLiveReply() }
-        if (active && !monitoringNetwork) {
-            monitoringNetwork = runCatching { connectivity.registerDefaultNetworkCallback(networkCallback) }.isSuccess
-        } else if (!active && monitoringNetwork) {
-            runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
-            monitoringNetwork = false
-        }
+        if (foreground == active) return
         foreground = active
         BackgroundChecks.foreground = active
-        if (active && !mutable.value.connecting) {
-            val owner = getApplication<Application>().shadowAccount()
-            FoliantClient.observeShadowAccount(owner)
-            if (attachedSession?.let { it.usesShadowAccount() && !it.belongsTo(owner) } == true)
-                restoreConnection(coldStart = true)
-            connectShadowAssistant()
-            runCatching { RealtimePush.reconnect(getApplication()) }
-            viewModelScope.launch { repository?.refresh(silent = true) }
-            if (mutable.value.destination == Destination.Memories) {
+        if (!active) {
+            attachedSession?.let { owner -> viewModelScope.launch { flushText(owner) } }
+            stopSpeaking()
+            repository?.clearLiveReply()
+            polling?.cancel()
+            polling = null
+            foregroundRead?.cancel()
+            detailLoad?.cancel()
+            if (monitoringNetwork) runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
+            monitoringNetwork = false
+            return
+        }
+        monitoringNetwork = runCatching { connectivity.registerDefaultNetworkCallback(networkCallback) }.isSuccess
+        triedAutomaticConnection = false
+        val owner = getApplication<Application>().shadowAccount()
+        FoliantClient.observeShadowAccount(owner)
+        if (mutable.value.connecting) return
+        if (attachedSession?.let { it.usesShadowAccount() && !it.belongsTo(owner) } == true)
+            restoreConnection(coldStart = true)
+        if (recoverShadowConnection()) return
+        runCatching { RealtimePush.reconnect(getApplication()) }
+        val repo = repository
+        foregroundRead = viewModelScope.launch {
+            val initialRead = attachRead?.takeIf { it.isActive }
+            if (initialRead != null) initialRead.join() else repo?.refresh(silent = true)
+            if (!foreground || repository !== repo || mutable.value.connecting) return@launch
+            if (repo?.state?.value?.needsLogin == true && recoverShadowConnection()) return@launch
+            refreshVisibleBrowser(mutable.value.destination)
+            startPolling()
+        }
+    }
+    private fun refreshVisibleBrowser(destination: Destination) {
+        when (destination) {
+            Destination.Memories -> {
                 val browser = repository?.state?.value?.memoryBrowser
+                if (browser?.detail != null) return
                 if (browser != null && !browser.active) repository?.beginMemories(browser.query, browser.kind)
                 viewModelScope.launch { repository?.loadMemories(silent = true) }
             }
-            if (mutable.value.destination == Destination.Progress) openWorks()
-            if (mutable.value.destination == Destination.Browser) openBrowser()
-            if (mutable.value.destination == Destination.Commitments) openCommitments()
-            if (mutable.value.destination == Destination.Growth) openGrowth()
-            startPolling()
+            Destination.Progress -> openWorks()
+            Destination.Browser -> openBrowser()
+            Destination.Commitments -> openCommitments()
+            Destination.Growth -> openGrowth()
+            Destination.Persona -> if (mutable.value.persona == null) loadPersona()
+            else -> Unit
         }
-        else { polling?.cancel(); polling = null; detailLoad?.cancel(); repository?.clearMemories(close = true); repository?.clearWorks(close = true); repository?.clearGrowth(close = true); repository?.clearBrowser(close = true); repository?.clearCommitments(close = true) }
     }
     private fun startPolling() {
         polling?.cancel()
@@ -771,10 +834,13 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                     else -> 15_000L
                 }
                 delay(interval)
+                if (mutable.value.bot.needsLogin && recoverShadowConnection()) return@launch
                 if (!mutable.value.bot.needsLogin) {
                     repository?.poll()
+                    if (mutable.value.bot.needsLogin && recoverShadowConnection()) return@launch
                     failures = if (mutable.value.bot.syncIssue == null && !mutable.value.bot.offline) 0 else failures + 1
-                    if (mutable.value.destination == Destination.Memories) repository?.loadMemories(silent = true)
+                    if (mutable.value.destination == Destination.Memories && mutable.value.bot.memoryBrowser.detail == null)
+                        repository?.loadMemories(silent = true)
                     if (mutable.value.destination == Destination.Progress) repository?.loadWorks(silent = true)
                     if (mutable.value.destination == Destination.Browser) repository?.loadBrowser(silent = true)
                     if (mutable.value.destination == Destination.Commitments) repository?.loadCommitments(silent = true)
@@ -786,6 +852,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     fun loadHistory() { viewModelScope.launch { repository?.loadHistory() } }
     fun openMessageContext(message: Message) = openMessageContext(MessageRef(message.id, message.role))
     private fun openMessageContext(ref: MessageRef) {
+        if (mutable.value.connecting) return
         mutable.value = mutable.value.copy(messageContextOrigin = mutable.value.destination)
         navigate(Destination.MessageContext)
         viewModelScope.launch { repository?.openMessageContext(ref) }
@@ -799,16 +866,17 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     fun searchMessages(query: String, more: Boolean = false) { viewModelScope.launch { repository?.searchMessages(query.trim(), more) } }
     fun refresh() {
         if (mutable.value.connecting) return
-        if (repository == null) connectShadowAssistant()
+        if ((repository == null || mutable.value.bot.needsLogin) && startShadowConnection()) return
         if (mutable.value.storageError) restoreConnection() else viewModelScope.launch { repository?.refresh() }
     }
     internal fun refreshAssistantOnOpen() {
         val current = repository ?: return
+        if (mutable.value.connecting || attachRead?.isActive == true || foregroundRead?.isActive == true) return
         val bot = mutable.value.bot
         if (bot.connected && !bot.needsLogin && !bot.busy) viewModelScope.launch { current.refresh(silent = true) }
     }
     fun openNotification(entry: String, sessionId: String?) {
-        if (sessionId == null || attachedSession?.id != sessionId) return
+        if (mutable.value.connecting || sessionId == null || attachedSession?.id != sessionId) return
         if (mutable.value.sharedText != null || mutable.value.sharedUris.isNotEmpty() || mutable.value.sharedResource != null) return
         viewModelScope.launch {
             val repo = repository ?: return@launch
@@ -1032,13 +1100,16 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         if (!mutable.value.systemShare && destination == Destination.Ecosystem) dismissShare()
         detailLoad?.cancel()
         personaEditorEpoch++
-        if (destination != Destination.MessageContext && (destination as? Destination.Resource)?.origin != Destination.MessageContext) repository?.clearMessageContext()
-        if (destination == Destination.WorkDetail) viewModelScope.launch { repository?.closeArtifact() }
-        if (destination !in listOf(Destination.WorkDetail, Destination.ArtifactPreview)) viewModelScope.launch { repository?.closeWork() }
         mutable.value.attachmentPreview?.close()
         mutable.value = mutable.value.copy(destination = destination, confirmingDraftRemoval = false, notice = null, persona = null, personaDraft = null, attachmentPreview = null, attachmentLoading = false)
+        if (destination.clearsChatSelection) lastSelectedEntry = null
+        if (current.connecting) return
+        val activeRepo = repository
+        if (destination != Destination.MessageContext && (destination as? Destination.Resource)?.origin != Destination.MessageContext) activeRepo?.clearMessageContext()
+        if (destination == Destination.WorkDetail) viewModelScope.launch { activeRepo?.closeArtifact() }
+        if (destination !in listOf(Destination.WorkDetail, Destination.ArtifactPreview)) viewModelScope.launch { activeRepo?.closeWork() }
         if (destination == Destination.Settings && "deviceSessions" in mutable.value.bot.capabilities) loadDevices()
-        if ((destination.isHomeTab || destination == Destination.OverviewSearch) && mutable.value.bot.selected != null) {
+        if (destination.clearsChatSelection && mutable.value.bot.selected != null) {
             val repo = repository
             val epoch = navigationEpoch
             viewModelScope.launch { repo?.select(null, stillRequested = { repository === repo && navigationEpoch == epoch }) }

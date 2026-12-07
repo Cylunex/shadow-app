@@ -20,6 +20,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.shadow.app.*
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
@@ -138,6 +140,9 @@ private suspend fun readImportRules(app: ShadowApp, owner: ProductSession, merch
     var listing by remember { mutableStateOf(false) }
     var exactOnly by remember { mutableStateOf(false) }
     var canWrite by remember { mutableStateOf(false) }
+    var checkingPermission by remember { mutableStateOf(false) }
+    var permissionError by remember { mutableStateOf(false) }
+    var permissionRetry by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by rememberSaveable { mutableStateOf<String?>(null) }
@@ -146,10 +151,19 @@ private suspend fun readImportRules(app: ShadowApp, owner: ProductSession, merch
     val matched = merchant
     val original = remember(base) { base?.let(::JSONObject) }
     val editingMerchant = original?.getString("match_value")?.trim() ?: matched
-    LaunchedEffect(owner.accountId, owner.generation) {
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+    LaunchedEffect(owner.accountId, owner.generation, resumed, permissionRetry) {
+        if (!resumed) return@LaunchedEffect
+        checkingPermission = true
+        permissionError = false
         try {
             canWrite = readLifeApi(app, owner, "/api/capabilities/$IMPORT_RULE") { it.readLifeJson().optString("name") == IMPORT_RULE }
-        } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { canWrite = false }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (failure: Exception) {
+            canWrite = false
+            permissionError = failure !is LifeHttpFailure || failure.status !in setOf(403, 404)
+        } finally { checkingPermission = false }
     }
     LaunchedEffect(matched, revision) {
         exactOnly = false
@@ -192,12 +206,21 @@ private suspend fun readImportRules(app: ShadowApp, owner: ProductSession, merch
     }
     fun change(key: String, value: Any) { fields?.let { form = JSONObject(it.toString()).put(key, value).toString() }; error = null }
     val back = rememberDraftBack(fields != null && receipt == null && fields.toString() != defaults(original).toString(), busy) {
-        if (form != null && receipt == null) { form = null; base = null; error = null } else exit()
+        if (form != null) {
+            form = null; base = null; error = null
+            if (receipt != null) {
+                revision++
+                notice = receipt.message
+            }
+        } else exit()
     }
     BackHandler(onBack = back)
     Scaffold(topBar = { RuleTopBar(back) }) { insets ->
         LazyColumn(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding(), contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (permissionError) item {
+                JournalError("暂时无法读取规则编辑权限。") { permissionRetry++ }
+            }
             if (fields == null) {
                 item {
                     ShadowTextField(query, { query = it.take(200) }, Modifier.fillMaxWidth(), label = { Text("原始商户名称") }, singleLine = true)
@@ -239,7 +262,7 @@ private suspend fun readImportRules(app: ShadowApp, owner: ProductSession, merch
                 } }
                 if (canWrite && matched != null && rules?.isEmpty() == true) item { OutlinedButton(onClick = { start(null) }) { Text("新建导入规则") } }
             } else {
-                val editable = canWrite && !busy && !command.checking && !command.observationError && receipt == null
+                val editable = canWrite && !checkingPermission && !busy && !command.checking && !command.observationError && receipt == null
                 item { Text(editingMerchant.orEmpty(), style = MaterialTheme.typography.titleLarge) }
                 item { ShadowTextField(fields.optString("counterparty"), { change("counterparty", it.take(200)) }, Modifier.fillMaxWidth(), enabled = editable,
                     singleLine = true, label = { Text("导入商户（选填）") }) }
@@ -266,14 +289,22 @@ private suspend fun readImportRules(app: ShadowApp, owner: ProductSession, merch
                         status.status == JournalStatus.COMMITTED -> TextButton(onClick = { readback++ }) { Text("重新核对已保存规则") }
                         status.conflict -> TextButton(onClick = { form = null; base = null; revision++; error = null }) { Text("读取当前规则") }
                         status.canCorrect -> TextButton(onClick = { command.draftId = journalCommandId(UUID.randomUUID().toString()) }) { Text("继续编辑") }
-                        status.status == JournalStatus.FAILED -> TextButton(onClick = {
+                        status.status == JournalStatus.FAILED -> TextButton(enabled = !busy, onClick = {
+                            if (busy) return@TextButton
+                            busy = true
                             scope.launch { try { store.retry(owner, status.commandId) } catch (cancel: CancellationException) { throw cancel }
-                                catch (failure: Exception) { error = failure.message } }
+                                catch (failure: Exception) { error = failure.message }
+                                finally { busy = false } }
                         }) { Text("按原请求重试") }
                     }
                 } }
             }
-            error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+            error?.let { problem ->
+                item {
+                    if (fields == null) JournalError(problem) { error = null; revision++; permissionRetry++ }
+                    else Text(problem, color = MaterialTheme.colorScheme.error)
+                }
+            }
         }
     }
 }

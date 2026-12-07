@@ -60,6 +60,9 @@ class LifeCaptureTest {
         assertEquals("running",rows(emptyList(),listOf(receipt.copy(state="committed")),remote(false,"completed"),remote(true,"running")).stage)
         val completed=rows(emptyList(),emptyList(),remote(false,"completed"),remote(true,"completed"))
         assertEquals("completed",completed.stage)
+        val partlySaved = rows(emptyList(), emptyList(), remote(false, "completed"), remote(true, "saved"))
+        assertEquals("partly_saved", partlySaved.stage)
+        assertFalse(partlySaved.pending)
         assertEquals(2,completed.recognized)
         assertEquals(java.time.Instant.parse("2026-11-30T11:15:00Z"),completed.recognizedAt)
         val withoutParts = listOf(remote(false, "completed"), remote(true, "completed")).map {

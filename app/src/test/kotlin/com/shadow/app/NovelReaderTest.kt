@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import com.shadow.bot.ApiFailure
 import com.shadow.bot.NovelChapter
 import com.shadow.bot.NovelContents
 import com.shadow.bot.NovelText
@@ -127,6 +128,25 @@ class NovelReaderTest {
         compose.onNodeWithText("序章").assertDoesNotExist()
         compose.onNodeWithContentDescription("上一页目录").performClick()
         compose.onNodeWithText("序章").assertIsDisplayed()
+    }
+
+    @Test fun backingOutOfAnExpiredSavedChapterLoadsTheLatestDirectory() {
+        val directory = ProjectDirectory("host", 1, emptyList())
+        val saved = NovelReadingPosition("old", "old_chapter", 2, "e".repeat(64), 40, 6, 42)
+        val requests = mutableListOf<Pair<String?, Int>>()
+        val forgotten = mutableSetOf<String>()
+        compose.setContent { BotTheme {
+            NovelReaderDialog(directory, true, {}, { version, offset ->
+                requests += version to offset
+                NovelContents("current", offset, 1, null, listOf(NovelChapter("current_chapter", "新版章节", true)))
+            }, { _, _, _, _ -> throw ApiFailure(410, "版本已撤下") },
+                initialPosition = saved, forgetPosition = { forgotten.add(it) })
+        } }
+        awaitBody("重新读取")
+        compose.onNodeWithContentDescription("返回目录").performClick()
+        awaitBody("新版章节")
+        assertEquals(listOf(null to 0), requests)
+        assertEquals(setOf("old"), forgotten)
     }
 
     @Test fun chapterJumpAndPagerStayDistinctAtLargeTextSize() {

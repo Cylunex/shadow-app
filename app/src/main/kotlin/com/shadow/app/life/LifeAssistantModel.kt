@@ -2,6 +2,7 @@ package com.shadow.app.life
 
 import android.app.Application
 import android.net.Uri
+import android.os.SystemClock
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -32,6 +33,7 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
     var runs by mutableStateOf(emptyList<JSONObject>());private set
     var run by mutableStateOf<AssistantRun?>(null);private set
     private var pendingAnswerRunId by mutableStateOf<String?>(null)
+    private var persistedAnswerRunId: String? = null
     val pendingAnswer get() = run?.takeIf { it.id == pendingAnswerRunId }?.answer.orEmpty()
     var uncertain by mutableStateOf(saved.get<Boolean>("attempt")==true);private set
     var items by mutableStateOf(emptyList<JSONObject>());private set
@@ -64,7 +66,12 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
         }
     }
     private suspend fun still(o: ProductSession)=withContext(Dispatchers.IO){runCatching { app.checkLifeAccount(o) }.isSuccess}
-    fun pause(){observer?.cancel()}
+    private var visible = false
+    fun pause() {
+        visible = false
+        ownerCheck?.cancel()
+        observer?.cancel()
+    }
     private var ownerCheck: Job? = null
 
     fun selectSection(nextSection: String): Boolean {
@@ -84,6 +91,7 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
     fun returnToInitialSection() = selectSection(initialSection)
 
     fun resume() {
+        visible = true
         ownerCheck?.cancel()
         ownerCheck = viewModelScope.launch {
             try {
@@ -91,12 +99,14 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
                 if (o == null || o.accountId != saved.get<String>("owner") || o.subjectId != saved.get<String>("subject") ||
                     o.generation != saved.get<Long>("generation")) {
                     observer?.cancel(); queue?.cancel(); work?.cancel()
-                    owner = null; focusedEntry = null; focusedMessage = null; run = null; pendingAnswerRunId = null
+                    owner = null; focusedEntry = null; focusedMessage = null; run = null; pendingAnswerRunId = null; persistedAnswerRunId = null
                     items = emptyList(); threads = emptyList(); messages = emptyList(); runs = emptyList()
                     selectedReceipt = null; evidence = emptyList(); submission = null; known = false; verified = false
                     error("生活账号已切换，请从当前账号重新打开。")
                 }
-                if (work?.isActive == true) return@launch
+                // An in-flight send or stop may change which run needs observing.
+                work?.join()
+                withContext(Dispatchers.IO) { app.checkLifeAccount(o) }
                 busy = true; error = null
                 require(section in assistantSections && (thread==null || section=="threads"));owner=o
                 when {
@@ -120,11 +130,19 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
                     }
                     thread==null -> threads=get(o,"/api/threads").children("items")
                     else -> {
-                        assistantId(thread)
-                        history(o, null)
-                        if (run?.let { it.status != "running" && !it.more } == true) pendingAnswerRunId = null
-                        readRuns(o)
+                        val index = runCatching { readRuns(o) }
+                        val id = index.getOrElse { failure ->
+                            when (failure) {
+                                is LifeConnectionUnavailable -> saved.get<String>("run")
+                                is LifeHttpFailure -> saved.get<String>("run").takeUnless { failure.status in setOf(403, 404) }
+                                else -> throw failure
+                            }
+                        }
+                        val finished = id?.takeIf { index.isSuccess && runStatus(it)?.let { status -> status != "running" } == true }
+                        try { history(o, null, finished) }
+                        finally { if (isActive) id?.let { observeRun(o, it) } }
                         saved.get<String>("focusMessage")?.let { focusedMessage = readFocusedMessage(o, thread, assistantId(it)) }
+                        index.getOrThrow()
                     }
                 }
             } catch(c:CancellationException){throw c}
@@ -150,7 +168,7 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
             }
         }
     }
-    private suspend fun history(o:ProductSession,cursor:String?) {
+    private suspend fun history(o:ProductSession,cursor:String?, finishedRunId: String? = null) {
         val page=get(o,"/api/threads/${assistantId(requireNotNull(thread))}/messages?limit=30"+(cursor?.let{"&cursor=${Uri.encode(it)}"} ?: ""))
         val rows=page.children("items"); rows.forEach{ assistantId(it.getString("id"));require(it.getString("role") in listOf("user","assistant")) }
         val incoming = rows.mapTo(mutableSetOf()) { it.getString("id") }
@@ -161,47 +179,65 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
             messages = (rows + if (cursor == null) emptyList() else messages).distinctBy { it.getString("id") }
             earlier = page.importText("next_cursor").also { require(it == null || it != cursor) }
         }
+        if (finishedRunId != null) {
+            persistedAnswerRunId = finishedRunId
+            if (pendingAnswerRunId == finishedRunId) pendingAnswerRunId = null
+        } else if (cursor == null) {
+            val pending = run?.takeIf { it.id == pendingAnswerRunId && it.answer.isNotBlank() }
+            val started = pending?.let { active -> runs.firstOrNull { it.optString("id") == active.id }?.importText("started_at") }
+                ?.let(::assistantInstant)
+            if (pending != null && started != null && rows.lastOrNull()?.let {
+                    it.optString("role") == "assistant" && it.optString("content") == pending.answer &&
+                        it.importText("created_at")?.let(::assistantInstant)?.let { at -> at >= started } == true
+                } == true) {
+                persistedAnswerRunId = pending.id
+                pendingAnswerRunId = null
+            }
+        }
     }
     fun moreMessages()=action{ o->earlier?.let{history(o,it)} }
-    private suspend fun readRuns(o:ProductSession) {
+    private fun runStatus(id: String) = runs.firstOrNull { it.optString("id") == id }?.getString("status")
+    private suspend fun readRuns(o:ProductSession): String? {
         val t=assistantId(requireNotNull(thread))
         runs=get(o,"/api/threads/$t/runs").children("items").onEach{require(it.getString("thread_id")==t);assistantId(it.getString("id"))}
-        val selected=saved.get<String>("run")
-        val id=selected ?: runs.firstOrNull()?.getString("id")
-        id?.let{observeRun(o,it)}
+        return saved.get<String>("run") ?: runs.firstOrNull()?.getString("id")
     }
     private fun observeRun(o:ProductSession,id:String) {
         val t=assistantId(requireNotNull(thread));assistantId(id)
         observer?.cancel();saved["run"]=id
+        if (!visible) return
         observer=viewModelScope.launch {
             var current = run?.takeIf { it.id == id && it.thread == t } ?: AssistantRun(id, t, "running")
-            val knownStatus = runs.firstOrNull { it.getString("id") == id }?.getString("status")
+            val knownStatus = runStatus(id)
             val followAnswer = knownStatus == null || knownStatus == "running" || pendingAnswerRunId == id
             var supportsStream = followAnswer && current.status == "running"
-            var pollNext = false
+            var streamFailures = 0
+            var streamRetryAt = 0L
             var failures = 0
             fun publish(page: JSONObject) {
                 if (owner != o || saved.get<String>("run") != id) throw CancellationException("Run observation changed")
                 current = current.page(page, o.subjectId)
-                if (followAnswer || current.status == "running") pendingAnswerRunId = id
+                if (persistedAnswerRunId != id && (followAnswer || current.status == "running")) pendingAnswerRunId = id
                 run = current
                 failures = 0
             }
             try {
                 do {
-                    if (supportsStream && !pollNext) {
+                    if (supportsStream && SystemClock.elapsedRealtime() >= streamRetryAt) {
                         try {
                             assistantRunPages(app, o, id, current.sequence).takeWhile {
                                 publish(it)
+                                streamFailures = 0
+                                streamRetryAt = 0
                                 current.more || current.status == "running"
                             }.collect {}
                         } catch (failure: LifeHttpFailure) {
-                            if (failure.status !in listOf(404, 408, 429, 502, 503, 504)) throw failure
+                            if (failure.status !in setOf(404, 408, 429) && failure.status !in 500..599) throw failure
                             if (failure.status == 404) supportsStream = false
-                            pollNext = true
+                            streamRetryAt = SystemClock.elapsedRealtime() + assistantStreamRetryDelay(++streamFailures)
                             continue
                         } catch (_: LifeConnectionUnavailable) {
-                            pollNext = true
+                            streamRetryAt = SystemClock.elapsedRealtime() + assistantStreamRetryDelay(++streamFailures)
                             continue
                         }
                     } else {
@@ -210,23 +246,19 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
                         } catch (_: LifeConnectionUnavailable) {
                             failures++
                             delay((1_250L * failures).coerceAtMost(8_000L))
-                            pollNext = false
                             continue
                         } catch (failure: LifeHttpFailure) {
-                            if (failure.status !in listOf(408, 429, 502, 503, 504)) throw failure
+                            if (failure.status !in setOf(408, 429) && failure.status !in 500..599) throw failure
                             delay((1_250L * ++failures).coerceAtMost(8_000L))
-                            pollNext = false
                             continue
                         }
-                        pollNext = false
                     }
                     if (!current.more && current.status != "running") break
-                    if (!current.more) delay(if (supportsStream) 250 else 1250)
+                    if (!current.more) delay(if (supportsStream && streamRetryAt == 0L) 250 else 1250)
                 } while(isActive)
                 if (pendingAnswerRunId == id && current.status != "running") {
                     // The terminal run and its conversation message are committed together.
-                    history(o, null)
-                    if (pendingAnswerRunId == id) pendingAnswerRunId = null
+                    history(o, null, id)
                 }
                 if (followAnswer && current.status != "running" && current.operations.isNotEmpty()) {
                     // Recheck earlier operation events with the current session after a long-lived stream.

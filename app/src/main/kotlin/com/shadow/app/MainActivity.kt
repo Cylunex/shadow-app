@@ -144,7 +144,6 @@ class MainActivity : ComponentActivity() {
             if (event == Lifecycle.Event.ON_STOP) vm.foreground(false)
         }
         owner.lifecycle.addObserver(observer)
-        vm.foreground(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
         onDispose { owner.lifecycle.removeObserver(observer); vm.foreground(false) }
     }
     BotScreen(state, vm)
@@ -504,6 +503,11 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
         if (state.shadowAssistant) {
             item { Text("助手服务", style = MaterialTheme.typography.headlineSmall) }
             item { Text(if (state.bot.needsLogin) "当前设备的助手连接已失效。" else "已通过 Shadow 账号连接 Losna。") }
+            if (state.bot.needsLogin) item {
+                Button(onClick = vm::connectShadowAssistant, enabled = !state.connecting && !state.bot.busy) {
+                    Text(if (state.connecting) "正在连接…" else "重新连接助手")
+                }
+            }
             item { TextButton(onClick = { vm.navigate(Destination.Profile) }) { Text("管理 Shadow 账号") } }
         } else {
             item { Text("连接我的助手", style = MaterialTheme.typography.headlineSmall) }

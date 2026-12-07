@@ -100,7 +100,10 @@ internal fun readDaySlice(json: JSONObject, date: LocalDate, zone: ZoneId): DayS
             // Other event types can use a synthetic midnight to sort a date-only fact.
             // Display a clock time only for event types backed by a real timestamp.
             val time = if (row.optBoolean("has_exact_time") || kind in setOf("activity_capture", "action_completion"))
-                Instant.parse(row.getString("happened_at")).atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm"))
+                runCatching {
+                    java.time.OffsetDateTime.parse(row.getString("happened_at")).atZoneSameInstant(zone)
+                        .format(DateTimeFormatter.ofPattern("HH:mm"))
+                }.getOrNull()
             else null
             val amount = if (!row.isNull("amount") && !row.isNull("currency"))
                 lifeMoneyText(row.getString("amount"), row.getString("currency")) else null

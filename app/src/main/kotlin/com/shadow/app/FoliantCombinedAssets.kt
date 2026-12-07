@@ -3,11 +3,14 @@ package com.shadow.app
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -138,7 +141,7 @@ internal fun JSONObject.combinedAssetSummary(): CombinedAssetSummary? {
 
 @Composable internal fun CombinedCashDetail(data: JSONObject) {
     val row = data.combinedAssetSummary()?.rows?.get("cash")
-    Column(Modifier.fillMaxWidth().padding(18.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
         FolioBanner("账本现金余额", row?.folioNumber("amount")?.let { "¥" + it.investmentAmount() },
             listOf(combinedComponentNote("cash", row)), emptyLabel = "暂无可汇总金额")
     }

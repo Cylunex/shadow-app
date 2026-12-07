@@ -20,8 +20,8 @@ import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONException
 import org.json.JSONObject
 
 internal class AssistantHttpError(val status: Int): IllegalStateException(when(status) {
@@ -56,9 +56,7 @@ internal suspend fun assistantPost(app: ShadowApp,o: ProductSession,path: String
     } finally { c.disconnect() }
 }
 
-private val assistantStreamClient = OkHttpClient.Builder()
-    .followRedirects(false)
-    .followSslRedirects(false)
+private val assistantStreamClient = lifeReadClient.newBuilder()
     .readTimeout(12, TimeUnit.SECONDS)
     .build()
 
@@ -102,28 +100,23 @@ internal fun InputStream.readRunPages(checkActive: () -> Unit = {}, page: (JSONO
     var id: Int? = null
     var payload: String? = null
     val maxFrameBytes = 12 * 1024 * 1024
-    while (true) {
-        val byte = reader.read()
-        if (byte == -1) break
-        if (byte != 10) {
-            check(line.size() < maxFrameBytes) { "运行事件超出读取范围。" }
-            line.write(byte)
-            continue
+    fun emitFrame(atEof: Boolean) {
+        checkActive()
+        if (name == "run.page") {
+            val result = if (atEof) {
+                val data = payload ?: return
+                try { JSONObject(data) } catch (_: JSONException) { return }
+            } else JSONObject(requireNotNull(payload))
+            check(id == result.getInt("next_after")) { "运行事件与续读位置不一致。" }
+            page(result)
         }
-        val field = line.toString(Charsets.UTF_8.name()).removeSuffix("\r")
-        line.reset()
+        name = null
+        id = null
+        payload = null
+    }
+    fun readField(field: String) {
         when {
-            field.isEmpty() -> {
-                checkActive()
-                if (name == "run.page") {
-                    val result = JSONObject(requireNotNull(payload))
-                    check(id == result.getInt("next_after")) { "运行事件与续读位置不一致。" }
-                    page(result)
-                }
-                name = null
-                id = null
-                payload = null
-            }
+            field.isEmpty() -> emitFrame(atEof = false)
             field.startsWith("event:") -> name = field.substringAfter(':').trim()
             field.startsWith("id:") -> id = field.substringAfter(':').trim().toIntOrNull()
             field.startsWith("data:") -> {
@@ -132,4 +125,17 @@ internal fun InputStream.readRunPages(checkActive: () -> Unit = {}, page: (JSONO
             }
         }
     }
+    while (true) {
+        val byte = reader.read()
+        if (byte == -1) break
+        if (byte == 10) {
+            readField(line.toString(Charsets.UTF_8.name()).removeSuffix("\r"))
+            line.reset()
+        } else {
+            check(line.size() < maxFrameBytes) { "运行事件超出读取范围。" }
+            line.write(byte)
+        }
+    }
+    if (line.size() > 0) readField(line.toString(Charsets.UTF_8.name()).removeSuffix("\r"))
+    emitFrame(atEof = true)
 }

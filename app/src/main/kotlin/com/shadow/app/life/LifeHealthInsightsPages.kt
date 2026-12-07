@@ -50,7 +50,7 @@ private fun sleepDurationReading(record: JSONObject) =
                 LifeMetricGrid(summary)
             }
         }}}
-        item{InsightRead(day to retry,{store.week(day)},revision){week->
+        item{InsightRead(day,{store.week(day)},revision + retry){week->
             val points=week.mapNotNull{r->
                 val v=if(sleep)r.data?.optJSONObject("sleep")?.let(::asleepMinutes)?.toString() else r.data?.optJSONObject("activity")?.reviewText(metric)
                 v?.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { r.date to it }
@@ -173,7 +173,7 @@ private fun sleepDurationReading(record: JSONObject) =
     var days by rememberSaveable{mutableIntStateOf(7)}
     InsightWindow(days,listOf(1,7,30)){days=it}
     var refresh by remember {mutableIntStateOf(0)}
-    InsightRead(listOf(day,days,zone,refresh),{store.diet(day,days,zone)},revision){r->
+    InsightRead(Triple(day,days,zone),{store.diet(day,days,zone)},revision + refresh){r->
         val wellness=r.getJSONObject("wellness")
         val curr=wellness.getJSONObject("current");val nutrients=curr.getJSONObject("nutrients")
         val weight=r.optJSONObject("weight")

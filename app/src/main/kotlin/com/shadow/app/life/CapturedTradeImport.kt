@@ -135,7 +135,7 @@ internal fun InvestmentEvidence.capturedTradeImport(confirmedDate: LocalDate? = 
         val direction = when (cells["方向"]) {
             "买", "买入", "证券买入" -> "买入"
             "卖", "卖出", "证券卖出" -> "卖出"
-            else -> throw IllegalArgumentException("第 ${index + 1} 行缺少买卖方向。")
+            else -> throw IllegalArgumentException("第 ${index + 1} 行的方向无法录入，请点「选择录入行」跳过该行。")
         }
         val timestamp = tradeDate.atTime(LocalTime.parse(time.padStart(8, '0'))).atOffset(ZoneOffset.ofHours(8))
         JSONObject().put("name", cells["名称"]).put("code", cells["代码"]?.substringBefore('.'))

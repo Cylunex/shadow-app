@@ -116,9 +116,11 @@ internal class InvestmentDraftStore(private val app: ShadowApp, private val owne
     suspend fun persist(version: String?, pages: InvestmentPages) = lock.withLock {
         checkVersion(version)
         require(pages.evidence.scene == scene)
-        val encoded = JSONObject().put("version", UUID.randomUUID().toString()).put("source", pages.source().toString()).toString()
+        val newVersion = UUID.randomUUID().toString()
+        val encoded = JSONObject().put("version", newVersion).put("source", pages.source().toString()).toString()
         val sealed = crypto.encryptLocal(owner.accountId, owner.subjectId, key, encoded)
         check(prefs.edit().putString(key, sealed).commit()) { "草稿未能保存到本机。" }
+        newVersion
     }
 
     suspend fun finish(version: String?, action: suspend () -> Unit) = lock.withLock {

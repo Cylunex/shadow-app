@@ -169,7 +169,10 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                     loaded++
                 }
             }
-            if (scanned == 6 && next != null && loaded < depth) loaded = depth
+            if (scanned == 6 && next != null && loaded < depth) {
+                if (!found) rows = emptyList()
+                loaded = depth
+            }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {

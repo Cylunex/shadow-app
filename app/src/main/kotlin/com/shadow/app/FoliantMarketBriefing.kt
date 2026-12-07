@@ -48,15 +48,18 @@ private fun JSONObject.quotePercent(): String {
     var section by rememberSaveable { mutableStateOf("指数") }
     val holder = rememberSaveableStateHolder()
     FoliantReadPage("market-briefing", read, onDenied, pullRefreshLabel = "刷新市场晨报", revision = revision) { data, _, _ ->
+        val hasQuotes = remember(data) {
+            listOf("indices", "sectors_up", "sectors_down", "candidates").any { data.quoteRows(it).isNotEmpty() }
+        }
         val stamp = remember(data) {
-            val seconds = data.optLong("saved_at", Long.MIN_VALUE)
-            if (seconds == Long.MIN_VALUE) null else runCatching { briefingStamp.format(Instant.ofEpochSecond(seconds)) }.getOrNull()
+            val seconds = data.optLong("saved_at")
+            if (seconds <= 0) null else runCatching { briefingStamp.format(Instant.ofEpochSecond(seconds)) }.getOrNull()
         }
         holder.SaveableStateProvider(section) {
             LazyColumn(state = rememberLazyListState(), modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (stamp != null) {
-                    item {
+                if (hasQuotes) {
+                    if (stamp != null) item {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val muted = MaterialTheme.colorScheme.onSurfaceVariant
                             Text("保存时间 · 北京时间", Modifier.alignByBaseline(), color = muted, style = MaterialTheme.typography.labelMedium)
