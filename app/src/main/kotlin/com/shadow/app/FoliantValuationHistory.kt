@@ -85,7 +85,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun FoliantPerformanceView(read: suspend (String, String) -> JSONObject, onDenied: (ApiFailure) -> Unit,
-    onBack: (() -> Unit)? = null) {
+    onBack: (() -> Unit)? = null, revision: Int = 0) {
     var days by rememberSaveable { mutableIntStateOf(30) }
     var series by rememberSaveable { mutableStateOf("市值") }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
@@ -93,7 +93,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
     BackHandler(selected != null) { selected = null }
     val scroll = key(selected != null) { TopAppBarDefaults.pinnedScrollBehavior() }
     Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
-        FoliantReadPage("snapshots", read, onDenied, pullRefreshLabel = "刷新估值", header = { refresh, canRefresh ->
+        FoliantReadPage("snapshots", read, onDenied, pullRefreshLabel = "刷新估值", revision = revision, header = { refresh, canRefresh ->
             val back = if (selected != null) { { selected = null } } else onBack
             InvestmentTopBar(back, title = if (selected != null) "单日估值" else "估值走势",
                 backLabel = if (selected != null) "返回估值历史" else "返回", scrollBehavior = scroll,

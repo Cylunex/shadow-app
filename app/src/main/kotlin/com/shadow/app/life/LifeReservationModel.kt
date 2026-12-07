@@ -39,6 +39,8 @@ internal class ReservationModel(application: Application, private val saved: Sav
         private set
     var foreignFare by mutableStateOf(false)
         private set
+    var canVoid by mutableStateOf(false)
+        private set
     val voiding get() = draft?.has("voidReason") == true
     private fun nextId() = journalCommandId(UUID.randomUUID().toString()).also { saved["command"] = it }
     private fun rememberDraft(value: JSONObject) { draft = value; saved["draft"] = value.toString(); error = null }
@@ -63,7 +65,7 @@ internal class ReservationModel(application: Application, private val saved: Sav
                     account.generation != saved.get<Long>("generation")) {
                     statusJob?.cancel()
                     verification?.cancel()
-                    owner = null; record = null; receipt = null; verified = false; ready = false
+                    owner = null; record = null; receipt = null; verified = false; ready = false; canVoid = false
                     error("生活账号已切换，请从当前账号重新打开。")
                 }
                 owner = account
@@ -82,6 +84,13 @@ internal class ReservationModel(application: Application, private val saved: Sav
                 if (initialId == null) {
                     foreignFare = try {
                         readLifeApi(app, account, "/api/capabilities/travel.add_reservation") { reservationSupportsForeignFare(it.readLifeJson()) }
+                    } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { false }
+                }
+                if (record?.row != null && record?.canEdit == true) {
+                    canVoid = try {
+                        readLifeApi(app, account, "/api/capabilities/$VOID_RESERVATION") {
+                            it.readLifeJson().optString("name") == VOID_RESERVATION
+                        }
                     } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { false }
                 }
             } catch (cancel: CancellationException) { throw cancel }
@@ -104,7 +113,7 @@ internal class ReservationModel(application: Application, private val saved: Sav
     fun edit(cancelled: Boolean, forVoid: Boolean = false) {
         val account = owner ?: return
         val current = record ?: return
-        if (!current.canEdit || (forVoid && current.row == null)) return
+        if (!current.canEdit || forVoid && (current.row == null || !canVoid)) return
         saved["base"] = current.json().toString()
         val value = if (forVoid) JSONObject().put("voidReason","") else current.form()
         saved["initialDraft"] = value.toString()

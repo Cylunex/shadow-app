@@ -154,11 +154,12 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = record) { Text("记一餐") }
             if (onQuick != null) {
+                FilledTonalButton(onClick = { onQuick(LifeQuickAction.MealTemplates) }) { Text("按模板记录") }
                 var expanded by remember { mutableStateOf(false) }
                 Box {
                     TextButton(onClick = { expanded = true }) { Text("更多饮食功能") }
                     DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-                        for (action in listOf(LifeQuickAction.MealTemplates, LifeQuickAction.Kitchen, LifeQuickAction.Dining)) {
+                        for (action in listOf(LifeQuickAction.Kitchen, LifeQuickAction.Dining)) {
                             DropdownMenuItem(text = { Text(action.title) }, onClick = { expanded = false; onQuick(action) })
                         }
                     }
@@ -208,7 +209,8 @@ internal fun LazyListScope.mealList(state: LifeJournalState, onRefresh: () -> Un
 
 internal fun LazyListScope.mealDetail(meal: JournalMeal, date: LocalDate, onDiscuss: ((ResourceRef, String) -> Unit)?,
     onEdit: (() -> Unit)? = null, onManage: (() -> Unit)? = null, onVoid:(()->Unit)?=null, onDiet:(()->Unit)?=null,
-    photoScope: Long? = null, photoPreview: (suspend (String, Int) -> android.graphics.Bitmap)? = null) {
+    photoScope: Long? = null, photoPreview: (suspend (String, Int) -> android.graphics.Bitmap)? = null,
+    onTemplate: (() -> Unit)? = null) {
     val label = mealLabels[meal.mealType] ?: "餐食"
     item {
         val info = listOfNotNull(date.format(calendarDate),meal.snapshot?.recordedTime()).joinToString(" · ")
@@ -237,6 +239,7 @@ internal fun LazyListScope.mealDetail(meal: JournalMeal, date: LocalDate, onDisc
         onEdit?.let { Triple(Mark.Quick, "更正餐别或备注", it) },
         onDiet?.let { Triple(Mark.Health, "这餐的营养复盘", it) },
         onManage?.let { Triple(Mark.Meal, "菜品、营养与付款", it) },
+        onTemplate?.let { Triple(Mark.Meal, "存为餐食模板", it) },
     )
     if (actions.isNotEmpty()) item {
         ShadowCard(padding = 12.dp) {

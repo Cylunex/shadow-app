@@ -110,6 +110,7 @@ private class TravelMapMemory {
         }
     }
     val route = memory.roads.getOrNull(memory.roadIndex)
+    val selectPin: (TravelPin) -> Unit = { pin -> offlineState.selectedKey = "${pin.kind}/${pin.id}" }
     var loaded by remember(provider) { mutableStateOf(false) }
     val unavailable = { issue = "${provider.label}暂时不可用，已返回离线地图。"; choice = TravelProvider.Offline.name }
     fun chooseProvider(name: String) {
@@ -119,8 +120,8 @@ private class TravelMapMemory {
     }
     val onlineView = when (provider) {
         TravelProvider.Offline -> null
-        TravelProvider.Google -> rememberGoogleTravelMap(memory, viewport, focus, filtered, satellite, route, onPin, onPoint, { loaded = true }, unavailable)
-        TravelProvider.Amap -> rememberAmapTravelMap(memory, viewport, focus, filtered, satellite, onPin, onPoint, { loaded = true }, unavailable,
+        TravelProvider.Google -> rememberGoogleTravelMap(memory, viewport, focus, filtered, satellite, route, selectPin, onPoint, { loaded = true }, unavailable)
+        TravelProvider.Amap -> rememberAmapTravelMap(memory, viewport, focus, filtered, satellite, selectPin, onPoint, { loaded = true }, unavailable,
             onInvalidCoordinate = { issue = "无法核对这个坐标，请换一个位置长按。" })
     }
     LaunchedEffect(provider, loaded) {
@@ -200,6 +201,9 @@ private class TravelMapMemory {
                         update = { it.mount(view, fullScreen) }, onRelease = { it.removeAllViews() })
                 }
                 if (!loaded) Text("正在加载${provider.label}")
+                filtered.pins.firstOrNull { "${it.kind}/${it.id}" == offlineState.selectedKey }?.let { pin ->
+                    TextButton(onClick = { onPin(pin) }) { Text("查看 · ${pin.title}") }
+                }
                 if (onPoint != null && loaded) Text("长按地图收藏该坐标。", style = MaterialTheme.typography.bodySmall)
                 if (provider == TravelProvider.Google && loaded && sections.isNotEmpty()) {
                     if (filtered.plans.any { it.size > 2 }) ShadowFilterChip(split, { selectSection(0); split = !split },

@@ -12,7 +12,12 @@ import java.net.ServerSocket
 import java.net.SocketException
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -59,6 +64,34 @@ class LifeAssistantTest {
         assertEquals("money_example", AssistantRun(r,t,"running").page(pages.single(),sub).operations.single().targets().single().id)
         assertThrows(IllegalStateException::class.java) {
             "event: run.page\nid: 3\ndata: $item\n\n".byteInputStream().readRunPages {}
+        }
+    }
+    @Test fun cancellingAStreamClosesTheSocketWhileItWaitsForTheNextFrame() {
+        val app = RuntimeEnvironment.getApplication() as ShadowApp
+        ServerSocket(0, 8, InetAddress.getByName("127.0.0.1")).use { server ->
+            val owner = testLifeSession(app, "assistant-stream").copy(apiBase = "http://127.0.0.1:${server.localPort}")
+            app.sessions.save(owner)
+            val disconnected = CountDownLatch(1)
+            val item = page(committed(owner.subjectId))
+            val worker = thread(isDaemon = true) {
+                server.accept().use { socket ->
+                    socket.soTimeout = 5_000
+                    val input = socket.getInputStream().bufferedReader()
+                    while (!input.readLine().isNullOrEmpty()) Unit
+                    val headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 1000000\r\n\r\n"
+                    val frame = "event: run.page\nid: 1\ndata: $item\n\n"
+                    socket.getOutputStream().apply { write((headers + frame).toByteArray()); flush() }
+                    if (input.read() == -1) disconnected.countDown()
+                }
+            }
+            try {
+                val first = runBlocking { withTimeout(6_000) { assistantRunPages(app, owner, r, 0).first() } }
+                assertEquals(1, first.getInt("next_after"))
+                assertTrue("The idle connection should close well before its read timeout", disconnected.await(3, TimeUnit.SECONDS))
+            } finally {
+                server.close()
+                worker.join(5_500)
+            }
         }
     }
     @Test fun foundationEditsRetainEvidenceAndProtectLeaseRevisionAndLearning(){

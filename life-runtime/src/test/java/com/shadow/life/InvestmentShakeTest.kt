@@ -45,6 +45,14 @@ class InvestmentShakeTest {
         assertEquals(2,snapshot.rows.size)
     }
 
+    @Test fun capturedTradePreservesASpecialTransactionForReview() {
+        val page = row(10, "历史成交") + row(42, "证券代码", "方向", "成交价", "成交股数") +
+            row(75, "600001", "证券买入", "13", "100") + row(112, "204001", "国债逆回购", "1.5", "10")
+        val snapshot = requireNotNull(investmentSnapshot(InvestmentScene.Trades.pkg, page))
+        val evidence = InvestmentEvidence.from(snapshot.json().toString(), "2026-12-07")
+        assertEquals(listOf("证券买入", "国债逆回购"), evidence.rows.map { it[1] })
+    }
+
     @Test fun compactHexinTradesReadNativeStackedCellsWithoutBorrowingFromTheNextRow() {
         val scene = InvestmentScene.Trades
         val title = row(221, "当日成交", "历史成交")

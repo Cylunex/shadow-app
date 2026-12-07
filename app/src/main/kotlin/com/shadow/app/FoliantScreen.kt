@@ -197,14 +197,16 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
     val argument = Uri.decode(route.substringAfter('/', ""))
     val scope = rememberCoroutineScope()
     var handling by remember { mutableStateOf(false) }
-    var selectedOccurrence by remember { mutableStateOf<FundOccurrenceSelection?>(null) }
+    var selectedOccurrence by rememberSaveable(start, stateSaver = fundSelectionSaver) { mutableStateOf<FundOccurrenceSelection?>(null) }
     var receiptError by remember { mutableStateOf<String?>(null) }
     var receiptNotice by remember(route) { mutableStateOf<String?>(null) }
     var combinedAttempt by remember { mutableIntStateOf(0) }
     var combinedError by remember { mutableStateOf<String?>(null) }
+    var combinedLoading by remember { mutableStateOf(false) }
     val combinedAvailable = reader.features?.contains(COMBINED_ASSET_VIEW) == true
     LaunchedEffect(kind, combinedAvailable, revision, combinedAttempt) {
         if (kind != "overview" || !combinedAvailable) return@LaunchedEffect
+        combinedLoading = true
         combinedError = null
         try { data[COMBINED_ASSET_PATH] = reader.read(COMBINED_ASSET_PATH, "") }
         catch (cancel: CancellationException) { throw cancel }
@@ -212,6 +214,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
             if (denied.status == 401) { data.clear(); onDenied(denied) }
             else combinedError = denied.message
         } catch (_: Exception) { combinedError = "暂时无法读取合并资产。" }
+        finally { combinedLoading = false }
     }
     fun finishOccurrence(message: String) {
         selectedOccurrence = null
@@ -263,6 +266,13 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
             close = { selectedOccurrence = null; receiptError = null }, submit = ::submitOccurrence)
     }
     fun navigate(path: String) { if (stack.last() != path) stack = stack + path }
+    fun openObservedStock(raw: String) {
+        val code = raw.substringBefore('.')
+        val holding = data["portfolio"]?.folioRows("holdings")?.firstOrNull {
+            it.folioText("code")?.substringBefore('.') == code
+        }?.folioText("code")
+        navigate(if (holding != null) "stock/${Uri.encode(holding)}" else "trades/${Uri.encode(code)}")
+    }
     fun selectPage(page: String) { stack = if (page == "overview") listOf(page) else listOf("overview", page) }
     fun back() { if (stack.size > 1) stack = stack.dropLast(1) else onExit() }
     BackHandler { back() }
@@ -300,6 +310,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
         "plan" -> "定投详情"
         "intraday" -> "盘中观察"
         "market" -> "市场晨报"
+        "cash" -> "现金余额"
         else -> "投资账本"
     }
     val subtitle = when (kind) {
@@ -337,8 +348,10 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                             ShadowEmptyState(Mark.Investment, "这条成交的编号无效。")
                         }
                     }
-                    "snapshots" -> FoliantPerformanceView(reader::read, onDenied, goBack)
-                    "market" -> FoliantMarketBriefingView(reader::read, onDenied)
+                    "snapshots" -> FoliantPerformanceView(reader::read, onDenied, goBack, revision)
+                    "market" -> FoliantMarketBriefingView(reader::read, onDenied, revision, ::openObservedStock)
+                    "cash" -> FoliantReadPage(COMBINED_ASSET_PATH, reader::read, onDenied, revision = revision,
+                        pullRefreshLabel = "刷新现金余额") { result, _, _ -> CombinedCashDetail(result) }
                     else -> {
                         val endpoint = when (kind) {
                             "fund-history" -> "funds/$argument/history"
@@ -357,13 +370,16 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                             "intraday" -> "刷新盘中观察"
                             else -> null
                         }
-                        FoliantDataset(endpoint, data, loadedRevisions, reader::read, onDenied, refreshLabel, revision) { result, refresh, canRefresh ->
+                        FoliantDataset(endpoint, data, loadedRevisions, reader::read, onDenied, refreshLabel, revision,
+                            additionalLoading = kind == "overview" && combinedLoading,
+                            onRefresh = { if (kind == "overview" && combinedAvailable) combinedAttempt++ }) { result, refresh, canRefresh ->
                             when (kind) {
                                 "overview" -> PortfolioOverview(result, available.keys, ::selectPage,
                                     { symbol -> navigate("stock/" + Uri.encode(symbol)) }, onDisconnect,
                                     combined = if (combinedAvailable) ({
                                         CombinedAssetsCard(data[COMBINED_ASSET_PATH], combinedError, openStocks = { selectPage("stocks") },
-                                            openFunds = if ("funds" in available) ({ selectPage("funds") }) else null) { combinedAttempt++ }
+                                            openFunds = if ("funds" in available) ({ selectPage("funds") }) else null,
+                                            openCash = { navigate("cash") }) { combinedAttempt++ }
                                     }) else null)
                                 "stocks", "stock", "funds", "fund" -> HoldingPages(kind, argument, result, refresh, ::navigate, ::back, canRefresh)
                                 "fund-history" -> FundHistoryPage(result, argument)
@@ -373,7 +389,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                                         receiptError = null
                                         selectedOccurrence = it
                                     }) else null)
-                                "intraday" -> IntradayPage(result)
+                                "intraday" -> IntradayPage(result, ::openObservedStock)
                             }
                         }
                     }
@@ -385,6 +401,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
 
 @Composable private fun FoliantDataset(path: String, cache: MutableMap<String, JSONObject>, loadedRevisions: MutableMap<String, Int>, read: FoliantRead,
     onDenied: (ApiFailure) -> Unit, refreshLabel: String?, revision: Int,
+    additionalLoading: Boolean = false, onRefresh: () -> Unit = {},
     body: @Composable (JSONObject, () -> Unit, Boolean) -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(cache[path] == null) }
@@ -408,9 +425,10 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
         finally { loading = false }
     }
     val refresh: () -> Unit = {
-        if (!loading) {
+        if (!loading && !additionalLoading) {
             loading = true
             attempt++
+            onRefresh()
         }
     }
     Column {
@@ -431,7 +449,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
         }
         cache[path]?.let { result ->
             val current = !loading && loadedRevisions[path] == revision
-            if (refreshLabel != null) ShadowRefresh(loading, refresh, refreshLabel, Modifier.fillMaxSize()) { body(result, refresh, current) }
+            if (refreshLabel != null) ShadowRefresh(loading || additionalLoading, refresh, refreshLabel, Modifier.fillMaxSize()) { body(result, refresh, current) }
             else body(result, refresh, current)
         }
     }

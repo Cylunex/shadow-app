@@ -18,7 +18,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import org.json.JSONObject
 import java.util.UUID
 
 sealed interface Destination {
@@ -64,7 +67,8 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
     val investmentOrigin: Destination = Destination.Ecosystem, val chatOrigin: Destination = Destination.Conversations, val settingsOrigin: Destination = Destination.Ecosystem, val libraryIncomingText: String? = null, val systemShare: Boolean = false,
     val confirmingDraftRemoval: Boolean = false, val resourceDrafts: Map<String, ResourceDraft> = emptyMap(),
     val sharedResource: ResourceDraft? = null, val libraryOrigin: Destination = Destination.Profile,
-    val replyWait: ReplyWait? = null, val messageContextOrigin: Destination = Destination.Search)
+    val replyWait: ReplyWait? = null, val messageContextOrigin: Destination = Destination.Search,
+    val artifactOrigin: Destination = Destination.WorkDetail)
 
 class BotViewModel(application: Application, private val savedNavigation: SavedStateHandle = SavedStateHandle()) : AndroidViewModel(application) {
     private val lifeResultKey = "life.workspace.return"
@@ -108,6 +112,49 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     private var spokenText: String? = null
     private var dictationEntry: String? = null
     private var dictationServer: String? = null
+    private val novelProgressLock = Mutex()
+
+    private fun novelProgressKey(directory: ProjectDirectory, book: ResourceRef): String? {
+        if (mutable.value.bot.projectDirectory != directory || mutable.value.bot.needsLogin ||
+            "novelReader" !in mutable.value.bot.capabilities) return null
+        val session = attachedSession ?: return null
+        val identity = session.oidc?.let { "${it.issuer}\u0000${it.subject}" } ?: session.gateway?.accountId ?: session.id
+        return java.security.MessageDigest.getInstance("SHA-256")
+            .digest(listOf(session.baseUrl, identity, book.id).joinToString("\u0000").toByteArray())
+            .joinToString("") { "%02x".format(it) }
+    }
+
+    internal suspend fun novelPosition(directory: ProjectDirectory, book: ResourceRef): NovelReadingPosition? {
+        val key = novelProgressKey(directory, book) ?: return null
+        val value = novelProgressLock.withLock {
+            withContext(Dispatchers.IO) {
+                runCatching { store.readPrivate("novel-progress")?.let(::JSONObject)?.optJSONObject(key)
+                    ?.let(NovelReadingPosition::read) }.getOrNull()
+            }
+        }
+        return value.takeIf { key == novelProgressKey(directory, book) }
+    }
+
+    internal fun saveNovelPosition(directory: ProjectDirectory, book: ResourceRef, position: NovelReadingPosition) {
+        val key = novelProgressKey(directory, book) ?: return
+        viewModelScope.launch {
+            novelProgressLock.withLock {
+                if (key != novelProgressKey(directory, book)) return@withLock
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val all = store.readPrivate("novel-progress")?.let(::JSONObject) ?: JSONObject()
+                        val next = position.json()
+                        if (all.optJSONObject(key)?.toString() == next.toString()) return@runCatching
+                        all.remove(key)
+                        val oldKeys = all.keys().asSequence().toList()
+                        for (old in oldKeys.take((oldKeys.size - 127).coerceAtLeast(0))) all.remove(old)
+                        all.put(key, next)
+                        store.writePrivate("novel-progress", all.toString())
+                    }
+                }
+            }
+        }
+    }
     internal suspend fun novelContents(directory: ProjectDirectory, book: ResourceRef, version: String?, offset: Int): com.shadow.bot.NovelContents {
         val repo = checkNotNull(repository)
         return repo.novelContents(directory, book, version, offset).also { check(repo === repository && !mutable.value.connecting) }
@@ -424,14 +471,14 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         personaExportTarget = null
         runCatching { stopSpeaking() }
     }
-    private fun restoreConnection(coldStart: Boolean = false, cleanupIncomplete: Boolean = false) {
+    private fun restoreConnection(coldStart: Boolean = false, cleanupIncomplete: Boolean = false, reconnecting: Boolean = false) {
         try {
             val saved = store.read()
             val session = saved.session
             if (session == null || session.usesShadowAccount() && !session.belongsTo(getApplication<Application>().shadowAccount())) {
                 clearAttachedConnection()
                 mutable.value = ScreenState()
-            } else attach(saved, coldStart)
+            } else attach(saved, coldStart, reconnecting)
             if (cleanupIncomplete) mutable.value = mutable.value.copy(notice = "当前连接已保存，部分旧缓存未能清理。")
             if (coldStart) runCatching { store.pruneDraftFiles() }
         } catch (_: Exception) {
@@ -439,11 +486,18 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             mutable.value = ScreenState(destination = Destination.Settings, storageError = true, notice = "无法读取已保存的连接。请点刷新重新读取本机资料。")
         }
     }
-    private fun attach(saved: SavedState, coldStart: Boolean) {
+    private fun attach(saved: SavedState, coldStart: Boolean, reconnecting: Boolean) {
         stopSpeaking()
         val session = requireNotNull(saved.session)
         val api = authenticatedApi(getApplication(), store, session)
         val keepShare = attachedSession?.canKeepData(session) != false
+        val previous = mutable.value
+        val sameOwner = reconnecting && attachedSession?.let {
+            runCatching { it.onShadowLosnaBase(session.baseUrl).canKeepData(session) }.getOrDefault(false)
+        } == true
+        val keepPage = sameOwner || reconnecting && (previous.destination.isHomeTab ||
+            previous.destination in setOf(Destination.Library, Destination.Investments, Destination.Settings) ||
+            previous.destination is Destination.InvestmentTrade || previous.destination is Destination.InvestmentHolding)
         runCatching { BackgroundChecks.bind(getApplication(), attachedSession, session, coldStart) }
         mutable.value.attachmentPreview?.close()
         attachedSession = session
@@ -458,10 +512,30 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         repository?.clearBrowser(close = true); repository?.clearCommitments(close = true)
         repository?.clearGrowth(close = true)
         summaries.clear()
-        val repo = BotRepository(api, store); repository = repo
-        mutable.value = ScreenState(deviceManaged = session.device != null, baseUrl = session.baseUrl, loginName = session.oidc?.name,
+        val restoredPage = when (previous.destination) {
+            Destination.AttachmentPreview -> Destination.Chat
+            Destination.MessageContext -> if (previous.bot.messageContext == null) previous.messageContextOrigin else Destination.MessageContext
+            else -> previous.destination
+        }
+        val restoreWork = sameOwner && restoredPage in setOf(Destination.WorkDetail, Destination.ArtifactPreview)
+        val repo = BotRepository(api, store, previous.bot.selected.takeIf { sameOwner },
+            previous.viewedWorkId.takeIf { restoreWork },
+            previous.viewedArtifactId.takeIf { restoreWork && restoredPage == Destination.ArtifactPreview })
+        repository = repo
+        mutable.value = ScreenState(bot = repo.state.value, deviceManaged = session.device != null, baseUrl = session.baseUrl, loginName = session.oidc?.name,
             directGateway = session.gateway != null, shadowAssistant = session.usesShadowAccount(),
-            destination = if (coldStart) Destination.Ecosystem else Destination.Conversations,
+            destination = if (keepPage) restoredPage else if (coldStart) Destination.Ecosystem else Destination.Conversations,
+            connecting = reconnecting,
+            viewedWorkId = previous.viewedWorkId.takeIf { sameOwner }, viewedArtifactId = previous.viewedArtifactId.takeIf { sameOwner },
+            workOrigin = if (sameOwner) previous.workOrigin else Destination.Progress,
+            artifactOrigin = if (sameOwner) previous.artifactOrigin else Destination.WorkDetail,
+            messageContextOrigin = if (sameOwner) previous.messageContextOrigin else Destination.Search,
+            persona = previous.persona.takeIf { sameOwner }, personaDraft = previous.personaDraft.takeIf { sameOwner },
+            investmentOrigin = if (keepPage) previous.investmentOrigin else Destination.Ecosystem,
+            chatOrigin = if (sameOwner) previous.chatOrigin else Destination.Conversations,
+            settingsOrigin = if (keepPage) previous.settingsOrigin else Destination.Ecosystem,
+            libraryOrigin = if (sameOwner || previous.libraryOrigin.isHomeTab) previous.libraryOrigin else Destination.Profile,
+            libraryIncomingText = previous.libraryIncomingText.takeIf { keepShare },
             sharedText = mutable.value.sharedText.takeIf { keepShare }, sharedUris = if (keepShare) mutable.value.sharedUris else emptyList(),
             sharedResource = mutable.value.sharedResource.takeIf { keepShare }, resourceDrafts = saved.resourceDrafts,
             systemShare = keepShare && mutable.value.systemShare,
@@ -481,7 +555,22 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             mutable.value = current.copy(replyWait = waiting,
                 attachmentPreview = current.attachmentPreview?.takeIf { !bot.needsLogin && visibleAttachment(current, it.attachment.id, bot.selected) })
         } }
-        viewModelScope.launch { repo.refresh() }
+        val epoch = navigationEpoch
+        viewModelScope.launch {
+            repo.refresh()
+            if (!sameOwner || repository !== repo || epoch != navigationEpoch || !repo.state.value.connected ||
+                repo.state.value.offline || repo.state.value.needsLogin) return@launch
+            when (mutable.value.destination) {
+                Destination.Persona -> if (mutable.value.persona == null) loadPersona()
+                Destination.Progress -> openWorks()
+                Destination.Memories -> searchMemories(previous.bot.memoryBrowser.query, previous.bot.memoryBrowser.kind)
+                Destination.Browser -> openBrowser()
+                Destination.Commitments -> openCommitments()
+                Destination.Growth -> openGrowth()
+                Destination.MessageContext -> previous.bot.messageContext?.anchor?.let { repo.openMessageContext(it) }
+                else -> Unit
+            }
+        }
         startPolling()
     }
 
@@ -509,10 +598,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                     val keepData = migrated?.canKeepData(next) == true
                     runCatching { store.cleanConnectionFiles(app.cacheDir, changedAccount = !keepData) }.getOrDefault(false)
                 }
-                val current = mutable.value
-                restoreConnection(coldStart = true, cleanupIncomplete = !cleaned)
-                mutable.value = mutable.value.copy(destination = current.destination, investmentOrigin = current.investmentOrigin,
-                    chatOrigin = current.chatOrigin, settingsOrigin = current.settingsOrigin, libraryOrigin = current.libraryOrigin)
+                restoreConnection(coldStart = true, cleanupIncomplete = !cleaned, reconnecting = true)
             } catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) {
                 mutable.value = mutable.value.copy(notice = error.message ?: "暂时无法用 Shadow 登录连接助手。")
@@ -733,15 +819,18 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     }
     fun enterAssistant(prompt: String? = null) {
         val current = mutable.value
-        if (current.connecting) return
+        if (current.connecting) {
+            if (prompt == null) navigate(Destination.Conversations)
+            return
+        }
         if (current.directGateway && current.bot.connected && "chat" !in current.bot.capabilities) {
             if (prompt == null) navigate(Destination.Conversations) else canDiscuss()
             return
         }
         val single = current.bot.roles.filterNot { it.archived }.singleOrNull()
         if (prompt != null) discussInAssistant(prompt)
-        if (single != null && current.bot.connected && !current.bot.needsLogin) open(single, current.destination)
-        else if (prompt == null) navigate(Destination.Conversations)
+        else if (single != null && current.bot.connected && !current.bot.needsLogin) open(single, current.destination)
+        else navigate(Destination.Conversations)
         connectShadowAssistant()
     }
 
@@ -749,6 +838,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
 
     private fun open(role: BotRole, origin: Destination) {
         if (mutable.value.connecting) return
+        val repo = repository ?: return
         val shared = mutable.value.sharedText
         val card = mutable.value.sharedResource
         val sharedUris = mutable.value.sharedUris
@@ -767,10 +857,17 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 if (!saveDrafts(mutable.value.copy(drafts = mutable.value.drafts + (role.id to draft), sharedText = null, systemShare = false))) return
             } catch (error: IllegalArgumentException) { mutable.value = mutable.value.copy(notice = error.message); return }
         }
-        mutable.value = mutable.value.copy(chatOrigin = origin)
-        navigate(Destination.Chat)
-        if (sharedUris.isNotEmpty()) { mutable.value = mutable.value.copy(sharedUris = emptyList()); addAttachments(sharedUris.map(Uri::parse), role.id) }
-        viewModelScope.launch { repository?.select(role.id) }
+        val epoch = ++navigationEpoch
+        viewModelScope.launch {
+            repo.select(role.id, stillRequested = { repository === repo && navigationEpoch == epoch && !mutable.value.connecting }) {
+                mutable.value = mutable.value.copy(bot = repo.state.value, chatOrigin = origin)
+                navigate(Destination.Chat)
+                if (sharedUris.isNotEmpty()) {
+                    mutable.value = mutable.value.copy(sharedUris = emptyList())
+                    addAttachments(sharedUris.map(Uri::parse), role.id)
+                }
+            }
+        }
     }
     fun receiveShare(text: String) {
         mutable.value = mutable.value.copy(sharedText = text, sharedResource = null, systemShare = true, notice = null)
@@ -780,7 +877,13 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         if (mutable.value.connecting || text.isBlank() || !canDiscuss()) return
         if (text.length > 4000) { shareError("每次可带入 4000 字，请缩短这条资料后再试。"); return }
         mutable.value = mutable.value.copy(sharedText = text, sharedUris = emptyList(), sharedResource = null, systemShare = false)
-        navigate(Destination.Conversations)
+        val current = mutable.value
+        val single = current.bot.roles.filterNot { it.archived }.singleOrNull()
+        if (single != null && current.bot.connected && !current.bot.needsLogin) {
+            val origin = if (current.destination == Destination.Library && current.libraryOrigin == Destination.Chat ||
+                current.destination == Destination.Chat) current.chatOrigin else current.destination
+            open(single, origin)
+        } else navigate(Destination.Conversations)
     }
     private fun canDiscuss(): Boolean {
         val state = mutable.value
@@ -816,6 +919,10 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         navigate(Destination.Conversations)
     }
     fun shareError(message: String) { mutable.value = mutable.value.copy(notice = message) }
+    internal fun dismissNotice(message: String) {
+        if (mutable.value.notice == message) mutable.value = mutable.value.copy(notice = null)
+        else if (mutable.value.notice == null) repository?.dismissError(message)
+    }
     fun dismissShare() { mutable.value = mutable.value.copy(sharedText = null, sharedUris = emptyList(), sharedResource = null, systemShare = false) }
     internal val overviewSessionKey get() = attachedSession?.id.orEmpty()
     internal suspend fun overviewWorks(query: String) = checkNotNull(repository).overviewWorks(query)
@@ -857,9 +964,16 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     }
     fun previewArtifact(id: String) {
         if (mutable.value.connecting) return
-        mutable.value = mutable.value.copy(viewedArtifactId = id)
+        mutable.value = mutable.value.copy(viewedArtifactId = id, artifactOrigin = Destination.WorkDetail)
         navigate(Destination.ArtifactPreview)
         viewModelScope.launch { repository?.previewArtifact(id) }
+    }
+    internal fun reloadWorkDetail() {
+        val current = mutable.value
+        val work = current.viewedWorkId ?: return
+        val artifact = if (current.destination == Destination.ArtifactPreview) current.viewedArtifactId ?: return else null
+        val repo = repository ?: return
+        load { repo.openWork(work, artifact) }
     }
     fun workDraft(value: String) {
         val id = mutable.value.bot.workDetail?.work?.id ?: return
@@ -872,7 +986,8 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         viewModelScope.launch {
             val preview = repo.openMessageArtifact(message) ?: return@launch
             if (repository === repo && epoch == navigationEpoch && mutable.value.destination == Destination.Chat) {
-                mutable.value = mutable.value.copy(viewedWorkId = preview.workId, viewedArtifactId = preview.id, workOrigin = Destination.Chat)
+                mutable.value = mutable.value.copy(viewedWorkId = preview.workId, viewedArtifactId = preview.id,
+                    workOrigin = Destination.Chat, artifactOrigin = Destination.Chat)
                 navigate(Destination.ArtifactPreview)
             }
         }
@@ -891,13 +1006,14 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     fun navigate(destination: Destination) {
         navigationEpoch++
         stopSpeaking()
-        if (mutable.value.connecting) return
         val current = mutable.value
         // Saving a reference keeps the underlying conversation and resource context open.
         if (destination == Destination.Library) {
             if (current.destination != Destination.Library) {
                 if (!current.systemShare) dismissShare()
-                mutable.value = mutable.value.copy(destination = Destination.Library, libraryOrigin = current.destination,
+                val origin = if (current.destination == Destination.Chat && current.chatOrigin == Destination.Library)
+                    current.libraryOrigin else current.destination
+                mutable.value = mutable.value.copy(destination = Destination.Library, libraryOrigin = origin,
                     confirmingDraftRemoval = false, notice = null)
             }
             return
@@ -922,7 +1038,11 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         mutable.value.attachmentPreview?.close()
         mutable.value = mutable.value.copy(destination = destination, confirmingDraftRemoval = false, notice = null, persona = null, personaDraft = null, attachmentPreview = null, attachmentLoading = false)
         if (destination == Destination.Settings && "deviceSessions" in mutable.value.bot.capabilities) loadDevices()
-        if ((destination.isHomeTab || destination == Destination.OverviewSearch) && mutable.value.bot.selected != null) viewModelScope.launch { repository?.select(null) }
+        if ((destination.isHomeTab || destination == Destination.OverviewSearch) && mutable.value.bot.selected != null) {
+            val repo = repository
+            val epoch = navigationEpoch
+            viewModelScope.launch { repo?.select(null, stillRequested = { repository === repo && navigationEpoch == epoch }) }
+        }
         repository?.clearMemories(close = true)
         if (destination == Destination.Memories) searchMemories("", "")
         if (destination == Destination.Progress) openWorks()
@@ -934,7 +1054,16 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         if (destination == Destination.Commitments) openCommitments()
         else if (destination !in listOf(Destination.WorkDetail, Destination.ArtifactPreview)) repository?.clearCommitments(close = true)
         if (destination == Destination.Growth) openGrowth() else repository?.clearGrowth(close = true)
-        if (destination == Destination.Persona) mutable.value.bot.selected?.let { id -> load { val value = repository?.persona(id); mutable.value = mutable.value.copy(persona = value, personaDraft = value) } }
+        if (destination == Destination.Persona) loadPersona()
+    }
+    private fun loadPersona() {
+        val repo = repository ?: return
+        val id = mutable.value.bot.selected ?: return
+        load {
+            val value = repo.persona(id)
+            if (repository === repo && mutable.value.destination == Destination.Persona && mutable.value.bot.selected == id)
+                mutable.value = mutable.value.copy(persona = value, personaDraft = value)
+        }
     }
     fun inspectMemory(id: String) { viewModelScope.launch { repository?.inspectMemory(id) } }
     private fun openBrowser() {

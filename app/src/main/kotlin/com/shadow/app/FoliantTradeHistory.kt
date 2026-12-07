@@ -135,11 +135,13 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
         error = null
         try {
             var found = loaded > 0
-            while (loaded < depth && (loaded == 0 || next != null)) {
+            var scanned = 0
+            while (scanned < 6 && loaded < depth && (loaded == 0 || next != null)) {
                 val cursor = next
                 val path = cursor?.let { "trades?cursor=$it" } ?: "trades"
                 val key = query to path
                 val page = pages[key] ?: readLatest(path, query)
+                scanned++
                 val records = page.getJSONArray("records")
                 val batch = List(records.length()) { index ->
                     val row = records.getJSONObject(index)
@@ -167,6 +169,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                     loaded++
                 }
             }
+            if (scanned == 6 && next != null && loaded < depth) loaded = depth
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
@@ -258,7 +261,10 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                     Text("正在加载更多成交…", style = MaterialTheme.typography.bodySmall)
                 }
                 busy || error != null -> Unit
-                next != null -> OutlinedButton(onClick = { busy = true; depth = loaded + 1 }) { Text("更多成交") }
+                next != null -> {
+                    if (rows.isEmpty()) Text("已读记录中没有匹配的成交。")
+                    OutlinedButton(onClick = { busy = true; depth = loaded + 1 }) { Text("更多成交") }
+                }
                 rows.isEmpty() -> ShadowEmptyState(Mark.Investment,
                     if (query.isBlank() && start == null && direction == TradeDirection.ALL) "暂无成交记录" else "没有匹配的成交记录")
             }
@@ -378,6 +384,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     path: String, read: suspend (String, String) -> JSONObject, onDenied: (ApiFailure) -> Unit,
     header: @Composable (refresh: () -> Unit, canRefresh: Boolean) -> Unit = { _, _ -> },
     pullRefreshLabel: String? = null,
+    revision: Int = 0,
     content: @Composable (JSONObject, refresh: () -> Unit, canRefresh: Boolean) -> Unit,
 ) {
     val currentRead by rememberUpdatedState(read)
@@ -386,7 +393,9 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     var value by remember(path) { mutableStateOf<JSONObject?>(null) }
     var error by remember(path, attempt) { mutableStateOf<String?>(null) }
     var loading by remember(path, attempt) { mutableStateOf(true) }
-    LaunchedEffect(path, attempt) {
+    LaunchedEffect(path, attempt, revision) {
+        loading = true
+        error = null
         try {
             value = currentRead(path, "")
         } catch (cancel: CancellationException) {

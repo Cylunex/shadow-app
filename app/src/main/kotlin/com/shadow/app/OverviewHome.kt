@@ -91,7 +91,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
     val prefs = remember(context) { context.getSharedPreferences("shadow_overview_layout", Context.MODE_PRIVATE) }
     var order by remember(prefs) { mutableStateOf(indicatorOrder(prefs.getString("order", null))) }
     val availableIndicators = if (owner == null) order.filter { it == Indicator.Portfolio } else order
-    val hero = availableIndicators.firstOrNull { readings[it]?.value?.isNotEmpty() == true } ?: availableIndicators.first()
+    val hero = availableIndicators.first()
     fun openLife(route: (ProductSession) -> Intent) {
         if (owner == null) workspace(LifeWorkspacePage.Today) else launch(route(owner))
     }
@@ -200,6 +200,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
         if (!overview.refreshing) pullPending = false
     }
     ShadowRefresh(refreshing, {
+        vm.refresh()
         vm.invalidateRecentRecords()
         pullPending = true
         recentRefresh++
@@ -277,7 +278,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
 
 private fun Reading.displayValue() = when {
     value.isEmpty() -> ""
-    unit == "CNY" || unit == "元" -> "¥" + value
+    unit == "CNY" || unit == "元" -> if (value.startsWith('-')) "-¥" + value.drop(1) else "¥" + value
     else -> listOf(value, unit).filter(String::isNotBlank).joinToString(" ")
 }
 

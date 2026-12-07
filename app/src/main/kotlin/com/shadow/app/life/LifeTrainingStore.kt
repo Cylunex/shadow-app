@@ -7,6 +7,8 @@ import com.shadow.life.ShadowApp
 import org.json.JSONObject
 import java.security.MessageDigest
 
+internal class TrainingDraftConflict : IllegalStateException("另一页面更新了训练草稿，请重新读取。")
+
 internal class TrainingDraftStore(private val app: ShadowApp) {
     private val preferences = app.getSharedPreferences("shadow_training_drafts",0)
     private val cipher = QueueCrypto()
@@ -21,9 +23,8 @@ internal class TrainingDraftStore(private val app: ShadowApp) {
     }
     fun replace(session: ProductSession, slot: String, before: JSONObject?, after: JSONObject?) = synchronized(lock) {
         val current = read(session,slot)
-        check(current?.optString("command") == before?.optString("command") && current?.optLong("version") == before?.optLong("version")) {
-            "另一页面更新了训练草稿，请重新读取。"
-        }
+        if (current?.optString("command") != before?.optString("command") || current?.optLong("version") != before?.optLong("version"))
+            throw TrainingDraftConflict()
         val id = key(session,slot)
         val edit = preferences.edit()
         if (after == null) edit.remove(id) else {

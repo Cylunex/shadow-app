@@ -8,12 +8,20 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONObject
 
 internal class AssistantHttpError(val status: Int): IllegalStateException(when(status) {
@@ -48,17 +56,43 @@ internal suspend fun assistantPost(app: ShadowApp,o: ProductSession,path: String
     } finally { c.disconnect() }
 }
 
+private val assistantStreamClient = OkHttpClient.Builder()
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .readTimeout(12, TimeUnit.SECONDS)
+    .build()
+
 internal fun assistantRunPages(app: ShadowApp, owner: ProductSession, runId: String, after: Int) = callbackFlow {
-    var received = false
-    readLifeApi(app, owner, "/api/runs/${assistantId(runId)}/stream?after=$after&limit=100", readTimeoutMillis = 8_000) { input ->
-        input.readRunPages(checkActive = { coroutineContext.ensureActive() }) { page ->
-            app.checkLifeAccount(owner)
-            received = true
-            trySendBlocking(page).getOrThrow()
+    val path = "/api/runs/${assistantId(runId)}/stream?after=$after&limit=100"
+    val token = withContext(Dispatchers.IO) { app.lifeReadToken(owner) }
+    val call = assistantStreamClient.newCall(Request.Builder().url(owner.apiBase.trimEnd('/') + path)
+        .header("Accept", "text/event-stream").header("Authorization", "Bearer $token").build())
+    val reader = launch(Dispatchers.IO) {
+        try {
+            var received = false
+            call.execute().use { response ->
+                app.checkLifeReadStatus(owner, path, response.code)
+                requireNotNull(response.body).byteStream().readRunPages(checkActive = { ensureActive() }) { page ->
+                    app.checkLifeAccount(owner)
+                    received = true
+                    if (trySendBlocking(page).isFailure) throw CancellationException("Run stream closed")
+                }
+            }
+            if (!received) throw LifeConnectionUnavailable("服务端未返回运行进度。")
+            close()
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (error: Exception) {
+            close(when (error) {
+                is SSLException -> IllegalStateException("无法验证生活服务的安全连接。", error)
+                is IOException -> LifeConnectionUnavailable("读取中断，请检查连接后重试。")
+                else -> error
+            })
         }
     }
-    if (!received) throw LifeConnectionUnavailable("服务端未返回运行进度。")
-    close()
+    awaitClose {
+        call.cancel()
+        reader.cancel()
+    }
 }.buffer(1)
 
 internal fun InputStream.readRunPages(checkActive: () -> Unit = {}, page: (JSONObject) -> Unit) {

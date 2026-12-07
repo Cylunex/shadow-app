@@ -56,4 +56,15 @@ class CapturedTradeImportTest {
         assertEquals("2026-12-03T10:08:02+08:00", payload.getJSONObject(0).getString("trade_time"))
         assertEquals("2026-12-01T10:08:02+08:00", payload.getJSONObject(1).getString("trade_time"))
     }
+
+    @Test fun skipsOnlyExplicitlyExcludedSourceRows() {
+        val source = JSONObject(compact).put("today_trades", true)
+        source.getJSONArray("rows").put(org.json.JSONArray(listOf("逆回购", "10:10:00", "1", "100", "融资", "100")))
+        val evidence = InvestmentEvidence.from(source.toString(), "2026-12-04")
+        assertThrows(IllegalArgumentException::class.java) { evidence.capturedTradeImport() }
+        val selected = evidence.capturedTradeImport(excluded = setOf(1))
+        assertEquals(1, selected.count)
+        assertEquals(2, evidence.rows.size)
+        assertThrows(IllegalArgumentException::class.java) { evidence.capturedTradeImport(excluded = setOf(0, 1)) }
+    }
 }

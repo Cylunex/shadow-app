@@ -53,6 +53,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
 import com.shadow.bot.BotRole
 import com.shadow.bot.supportedBy
@@ -221,12 +222,17 @@ import kotlinx.coroutines.launch
         bot.liveReply == null && pending.isEmpty() && !bot.offline && bot.syncIssue == null
     val messages = bot.messages.asReversed()
     val scope = rememberCoroutineScope()
-    var followingLatest by remember(scroll) { mutableStateOf(scroll.firstVisibleItemIndex == 0 && scroll.firstVisibleItemScrollOffset < 120) }
-    val showJump by remember { derivedStateOf { scroll.firstVisibleItemIndex > 1 || scroll.firstVisibleItemScrollOffset > 120 } }
+    val latestThreshold = with(LocalDensity.current) { 120.dp.roundToPx() }
+    var followingLatest by remember(scroll, latestThreshold) {
+        mutableStateOf(scroll.firstVisibleItemIndex == 0 && scroll.firstVisibleItemScrollOffset < latestThreshold)
+    }
+    val showJump by remember(scroll, latestThreshold) {
+        derivedStateOf { scroll.firstVisibleItemIndex > 1 || scroll.firstVisibleItemScrollOffset > latestThreshold }
+    }
     // Reverse layout anchors existing message keys while newer messages arrive. Only a user's
     // scroll changes follow mode; a snapshot changing the list size cannot pull them out of history.
-    LaunchedEffect(scroll) {
-        snapshotFlow { scroll.isScrollInProgress to (scroll.firstVisibleItemIndex == 0 && scroll.firstVisibleItemScrollOffset < 120) }
+    LaunchedEffect(scroll, latestThreshold) {
+        snapshotFlow { scroll.isScrollInProgress to (scroll.firstVisibleItemIndex == 0 && scroll.firstVisibleItemScrollOffset < latestThreshold) }
             .distinctUntilChanged().collect { (scrolling, nearLatest) -> if (scrolling) followingLatest = nearLatest }
     }
     LaunchedEffect(bot.messages.lastOrNull()?.id, pending.lastOrNull()?.id, bot.liveReply?.id, bot.liveReply?.text?.length, awaiting) {
@@ -344,6 +350,19 @@ import kotlinx.coroutines.launch
     val dictate = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK) result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let(onDictate)
     }
+    fun startVoice() {
+        attachmentMenu = false
+        onVoiceStart()
+        try {
+            dictate.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "说完后可以编辑，再发送")
+            })
+        } catch (_: android.content.ActivityNotFoundException) {
+            onVoiceError("手机尚未安装语音识别服务，可使用键盘的语音输入。")
+        }
+    }
+    val hasMessage = text.isNotBlank() || attachments.isNotEmpty() || hasResource
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
     val colors = MaterialTheme.colorScheme
@@ -356,13 +375,7 @@ import kotlinx.coroutines.launch
                         Icon(Icons.Outlined.Add, if (canPickResource) "添加附件或项目卡片" else "添加图片或文件")
                     }
                     DropdownMenu(attachmentMenu, { attachmentMenu = false }) {
-                        DropdownMenuItem(text = { Text("语音输入") }, onClick = {
-                            attachmentMenu = false; onVoiceStart()
-                            try { dictate.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "说完后可以编辑，再发送")
-                            }) } catch (_: android.content.ActivityNotFoundException) { onVoiceError("手机尚未安装语音识别服务，可使用键盘的语音输入。") }
-                        })
+                        if (hasMessage) DropdownMenuItem(text = { Text("语音输入") }, onClick = ::startVoice)
                         if (canPickResource) DropdownMenuItem(text = { Text(if (hasResource) "更换项目卡片" else "项目卡片") }, onClick = { attachmentMenu = false; onPickResource() })
                         if (canAttach) DropdownMenuItem(text = { Text("选择图片") }, enabled = attachments.size < 8, onClick = { attachmentMenu = false; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
                         if (canAttach) DropdownMenuItem(text = { Text("选择文件") }, enabled = attachments.size < 8, onClick = { attachmentMenu = false; files.launch(arrayOf("*/*")) })
@@ -383,11 +396,14 @@ import kotlinx.coroutines.launch
                             inner()
                         }
                     })
-                FilledIconButton(onClick = onSend, enabled = (text.isNotBlank() || attachments.isNotEmpty() || hasResource) && (!hasResource || canPickResource) && enabled && attachments.all { it.uploaded != null }, modifier = Modifier.size(48.dp),
+                FilledIconButton(onClick = if (hasMessage) onSend else ::startVoice,
+                    enabled = enabled && (!hasResource || canPickResource) && attachments.all { it.uploaded != null },
+                    modifier = Modifier.size(48.dp).semantics { if (!hasMessage) contentDescription = "语音输入" },
                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary, disabledContainerColor = Color.Transparent,
                         disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
-                    Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "发送消息", modifier = Modifier.size(21.dp))
+                    if (hasMessage) Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "发送消息", modifier = Modifier.size(21.dp))
+                    else MarkIcon(Mark.Microphone, Modifier.size(21.dp), LocalContentColor.current)
                 }
             }
         }

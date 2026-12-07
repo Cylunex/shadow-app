@@ -160,6 +160,11 @@ class FoliantWorkspaceTest {
         assertTrue(runCatching { valid.copy(nav = "3").receipt(target, execution.plusDays(1)) }.isFailure)
         assertTrue(runCatching { valid.copy(fee = "").receipt(target, execution.plusDays(1)) }.isFailure)
         assertTrue(runCatching { valid.receipt(target, execution) }.isFailure)
+        val grouped = valid.copy(amount = " 1,000.00 ", nav = " 6.50 ", shares = "153.84", fee = " 0 ")
+        val larger = target.copy(remaining = "1000".toBigDecimal())
+        assertEquals("153.84", grouped.receipt(larger, execution.plusDays(1)).getString("shares"))
+        assertTrue(runCatching { grouped.copy(shares = "153.83").receipt(larger, execution.plusDays(1)) }.isFailure)
+        assertTrue(runCatching { grouped.copy(amount = "10,00.00").receipt(larger, execution.plusDays(1)) }.isFailure)
     }
 
     @Test fun openFilteredHoldingAndReturnFromItsTradesToOriginalSearch() {
@@ -361,7 +366,8 @@ class FoliantWorkspaceTest {
         assertEquals(400.toBigDecimal(), complete.marketValue)
         assertEquals("组合市值", complete.marketLabel)
         assertTrue("报价日期不一" in complete.marketNotes)
-        assertEquals(null, complete.dailyPnl)
+        assertEquals(12.toBigDecimal(), complete.dailyPnl)
+        assertTrue(complete.marketNotes.any { it.contains("盈亏覆盖 1/3 只") })
     }
 
     @Test fun marketAllocationKeepsKnownValuesWhenOneHoldingIsMissing() {

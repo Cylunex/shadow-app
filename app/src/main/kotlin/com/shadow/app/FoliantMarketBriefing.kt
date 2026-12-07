@@ -42,10 +42,12 @@ private fun JSONObject.quotePercent(): String {
 @Composable internal fun FoliantMarketBriefingView(
     read: suspend (String, String) -> JSONObject,
     onDenied: (ApiFailure) -> Unit,
+    revision: Int = 0,
+    openStock: ((String) -> Unit)? = null,
 ) {
     var section by rememberSaveable { mutableStateOf("指数") }
     val holder = rememberSaveableStateHolder()
-    FoliantReadPage("market-briefing", read, onDenied, pullRefreshLabel = "刷新市场晨报") { data, _, _ ->
+    FoliantReadPage("market-briefing", read, onDenied, pullRefreshLabel = "刷新市场晨报", revision = revision) { data, _, _ ->
         val stamp = remember(data) {
             val seconds = data.optLong("saved_at", Long.MIN_VALUE)
             if (seconds == Long.MIN_VALUE) null else runCatching { briefingStamp.format(Instant.ofEpochSecond(seconds)) }.getOrNull()
@@ -96,7 +98,8 @@ private fun JSONObject.quotePercent(): String {
                                 val code = row.quoteLabel("code").orEmpty()
                                 val name = row.quoteLabel("name")
                                 val rank = row.folioNumber("rank")?.investmentText()
-                                ShadowCard(padding = 16.dp) {
+                                val open = code.takeIf(String::isNotBlank)?.let { symbol -> openStock?.let { { it(symbol) } } }
+                                ShadowCard(onClick = open, onClickLabel = "查看证券记录", padding = 16.dp) {
                                     ShadowSplitRow(leading = {
                                         rank?.let { FolioBadge("第${it}名", rank == "1") }
                                         Text(name ?: code, style = MaterialTheme.typography.titleMedium)

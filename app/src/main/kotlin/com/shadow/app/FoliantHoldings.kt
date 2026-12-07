@@ -34,7 +34,8 @@ import java.math.RoundingMode
 import org.json.JSONObject
 
 internal fun JSONObject.folioText(field: String): String? = if (isNull(field)) null else get(field).toString().takeIf { it.isNotBlank() }
-internal fun JSONObject.folioRows(field: String): List<JSONObject> = getJSONArray(field).let { a -> List(a.length(), a::getJSONObject) }
+internal fun JSONObject.folioRows(field: String): List<JSONObject> =
+    optJSONArray(field)?.let { rows -> (0 until rows.length()).mapNotNull(rows::optJSONObject) }.orEmpty()
 internal fun JSONObject.folioNumber(field: String) = folioText(field)?.toBigDecimalOrNull()
 private fun BigDecimal.display(places: Int) = setScale(places, RoundingMode.HALF_UP).investmentText()
 internal fun JSONObject.folioValue(field: String, suffix: String = "", places: Int = 2) =
@@ -257,6 +258,7 @@ private enum class HoldingSort(val title: String, val field: String = "") {
     PNL("累计盈亏", "pnl"),
     RETURN("累计收益率", "pnl_pct"),
     DAILY_PNL("报价日盈亏", "today_pnl"),
+    FUND_DAILY_PNL("披露日盈亏", "today_pnl"),
     DAILY_CHANGE("报价日涨跌幅", "today_change_pct"),
     QUANTITY("数量", "quantity"),
     COST("成本金额");
@@ -313,7 +315,7 @@ private enum class HoldingSort(val title: String, val field: String = "") {
         item { StockHoldingTotals(data, holdings) }
         item {
             ShadowSearchBar(query, { query = it.take(120) }, "搜索名称或代码")
-            HoldingSortControls(HoldingSort.entries, sort, ascending) { next, direction ->
+            HoldingSortControls(HoldingSort.entries - HoldingSort.FUND_DAILY_PNL, sort, ascending) { next, direction ->
                 sort = next
                 ascending = direction
                 if (list.firstVisibleItemIndex > 1) list.requestScrollToItem(1)
@@ -436,8 +438,16 @@ private fun BigDecimal.unitPrice(): String {
     val returns = remember(holdings) { holdings.filterNot { it.optBoolean("unknown_cost_history") }.mapNotNull { it.folioNumber("pnl") } }
     val totalCost = costs.takeIf { it.isNotEmpty() }?.sumOf { it }
     val totalPnl = returns.takeIf { it.isNotEmpty() }?.sumOf { it }
-    val totalRate = if (costs.size == holdings.size && returns.size == holdings.size && totalCost != null && totalPnl != null &&
-        totalCost.signum() > 0) totalPnl.movePointRight(2).divide(totalCost, 2, RoundingMode.HALF_UP) else null
+    val comparableReturns = remember(holdings) {
+        holdings.filterNot { it.optBoolean("unknown_cost_history") }.mapNotNull { row ->
+            val cost = row.folioNumber("cost") ?: return@mapNotNull null
+            val pnl = row.folioNumber("pnl") ?: return@mapNotNull null
+            (cost to pnl).takeIf { cost.signum() > 0 }
+        }
+    }
+    val comparableCost = comparableReturns.sumOf { it.first }
+    val totalRate = if (comparableCost.signum() > 0) comparableReturns.sumOf { it.second }.movePointRight(2)
+        .divide(comparableCost, 2, RoundingMode.HALF_UP) else null
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             FolioBanner("已估值基金市值", data.folioNumber("total_mv")?.let { "¥" + it.investmentAmount() }, listOfNotNull(
@@ -450,17 +460,18 @@ private fun BigDecimal.unitPrice(): String {
                     changes = mapOf("当日盈亏" to data.folioNumber("confirmed_daily_pnl")))
                 val costLabel = if (costs.size == holdings.size) "基金总成本" else "已知基金成本"
                 val pnlLabel = if (returns.size == holdings.size) "总持有盈亏" else "已知持有盈亏"
+                val rateLabel = if (comparableReturns.size == holdings.size) "总收益率" else "已知成本收益率"
                 val totals = listOfNotNull(
                     totalCost?.let { costLabel to (it.investmentAmount() + " 元") },
                     totalPnl?.let { pnlLabel to (it.signedInvestmentAmount() + " 元") },
-                    totalRate?.let { "总收益率" to (it.signedInvestmentAmount() + "%") },
+                    totalRate?.let { rateLabel to (it.signedInvestmentAmount() + "%") },
                 )
-                if (totals.isNotEmpty()) FolioMetrics(*totals.toTypedArray(), changes = mapOf(pnlLabel to totalPnl, "总收益率" to totalRate))
+                if (totals.isNotEmpty()) FolioMetrics(*totals.toTypedArray(), changes = mapOf(pnlLabel to totalPnl, rateLabel to totalRate))
             }
         }
         item { ShadowSearchBar(query, { query = it.take(120) }, "搜索名称或代码") }
         item {
-            HoldingSortControls(listOf(HoldingSort.MARKET, HoldingSort.CODE, HoldingSort.PNL, HoldingSort.RETURN, HoldingSort.COST),
+            HoldingSortControls(listOf(HoldingSort.MARKET, HoldingSort.CODE, HoldingSort.PNL, HoldingSort.RETURN, HoldingSort.FUND_DAILY_PNL, HoldingSort.COST),
                 sort, ascending) { next, direction -> sort = next; ascending = direction }
             if (pending.isNotEmpty()) ShadowFilterChip(pendingOnly, { pendingOnly = !pendingOnly },
                 label = { Text("披露待核对 · ${pending.size}") })

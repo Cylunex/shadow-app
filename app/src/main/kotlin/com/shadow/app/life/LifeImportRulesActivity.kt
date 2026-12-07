@@ -99,13 +99,26 @@ class LifeImportRulesActivity : ComponentActivity() {
     }
 }
 
-private suspend fun readImportRules(app: ShadowApp, owner: ProductSession, merchant: String): List<JSONObject> =
-    readLifeApi(app, owner, "/api/money/import-rules?match_value=${Uri.encode(merchant)}") { input ->
-        input.readLifeJson().getJSONArray("rules").mealRows().onEach {
-            check(it.getString("match_value").trim().equals(merchant, ignoreCase = true) && it.getInt("revision") > 0)
+private data class ImportRulePage(val rules: List<JSONObject>, val next: String?)
+
+private suspend fun readImportRules(app: ShadowApp, owner: ProductSession, merchant: String?, after: String? = null): ImportRulePage {
+    val parameters = when {
+        merchant != null -> "?match_value=${Uri.encode(merchant)}"
+        after != null -> "?after=${Uri.encode(after)}"
+        else -> ""
+    }
+    return readLifeApi(app, owner, "/api/money/import-rules$parameters") { input ->
+        val data = input.readLifeJson()
+        val rules = data.getJSONArray("rules").mealRows().onEach {
+            check((merchant == null || it.getString("match_value").trim().equals(merchant, ignoreCase = true)) &&
+                it.getInt("revision") > 0)
             importId(it.getString("id"))
         }
+        val next = data.importText("next_after")?.let(::importId)
+        check(next == null || next != after && rules.lastOrNull()?.optString("id") == next)
+        ImportRulePage(rules, next)
     }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun RuleTopBar(back: () -> Unit) = ShadowTopAppBar(title = { Text("账单导入规则") }, navigationIcon = {
@@ -114,13 +127,16 @@ private suspend fun readImportRules(app: ShadowApp, owner: ProductSession, merch
 
 @Composable private fun ImportRules(app: ShadowApp, owner: ProductSession, store: AndroidLifeJournalStore, command: JournalCommandDraft,
     initialMerchant: String, exit: () -> Unit) {
-    var query by rememberSaveable { mutableStateOf(initialMerchant) }
-    var merchant by rememberSaveable { mutableStateOf(initialMerchant.takeIf(String::isNotBlank)) }
+    var query by rememberSaveable { mutableStateOf(initialMerchant.trim()) }
+    var merchant by rememberSaveable { mutableStateOf(initialMerchant.trim().takeIf(String::isNotBlank)) }
     var form by rememberSaveable { mutableStateOf<String?>(null) }
     var base by rememberSaveable { mutableStateOf<String?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     var readback by remember { mutableIntStateOf(0) }
     var rules by remember(merchant, revision) { mutableStateOf<List<JSONObject>?>(null) }
+    var next by remember(merchant, revision) { mutableStateOf<String?>(null) }
+    var listing by remember { mutableStateOf(false) }
+    var exactOnly by remember { mutableStateOf(false) }
     var canWrite by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -128,28 +144,38 @@ private suspend fun readImportRules(app: ShadowApp, owner: ProductSession, merch
     val scope = rememberCoroutineScope()
     val receipt = command.receipt?.takeIf { it.commandId == command.draftId }
     val matched = merchant
+    val original = remember(base) { base?.let(::JSONObject) }
+    val editingMerchant = original?.getString("match_value")?.trim() ?: matched
     LaunchedEffect(owner.accountId, owner.generation) {
         try {
             canWrite = readLifeApi(app, owner, "/api/capabilities/$IMPORT_RULE") { it.readLifeJson().optString("name") == IMPORT_RULE }
         } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { canWrite = false }
     }
     LaunchedEffect(matched, revision) {
-        if (matched != null) try { rules = readImportRules(app, owner, matched) }
+        exactOnly = false
+        try {
+            val page = readImportRules(app, owner, matched)
+            rules = page.rules
+            next = page.next
+        }
         catch (cancel: CancellationException) { throw cancel }
-        catch (failure: Exception) { error = failure.message ?: "规则暂时无法读取。" }
+        catch (failure: Exception) {
+            if (matched == null && listOf("HTTP 400", "HTTP 422").any { it in failure.message.orEmpty() }) exactOnly = true
+            else error = failure.message ?: "规则暂时无法读取。"
+        }
     }
     LaunchedEffect(command.draftId, form != null) {
         if (form != null) command.observe(owner, store)
     }
     LaunchedEffect(receipt?.commandId, receipt?.status, readback) {
-        if (receipt?.status != JournalStatus.COMMITTED || matched == null || form == null) return@LaunchedEffect
+        if (receipt?.status != JournalStatus.COMMITTED || editingMerchant == null || form == null) return@LaunchedEffect
         val id = command.draftId
         try {
             val result = store.committedReceipt(owner, id, IMPORT_RULE)
             val ref = result.getJSONArray("resources").mealRows().single { it.getString("type") == "money_import_rule" }
-            val fresh = readImportRules(app, owner, matched)
+            val fresh = readImportRules(app, owner, editingMerchant).rules
             check(fresh.any { it.getString("id") == ref.getString("id") && it.getInt("revision") >= ref.getInt("revision") }) { "已提交，最新规则暂未读到。" }
-            rules = fresh
+            if (matched == null) revision++ else rules = fresh
             form = null
             base = null
             error = null
@@ -157,7 +183,6 @@ private suspend fun readImportRules(app: ShadowApp, owner: ProductSession, merch
         } catch (cancel: CancellationException) { throw cancel }
         catch (failure: Exception) { error = failure.message ?: "暂时无法核对规则回执。" }
     }
-    val original = remember(base) { base?.let(::JSONObject) }
     val fields = remember(form) { form?.let(::JSONObject) }
     fun defaults(row: JSONObject?) = JSONObject(row?.optJSONObject("replacements")?.toString() ?: "{}")
         .put("enabled", row?.optString("state") != "disabled")
@@ -176,14 +201,21 @@ private suspend fun readImportRules(app: ShadowApp, owner: ProductSession, merch
             if (fields == null) {
                 item {
                     ShadowTextField(query, { query = it.take(200) }, Modifier.fillMaxWidth(), label = { Text("原始商户名称") }, singleLine = true)
-                    Button(onClick = { merchant = query.trim(); revision++; error = null; notice = null }, enabled = query.isNotBlank()) { Text("查询导入规则") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { merchant = query.trim(); revision++; error = null; notice = null },
+                            enabled = query.isNotBlank() && !listing) { Text("查询导入规则") }
+                        if (matched != null) TextButton(onClick = { query = ""; merchant = null; revision++; error = null },
+                            enabled = !listing) { Text("全部规则") }
+                    }
                     matched?.let { DataCaption("精确匹配 $it · 用于后续导入") }
                     notice?.let { Text(it) }
                 }
-                if (matched != null && rules == null && error == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                if (rules?.isEmpty() == true) item { Text("该商户还没有导入规则。") }
+                if (rules == null && error == null && !exactOnly) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                if (exactOnly) item { Text("请输入原始商户名称查询规则。") }
+                if (rules?.isEmpty() == true) item { Text(if (matched == null) "还没有导入规则。" else "该商户还没有导入规则。") }
                 items(rules.orEmpty(), key = { it.getString("id") }) { rule -> ShadowCard(padding = 14.dp) {
-                    Text(if (rule.getString("state") == "active") "已启用" else "已停用", style = MaterialTheme.typography.titleMedium)
+                    Text(rule.getString("match_value"), style = MaterialTheme.typography.titleMedium)
+                    DataCaption(if (rule.getString("state") == "active") "已启用" else "已停用")
                     val replacements = rule.getJSONObject("replacements")
                     val facts = listOfNotNull(replacements.importText("counterparty")?.let { "导入商户" to it },
                         replacements.importText("category")?.let { "分类" to it }, ruleTypes[replacements.importText("entry_type")]?.let { "收支类型" to it },
@@ -191,10 +223,24 @@ private suspend fun readImportRules(app: ShadowApp, owner: ProductSession, merch
                     ValueFacts(facts)
                     if (canWrite) TextButton(onClick = { start(rule) }) { Text("编辑规则") }
                 } }
-                if (canWrite && rules?.isEmpty() == true) item { OutlinedButton(onClick = { start(null) }) { Text("新建导入规则") } }
+                next?.let { cursor -> item {
+                    TextButton(enabled = !listing, onClick = {
+                        listing = true; error = null
+                        scope.launch {
+                            try {
+                                val page = readImportRules(app, owner, null, cursor)
+                                rules = (rules.orEmpty() + page.rules).distinctBy { it.getString("id") }
+                                next = page.next
+                            } catch (cancel: CancellationException) { throw cancel }
+                            catch (failure: Exception) { error = failure.message ?: "暂时无法读取更多规则。" }
+                            finally { listing = false }
+                        }
+                    }) { Text("加载更多规则") }
+                } }
+                if (canWrite && matched != null && rules?.isEmpty() == true) item { OutlinedButton(onClick = { start(null) }) { Text("新建导入规则") } }
             } else {
                 val editable = canWrite && !busy && !command.checking && !command.observationError && receipt == null
-                item { Text(matched.orEmpty(), style = MaterialTheme.typography.titleLarge) }
+                item { Text(editingMerchant.orEmpty(), style = MaterialTheme.typography.titleLarge) }
                 item { ShadowTextField(fields.optString("counterparty"), { change("counterparty", it.take(200)) }, Modifier.fillMaxWidth(), enabled = editable,
                     singleLine = true, label = { Text("导入商户（选填）") }) }
                 item { ShadowTextField(fields.optString("category"), { change("category", it.take(80)) }, Modifier.fillMaxWidth(), enabled = editable,
@@ -203,7 +249,7 @@ private suspend fun readImportRules(app: ShadowApp, owner: ProductSession, merch
                 item { ImportRuleChoice("支付方式", mealPaymentMethods + ("" to "保留来源"), fields.optString("payment_method"), editable) { change("payment_method", it) } }
                 item { ShadowSwitchRow("启用规则", fields.optBoolean("enabled", true), { change("enabled", it) }, enabled = editable) }
                 if (receipt == null) item { Button(onClick = {
-                    val request = try { importRuleCommand(requireNotNull(matched), fields, original) }
+                    val request = try { importRuleCommand(requireNotNull(editingMerchant), fields, original) }
                     catch (failure: Exception) { error = failure.message; return@Button }
                     busy = true; error = null
                     scope.launch {

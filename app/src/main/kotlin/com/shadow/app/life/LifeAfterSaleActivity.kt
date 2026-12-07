@@ -187,7 +187,7 @@ class LifeAfterSaleActivity : ComponentActivity() {
                                     ValueEntry(c.product.name, c.progress, listOfNotNull(
                                         c.returned.takeIf(String::isNotBlank)?.let { "寄回 $it" }, c.note.takeIf(String::isNotBlank)
                                     ).joinToString(" · "), if (reliable) valueFraction(c.received.toBigDecimal(),c.expected.toBigDecimal()) else null,
-                                        warning = !reliable || remaining.signum() < 0, mark = Mark.Health,
+                                        warning = !reliable || remaining.signum() < 0, mark = Mark.Money,
                                         measurements = listOf("预计退款" to lifeMoneyText(c.expected,currency)) + amounts) {
                                         launch(intent(this@LifeAfterSaleActivity,owner,c.product.record,c.product.id,c.id))
                                     }

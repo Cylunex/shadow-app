@@ -66,7 +66,9 @@ class LifeMealItemsActivity : ComponentActivity() {
             LaunchedEffect(receipt) {
                 if (receipt != null && receipt.status != JournalStatus.FAILED) setResult(Activity.RESULT_OK)
             }
-            val back = { if (model.visible && model.mealId != null && model.mode != null) model.returnToMeal() else finish() }
+            val back = com.shadow.app.rememberDraftBack(model.visible && model.draftChanged && receipt == null, model.busy) {
+                if (model.visible && model.mealId != null && model.mode != null) model.returnToMeal() else finish()
+            }
             BackHandler(onBack = back)
             Scaffold(topBar = { ShadowTopAppBar(title = { Text(when (model.mode) {
                 MealAction.Create -> "逐项记一餐"; MealAction.AddFood -> "添加菜品"; MealAction.EditFood -> "更正菜品"; MealAction.RemoveFood -> "移除菜品"
@@ -185,7 +187,7 @@ class LifeMealItemsActivity : ComponentActivity() {
             if (mode == MealAction.EditFood) item {
                 ShadowCheckRow("只更正实际食用比例", draft.optBoolean("fractionOnly"), { model.change("fractionOnly", it) }, enabled = editable)
             }
-            if(mode==MealAction.Create || mode==MealAction.AddFood && draft.getJSONArray("foods").getJSONObject(0).length()==0)
+            if(mode==MealAction.Create || mode==MealAction.AddFood && draft.getJSONArray("foods").getJSONObject(0).optString("name").isBlank())
                 item { OutlinedButton(onClick = { picker="foods" },enabled=editable) { Text("从常吃菜品或门店选择") } }
             val foods = draft.getJSONArray("foods")
             items(foods.length()) { index ->
@@ -280,7 +282,7 @@ class LifeMealItemsActivity : ComponentActivity() {
     MealChoiceRow(linkedMapOf("50" to "50%", "75" to "75%", "100" to "100%"), value, editable, change)
 }
 
-@Composable private fun MealField(label: String, row: JSONObject, key: String, editable: Boolean, number: Boolean = false, next: Boolean = false, change: (String) -> Unit) {
+@Composable internal fun MealField(label: String, row: JSONObject, key: String, editable: Boolean, number: Boolean = false, next: Boolean = false, change: (String) -> Unit) {
     ShadowTextField(value = row.optString(key), onValueChange = change, modifier = Modifier.fillMaxWidth(),
         enabled = editable, label = { Text(label) }, singleLine = key !in setOf("note", "evidence_note"),
         keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Decimal else KeyboardType.Text),

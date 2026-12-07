@@ -151,7 +151,7 @@ internal class AndroidLifeJournalStore(private val application: Application) : L
 private fun journalRecordFromReceipt(capability: String, receipt: JSONObject, input: JSONObject): DayRecordTarget? {
     val (type, kind) = when (capability) {
         "money.record_entry", "money.record_foreign_entry", "money.correct_entry" -> "money_entry" to "money_entry"
-        "life.record_meal", "life.correct_meal", "life.correct_intake", "life.remove_intake", "life.add_intake", "life.add_meal_payment",
+        "life.record_meal", "life.record_meal_from_template", "life.correct_meal", "life.correct_intake", "life.remove_intake", "life.add_intake", "life.add_meal_payment",
         "life.link_meal_consumption", "life.attach_meal_source" -> "meal" to "meal"
         "life.save_owned_item" -> "owned_item" to "owned_item"
         "life.record_owned_item_event" -> "owned_item_event" to "owned_item_event"
@@ -171,6 +171,8 @@ private fun journalRecordFromReceipt(capability: String, receipt: JSONObject, in
         "life.remember_merchant_dish" -> "food" to "merchant_dish"
         "money.import_file" -> "money_import_file" to "import_file"
         "money.stage_import" -> "money_import_batch" to "import_batch"
+        "money.set_import_rule" -> "money_import_rule" to "money_import_rule"
+        "life.save_meal_template" -> "meal_template" to "meal_template"
         "travel.save_place" -> "place" to "place"
         "travel.save_map" -> "travel_map" to "travel_map"
         "travel.set_day_plan" -> "trip_day_plan" to "day_plan"
@@ -205,6 +207,8 @@ private fun journalRecordFromReceipt(capability: String, receipt: JSONObject, in
             "meal" -> original("meal_id")
             else -> null
         } ?: return null
+    if (kind == "money_import_rule") return DayRecordTarget("imports", kind, importId(id), null, merchant = original("match_value"))
+    if (kind == "meal_template") return DayRecordTarget("meals", kind, mealIdValue(id), null)
     val parent = when (kind) {
         "library_annotation" -> original("item_id")
         "service_card_use" -> original("card_id")
@@ -222,7 +226,9 @@ private val submissionTime = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
 internal fun journalSubmission(id: String, capability: String, state: String, created: Long, reason: String): JournalSubmission {
     val kind = when (capability) {
-        "life.record_meal" -> "餐食"
+        "life.record_meal", "life.record_meal_from_template" -> "餐食"
+        "life.save_meal_template" -> "餐食模板"
+        "money.set_import_rule" -> "账单导入规则"
         "life.correct_meal" -> "餐食更正"
         "health.record_measurement" -> "健康测量"
         "money.record_entry", "money.record_foreign_entry" -> "收支"
@@ -231,7 +237,7 @@ internal fun journalSubmission(id: String, capability: String, state: String, cr
         "money.record_refund" -> "退款"
         "health.record_workout" -> "训练"
         "travel.create_trip" -> "旅程"
-        "travel.add_reservation", "travel.correct_reservation" -> "预订"
+        "travel.add_reservation", "travel.correct_reservation", "travel.void_reservation" -> "预订"
         "money.correct_entry" -> "收支更正"
         "library.revise" -> "资料修订"
         "library.annotate" -> "资料批注"

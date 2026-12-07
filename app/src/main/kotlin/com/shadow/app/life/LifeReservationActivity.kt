@@ -1,6 +1,7 @@
 package com.shadow.app.life
 
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.shadow.app.ShadowCheckRow
 import com.shadow.app.ShadowLocalDateTimeField
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -33,8 +34,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
 import com.shadow.life.ProductSession
+import com.shadow.life.ShadowApp
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import java.time.LocalDate
+import java.util.Locale
 
 class LifeReservationActivity : ComponentActivity() {
     companion object {
@@ -45,7 +49,7 @@ class LifeReservationActivity : ComponentActivity() {
     private val model by viewModels<ReservationModel>()
     override fun onResume() { super.onResume(); model.resume() }
 
-    @OptIn(ExperimentalMaterial3Api::class)
+    @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -113,8 +117,17 @@ class LifeReservationActivity : ComponentActivity() {
                                 }
                             }
                             row.mealText("fare_entry_id")?.let { fare -> item {
-                                OutlinedButton(onClick = { launchChild(LifeDayDetailActivity.intent(this@LifeReservationActivity,account,DayRecordTarget("money","money_entry",fare,null))) }) {
-                                    Text("查看关联票价付款")
+                                val target = DayRecordTarget("money", "money_entry", fare, null)
+                                var amount by remember(account, fare) { mutableStateOf<String?>(null) }
+                                LaunchedEffect(account, fare) {
+                                    amount = try {
+                                        readLifeApi(application as ShadowApp, account, requireNotNull(target.path)) { input ->
+                                            target.readDetail(input.readLifeJson()).fields.firstOrNull { it.first == "金额" }?.second
+                                        }
+                                    } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+                                }
+                                OutlinedButton(onClick = { launchChild(LifeDayDetailActivity.intent(this@LifeReservationActivity, account, target)) }) {
+                                    Text(amount?.let { "实付票价 · $it" } ?: "查看关联票价付款")
                                 }
                             } }
                             if (row.mealText("source_id") != null) item { Text("已关联原始凭据") }
@@ -123,7 +136,7 @@ class LifeReservationActivity : ComponentActivity() {
                                     if (current.canEdit) {
                                         FilledTonalButton(onClick = { model.edit(false) }) { Text("修改预订") }
                                         if (row.optString("state") != "cancelled") TextButton(onClick = { model.edit(true) }) { Text("登记取消") }
-                                        TextButton(onClick = { model.edit(false, forVoid = true) }) { Text("作废误录") }
+                                        if (model.canVoid) TextButton(onClick = { model.edit(false, forVoid = true) }) { Text("作废误录") }
                                     }
                                     val ref = DayRecordTarget("travel","reservation",row.getString("id"),current.tripId).cardRef()
                                     if (ref != null) LifeRecordDiscussion(this@LifeReservationActivity,account,ref)
@@ -160,8 +173,16 @@ class LifeReservationActivity : ComponentActivity() {
                                     item { ShadowCheckRow("同时记录已实际支付的票价", form.optBoolean("hasFare"), { model.change("hasFare", it) }, enabled = active) }
                                     if (form.optBoolean("hasFare")) {
                                         if (model.foreignFare || form.has("fareCurrency")) item {
-                                            ShadowTextField(form.optString("fareCurrency", "CNY"), { model.change("fareCurrency", it.take(3)) },
-                                                Modifier.fillMaxWidth(), enabled = active, singleLine = true, label = { Text("实付币种（如 CNY、USD、JPY）") })
+                                            val currency = form.optString("fareCurrency", "CNY")
+                                            ShadowTextField(currency, { model.change("fareCurrency", it.uppercase(Locale.ROOT).take(3)) },
+                                                Modifier.fillMaxWidth(), enabled = active, singleLine = true, label = { Text("实付币种") },
+                                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters))
+                                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                for (code in listOf("CNY", "USD", "JPY", "EUR", "HKD")) {
+                                                    com.shadow.app.ShadowFilterChip(currency == code, { model.change("fareCurrency", code) },
+                                                        enabled = active, label = { Text(code) })
+                                                }
+                                            }
                                         }
                                         item { ReservationText("实付金额",form,"fare",active,true) { model.change("fare",it) } }
                                         item {

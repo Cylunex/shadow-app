@@ -196,20 +196,27 @@ class LifeAssistantActivity:ComponentActivity() {
                                     } }
                                     if(m.earlier!=null)item{TextButton(onClick=m::moreMessages,enabled=!m.busy){Text("更早的对话")}}
                                     items(m.messages,key={it.getString("id")}){msg->
-                                        AssistantMessage(msg.getString("role")=="user", msg.getString("content")) {
+                                        AssistantMessage(msg.getString("role")=="user", msg.getString("content"),
+                                            assistantClock(msg.importText("created_at"))) {
                                             LifeRecordDiscussion(host,owner,com.shadow.bot.ResourceRef("life.assistant_message",msg.getString("id"),parentId=m.thread))
                                         }
                                     }
                                     val run=m.run
                                     if(run!=null) {
                                         item{Text("运行进度  ${assistantLabels[run.status] ?: run.status}",style=MaterialTheme.typography.titleMedium)}
-                                        if(run.status=="running" && run.answer.isNotBlank())item{AssistantMessage(false,run.answer){}}
-                                        if(run.prompt.isNotBlank() && run.status=="awaiting_input")item{Text(run.prompt)}
+                                        if(m.pendingAnswer.isNotBlank()) item(key = "run-answer-${run.id}") {
+                                            AssistantMessage(false, m.pendingAnswer, streaming = run.status == "running") {}
+                                        }
+                                        if(run.prompt.isNotBlank() && run.status=="awaiting_input" && !run.answer.contains(run.prompt))item{Text(run.prompt)}
                                         if(run.status=="running")item{OutlinedButton(onClick=m::stop,enabled=run.synced && !m.busy){Text("中断这次运行")}}
                                         items(run.operations,key={it.id}){op->OutlinedButton(onClick={m.receipt(op)},enabled=!m.busy){Text("查看已保存的回执 · ${op.capability}")}}
                                     }
                                     if(m.runs.size>1)item{
-                                        ImportChoice("查看运行",run?.id.orEmpty(),m.runs.associate{r->r.getString("id") to "${assistantLabels[r.getString("status")]} · ${r.getString("started_at")}"} ,m::selectRun)
+                                        ImportChoice("查看运行", run?.id.orEmpty(), m.runs.associate { r ->
+                                            val status = r.getString("status")
+                                            r.getString("id") to listOfNotNull(assistantLabels[status] ?: status,
+                                                assistantClock(r.importText("started_at"))).joinToString(" · ")
+                                        }, m::selectRun)
                                     }
                                     if(m.uncertain)item{AssistantUnknown(m,false)}
                                 }
@@ -329,13 +336,26 @@ private fun assistantResourceName(k:String)=mapOf("meal" to "餐食","purchase" 
     LifeRecordDiscussion(host,owner,com.shadow.bot.ResourceRef("life.$kind",id))
 }
 
-@Composable private fun AssistantMessage(fromUser: Boolean, message: String, discussion: @Composable () -> Unit) {
+private fun assistantClock(value: String?): String? = value?.let {
+    runCatching {
+        java.time.OffsetDateTime.parse(it.replace(' ', 'T')).atZoneSameInstant(java.time.ZoneId.systemDefault())
+            .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+    }.getOrNull()
+}
+
+@Composable private fun AssistantMessage(fromUser: Boolean, message: String, time: String? = null,
+    streaming: Boolean = false, discussion: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (fromUser) Alignment.End else Alignment.Start) {
-        Text(if (fromUser) "我" else "生活助手", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(listOfNotNull(if (fromUser) "我" else "生活助手", time).joinToString(" · "),
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Surface(Modifier.widthIn(max = 560.dp), shape = MaterialTheme.shapes.medium,
             color = if (fromUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
             contentColor = if (fromUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface) {
-            SelectionContainer { Text(message,Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) }
+            SelectionContainer {
+                val padding = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                if (fromUser || streaming) Text(message, padding)
+                else com.shadow.app.MarkdownText(message, padding)
+            }
         }
         discussion()
     }

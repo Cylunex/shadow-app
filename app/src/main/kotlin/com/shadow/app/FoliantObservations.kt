@@ -39,7 +39,7 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
     val plans = remember(data) { data.folioRows("plans") }
     val plansById = remember(plans) { plans.associateBy { it.getString("id") } }
     val due = remember(data) { data.folioRows("pending") }
-    var filter by rememberSaveable { mutableStateOf("全部") }
+    var filter by rememberSaveable { mutableStateOf(if (due.isNotEmpty()) "待确认" else "全部") }
     val filters = listOf("全部", "执行中", "待确认")
     val position = filters.associateWith { name -> key(name) { rememberLazyListState() } }
     val detailPosition = key(id) { rememberLazyListState() }
@@ -89,7 +89,8 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
                 item {
                     ShadowChipRow {
                         for (name in filters) {
-                            ShadowFilterChip(filter == name, { filter = name }, label = { Text(name) })
+                            ShadowFilterChip(filter == name, { filter = name }, label = { Text(name) },
+                                leadingIcon = if (name == "待确认" && due.isNotEmpty()) ({ Text(due.size.toString()) }) else null)
                         }
                     }
                 }
@@ -175,7 +176,7 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<S
     }
 }
 
-@Composable internal fun IntradayPage(data: JSONObject) {
+@Composable internal fun IntradayPage(data: JSONObject, openStock: ((String) -> Unit)? = null) {
     val groups = linkedMapOf("holdings" to "持仓股", "formal_top5" to "正式候选", "formal_top15_watch" to "观察名单")
     var group by rememberSaveable { mutableStateOf("holdings") }
     val rows = remember(data, group) { data.folioRows(group) }
@@ -223,7 +224,8 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<S
                     }
                 }
                 items(section) { row ->
-                    ShadowCard(padding = 14.dp) {
+                    val open = row.folioText("symbol")?.let { symbol -> openStock?.let { { it(symbol) } } }
+                    ShadowCard(onClick = open, onClickLabel = "查看证券记录", padding = 14.dp) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.folioText("name")?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
                             row.folioText("symbol")?.let { Text(it, style = MaterialTheme.typography.titleSmall,

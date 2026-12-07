@@ -395,7 +395,7 @@ class BotScreenTest {
         val screen = mutableStateOf(state)
         compose.setContent { BotTheme { BotScreen(screen.value, vm) } }
         compose.onNodeWithContentDescription("消息输入框").assertIsDisplayed()
-        compose.onNodeWithContentDescription("发送消息").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithContentDescription("语音输入").assertIsDisplayed().assertIsEnabled()
         screenshot("chat-320")
         compose.runOnIdle {
             appearancePreferences(compose.activity).edit().putString("theme", "Dark").apply()

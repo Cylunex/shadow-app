@@ -42,9 +42,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 private data class NovelPageRequest(val edition: String, val chapter: String, val part: Int, val hash: String?)
 private data class NovelPage(val request: NovelPageRequest, val body: NovelText, val blocks: List<IntRange>)
+internal data class NovelReadingPosition(val version: String, val chapter: String, val part: Int, val hash: String,
+    val directoryOffset: Int, val block: Int, val scrollOffset: Int) {
+    fun json() = JSONObject().put("version", version).put("chapter", chapter).put("part", part).put("hash", hash)
+        .put("directoryOffset", directoryOffset).put("block", block).put("scrollOffset", scrollOffset)
+
+    companion object {
+        fun read(row: JSONObject) = NovelReadingPosition(row.getString("version"), row.getString("chapter"), row.getInt("part"),
+            row.getString("hash"), row.getInt("directoryOffset"), row.getInt("block"), row.getInt("scrollOffset")).also {
+            require(it.version.isNotBlank() && it.chapter.isNotBlank() && it.hash.matches(Regex("[a-f0-9]{64}")) &&
+                it.part >= 0 && it.directoryOffset >= 0 && it.block >= 0 && it.scrollOffset >= 0)
+        }
+    }
+}
 
 // Bound layout work even when a chapter contains a single line or millions of tiny paragraphs.
 internal suspend fun novelTextBlocks(text: String): List<IntRange> {
@@ -75,9 +89,18 @@ internal suspend fun novelTextBlocks(text: String): List<IntRange> {
     key(directory.connectionId, directory.generation, directory.epoch, ref.id) {
         var open by rememberSaveable { mutableStateOf(false) }
         FilledTonalButton(onClick = { open = true }, enabled = online) { Text("阅读章节") }
-        if (open) NovelReaderDialog(directory, online && lifecycle.isAtLeast(Lifecycle.State.STARTED), { open = false },
-            { version, offset -> vm.novelContents(directory, ref, version, offset) },
-            { version, chapter, part, hash -> vm.novelText(directory, ref, version, chapter, part, hash) }, bookTitle = title)
+        if (open) {
+            var ready by remember { mutableStateOf(false) }
+            var position by remember { mutableStateOf<NovelReadingPosition?>(null) }
+            LaunchedEffect(Unit) {
+                position = vm.novelPosition(directory, ref)
+                ready = true
+            }
+            if (ready) NovelReaderDialog(directory, online && lifecycle.isAtLeast(Lifecycle.State.STARTED), { open = false },
+                { version, offset -> vm.novelContents(directory, ref, version, offset) },
+                { version, chapter, part, hash -> vm.novelText(directory, ref, version, chapter, part, hash) },
+                bookTitle = title, initialPosition = position, savePosition = { vm.saveNovelPosition(directory, ref, it) })
+        }
     }
 }
 
@@ -86,12 +109,14 @@ internal suspend fun novelTextBlocks(text: String): List<IntRange> {
     contents: suspend (String?, Int) -> NovelContents,
     body: suspend (String, String, Int, String?) -> NovelText,
     bookTitle: String = "",
+    initialPosition: NovelReadingPosition? = null,
+    savePosition: (NovelReadingPosition) -> Unit = {},
 ) {
-    var version by rememberSaveable { mutableStateOf<String?>(null) }
-    var offset by rememberSaveable { mutableIntStateOf(0) }
-    var chapter by rememberSaveable { mutableStateOf<String?>(null) }
-    var part by rememberSaveable { mutableIntStateOf(0) }
-    var hash by rememberSaveable { mutableStateOf<String?>(null) }
+    var version by rememberSaveable { mutableStateOf(initialPosition?.version) }
+    var offset by rememberSaveable { mutableIntStateOf(initialPosition?.directoryOffset ?: 0) }
+    var chapter by rememberSaveable { mutableStateOf(initialPosition?.chapter) }
+    var part by rememberSaveable { mutableIntStateOf(initialPosition?.part ?: 0) }
+    var hash by rememberSaveable { mutableStateOf(initialPosition?.hash) }
     var revision by remember { mutableIntStateOf(0) }
     val directoryScroll = key(offset) { rememberLazyListState() }
     fun select(id: String?) {
@@ -142,7 +167,29 @@ internal suspend fun novelTextBlocks(text: String): List<IntRange> {
     val current = page?.body
     val canTurn = readablePage && loaded != null && chapterRead.error == null && !chapterRead.loading
     val scrollRequest = page?.request ?: request
-    val bodyScroll = key(scrollRequest?.chapter, scrollRequest?.part) { rememberLazyListState() }
+    var restorePosition by remember { mutableStateOf(initialPosition != null) }
+    val savedLocation = initialPosition?.takeIf { restorePosition && it.chapter == scrollRequest?.chapter && it.part == scrollRequest.part }
+    val bodyScroll = key(scrollRequest?.chapter, scrollRequest?.part) {
+        rememberLazyListState(savedLocation?.block ?: 0, savedLocation?.scrollOffset ?: 0)
+    }
+    if (loaded != null && loaded.request == request) {
+        val latestSave by rememberUpdatedState(savePosition)
+        fun recordPosition() {
+            if (bodyScroll.layoutInfo.totalItemsCount == 0) return
+            latestSave(NovelReadingPosition(loaded.request.edition, loaded.request.chapter, loaded.body.part, loaded.body.hash, offset,
+                bodyScroll.firstVisibleItemIndex, bodyScroll.firstVisibleItemScrollOffset))
+        }
+        LaunchedEffect(loaded) {
+            snapshotFlow { Triple(bodyScroll.isScrollInProgress, bodyScroll.layoutInfo.totalItemsCount,
+                bodyScroll.firstVisibleItemIndex to bodyScroll.firstVisibleItemScrollOffset) }.collect { (moving, count, _) ->
+                if (!moving && count > 0) {
+                    restorePosition = false
+                    recordPosition()
+                }
+            }
+        }
+        DisposableEffect(loaded) { onDispose { recordPosition() } }
+    }
     val scroll = key(inDirectory) { TopAppBarDefaults.pinnedScrollBehavior() }
 
     Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false,
@@ -266,9 +313,11 @@ internal suspend fun novelTextBlocks(text: String): List<IntRange> {
                         }
                         chapterRead != null -> Box(Modifier.padding(20.dp)) {
                             ReaderStatus(chapterRead) {
-                                if (chapterRead.status == 409) {
-                                    part = 0
-                                    hash = null
+                                if (chapterRead.status in setOf(404, 409, 410)) {
+                                    version = null
+                                    offset = 0
+                                    restorePosition = false
+                                    select(null)
                                 }
                                 revision++
                             }

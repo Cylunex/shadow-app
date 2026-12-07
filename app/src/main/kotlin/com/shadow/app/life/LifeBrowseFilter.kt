@@ -65,7 +65,7 @@ internal data class LifeBrowseFilter(val facts: Boolean, val domain: String, val
             val timed=term.isBlank() && !row.isNull("happened_at") && when(row.getString("kind")) {
                 "activity_capture","action_completion" -> true
                 "reservation","trip_segment" -> suppliedDate != null  // chronological fallback may be the creation time
-                else -> false
+                else -> row.optBoolean("has_exact_time")
             }
             val date=when {
                 timed -> Instant.parse(row.getString("happened_at")).atZone(zone).toLocalDate()

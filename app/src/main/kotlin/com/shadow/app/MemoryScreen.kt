@@ -12,11 +12,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 
-@Composable internal fun MemoryScreen(state: ScreenState, vm: BotViewModel) {
+@Composable internal fun MemoryScreen(state: ScreenState, vm: BotViewModel, draftChanged: (Boolean) -> Unit = {}) {
     val browser = state.bot.memoryBrowser
     val detail = browser.detail
     val browsing = "memoryBrowse" in state.bot.capabilities
@@ -26,8 +27,11 @@ import androidx.compose.ui.unit.dp
     val keyboard = LocalSoftwareKeyboardController.current
     val listState = remember(state.bot.selected, browser.query, browser.kind) { LazyListState() }
     val detailState = rememberLazyListState()
-    var action by remember(detail?.item?.id) { mutableStateOf("") }
-    var correction by remember(detail?.item?.id) { mutableStateOf(detail?.item?.text.orEmpty()) }
+    var action by rememberSaveable(detail?.item?.id) { mutableStateOf("") }
+    var correction by rememberSaveable(detail?.item?.id) { mutableStateOf(detail?.item?.text.orEmpty()) }
+    val dirty = detail != null && correction != detail.item.text
+    SideEffect { draftChanged(dirty) }
+    val closeDetail = rememberDraftBack(dirty, state.bot.busy, vm::closeMemory)
     Column(Modifier.fillMaxSize()) {
         if (detail == null && browsing) Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp)) {
             ShadowSearchBar(query, { query = it.take(200) }, "搜索全部有效记忆",
@@ -62,7 +66,7 @@ import androidx.compose.ui.unit.dp
                             else ButtonDefaults.buttonColors()) {
                         Text(when (action) { "correct" -> "保存更正"; "quiet" -> "以后少提"; else -> "遗忘相关内容" })
                     }
-                    TextButton(onClick = vm::closeMemory) { Text("收起详情") }
+                    TextButton(onClick = closeDetail) { Text("收起详情") }
                 }
             }
             item { Text("原始依据 · ${detail.sources.size}", style = MaterialTheme.typography.titleMedium) }

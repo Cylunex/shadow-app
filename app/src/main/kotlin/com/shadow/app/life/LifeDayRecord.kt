@@ -10,7 +10,8 @@ import java.time.ZoneId
 private val recordIdPattern = Regex("[a-z][a-z0-9_]{7,127}")
 private val healthKinds = setOf("measurement", "observation", "daily_wellbeing", "sleep_session", "workout_session", "daily_activity", "habit_log")
 
-internal data class DayRecordTarget(val domain: String, val kind: String, val id: String, val parentId: String?) {
+internal data class DayRecordTarget(val domain: String, val kind: String, val id: String, val parentId: String?,
+    val merchant: String? = null) {
     val path: String? get() {
         if (!recordIdPattern.matches(id) || parentId != null && !recordIdPattern.matches(parentId)) return null
         return when (domain) {

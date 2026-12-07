@@ -178,12 +178,15 @@ class MainActivity : ComponentActivity() {
         Destination.Settings -> state.settingsOrigin
         Destination.MessageContext -> state.messageContextOrigin
         Destination.WorkDetail -> state.workOrigin
-        Destination.ArtifactPreview -> Destination.WorkDetail
+        Destination.ArtifactPreview -> state.artifactOrigin
         Destination.Search, Destination.Progress, Destination.Persona, Destination.Memories, Destination.Commitments, Destination.Browser, Destination.Growth, Destination.AttachmentPreview -> Destination.Chat
         else -> Destination.Conversations
     }
-    val back = rememberDraftBack(state.destination == Destination.Persona && state.personaDraft != state.persona,
-        busy = state.destination == Destination.Persona && state.bot.busy) {
+    var memoryDraftDirty by remember(state.bot.memoryBrowser.detail?.item?.id) { mutableStateOf(false) }
+    val dirty = state.destination == Destination.Persona && state.personaDraft != state.persona ||
+        state.destination == Destination.Memories && memoryDraftDirty
+    val back = rememberDraftBack(dirty,
+        busy = state.destination in setOf(Destination.Persona, Destination.Memories) && state.bot.busy) {
         when {
             state.destination == Destination.Memories && state.bot.memoryBrowser.detail != null -> vm.closeMemory()
             state.destination == Destination.Browser && state.bot.currentBrowserPage != null -> vm.closeBrowserPage()
@@ -276,6 +279,8 @@ class MainActivity : ComponentActivity() {
             } else {
                 val canRead = !state.connecting && !state.bot.needsLogin && !state.bot.busy
                 when (state.destination) {
+                    Destination.WorkDetail -> ShadowRefreshButton("刷新事项", canRead, vm::reloadWorkDetail)
+                    Destination.ArtifactPreview -> ShadowRefreshButton("刷新成果", canRead, vm::reloadWorkDetail)
                     Destination.Progress -> if ("workBrowse" in state.bot.capabilities) {
                         ShadowRefreshButton("刷新事项", canRead && !state.bot.workBrowser.loading, vm::reloadWorks)
                     }
@@ -301,11 +306,12 @@ class MainActivity : ComponentActivity() {
         })
     }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()) {
+            if (state.connecting) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "正在连接助手" })
             val error = state.notice ?: state.bot.error.takeUnless { state.destination == Destination.Library }
             val retry: (() -> Unit)? = if (state.notice == null || state.bot.needsLogin) ({
                 if (state.bot.needsLogin) vm.navigate(Destination.Settings) else vm.refresh()
             }) else null
-            NoticeBanner(error, state.bot.needsLogin, retry)
+            NoticeBanner(error, state.bot.needsLogin, retry, vm::dismissNotice)
             ShadowPageTransition(state.destination, direction, Modifier.weight(1f).fillMaxWidth(), frameScope) {
                 when (val destination = state.destination) {
                     Destination.Ecosystem -> overviewPages.SaveableStateProvider("overview-" + vm.overviewSessionKey) { EcosystemScreen(state, vm, projectBrowser) }
@@ -331,7 +337,7 @@ class MainActivity : ComponentActivity() {
                     Destination.Search -> MessageSearchScreen(state, vm, searchListState)
                     Destination.MessageContext -> MessageContextScreen(state, vm, back)
                     Destination.AttachmentPreview -> AttachmentPreviewScreen(state, vm)
-                    Destination.Memories -> MemoryScreen(state, vm)
+                    Destination.Memories -> MemoryScreen(state, vm) { memoryDraftDirty = it }
                     Destination.Browser -> BrowserScreen(state, vm)
                     Destination.Commitments -> CommitmentScreen(state, vm)
                     Destination.Growth -> GrowthScreen(state, vm)
@@ -342,14 +348,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun NoticeBanner(message: String?, needsLogin: Boolean, retry: (() -> Unit)?) {
-    var dismissed by remember(message, needsLogin) { mutableStateOf(false) }
-    AnimatedContent(message.takeUnless { dismissed }, transitionSpec = {
+@Composable private fun NoticeBanner(message: String?, needsLogin: Boolean, retry: (() -> Unit)?, dismiss: (String) -> Unit) {
+    AnimatedContent(message, transitionSpec = {
         (fadeIn() + slideInVertically { -it / 2 }) togetherWith (fadeOut() + slideOutVertically { -it / 2 })
     }, label = "全局提示") { visible ->
         if (visible != null) {
             val swipe = rememberSwipeToDismissBoxState()
-            SwipeToDismissBox(state = swipe, backgroundContent = {}, onDismiss = { if (message == visible) dismissed = true }) {
+            SwipeToDismissBox(state = swipe, backgroundContent = {}, onDismiss = { if (message == visible) dismiss(visible) }) {
                 Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                     shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
@@ -358,7 +363,7 @@ class MainActivity : ComponentActivity() {
                         Text(visible, Modifier.weight(1f).padding(start = 8.dp, top = 6.dp, bottom = 6.dp)
                             .semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
                         if (retry != null) TextButton(onClick = retry) { Text(if (needsLogin) "重连" else "刷新") }
-                        IconButton(onClick = { dismissed = true }) { Icon(Icons.Outlined.Close, "关闭提示", Modifier.size(18.dp)) }
+                        IconButton(onClick = { dismiss(visible) }) { Icon(Icons.Outlined.Close, "关闭提示", Modifier.size(18.dp)) }
                     }
                 }
             }

@@ -55,6 +55,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -92,6 +93,7 @@ internal enum class Mark(private val tone: DomainTone, val path: String) {
     Exchange(DomainTone.Money, "M3 7H20L16 3 M20 7L16 11 M21 17H4L8 13 M4 17L8 21"),
     Investment(DomainTone.Investment, "M3 4V20H21 M6 14L11 9L15 12L21 5 M17 5H21V9"),
     Assistant(DomainTone.Assistant, "M10 3Q11 10 17 12Q11 13 10 21Q9 14 3 12Q9 10 10 3Z M19 2L20 5L23 6L20 7L19 10L18 7L15 6L18 5Z"),
+    Microphone(DomainTone.Assistant, "M9 5A3 3 0 0 1 15 5V11A3 3 0 0 1 9 11Z M6 11A6 6 0 0 0 18 11 M12 17V21 M9 21H15"),
     Profile(DomainTone.Neutral, "M16 7A4 4 0 1 1 8 7A4 4 0 1 1 16 7Z M4 21V19Q4 14 12 14Q20 14 20 19V21"),
     Accessibility(DomainTone.Neutral, "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12Z M12 7H12.1 M7.5 10L12 11L16.5 10 M12 11V13.5L9.5 17 M12 13.5L14.5 17"),
     Library(DomainTone.Neutral, "M3 4H7V20H3Z M10 4H14V20H10Z M16 6L19 5L23 19L20 20Z"),
@@ -169,7 +171,7 @@ internal fun Modifier.shadowExpansion() = animateContentSize(
     return buildAnnotatedString {
         if (dot > 0 && dot < value.lastIndex && value.substring(dot + 1).all(Char::isDigit)) {
             append(value.substring(0, dot))
-            withStyle(SpanStyle(fontSize = 22.sp, color = colors.onSurfaceVariant)) { append(value.substring(dot)) }
+            withStyle(SpanStyle(fontSize = 0.64.em, color = colors.onSurfaceVariant)) { append(value.substring(dot)) }
         } else append(value)
     }
 }

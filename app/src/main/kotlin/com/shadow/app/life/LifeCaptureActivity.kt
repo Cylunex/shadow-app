@@ -194,7 +194,7 @@ class LifeCaptureActivity:ComponentActivity(){
                                     }
                                 }
                             } else workspacePages.SaveableStateProvider("records") {
-                                CaptureWorkspace(model, owner, model.workspace, section, ::linked, ::devices) {
+                                CaptureWorkspace(model, owner, model.workspace, section, ::linked, ::devices, { selectSection("archive") }) {
                                     CaptureArchivePanel(archive, files, model.day, model.caps)
                                 }
                             }
@@ -216,7 +216,8 @@ private fun clockRange(model:LifeCaptureModel,r:JSONObject)=captureClock(model,r
 private fun orderName(r:JSONObject)=listOfNotNull(capturePlatforms[r.getString("platform")],r.getString("external_id"),captureState[r.getString("status")]).joinToString(" · ")
 private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
 
-@Composable private fun CaptureWorkspace(model:LifeCaptureModel,owner:ProductSession,w:JSONObject?,section:String,open:(String,String)->Unit,devices:()->Unit,archive:@Composable ()->Unit){
+@Composable private fun CaptureWorkspace(model:LifeCaptureModel,owner:ProductSession,w:JSONObject?,section:String,open:(String,String)->Unit,devices:()->Unit,
+    openQueue: () -> Unit, archive:@Composable ()->Unit){
     val caps=model.caps
     fun rule(r:JSONObject?){
         val f=r?.let{JSONObject(it.toString())}?:JSONObject().put("revision",0).put("app_package","").put("source_account","")
@@ -255,7 +256,9 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
         if(section=="orders" && orderProgress.isNotEmpty()) {
             item(key="order-progress-heading"){TravelHeading("长图同步与识别")}
             val shown = if (showOlderProgress) orderProgress else orderProgress.take(4)
-            items(shown,key={"order-progress/"+it.batchId}){OrderCaptureProgressCard(it,model,runCatching{CaptureAppPermissions.sync(model.app,owner)}.getOrDefault(true))}
+            items(shown,key={"order-progress/"+it.batchId}){
+                OrderCaptureProgressCard(it, model, runCatching { CaptureAppPermissions.sync(model.app,owner) }.getOrDefault(true), openQueue)
+            }
             if (orderProgress.size > 4) item(key = "order-progress-more") {
                 TextButton(onClick = { showOlderProgress = !showOlderProgress }) { Text(if (showOlderProgress) "收起较早批次" else "查看全部 ${orderProgress.size} 批") }
             }
@@ -469,22 +472,28 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                 item{
                     if(row.optBoolean("conflict"))Text("多份来源存在冲突，请核对原始材料。")
                     val fields=remember(row){runCatching{JSONObject(row.getString("fields"))}.getOrNull()}
+                    val currency = fields?.travelText("currency") ?: row.travelText("currency")
+                    fun money(raw: String, code: String? = currency) = if (code == null) raw.decimalText() else lifeMoneyText(raw, code)
                     for((key,label) in mapOf("merchant" to "商户","product" to "商品","paid_amount" to "实付","order_amount" to "订单金额","refund_amount" to "退款",
                         "payment_time" to "付款时间","order_time" to "下单时间","order_id" to "订单号","transaction_id" to "交易号"))
-                        fields?.travelText(key)?.let{Text("$label · $it")}
+                        fields?.travelText(key)?.let{Text("$label · ${if (key.endsWith("_amount")) money(it) else it}")}
                     fields?.let { details ->
                         if (details.has("complete") && !details.optBoolean("complete")) Text("仍有截图分段待接收或识别。")
                         for(product in details.travelRows("items")) Text(listOfNotNull(
                             product.getString("name"),product.travelText("specification"),product.travelText("quantity")?.let{"×$it"},
-                            product.travelText("paid_amount")?.let{"实付 ¥$it"},product.travelText("unit_price")?.let{"单价 ¥$it"}
+                            product.travelText("paid_amount")?.let{"实付 ${money(it, product.travelText("currency") ?: currency)}"},
+                            product.travelText("unit_price")?.let{"单价 ${money(it, product.travelText("currency") ?: currency)}"}
                         ).joinToString(" · "))
-                        details.travelText("packing_fee")?.let{Text("打包费 ¥$it")}
-                        details.travelText("delivery_fee")?.let{Text("配送费 ¥$it")}
+                        details.travelText("packing_fee")?.let{Text("打包费 ${money(it)}")}
+                        details.travelText("delivery_fee")?.let{Text("配送费 ${money(it)}")}
                     }
                     fields?.optJSONObject("takeout")?.let{takeout->
                         Text(if(takeout.optBoolean("amounts_reconciled"))"外卖费用已核对" else "外卖费用待核对")
-                        for(dish in takeout.travelRows("items"))Text(listOfNotNull(dish.getString("name")+" ×"+dish.optString("quantity"),dish.travelText("paid_amount")?.let{"实付 ¥$it"}).joinToString(" · "))
-                        takeout.travelText("packing_fee")?.let{Text("打包费 ¥$it")};takeout.travelText("delivery_fee")?.let{Text("配送费 ¥$it")}
+                        val code = takeout.travelText("currency") ?: currency
+                        for(dish in takeout.travelRows("items"))Text(listOfNotNull(dish.getString("name")+" ×"+dish.optString("quantity"),
+                            dish.travelText("paid_amount")?.let{"实付 ${money(it, dish.travelText("currency") ?: code)}"}).joinToString(" · "))
+                        takeout.travelText("packing_fee")?.let{Text("打包费 ${money(it, code)}")}
+                        takeout.travelText("delivery_fee")?.let{Text("配送费 ${money(it, code)}")}
                     }
                     row.travelText("record_id")?.let{id->TravelButton("查看记账记录"){open("money_entry",id)}}
                     row.travelText("related_record_id")?.let{id->TravelButton("查看相关消费线索"){open("money_entry",id)}}

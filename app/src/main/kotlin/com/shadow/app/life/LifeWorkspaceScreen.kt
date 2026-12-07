@@ -201,7 +201,8 @@ internal fun LifeWorkspaceContent(
             }
         }
 
-        fun back() {
+        var formDirty by remember(form) { mutableStateOf(false) }
+        val back = com.shadow.app.rememberDraftBack(form != null && formDirty, form != null && state.saving) {
             when {
                 wrongOwner -> onExit()
                 form != null -> form = null
@@ -235,7 +236,7 @@ internal fun LifeWorkspaceContent(
                 val insets = WindowInsets.safeDrawing
                 Column(Modifier.fillMaxSize().windowInsetsPadding(insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
                     .nestedScroll(scroll.nestedScrollConnection)) {
-                    LifePageHeading(title, ::back, scroll = scroll, windowInsets = insets.only(WindowInsetsSides.Top)) {
+                    LifePageHeading(title, back, scroll = scroll, windowInsets = insets.only(WindowInsetsSides.Top)) {
                         if (onHome && onSearch != null) IconButton(onClick = onSearch) {
                             Icon(Icons.Outlined.Search, "搜索生活记录")
                         }
@@ -310,7 +311,8 @@ internal fun LifeWorkspaceContent(
                     val listState = pagePositions.getValue(page)
                     val openForm = form
                     if (openForm != null) {
-                        JournalRecordEditor(openForm, state, onDate, onSaveMeal, onSaveWeight, onRetry) {
+                        JournalRecordEditor(openForm, state, onDate, onSaveMeal, onSaveWeight, onRetry, { formDirty = it },
+                            onTemplate = onQuick?.let { { it(LifeQuickAction.MealTemplates) } }) {
                             form = null
                             if (page == LifeWorkspacePage.QuickRecord) {
                                 page = if (openForm == JournalForm.Meal) LifeWorkspacePage.Meals else LifeWorkspacePage.Weight
@@ -361,7 +363,11 @@ internal fun LifeWorkspaceContent(
                                         val preview: (suspend (String, Int) -> android.graphics.Bitmap)? = photoPreview?.let { read ->
                                             { imageId, size -> read(meal.id, imageId, size) }
                                         }
-                                        mealDetail(meal, state.date, onDiscuss, edit, manage, void, diet, state.sessionGeneration, preview)
+                                        val template = if (state.subjectId != null && state.sessionGeneration != null && meal.foods.isNotEmpty()) ({
+                                            context.startActivity(LifeMealTemplatesActivity.intent(context, state.accountId, state.subjectId,
+                                                state.sessionGeneration, state.date, meal.id))
+                                        }) else null
+                                        mealDetail(meal, state.date, onDiscuss, edit, manage, void, diet, state.sessionGeneration, preview, template)
                                     }
                                     else mealDetail(meal, state.date, null)
                                 }
@@ -434,7 +440,8 @@ internal fun LifeWorkspaceContent(
                                             }
                                             else -> if(onOpenHome!=null)item(key="home-"+tile.section.name){
                                                 HomeDomainCard(tile,homeCards[tile.section],{target->
-                                                    onOpenHome(tile.section,target)
+                                                    if (tile.section == HomeSection.Scale && target == null) page = LifeWorkspacePage.Weight
+                                                    else onOpenHome(tile.section,target)
                                                 },{homeRevision++})
                                             }
                                         }

@@ -53,6 +53,7 @@ class SecureStateStore(context: Context) : StateStore {
     private fun privateKeyAlias(name: String) = when (name) {
         "foliant-login", "foliant-session" -> "shadow-foliant-oidc-v1"
         "personal-library", "personal-note-draft" -> "shadow-personal-library-v1"
+        "novel-progress" -> "shadow-novel-progress-v1"
         "notifications", "chat-cache", "read-marks", "oidc-login", "push", shadowDeviceAttempt -> alias
         else -> throw IllegalArgumentException("未知的本地文件。")
     }

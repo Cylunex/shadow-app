@@ -100,7 +100,9 @@ class LifeTravelActivity:ComponentActivity(){
                 }else{
                     val open:(TravelTarget)->Unit={ t->launch(intent(this@LifeTravelActivity,owner,t.tripId,t.kind,t.id)) }
                     val fact:(String,String,String?)->Unit={ kind,id,parent->
-                        launch(LifeDayDetailActivity.intent(this@LifeTravelActivity,owner,DayRecordTarget(if(kind=="money_entry")"money" else "travel",kind,id,parent)))
+                        if (kind == "reservation" && parent != null && !model.offline)
+                            launch(LifeReservationActivity.intent(this@LifeTravelActivity, owner, parent, id))
+                        else launch(LifeDayDetailActivity.intent(this@LifeTravelActivity,owner,DayRecordTarget(if(kind=="money_entry")"money" else "travel",kind,id,parent)))
                     }
                     val library:(String)->Unit={id->launch(LifeReferenceActivity.forAccount(this@LifeTravelActivity,id,owner.accountId,owner.subjectId))}
                     if(model.busy && !inline)LinearProgressIndicator(Modifier.fillMaxWidth())

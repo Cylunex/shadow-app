@@ -25,28 +25,46 @@ internal class LifeConnectionUnavailable(message: String) : IllegalStateExceptio
 
 internal class LifeHttpFailure(val status:Int, message:String):IllegalStateException(message)
 
+internal suspend fun ShadowApp.lifeReadToken(session: ProductSession): String {
+    checkLifeAccount(session)
+    val fresh = when (val result = sessions.fresh(session.accountId, this)) {
+        is SessionRefresh.Ready -> result.value
+        SessionRefresh.Retryable -> throw LifeConnectionUnavailable("暂时无法连接生活服务，请稍后重试。")
+        SessionRefresh.ReauthRequired -> {
+            invalidateBrowseCache(session)
+            error("生活账号需要重新登录。")
+        }
+    }
+    checkLifeAccount(session)
+    return fresh.accessToken
+}
+
+internal fun ShadowApp.checkLifeReadStatus(session: ProductSession, path: String, code: Int) {
+    if (code == 401 || code == 403) invalidateBrowseCache(session)
+    if (code == 404 || code == 410) readCache.forget(session, path)
+    when (code) {
+        in 200..299 -> Unit
+        401 -> error("生活会话已失效，请重新登录。")
+        403 -> throw LifeHttpFailure(code, "当前生活账号无权查看这条记录。")
+        404 -> throw LifeHttpFailure(code, "这条生活记录已不存在。")
+        408, 429, in 500..599 -> throw LifeHttpFailure(code, "生活服务暂时无法提供记录（HTTP $code）。")
+        else -> error("生活服务暂时无法提供记录（HTTP $code）。")
+    }
+}
+
 internal suspend fun <T> readLifeApi(
     app: ShadowApp, session: ProductSession, path: String, body: JSONObject? = null,
     onHeaders: ((length: Long, etag: String?) -> Unit)? = null, readTimeoutMillis: Int = 30_000,
     read: (InputStream) -> T
 ): T = withContext(Dispatchers.IO) {
     require(path.startsWith("/api/"))
-    app.checkLifeAccount(session)
-    val fresh = when (val result = app.sessions.fresh(session.accountId, app)) {
-        is SessionRefresh.Ready -> result.value
-        SessionRefresh.Retryable -> throw LifeConnectionUnavailable("暂时无法连接生活服务，请稍后重试。")
-        SessionRefresh.ReauthRequired -> {
-            app.invalidateBrowseCache(session)
-            error("生活账号需要重新登录。")
-        }
-    }
-    app.checkLifeAccount(session)
+    val token = app.lifeReadToken(session)
     val connection = URL(session.apiBase.trimEnd('/') + path).openConnection() as HttpURLConnection
     try {
         connection.instanceFollowRedirects = false
         connection.connectTimeout = 10_000
         connection.readTimeout = readTimeoutMillis
-        connection.setRequestProperty("Authorization", "Bearer ${fresh.accessToken}")
+        connection.setRequestProperty("Authorization", "Bearer $token")
         if (body != null) {
             val bytes = body.toString().toByteArray(Charsets.UTF_8)
             connection.requestMethod = "POST"
@@ -55,17 +73,7 @@ internal suspend fun <T> readLifeApi(
             connection.setFixedLengthStreamingMode(bytes.size)
             connection.outputStream.use { it.write(bytes) }
         }
-        val code = connection.responseCode
-        if (code == 401 || code == 403) app.invalidateBrowseCache(session)
-        if (code == 404 || code == 410) app.readCache.forget(session, path)
-        when (code) {
-            in 200..299 -> Unit
-            401 -> error("生活会话已失效，请重新登录。")
-            403 -> throw LifeHttpFailure(code,"当前生活账号无权查看这条记录。")
-            404 -> throw LifeHttpFailure(code,"这条生活记录已不存在。")
-            408, 429, in 500..599 -> throw LifeHttpFailure(code, "生活服务暂时无法提供记录（HTTP $code）。")
-            else -> error("生活服务暂时无法提供记录（HTTP $code）。")
-        }
+        app.checkLifeReadStatus(session, path, connection.responseCode)
         onHeaders?.invoke(connection.contentLengthLong, connection.getHeaderField("ETag"))
         connection.inputStream.use(read).also { app.checkLifeAccount(session) }
     } catch (failure: javax.net.ssl.SSLException) {

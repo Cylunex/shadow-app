@@ -27,10 +27,14 @@ import java.util.UUID
     onSaveMeal: (String, List<String>, String, String) -> Unit,
     onSaveWeight: (String, String) -> Unit,
     onRetry: (String) -> Unit,
+    draftChanged: (Boolean) -> Unit,
+    onTemplate: (() -> Unit)? = null,
     onAccepted: () -> Unit,
 ) {
     var draftId by rememberSaveable { mutableStateOf(UUID.randomUUID().toString()) }
-    var mealType by rememberSaveable { mutableStateOf(suggestedMeal(LocalTime.now().hour)) }
+    val initialMealType = rememberSaveable { suggestedMeal(LocalTime.now().hour) }
+    val initialDate = rememberSaveable { state.date.toString() }
+    var mealType by rememberSaveable { mutableStateOf(initialMealType) }
     var foodText by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
     var kg by rememberSaveable { mutableStateOf("") }
@@ -39,6 +43,10 @@ import java.util.UUID
     val commandId = remember(draftId) { journalCommandId(draftId) }
     val ownReceipt = state.submissions.find { it.commandId == commandId }
     val editable = !state.saving && (ownReceipt == null || ownReceipt.canCorrect)
+    SideEffect {
+        draftChanged(ownReceipt == null && (state.date.toString() != initialDate || mealType != initialMealType ||
+            foodText.isNotEmpty() || note.isNotEmpty() || kg.isNotEmpty()))
+    }
     val complete by rememberUpdatedState(onAccepted)
     LaunchedEffect(ownReceipt?.status) {
         if (ownReceipt?.status == JournalStatus.COMMITTED || ownReceipt?.status == JournalStatus.QUEUED) complete()
@@ -73,6 +81,9 @@ import java.util.UUID
             JournalDateSelector(state.date, onDate = { if (editable) { edit(); onDate(it) } }, step = false)
         }
         if (form == JournalForm.Meal) {
+            if (onTemplate != null) item {
+                OutlinedButton(enabled = editable, onClick = onTemplate) { Text("按模板记录") }
+            }
             if (state.accountId != null && state.subjectId != null && state.sessionGeneration != null) item {
                 OutlinedButton(enabled = editable, onClick = {
                     val request = LifeMealItemsActivity.intent(context, state.accountId, state.subjectId, state.sessionGeneration, state.date)
@@ -134,7 +145,7 @@ import java.util.UUID
     }
 }
 
-private fun suggestedMeal(hour: Int): String = when (hour) {
+internal fun suggestedMeal(hour: Int): String = when (hour) {
     in 5..10 -> "breakfast"
     in 11..14 -> "lunch"
     in 17..21 -> "dinner"

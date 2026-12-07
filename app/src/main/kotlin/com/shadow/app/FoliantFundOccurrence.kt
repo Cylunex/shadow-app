@@ -13,6 +13,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -50,11 +52,35 @@ internal fun JSONObject.fundOccurrenceTarget(): FundOccurrenceTarget? {
 
 internal data class FundOccurrenceSelection(val target: FundOccurrenceTarget, val action: FundOccurrenceAction)
 
+internal val fundSelectionSaver = listSaver<FundOccurrenceSelection?, String>(
+    save = { selection ->
+        selection?.let { (target, action) ->
+            listOf(target.id, target.revision, target.name, target.execution.toString(), target.remaining.toPlainString(),
+                target.actions.joinToString(",") { it.name }, action.name)
+        }.orEmpty()
+    },
+    restore = { values ->
+        if (values.isEmpty()) null else FundOccurrenceSelection(
+            FundOccurrenceTarget(values[0], values[1], values[2], LocalDate.parse(values[3]), BigDecimal(values[4]),
+                values[5].split(",").map(FundOccurrenceAction::valueOf)), FundOccurrenceAction.valueOf(values[6]))
+    },
+)
+
 internal data class FundOccurrenceDecision(val occurrenceId: String, val action: FundOccurrenceAction, val requestKey: String, val body: JSONObject)
 
 private val moneyTolerance = BigDecimal(".01")
 private val externalId = Regex("[A-Za-z0-9._:-]{1,96}")
-private val decimalInput = Regex("[0-9]+(\\.[0-9]+)?")
+private val decimalInput = Regex("(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\\.[0-9]+)?")
+private fun String.receiptNumber() =
+    trim().replace('，', ',').takeIf(decimalInput::matches)?.replace(",", "")?.toBigDecimalOrNull()
+
+private fun matchesFundPurchase(paid: BigDecimal, nav: BigDecimal, shares: BigDecimal, fee: BigDecimal): Boolean {
+    if (paid <= fee || nav.signum() <= 0 || shares.signum() <= 0) return false
+    val net = paid - fee
+    val expected = (nav * shares + fee).setScale(2, RoundingMode.HALF_UP)
+    // Some channels truncate settled shares to two decimals.
+    return (paid - expected).abs() <= moneyTolerance || shares.compareTo(net.divide(nav, 2, RoundingMode.DOWN)) == 0
+}
 
 internal data class FundReceiptDraft(
     val amount: String = "", val nav: String = "", val shares: String = "", val fee: String = "",
@@ -65,33 +91,32 @@ internal data class FundReceiptDraft(
         navDate = if (navDate == application) date else navDate, settlement = if (settlement == application) date else settlement)
 
     fun suggestedShares(): String? {
-        val paid = amount.toBigDecimalOrNull() ?: return null
-        val price = nav.toBigDecimalOrNull() ?: return null
-        val charge = fee.toBigDecimalOrNull() ?: return null
-        if (!decimalInput.matches(amount) || !decimalInput.matches(nav) || !decimalInput.matches(fee) ||
-            paid <= charge || price.signum() <= 0) return null
+        val paid = amount.receiptNumber() ?: return null
+        val price = nav.receiptNumber() ?: return null
+        val charge = fee.receiptNumber() ?: return null
+        if (paid <= charge || price.signum() <= 0) return null
         val shares = (paid - charge).divide(price, 4, RoundingMode.HALF_UP)
-        return shares.takeIf { it.signum() > 0 && (paid - (price * it + charge).setScale(2, RoundingMode.HALF_UP)).abs() <= moneyTolerance }
+        return shares.takeIf { matchesFundPurchase(paid, price, it, charge) }
             ?.stripTrailingZeros()?.toPlainString()
     }
 
     fun receipt(target: FundOccurrenceTarget, today: LocalDate = LocalDate.now(ZoneId.of("Asia/Shanghai"))): JSONObject {
         fun number(raw: String, places: Int, digits: Int, label: String, allowZero: Boolean = false): BigDecimal {
-            val value = raw.toBigDecimalOrNull()?.stripTrailingZeros()
-            require(value != null && decimalInput.matches(raw) && value.scale() <= places &&
+            val value = raw.receiptNumber()?.stripTrailingZeros()
+            require(value != null && value.scale() <= places &&
                 value.precision() + maxOf(0, -value.scale()) <= digits &&
                 value.precision() - value.scale() <= digits - places && (allowZero || value.signum() > 0)) {
                 "请填写有效的$label，最多 ${places} 位小数。"
             }
             return value
         }
-        fun day(raw: String, label: String) = runCatching { LocalDate.parse(raw) }.getOrNull()
+        fun day(raw: String, label: String) = runCatching { LocalDate.parse(raw.trim()) }.getOrNull()
             ?: throw IllegalArgumentException("请选择$label。")
         val paid = number(amount, 2, 18, "实际金额")
         val price = number(nav, 6, 14, "成交净值")
         val units = number(shares, 4, 18, "成交份额")
         val charge = number(fee, 2, 18, "费用", allowZero = true)
-        require(paid > charge && (paid - (price * units + charge).setScale(2, RoundingMode.HALF_UP)).abs() <= moneyTolerance) {
+        require(matchesFundPurchase(paid, price, units, charge)) {
             "金额应与净值 × 份额 + 费用一致。"
         }
         require(paid <= target.remaining + moneyTolerance) { "实付金额超过本期剩余待确认金额。" }
@@ -120,14 +145,20 @@ internal data class FundReceiptDraft(
     }
 }
 
+private val fundReceiptSaver = listSaver<FundReceiptDraft, String>(
+    save = { listOf(it.amount, it.nav, it.shares, it.fee, it.application, it.navDate, it.confirmation, it.settlement, it.reference) },
+    restore = { FundReceiptDraft(it[0], it[1], it[2], it[3], it[4], it[5], it[6], it[7], it[8]) },
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun FundOccurrenceDialog(selection: FundOccurrenceSelection, busy: Boolean, serverError: String?,
     close: () -> Unit, submit: (FundOccurrenceDecision) -> Unit) {
     val target = selection.target
     val action = selection.action
-    var draft by remember(selection) { mutableStateOf(FundReceiptDraft.from(target)) }
-    var problem by remember(selection) { mutableStateOf<String?>(null) }
-    var lastRequest by remember(selection) { mutableStateOf<Pair<String, String>?>(null) }
+    var draft by rememberSaveable(selection, stateSaver = fundReceiptSaver) { mutableStateOf(FundReceiptDraft.from(target)) }
+    var problem by rememberSaveable(selection) { mutableStateOf<String?>(null) }
+    var lastPayload by rememberSaveable(selection) { mutableStateOf<String?>(null) }
+    var lastRequestKey by rememberSaveable(selection) { mutableStateOf<String?>(null) }
     fun send() {
         problem = null
         val body = JSONObject().put("action", action.wire).put("revision", target.revision)
@@ -137,8 +168,9 @@ internal data class FundReceiptDraft(
             body.put("receipt", receipt)
         }
         val payload = body.toString()
-        val key = lastRequest?.takeIf { it.first == payload }?.second ?: ("dca_" + UUID.randomUUID().toString().replace("-", ""))
-        lastRequest = payload to key
+        val key = lastRequestKey?.takeIf { lastPayload == payload } ?: ("dca_" + UUID.randomUUID().toString().replace("-", ""))
+        lastPayload = payload
+        lastRequestKey = key
         submit(FundOccurrenceDecision(target.id, action, key, body))
     }
     @Composable fun number(value: String, label: String, change: (String) -> Unit) {
@@ -170,12 +202,16 @@ internal data class FundReceiptDraft(
                 number(draft.fee, "费用（元）") { draft = draft.copy(fee = it) }
                 number(draft.nav, "成交净值") { draft = draft.copy(nav = it) }
                 number(draft.shares, "成交份额") { draft = draft.copy(shares = it) }
-                draft.suggestedShares()?.takeIf { it.toBigDecimalOrNull() != draft.shares.toBigDecimalOrNull()?.stripTrailingZeros() }?.let { estimate ->
+                draft.suggestedShares()?.takeIf { it.receiptNumber() != draft.shares.receiptNumber()?.stripTrailingZeros() }?.let { estimate ->
                     TextButton(onClick = { draft = draft.copy(shares = estimate) }, enabled = !busy) { Text("填入估算份额 $estimate") }
                 }
                 ShadowDateField(draft.application, "申请日", !busy, clearable = false, initialDate = target.execution) { draft = draft.withApplicationDate(it) }
                 ShadowDateField(draft.navDate, "净值日", !busy, clearable = false, initialDate = target.execution) { draft = draft.copy(navDate = it) }
                 ShadowDateField(draft.confirmation, "确认日", !busy, clearable = false, initialDate = target.execution) { draft = draft.copy(confirmation = it) }
+                val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+                if (today >= target.execution && today.toString() != draft.confirmation) {
+                    TextButton(onClick = { draft = draft.copy(confirmation = today.toString()) }, enabled = !busy) { Text("确认日填今天") }
+                }
                 ShadowDateField(draft.settlement, "扣款日", !busy, clearable = false, initialDate = target.execution) { draft = draft.copy(settlement = it) }
                 ShadowTextField(draft.reference, { draft = draft.copy(reference = it.take(96)) }, Modifier.fillMaxWidth(),
                     enabled = !busy, singleLine = true, label = { Text("渠道回执编号（选填）") })

@@ -273,12 +273,15 @@ class InvestmentCaptureActivity : ComponentActivity() {
                             val showDraftActions = submissionId == null && (status == null || draftVersion != null)
                             val evidence = capture.evidence
                             val canImport = evidence.scene == InvestmentScene.Trades && active.captureUsesShadowSession()
-                            val needsDate = remember(evidence) { canImport && evidence.needsTradeDate() }
+                            var chooseRows by rememberSaveable(key) { mutableStateOf(false) }
+                            var excludedRows by rememberSaveable(key) { mutableStateOf(emptyList<Int>()) }
+                            val excluded = remember(excludedRows) { excludedRows.toSet() }
+                            val needsDate = remember(evidence, excluded) { canImport && evidence.needsTradeDate(excluded) }
                             var dateText by rememberSaveable(key) { mutableStateOf("") }
                             val confirmedDate = remember(dateText) { runCatching { LocalDate.parse(dateText) }.getOrNull() }
-                            val tradeImport = remember(evidence, confirmedDate) {
+                            val tradeImport = remember(evidence, confirmedDate, excluded) {
                                 if (canImport && (!needsDate || confirmedDate != null))
-                                    runCatching { evidence.capturedTradeImport(confirmedDate) } else null
+                                    runCatching { evidence.capturedTradeImport(confirmedDate, excluded) } else null
                             }
                             var screen by rememberSaveable(key) { mutableIntStateOf(-1) }
                             val slice = capture.screens.getOrNull(screen)
@@ -310,9 +313,20 @@ class InvestmentCaptureActivity : ComponentActivity() {
                             }
                             val visible = if (slice == null) evidence.rows else evidence.rows.subList(slice.start, slice.endExclusive)
                             val visibleList = androidx.compose.runtime.key(screen) { rememberLazyListState() }
+                            if (canImport && foliantReceipt == null) {
+                                TextButton(enabled = !saving, onClick = { chooseRows = !chooseRows }) {
+                                    Text(if (chooseRows) "完成选行 · 跳过 ${excluded.size} 行" else
+                                        if (excluded.isEmpty()) "选择录入行" else "调整录入行 · 跳过 ${excluded.size} 行")
+                                }
+                            }
                             LazyColumn(Modifier.weight(1f), state = visibleList, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 itemsIndexed(visible) { index, row ->
-                                    InvestmentEvidenceRow(evidence.scene, evidence.columns.zip(row), (slice?.start ?: 0) + index)
+                                    val rowIndex = (slice?.start ?: 0) + index
+                                    if (canImport && chooseRows && foliantReceipt == null) {
+                                        com.shadow.app.ShadowCheckRow("录入第 ${rowIndex + 1} 行", rowIndex !in excluded,
+                                            { include -> excludedRows = if (include) excludedRows - rowIndex else excludedRows + rowIndex }, enabled = !saving)
+                                    }
+                                    InvestmentEvidenceRow(evidence.scene, evidence.columns.zip(row), rowIndex)
                                 }
                             }
                             if (submissionId == null) {
@@ -396,17 +410,15 @@ class InvestmentCaptureActivity : ComponentActivity() {
     }
 
     private fun importTrades(active: ProductSession, capture: InvestmentPages, request: CapturedTradeImport) = work {
-        if (submissionId != capture.evidence.command(active).first) submit(active, capture)
         check(isOwner(app.sessions.active())) { "生活账号已切换。" }
-        try {
-            val receipt = request.record(app, active)
-            FoliantClient.ledgerChanged()
-            foliantReceipt = request.summary(receipt)
-        } catch (e: ApiFailure) {
-            throw e
-        } catch (e: java.io.IOException) {
+        val receipt = try { request.record(app, active) }
+        catch (e: java.io.IOException) {
             error = "暂未确认 Foliant 入账，重试会核对已录入的成交。"
+            return@work
         }
+        FoliantClient.ledgerChanged()
+        foliantReceipt = request.summary(receipt)
+        if (submissionId != capture.evidence.command(active).first) submit(active, capture)
     }
 
     private suspend fun submit(active: ProductSession, capture: InvestmentPages) {

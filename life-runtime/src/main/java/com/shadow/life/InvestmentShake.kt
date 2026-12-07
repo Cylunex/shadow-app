@@ -50,6 +50,12 @@ private val code=Regex("[0-9]{6}(?:\\.(?:SH|SZ|BJ))?")
 private val datePattern=Regex("(?:[0-9]{4}[-/.])?[0-9]{1,2}[-/.][0-9]{1,2}")
 private val clock=Regex("(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?")
 private val namePattern=Regex("(?=.*[\\p{L}])[\\p{L}0-9（）()·* +\\-]{1,75}")
+private val recordedTradeDirections = setOf(
+    "买入", "卖出", "证券买入", "证券卖出", "买", "卖",
+    "融资", "融资买入", "融券卖出", "卖券还款", "买券还券",
+    "担保品划入", "担保品划出", "担保品转入", "担保品转出", "担保品买入", "担保品卖出",
+    "逆回购", "国债逆回购", "债券买入", "债券卖出",
+)
 private data class Heading(val keys:List<String>,val labels:List<String>,val x:Double)
 private val headings = Regex("(?:[（(](?:元|股|份|%)[）)])?$")
 private fun header(text:String):String?=headerNames[headings.replace(text.trim(),"")]
@@ -57,7 +63,7 @@ private fun acceptable(key:String,text:String):Boolean=when(key){
     "名称"->namePattern.matches(text) && header(text)==null && text !in setOf("合计","总计","小计","总资产","合计市值","总市值","资产总额","全部持仓")
     "代码"->code.matches(text)
     "成交编号","合同编号"->text.matches(Regex("[A-Za-z0-9_-]{1,48}"))
-    "方向"->text in setOf("买入","卖出","证券买入","证券卖出","买","卖")
+    "方向"->text in recordedTradeDirections
     "成交时间"->clock.matches(text)
     "成交日期","净值日期"->datePattern.matches(text) && runCatching {
         val parts=text.split('-', '/', '.').map(String::toInt)

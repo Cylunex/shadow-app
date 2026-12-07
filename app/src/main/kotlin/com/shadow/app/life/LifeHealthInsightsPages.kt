@@ -31,14 +31,14 @@ private fun sleepDurationReading(record: JSONObject) =
     durationLabel(asleepMinutes(record)?.toString())?.let { "入睡时长" to it }
         ?: durationLabel(record.reviewText("total_minutes"))?.let { "记录时段" to it }
 
-@Composable internal fun InsightDaily(store:LifeInsightStore,day:LocalDate,sleep:Boolean,record:(String,String)->Unit,training:(LocalDate)->Unit,recovery:(LocalDate)->Unit){
+@Composable internal fun InsightDaily(store:LifeInsightStore,day:LocalDate,sleep:Boolean,record:(String,String)->Unit,training:(LocalDate)->Unit,recovery:(LocalDate)->Unit,revision:Int=0){
     var metric by rememberSaveable{mutableStateOf("steps")}
     var days by rememberSaveable{mutableIntStateOf(30)}
     var retry by remember{mutableIntStateOf(0)}
     val stats=linkedMapOf("steps" to "步数","active_minutes" to "活动分钟","calories_kcal" to "活动千卡")
     if(!sleep)InsightChoices(stats,metric){metric=it} else InsightWindow(days,listOf(7,30,90)){days=it}
     LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=20.dp)){
-        if(sleep)item { Column(Modifier.padding(horizontal = 20.dp)) { InsightRead(day to days,{store.sleep(day,days)}){v->
+        if(sleep)item { Column(Modifier.padding(horizontal = 20.dp)) { InsightRead(day to days,{store.sleep(day,days)},revision){v->
             val summary = listOfNotNull(durationLabel(v.reviewText("average_minutes"))?.let { "平均主睡眠" to it }) +
                 v.readings(Triple("at_least_seven_hours","满七小时","晚"),
                 Triple("average_efficiency_percent","平均睡眠效率","%"),Triple("efficiency_nights","有效效率记录","晚"),
@@ -50,7 +50,7 @@ private fun sleepDurationReading(record: JSONObject) =
                 LifeMetricGrid(summary)
             }
         }}}
-        item{InsightRead(day to retry,{store.week(day)}){week->
+        item{InsightRead(day to retry,{store.week(day)},revision){week->
             val points=week.mapNotNull{r->
                 val v=if(sleep)r.data?.optJSONObject("sleep")?.let(::asleepMinutes)?.toString() else r.data?.optJSONObject("activity")?.reviewText(metric)
                 v?.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { r.date to it }
@@ -169,11 +169,11 @@ private fun sleepDurationReading(record: JSONObject) =
         } }
     }
 }
-@Composable internal fun DietPeriodRead(store:LifeInsightStore,day:LocalDate,zone:ZoneId,diary:@Composable (DietDiaryBase,()->Unit)->Unit,meal:(String)->Unit){
+@Composable internal fun DietPeriodRead(store:LifeInsightStore,day:LocalDate,zone:ZoneId,diary:@Composable (DietDiaryBase,()->Unit)->Unit,revision:Int=0,meal:(String)->Unit){
     var days by rememberSaveable{mutableIntStateOf(7)}
     InsightWindow(days,listOf(1,7,30)){days=it}
     var refresh by remember {mutableIntStateOf(0)}
-    InsightRead(listOf(day,days,zone,refresh),{store.diet(day,days,zone)}){r->
+    InsightRead(listOf(day,days,zone,refresh),{store.diet(day,days,zone)},revision){r->
         val wellness=r.getJSONObject("wellness")
         val curr=wellness.getJSONObject("current");val nutrients=curr.getJSONObject("nutrients")
         val weight=r.optJSONObject("weight")
@@ -246,18 +246,25 @@ private fun sleepDurationReading(record: JSONObject) =
             }
             r.optJSONObject("background")?.let{bg->item{LifeMetricGrid(bg.readings(Triple("median_steps","步数中位","步"),Triple("median_active_minutes","活动时间中位","分钟"),Triple("mean_sleep_minutes","平均主睡眠","分钟")))}}
             items(r.reviewRows("diary").asReversed()){d->
-                Text("${d.getString("date")} · "+mapOf("complete" to "已确认基本记全","partial" to "仍有漏记","recheck" to "餐次已变化，需重新核对","unknown" to "尚未确认完整性").getValue(d.getString("state")))
+                val status = when (d.optString("state")) {
+                    "complete" -> "已确认基本记全"
+                    "partial" -> "仍有漏记"
+                    "recheck" -> "餐次已变化，需重新核对"
+                    "unknown", "" -> "尚未确认完整性"
+                    else -> "完整性状态暂不可显示"
+                }
+                Text("${d.getString("date")} · $status")
             }
         }
     }
 }
-@Composable internal fun LabArchiveRead(store:LifeInsightStore,open:(String)->Unit,manage:()->Unit){
+@Composable internal fun LabArchiveRead(store:LifeInsightStore,open:(String)->Unit,manage:()->Unit,revision:Int=0){
     var report by rememberSaveable{mutableStateOf<String?>(null)}
     androidx.activity.compose.BackHandler(report != null) { report = null }
     var offset by rememberSaveable(report){mutableIntStateOf(0)}
     TextButton(onClick=manage){Text("录入及更正体检指标")}
     if(report!=null)TextButton(onClick={report=null}){Text("返回报告列表")}
-    InsightRead(report to offset,{store.labs(report,offset)}){raw->
+    InsightRead(report to offset,{store.labs(report,offset)},revision){raw->
         val rows=raw.reviewRows("items")
         LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(bottom=18.dp)){
             if(rows.isEmpty())item{ShadowEmptyState(Mark.Health, "暂无结构化检验结果。")}

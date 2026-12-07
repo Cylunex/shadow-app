@@ -41,10 +41,11 @@ internal fun JSONObject.stockValuation(): StockValuation {
         row.folioText("quote_as_of")?.let(TradeTime::parse)?.takeUnless { it.day == "日期未提供" }
     }
     val quoteDays = quoteTimes.filterNotNull().map { it.day }.distinct()
-    val dailyValues = quoted.mapNotNull { it.folioNumber("today_pnl") }
-    val dailyPnl = dailyValues.takeIf {
-        it.isNotEmpty() && quoteDays.size == 1 && quoteTimes.all { stamp -> stamp != null }
-    }?.sumOf { it }
+    val newestQuoteDay = quoteDays.maxOrNull()
+    val dailyValues = quoted.zip(quoteTimes).mapNotNull { (row, stamp) ->
+        row.folioNumber("today_pnl").takeIf { stamp != null && stamp.day == newestQuoteDay }
+    }
+    val dailyPnl = dailyValues.takeIf { it.isNotEmpty() }?.sumOf { it }
     val saved = valued.filter { it.first.folioText("valuation_basis") == "snapshot" }.map { it.first }
     val savedDay = saved.map { it.folioText("valuation_date") ?: snapshotDay }.distinct().singleOrNull()
     val notes = buildList {
@@ -59,6 +60,9 @@ internal fun JSONObject.stockValuation(): StockValuation {
                     else -> "报价时间未提供"
                 })
                 if (quoted.size < count) add("报价 ${quoted.size}/$count 只")
+                if (quoteDays.size > 1 && dailyValues.isNotEmpty()) {
+                    add("${shortDay(newestQuoteDay)} 盈亏覆盖 ${dailyValues.size}/$count 只")
+                }
             }
             if (saved.isNotEmpty()) {
                 val label = if (saved.size == count) "沿用持仓快照" else "部分持仓沿用快照"

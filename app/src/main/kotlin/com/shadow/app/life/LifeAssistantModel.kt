@@ -31,6 +31,8 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
     var earlier by mutableStateOf<String?>(null);private set
     var runs by mutableStateOf(emptyList<JSONObject>());private set
     var run by mutableStateOf<AssistantRun?>(null);private set
+    private var pendingAnswerRunId by mutableStateOf<String?>(null)
+    val pendingAnswer get() = run?.takeIf { it.id == pendingAnswerRunId }?.answer.orEmpty()
     var uncertain by mutableStateOf(saved.get<Boolean>("attempt")==true);private set
     var items by mutableStateOf(emptyList<JSONObject>());private set
     var next by mutableStateOf<Int?>(null);private set
@@ -89,7 +91,7 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
                 if (o == null || o.accountId != saved.get<String>("owner") || o.subjectId != saved.get<String>("subject") ||
                     o.generation != saved.get<Long>("generation")) {
                     observer?.cancel(); queue?.cancel(); work?.cancel()
-                    owner = null; focusedEntry = null; focusedMessage = null; run = null
+                    owner = null; focusedEntry = null; focusedMessage = null; run = null; pendingAnswerRunId = null
                     items = emptyList(); threads = emptyList(); messages = emptyList(); runs = emptyList()
                     selectedReceipt = null; evidence = emptyList(); submission = null; known = false; verified = false
                     error("生活账号已切换，请从当前账号重新打开。")
@@ -120,6 +122,7 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
                     else -> {
                         assistantId(thread)
                         history(o, null)
+                        if (run?.let { it.status != "running" && !it.more } == true) pendingAnswerRunId = null
                         readRuns(o)
                         saved.get<String>("focusMessage")?.let { focusedMessage = readFocusedMessage(o, thread, assistantId(it)) }
                     }
@@ -171,18 +174,22 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
         val t=assistantId(requireNotNull(thread));assistantId(id)
         observer?.cancel();saved["run"]=id
         observer=viewModelScope.launch {
-            var current = run?.takeIf { it.id == id && it.thread == t && it.status == "running" } ?: AssistantRun(id, t, "running")
-            var sawRunning = current.status == "running" && current.sequence > 0
-            var streaming = runs.firstOrNull { it.getString("id") == id }?.getString("status").let { it == null || it == "running" }
+            var current = run?.takeIf { it.id == id && it.thread == t } ?: AssistantRun(id, t, "running")
+            val knownStatus = runs.firstOrNull { it.getString("id") == id }?.getString("status")
+            val followAnswer = knownStatus == null || knownStatus == "running" || pendingAnswerRunId == id
+            var supportsStream = followAnswer && current.status == "running"
+            var pollNext = false
+            var failures = 0
             fun publish(page: JSONObject) {
                 if (owner != o || saved.get<String>("run") != id) throw CancellationException("Run observation changed")
                 current = current.page(page, o.subjectId)
+                if (followAnswer || current.status == "running") pendingAnswerRunId = id
                 run = current
-                if (current.status == "running") sawRunning = true
+                failures = 0
             }
             try {
                 do {
-                    if (streaming) {
+                    if (supportsStream && !pollNext) {
                         try {
                             assistantRunPages(app, o, id, current.sequence).takeWhile {
                                 publish(it)
@@ -190,26 +197,45 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
                             }.collect {}
                         } catch (failure: LifeHttpFailure) {
                             if (failure.status !in listOf(404, 408, 429, 502, 503, 504)) throw failure
-                            streaming = false
+                            if (failure.status == 404) supportsStream = false
+                            pollNext = true
                             continue
                         } catch (_: LifeConnectionUnavailable) {
-                            streaming = false
+                            pollNext = true
                             continue
                         }
-                    } else publish(get(o,"/api/runs/$id?after=${current.sequence}&limit=100"))
+                    } else {
+                        try {
+                            publish(get(o,"/api/runs/$id?after=${current.sequence}&limit=100"))
+                        } catch (_: LifeConnectionUnavailable) {
+                            failures++
+                            delay((1_250L * failures).coerceAtMost(8_000L))
+                            pollNext = false
+                            continue
+                        } catch (failure: LifeHttpFailure) {
+                            if (failure.status !in listOf(408, 429, 502, 503, 504)) throw failure
+                            delay((1_250L * ++failures).coerceAtMost(8_000L))
+                            pollNext = false
+                            continue
+                        }
+                        pollNext = false
+                    }
                     if (!current.more && current.status != "running") break
-                    if (!current.more) delay(if (streaming) 250 else 1250)
+                    if (!current.more) delay(if (supportsStream) 250 else 1250)
                 } while(isActive)
-                if (sawRunning && current.status != "running") {
-                    // Replay through the authorized read path to revalidate any results accumulated before completion.
+                if (pendingAnswerRunId == id && current.status != "running") {
+                    // The terminal run and its conversation message are committed together.
+                    history(o, null)
+                    if (pendingAnswerRunId == id) pendingAnswerRunId = null
+                }
+                if (followAnswer && current.status != "running" && current.operations.isNotEmpty()) {
+                    // Recheck earlier operation events with the current session after a long-lived stream.
                     var replay = AssistantRun(id, t, "running")
                     do { replay = replay.page(get(o,"/api/runs/$id?after=${replay.sequence}&limit=100"), o.subjectId) } while (replay.more)
-                    if (owner != o || saved.get<String>("run") != id) return@launch
-                    run = replay
-                    history(o,null)
+                    if (owner == o && saved.get<String>("run") == id) run = replay
                 }
             } catch(c:CancellationException){throw c}
-            catch(e:Exception){ if(still(o))error=issue(e) else owner=null }
+            catch(e:Exception){ if(still(o))error=issue(e) else { owner=null; pendingAnswerRunId=null; run=null } }
         }
     }
     fun selectRun(id:String) { val o=owner ?:return; if(runs.any{it.getString("id")==id})observeRun(o,id) }

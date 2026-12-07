@@ -109,19 +109,19 @@ class LifeHealthInsightsActivity:ComponentActivity() {
                     key(tab) { when(tab){
                         "body"->InsightRead(libraryOwnerKey(s, "health-preferences"),
                             { withContext(Dispatchers.IO) { HomeHealthPreferences(app,s).read() } }, revision = visible) { prefs ->
-                            BodyTrends(store,prefs,day,record={record("weight_sample",it)},configure={k,u->
+                            BodyTrends(store,prefs,day,revision=visible,record={record("weight_sample",it)},configure={k,u->
                                 open(LifeHomeHealthSettingsActivity.intent(this@LifeHealthInsightsActivity,s,k,u))
                             })
                         }
                         "activity","sleep"->InsightDaily(store,day,tab=="sleep",record,training={
                             open(LifeTrainingActivity.intent(this@LifeHealthInsightsActivity,s,date=it))
-                        },recovery={open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Recovery,date=it))})
-                        "diet"->if(meal!=null)Column(Modifier.padding(horizontal = 20.dp)) { InsightRead(meal,{store.meal(meal)}){MealNutritionRead(it)} }
-                            else DietPeriodRead(store,day,ZoneId.systemDefault(),{base,refresh->DietDiaryActions(app,s,base,refresh)}){id->
+                        },recovery={open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Recovery,date=it))}, revision=visible)
+                        "diet"->if(meal!=null)Column(Modifier.padding(horizontal = 20.dp)) { InsightRead(meal,{store.meal(meal)},visible){MealNutritionRead(it)} }
+                            else DietPeriodRead(store,day,ZoneId.systemDefault(),{base,refresh->DietDiaryActions(app,s,base,refresh)},revision=visible){id->
                                 open(intent(this@LifeHealthInsightsActivity,s,"diet",day,id))
                             }
                         "labs"->Column(Modifier.padding(horizontal = 20.dp)) { LabArchiveRead(store,{id->open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Labs,id))},
-                            {open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Labs))}) }
+                            {open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Labs))}, revision=visible) }
                     } }
                 }
             }}
@@ -263,7 +263,7 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
         }
     }
 }
-@Composable private fun BodyTrends(store:LifeInsightStore,prefs:HomeHealthSettings,day:LocalDate,record:(String)->Unit,configure:(String?,String?)->Unit){
+@Composable private fun BodyTrends(store:LifeInsightStore,prefs:HomeHealthSettings,day:LocalDate,revision:Int,record:(String)->Unit,configure:(String?,String?)->Unit){
     val visible=bodyMetrics.filterKeys{it !in prefs.hidden}
     var chosen by rememberSaveable{mutableStateOf("weight")}
     var days by rememberSaveable{mutableIntStateOf(30)}
@@ -272,8 +272,8 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
     if(metric==null){Text("当前已隐藏全部身体指标。");return}
     InsightChoices(visible,metric){chosen=it}
     InsightWindow(days,listOf(7,30,90)){days=it}
-    InsightRead(Triple(metric,day,days),{store.trend(metric,day,days)}){trend->
-        val strips=trend.series.filter{it.key !in prefs.hidden}
+    InsightRead(Triple(metric,day,days),{store.trend(metric,day,days)},revision){trend->
+        val strips=trend.series.filter{it.key !in prefs.hidden && it.points.isNotEmpty()}
         LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(start=20.dp, end=20.dp, bottom=18.dp)){
             if(strips.isEmpty())item{ShadowEmptyState(Mark.Health, "本期没有可显示的${visible[metric]}记录。")}
             if(trend.truncated)item{Text("本期记录超过 1000 次，仅显示最近 1000 次。")}

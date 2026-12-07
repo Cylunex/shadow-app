@@ -99,11 +99,9 @@ internal fun readDaySlice(json: JSONObject, date: LocalDate, zone: ZoneId): DayS
             }
             // Other event types can use a synthetic midnight to sort a date-only fact.
             // Display a clock time only for event types backed by a real timestamp.
-            val time = when (kind) {
-                "activity_capture", "action_completion" -> Instant.parse(row.getString("happened_at"))
-                    .atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm"))
-                else -> null
-            }
+            val time = if (row.optBoolean("has_exact_time") || kind in setOf("activity_capture", "action_completion"))
+                Instant.parse(row.getString("happened_at")).atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm"))
+            else null
             val amount = if (!row.isNull("amount") && !row.isNull("currency"))
                 lifeMoneyText(row.getString("amount"), row.getString("currency")) else null
             val recordId = if (row.isNull("record_id")) null else row.getString("record_id")
@@ -140,7 +138,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     var facts by rememberSaveable { mutableStateOf(false) }
     var showMemories by rememberSaveable { mutableStateOf(false) }
     val zone = ZoneId.systemDefault()
-    val history = key(date, zone, facts) { rememberSaveableStateHolder() }
+    val history = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
     LifecycleResumeEffect(attempt) {
         val job = scope.launch {

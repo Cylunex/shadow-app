@@ -123,7 +123,7 @@ internal data class OverviewRow(
     var owner by remember(ownerRevision) { mutableStateOf<ProductSession?>(null) }
     var checked by remember(ownerRevision) { mutableStateOf(false) }
     var failed by remember(ownerRevision) { mutableStateOf(false) }
-    LaunchedEffect(ownerRevision, resumed) {
+    LaunchedEffect(ownerRevision, resumed, revision) {
         if (!resumed) return@LaunchedEffect
         val account = withContext(Dispatchers.IO) { runCatching { app.sessions.active() } }
         owner = account.getOrNull()
@@ -132,7 +132,7 @@ internal data class OverviewRow(
     }
     val current = owner
     if (current == null) {
-        if (failed) Text("暂时无法读取本机生活账号。")
+        if (failed) com.shadow.app.life.JournalError("暂时无法读取本机生活账号。") { ownerRevision++ }
         else if (checked && com.shadow.life.BuildConfig.SHADOW_OIDC_ISSUER.isNotBlank()) Text("连接生活账号后可查看记录。")
         else if (checked) fallback()
         return
@@ -185,7 +185,8 @@ internal data class OverviewRow(
     val source = identityRevision to ledgerRevision
     SourceRows(query, store to source, "投资", if (query.isEmpty()) "暂无成交记录" else "没有匹配的持仓或成交", retained = if (query.isEmpty()) vm.directTradeSummary(source) else null,
         scope = if (query.isEmpty()) vm.viewModelScope else null, refresh = refresh, revision = revision, inset = query.isEmpty(), render = { row: OverviewRow ->
-        if (query.isEmpty()) ShadowRow(Mark.Investment, row.title, row.subtitle + " · " + row.fields.first().second,
+        if (query.isEmpty()) ShadowRow(Mark.Investment, row.title, listOf(row.subtitle, row.fields.first().second)
+            .filter(String::isNotBlank).joinToString(" · "),
             row.fields.last().second, open = row.open)
         else OverviewReading(row)
     }) {

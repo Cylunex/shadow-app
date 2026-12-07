@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
@@ -30,22 +31,23 @@ data class BotState(
 )
 
 /** Serializes user writes with snapshot/event refresh; cursors are never shared between contacts. */
-class BotRepository(private val api: ProductApi, private val store: StateStore) {
+class BotRepository(private val api: ProductApi, private val store: StateStore, initialEntry: String? = null,
+    initialWork: String? = null, initialArtifact: String? = null) {
     private val mutex = Mutex()
     private val projectConnectionId = UUID.randomUUID().toString()
     private val boundSession = store.read().session
     private fun currentSession(session: Session? = store.read().session) = session?.id == boundSession?.id &&
         (session == null && boundSession == null || session != null && boundSession != null && session.sameAccount(boundSession))
     private fun cacheForSession() = store.readCache()?.takeIf { it.server == boundSession?.baseUrl && it.sessionId == boundSession.id }
-    private val mutable = MutableStateFlow(BotState(pending = store.read().pending))
+    private val mutable = MutableStateFlow(BotState(pending = store.read().pending, selected = initialEntry))
     val state = mutable.asStateFlow()
     private var generation: String? = null
     private var cursor = 0L
     private var memoryEpoch = -1L
     private var olderMessages = emptyList<Message>()
     private var olderCursor: String? = null
-    private var openWorkId: String? = null
-    private var openArtifactId: String? = null
+    private var openWorkId: String? = initialWork
+    private var openArtifactId: String? = initialArtifact
     private var contextRequest = 0L
     private var memoryRequest = 0L
     private var memoryDetailRequest = 0L
@@ -568,7 +570,13 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         else if (refreshDetails) refreshWorkLocked()
     }
     suspend fun refresh(silent: Boolean = false) = operation(silent = silent && mutable.value.connected) { refreshLocked() }
-    suspend fun select(entryId: String?) = operation {
+    suspend fun select(entryId: String?, stillRequested: () -> Boolean = { true }, onSelected: () -> Unit = {}) = operation {
+        if (!stillRequested()) return@operation
+        if (entryId == mutable.value.selected) {
+            onSelected()
+            refreshLocked()
+            return@operation
+        }
         clearBrowser(close = true)
         clearCommitments(close = true)
         clearGrowth(close = true)
@@ -580,6 +588,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         cursor = 0; memoryEpoch = -1; olderMessages = emptyList(); olderCursor = null
         mutable.value = mutable.value.copy(historyCursor = null, searchResults = emptyList(), searchCursor = null, searchQuery = "", searchDone = false)
         clearWorkLocked()
+        onSelected()
         refreshLocked()
     }
     suspend fun poll() = operation(silent = true) {
@@ -735,6 +744,9 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
     }
     suspend fun closeArtifact() = mutex.withLock { openArtifactId = null; mutable.value = mutable.value.copy(artifactText = null) }
     suspend fun closeWork() = mutex.withLock { clearWorkLocked() }
+    fun dismissError(message: String) {
+        mutable.update { if (it.error == message) it.copy(error = null) else it }
+    }
     private suspend fun refreshWorkLocked() {
         val id = openWorkId ?: return
         val entryId = mutable.value.selected ?: return clearWorkLocked()
@@ -747,6 +759,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         }
         val preview = try {
             openArtifactId?.let { artifactId ->
+                require(detail.artifacts.any { it.id == artifactId && it.textPreview }) { "此成果已无法预览。" }
                 api.artifact(artifactId, entryId).also { check(it.workId == id && it.id == artifactId) }
             }
         } catch (error: Exception) {
@@ -756,9 +769,12 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         }
         mutable.value = mutable.value.copy(workDetail = detail, artifactText = preview)
     }
-    suspend fun openWork(id: String) = operation {
+    suspend fun openWork(id: String, artifactId: String? = null) = operation {
         require("workDetails" in mutable.value.capabilities) { "当前服务尚未开放事项详情。" }
-        clearWorkLocked(); openWorkId = id
+        require(artifactId == null || "artifactText" in mutable.value.capabilities) { "当前服务尚未开放成果预览。" }
+        if (openWorkId != id || openArtifactId != artifactId) clearWorkLocked()
+        openWorkId = id
+        openArtifactId = artifactId
         refreshWorkLocked()
     }
     suspend fun previewArtifact(id: String) = operation {

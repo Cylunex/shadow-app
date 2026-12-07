@@ -9,6 +9,8 @@ import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -51,9 +53,17 @@ internal class TrainingModel(application: Application, private val saved: SavedS
     private var loading: Job? = null
     private var verification: Job? = null
     private var loadedSlot: String? = null
+    private var persistedDraft: JSONObject? = null
+    private var persistedSource: JSONObject? = null
+    private var draftSave: Job? = null
+    private val draftWrite = Mutex()
     private val slot get() = screen.name + "/" + (id ?: "new")
     fun navigate(to: TrainingScreen, target: String? = null) {
         if (busy) return
+        if (loadedSlot != null && draft !== persistedSource) {
+            finishEditing { navigate(to, target) }
+            return
+        }
         if (screen != to || id != target) {
             loading?.cancel()
             resetLoadedEditor()
@@ -70,7 +80,10 @@ internal class TrainingModel(application: Application, private val saved: SavedS
     private fun resetLoadedEditor() {
         observing?.cancel()
         verification?.cancel()
+        draftSave?.cancel()
         loadedSlot = null
+        persistedDraft = null
+        persistedSource = null
         ready = false
         draft = null
         receipt = null
@@ -97,7 +110,10 @@ internal class TrainingModel(application: Application, private val saved: SavedS
                     TrainingScreen.Home -> recent = withContext(Dispatchers.IO) { drafts.recent(current) }
                     TrainingScreen.PlanEditor, TrainingScreen.Session -> {
                         val editorSlot = slot
-                        if (loadedSlot == editorSlot && ready && draft != null && observing?.isActive == true) return@launch
+                        if (loadedSlot == editorSlot && draft != null) {
+                            if (!busy && observing?.isActive != true) observe(current)
+                            return@launch
+                        }
                         ready = false
                         val restored = withContext(Dispatchers.IO) { drafts.read(current, editorSlot) }
                         if (restored != null) {
@@ -109,10 +125,12 @@ internal class TrainingModel(application: Application, private val saved: SavedS
                                     selected?.menu?.let { put("menu",it) }
                                     selected?.let { put("planTitle",it.title) }
                                 }
-                            drafts.replace(current,editorSlot,null,value)
+                            withContext(Dispatchers.IO) { drafts.replace(current,editorSlot,null,value) }
                             draft = value
                         }
                         loadedSlot = editorSlot
+                        persistedDraft = draft
+                        persistedSource = draft
                         observe(current)
                         return@launch
                     }
@@ -124,18 +142,60 @@ internal class TrainingModel(application: Application, private val saved: SavedS
     }
     fun change(edit: (JSONObject) -> Unit) {
         if (loadedSlot != slot || !ready || busy || receipt != null || draft?.has("frozen") == true) return
-        update(edit)
+        try {
+            draft = draft?.trainingCopy()?.also(edit)
+        } catch (failed: Exception) {
+            error = message(failed)
+            return
+        }
+        error = null
+        draftSave?.cancel()
+        draftSave = viewModelScope.launch {
+            delay(350)
+            flushDraft()
+        }
     }
-    private fun update(edit: (JSONObject) -> Unit): Boolean {
-        val before = draft ?: return false
+    private suspend fun writeDraft(current: ProductSession, editorSlot: String, source: JSONObject?) {
+        draftWrite.withLock {
+            check(owner == current && loadedSlot == editorSlot)
+            if (source === persistedSource) return
+            val previous = persistedDraft
+            val snapshot = source?.trainingCopy()
+            // Once the disk write starts, record its resulting version even if a new edit cancels the debounce.
+            withContext(NonCancellable) {
+                withContext(Dispatchers.IO) { drafts.replace(current, editorSlot, previous, snapshot) }
+                if (owner == current && loadedSlot == editorSlot && persistedDraft === previous) {
+                    persistedDraft = snapshot
+                    persistedSource = source
+                }
+            }
+        }
+    }
+
+    private suspend fun flushDraft(): Boolean {
+        val editorSlot = loadedSlot ?: return true
         val current = owner ?: return false
         return try {
-            val after = before.trainingCopy().also(edit)
-            drafts.replace(current,slot,before,after)
-            draft = after
-            error = null
+            writeDraft(current, editorSlot, draft)
             true
-        } catch (failed: Exception) { error = message(failed); false }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (failed: Exception) { error = message(failed); false }
+    }
+
+    fun pause() {
+        if (!busy && loadedSlot != null && draft !== persistedSource) {
+            draftSave?.cancel()
+            draftSave = viewModelScope.launch { flushDraft() }
+        }
+    }
+
+    private fun finishEditing(leave: () -> Unit) {
+        draftSave?.cancel()
+        busy = true
+        viewModelScope.launch {
+            val saved = try { flushDraft() } finally { busy = false }
+            if (saved) leave()
+        }
     }
     private fun observe(current: ProductSession) {
         observing?.cancel()
@@ -161,14 +221,21 @@ internal class TrainingModel(application: Application, private val saved: SavedS
             val frozen = value.optJSONObject("frozen")
             if (frozen != null) JournalCommand(frozen.getString("capability"),frozen.getJSONObject("input"))
             else {
-                val output = if (screen == TrainingScreen.PlanEditor) trainingPlanCommand(value,catalog) else trainingActualCommand(value)
-                if (!update { it.put("frozen",output.envelope(command)) }) return
-                output
+                if (screen == TrainingScreen.PlanEditor) trainingPlanCommand(value,catalog) else trainingActualCommand(value)
             }
         } catch (failed: Exception) { error = message(failed); return }
+        val editorSlot = slot
+        val frozen = if (value.has("frozen")) value else value.trainingCopy().put("frozen", payload.envelope(command))
+        draftSave?.cancel()
         busy = true
         viewModelScope.launch {
-            try { store.enqueue(current,command,payload); if (owner == current) observe(current) }
+            try {
+                writeDraft(current, editorSlot, frozen)
+                if (owner != current || loadedSlot != editorSlot) return@launch
+                draft = frozen
+                store.enqueue(current,command,payload)
+                if (owner == current && loadedSlot == editorSlot) observe(current)
+            }
             catch (cancel: CancellationException) { throw cancel }
             catch (failed: Exception) { error = message(failed) }
             finally { busy = false }
@@ -218,21 +285,48 @@ internal class TrainingModel(application: Application, private val saved: SavedS
     }
     fun accept() {
         val result = opened ?: return
-        if (discard()) navigate(if (screen == TrainingScreen.PlanEditor) TrainingScreen.Plan else TrainingScreen.Fact,result)
+        val target = if (screen == TrainingScreen.PlanEditor) TrainingScreen.Plan else TrainingScreen.Fact
+        discard { navigate(target, result) }
     }
-    fun discard(): Boolean {
-        return try {
-            check(loadedSlot == slot)
-            drafts.replace(requireNotNull(owner),slot,requireNotNull(draft),null)
-            resetLoadedEditor()
-            true
-        } catch (failed: Exception) { error = message(failed); false }
+    fun discard(done: () -> Unit = {}) {
+        val current = owner ?: return
+        val editorSlot = loadedSlot ?: return
+        if (busy || editorSlot != slot) return
+        draftSave?.cancel()
+        busy = true
+        viewModelScope.launch {
+            try {
+                try { writeDraft(current, editorSlot, null) }
+                catch (_: TrainingDraftConflict) { /* A newer draft belongs to the other editor. */ }
+                if (owner != current || loadedSlot != editorSlot) return@launch
+                resetLoadedEditor()
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (failed: Exception) { error = message(failed); return@launch }
+            finally { busy = false }
+            done()
+        }
     }
     fun correct() {
-        if (receipt?.let { it.conflict || it.canCorrect } != true) return
+        if (busy || receipt?.let { it.conflict || it.canCorrect } != true) return
         if (screen == TrainingScreen.PlanEditor && receipt?.conflict == true && id != null) {
-            if (discard()) reload()
-        } else if (update { it.remove("frozen"); it.put("command",trainingCommandId()) }) owner?.let(::observe)
+            discard(::reload)
+        } else {
+            val current = owner ?: return
+            val editorSlot = loadedSlot ?: return
+            val next = draft?.trainingCopy()?.apply { remove("frozen"); put("command", trainingCommandId()) } ?: return
+            busy = true
+            viewModelScope.launch {
+                try {
+                    writeDraft(current, editorSlot, next)
+                    if (owner == current && loadedSlot == editorSlot) {
+                        draft = next
+                        observe(current)
+                    }
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (failed: Exception) { error = message(failed) }
+                finally { busy = false }
+            }
+        }
     }
     fun back(finish: () -> Unit) {
         if (busy) return

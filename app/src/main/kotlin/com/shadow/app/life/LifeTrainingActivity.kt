@@ -50,6 +50,7 @@ class LifeTrainingActivity : ComponentActivity() {
     }
     private val model by viewModels<TrainingModel>()
     override fun onResume() { super.onResume(); model.reload() }
+    override fun onStop() { model.pause(); super.onStop() }
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

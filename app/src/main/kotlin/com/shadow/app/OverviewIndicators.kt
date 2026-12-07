@@ -26,7 +26,14 @@ internal suspend fun investmentReading(read: FoliantRead, views: Set<String>? = 
         catch (cancel: CancellationException) { throw cancel }
         catch (error: com.shadow.bot.ApiFailure) { if (error.status == 401) throw error else null }
         catch (_: Exception) { null }
-        return summary?.let { Reading(it.value?.investmentAmount().orEmpty(), "元", it.note, label = it.label) }
+        return summary?.let {
+            val notes = listOfNotNull(
+                it.rows["stocks"].combinedDailyPnl()?.let { change -> "股票 $change" },
+                it.rows["funds"].combinedDailyPnl()?.let { change -> "基金 $change" },
+                it.note,
+            )
+            Reading(it.value?.investmentAmount().orEmpty(), "元", notes.joinToString(" · "), label = it.label)
+        }
     }
     val advertised = views?.contains(COMBINED_ASSET_VIEW) == true
     if (advertised) combined()?.let { return it }
@@ -34,7 +41,10 @@ internal suspend fun investmentReading(read: FoliantRead, views: Set<String>? = 
     if (!advertised && reader.features?.contains(COMBINED_ASSET_VIEW) == true) combined()?.let { return it }
     val valuation = portfolio.stockValuation()
     return Reading(valuation.marketValue?.investmentAmount().orEmpty(), "元",
-        if (valuation.marketValue == null) "暂无估值" else valuation.marketNotes.joinToString(" · "), label = "股票 · ${valuation.marketLabel}")
+        if (valuation.marketValue == null) "暂无估值" else listOfNotNull(
+            valuation.dailyPnl?.let { "${valuation.dailyLabel} ${it.signedInvestmentAmount()} 元" },
+            valuation.marketNotes.joinToString(" · ").takeIf(String::isNotBlank),
+        ).joinToString(" · "), label = "股票 · ${valuation.marketLabel}")
 }
 
 internal fun indicatorOrder(saved: String?): List<Indicator> {

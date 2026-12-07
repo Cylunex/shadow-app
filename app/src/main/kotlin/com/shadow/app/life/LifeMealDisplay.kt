@@ -69,7 +69,8 @@ internal fun MealSnapshot.recordedTime(viewerZone: ZoneId = ZoneId.systemDefault
             }
             val measures = food.nutrients.filter { it.first != nutrientFields["consumed_fraction"] }
             if (measures.isNotEmpty()) {
-                var consumed by rememberSaveable(food.name, portionFraction?.toPlainString()) { mutableStateOf(false) }
+                val canSwitch = portionFraction != null && portionFraction >= BigDecimal.ZERO && portionFraction < BigDecimal.ONE
+                var consumed by rememberSaveable(food.name, portionFraction?.toPlainString()) { mutableStateOf(canSwitch) }
                 val basis = if (consumed) "按食用比例折算" else "原份量计量"
                 val facts = measures.map { (label,value) ->
                     val unit = label.substringAfter("（","").substringBefore("）")
@@ -78,7 +79,6 @@ internal fun MealSnapshot.recordedTime(viewerZone: ZoneId = ZoneId.systemDefault
                 }
                 val energyLabel = requireNotNull(nutrientFields["energy_kcal"]).substringBefore("（")
                 val energy = facts.firstOrNull { it.first == energyLabel }?.second
-                val canSwitch = portionFraction != null && portionFraction >= BigDecimal.ZERO && portionFraction < BigDecimal.ONE
                 val controls: @Composable () -> Unit = {
                     if (canSwitch) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         ShadowFilterChip(!consumed, { consumed = false }, { Text("原份量") })

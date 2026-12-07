@@ -44,6 +44,15 @@ internal data class CombinedAssetSummary(val total: BigDecimal?, val known: BigD
     val note get() = if (total == null) "部分资产待核对" else "按各项数据日期汇总"
 }
 
+internal fun JSONObject?.combinedDailyPnl(): String? {
+    val row = this ?: return null
+    val day = shortDay(row.folioText("daily_pnl_on")) ?: return null
+    val amount = row.folioNumber("daily_pnl") ?: return null
+    val coverage = row.optInt("daily_pnl_count")
+    val count = row.optInt("position_count")
+    return "$day 盈亏 ${amount.signedInvestmentAmount()} 元" + if (coverage in 1 until count) " · $coverage/$count 只" else ""
+}
+
 internal fun JSONObject.combinedAssetSummary(): CombinedAssetSummary? {
     if (folioText("currency") != "CNY") return null
     val rows = runCatching { folioRows("components").associateBy { it.getString("kind") } }.getOrNull() ?: return null
@@ -51,7 +60,7 @@ internal fun JSONObject.combinedAssetSummary(): CombinedAssetSummary? {
 }
 
 @Composable internal fun CombinedAssetsCard(data: JSONObject?, error: String?, openStocks: () -> Unit,
-    openFunds: (() -> Unit)?, refresh: () -> Unit) {
+    openFunds: (() -> Unit)?, openCash: (() -> Unit)? = null, refresh: () -> Unit) {
     val summary = remember(data) { data?.combinedAssetSummary() }
     if (summary == null) {
         ShadowCard(padding = 16.dp) {
@@ -96,9 +105,10 @@ internal fun JSONObject.combinedAssetSummary(): CombinedAssetSummary? {
             val row = summary.rows[kind]
             val amount = row?.folioNumber("amount")
             val weight = if (segmentTotal.signum() > 0 && amount != null && amount.signum() >= 0) amount.movePointRight(2).divide(segmentTotal, 1, RoundingMode.HALF_UP) else null
-            val open = when (kind) { "stocks" -> openStocks; "funds" -> openFunds; else -> null }
+            val open = when (kind) { "stocks" -> openStocks; "funds" -> openFunds; else -> openCash }
             val action = if (open == null) Modifier else Modifier.clip(MaterialTheme.shapes.small)
-                .clickable(role = Role.Button, onClickLabel = "查看${label}持仓", onClick = open).heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClickLabel = if (kind == "cash") "查看现金余额" else "查看${label}持仓",
+                    onClick = open).heightIn(min = 48.dp)
             Column(Modifier.fillMaxWidth().then(action).padding(vertical = 4.dp)) {
                 ShadowSplitRow(leading = {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -108,6 +118,9 @@ internal fun JSONObject.combinedAssetSummary(): CombinedAssetSummary? {
                     }
                     val note = combinedComponentNote(kind, row)
                     if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    row.combinedDailyPnl()?.let { change ->
+                        Text(change, style = MaterialTheme.typography.bodySmall, color = investmentChangeColor(row?.folioNumber("daily_pnl")))
+                    }
                 }, trailing = {
                     Text(amount?.let { "¥" + it.investmentAmount() } ?: "待核对",
                         style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
@@ -120,6 +133,14 @@ internal fun JSONObject.combinedAssetSummary(): CombinedAssetSummary? {
             Text("显示上次读取的数据 · $error", style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = refresh) { Text("重试合并总览") }
         }
+    }
+}
+
+@Composable internal fun CombinedCashDetail(data: JSONObject) {
+    val row = data.combinedAssetSummary()?.rows?.get("cash")
+    Column(Modifier.fillMaxWidth().padding(18.dp)) {
+        FolioBanner("账本现金余额", row?.folioNumber("amount")?.let { "¥" + it.investmentAmount() },
+            listOf(combinedComponentNote("cash", row)), emptyLabel = "暂无可汇总金额")
     }
 }
 

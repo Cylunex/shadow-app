@@ -47,6 +47,8 @@ class LifeDayDetailActivity : ComponentActivity() {
                 "import_batch" -> return LifeImportActivity.intent(context, owner, batchId = target.id)
                 "import_candidate" -> return LifeImportActivity.intent(context, owner, batchId = target.parentId, candidateId = target.id)
                 "import_file" -> return LifeImportActivity.intent(context, owner, fileId = target.id)
+                "money_import_rule" -> return LifeImportRulesActivity.intent(context, owner, target.merchant.orEmpty())
+                "meal_template" -> return LifeMealTemplatesActivity.intent(context, owner, java.time.LocalDate.now())
                 "review" -> return LifeReviewActivity.intent(context, owner, LifeReviewSection.Reviews, target.id)
                 "interval_event" -> return LifeReviewActivity.intent(context, owner, LifeReviewSection.Intervals, target.id)
                 "health_episode" -> return LifeReviewActivity.intent(context, owner, LifeReviewSection.Episodes, target.id)
@@ -88,6 +90,7 @@ class LifeDayDetailActivity : ComponentActivity() {
             var canVoid by remember{mutableStateOf(false)}
             var sleepFact by remember { mutableStateOf<org.json.JSONObject?>(null) }
             var purchaseRecordId by remember { mutableStateOf<String?>(null) }
+        var importMerchant by remember { mutableStateOf<String?>(null) }
             var selectedTarget by remember { mutableStateOf(target) }
             var owner by remember { mutableStateOf<ProductSession?>(null) }
             var error by remember { mutableStateOf<String?>(null) }
@@ -122,7 +125,11 @@ class LifeDayDetailActivity : ComponentActivity() {
                     canVoid = target.kind in setOf("purchase","money_entry") && record.optString("state")=="confirmed"
                     var value = canonical.readDetail(record)
                     selectedTarget = canonical
-                    if (target.kind == "money_entry") purchaseRecordId = record.getString("record_id")
+                    if (target.kind == "money_entry") {
+                        purchaseRecordId = record.getString("record_id")
+                        importMerchant = record.optJSONObject("money_entry")?.mealText("counterparty")
+                            ?.takeIf { record.optString("state") == "confirmed" }
+                    }
                     if (target.kind == "purchase" && snapshot.cachedAt == null) {
                         val recordId = record.getString("record_id")
                         purchaseRecordId = recordId
@@ -223,6 +230,11 @@ class LifeDayDetailActivity : ComponentActivity() {
                                 if (target.kind == "money_entry") item {
                                     OutlinedButton(onClick = { launchChild(LifeMoneyCorrectionActivity.intent(this@LifeDayDetailActivity, session, target.id)) }) {
                                         Text("更正收支")
+                                    }
+                                    importMerchant?.let { merchant ->
+                                        TextButton(onClick = { launchChild(LifeImportRulesActivity.intent(this@LifeDayDetailActivity, session, merchant)) }) {
+                                            Text("管理该商户的导入规则")
+                                        }
                                     }
                                 }
                                 if (canVoid) item {

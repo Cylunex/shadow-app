@@ -1,6 +1,7 @@
 package com.shadow.app.life
 
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
@@ -60,9 +61,10 @@ internal fun orderCaptureProgress(
         val remote = server[batch].orEmpty()
         val states = local.map { it.state } + writes.map { it.state }
         val remoteStates = remote.map { it.second.optString("recognition") }
-        val expected = maxOf(local.maxOfOrNull { it.count } ?: 0,
-            remote.maxOfOrNull { it.second.optInt("parts", 1) } ?: 0, (writes.map { it.commandId } + local.map { it.commandId }).distinct().size, 1)
         val received = maxOf(remote.size, writes.count { it.state == "committed" })
+        val expected = maxOf(local.maxOfOrNull { it.count } ?: 0,
+            remote.maxOfOrNull { it.second.optInt("parts", 1) } ?: 0,
+            (writes.map { it.commandId } + local.map { it.commandId }).distinct().size, received, 1)
         val recognized = remoteStates.count { it == "completed" }
         val stage = when {
             recognized >= expected -> "completed"
@@ -86,7 +88,8 @@ internal fun orderCaptureProgress(
     }.sortedByDescending { it.savedAt }
 }
 
-@Composable internal fun OrderCaptureProgressCard(progress: OrderCaptureProgress, model: LifeCaptureModel, syncEnabled: Boolean) {
+@Composable internal fun OrderCaptureProgressCard(progress: OrderCaptureProgress, model: LifeCaptureModel, syncEnabled: Boolean,
+    openQueue: () -> Unit) {
     val stage = when (progress.stage) {
         "pending" -> if(syncEnabled) "本地已保存，等待上传" else "本地已保存，采集同步已暂停"
         "uploading" -> "正在上传"
@@ -108,5 +111,10 @@ internal fun orderCaptureProgress(
         val received = progress.receivedAt?.let { "收到 " + captureClock(model, it.toString()) }
         val recognized = progress.recognizedAt?.let { "识别 " + captureClock(model, it.toString()) }
         DataCaption(listOfNotNull(saved, received, recognized).joinToString(" · "))
+        if (progress.stage == "upload_failed" || progress.stage == "pending" && !syncEnabled) {
+            TextButton(onClick = openQueue) { Text("查看同步队列") }
+        } else if (progress.stage in setOf("recognition_failed", "unavailable")) {
+            TextButton(onClick = model::resume, enabled = !model.refreshing) { Text("刷新识别状态") }
+        }
     }
 }

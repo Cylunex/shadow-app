@@ -25,6 +25,7 @@ internal fun lifeFeatures(groups:List<PersonalGroup>):List<LifeFeature> = buildL
     addPage("健康","训练计划与实际组次","力量 运动 器械 哑铃 动作 身体训练","training"){c,s,d->LifeTrainingActivity.intent(c,s,date=d)}
     addPage("财务","记收支","支出 收入 记账 金额","cash"){c,s,d->LifeMoneyEntryActivity.intent(c,s,d)}
     addPage("财务","账单导入","账单 月账单 CSV PDF 候选 去重 文件","import"){c,s,d->LifeImportActivity.intent(c,s).putExtra("month",java.time.YearMonth.from(d).toString())}
+    addPage("财务","账单导入规则","商户 分类 支付方式 别名 匹配","import-rules"){c,s,_->LifeImportRulesActivity.intent(c,s)}
     addPage("财务","购买售后","退换货 退款 退货 保价 售后单","after"){c,s,_->LifeAfterSaleActivity.intent(c,s)}
     addPage("旅行","旅行地图与行程","地点 交通 预订 行李 日程 旅记 GPX 住宿 机票 离线 地图","travel"){c,s,_->LifeTravelActivity.intent(c,s)}
     addPage("项目","关联项目","股票 Foliant 博客 Garden 生态 项目目录","directory"){c,s,_->LifeProjectDirectoryActivity.intent(c,s)}

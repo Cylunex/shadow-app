@@ -92,17 +92,19 @@ private val fullDate = Regex("[0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2}")
 private val fullTime = Regex("[0-9]{1,2}:[0-9]{2}:[0-9]{2}")
 private val tradeTimestamp = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ssXXX")
 
-internal fun InvestmentEvidence.needsTradeDate(): Boolean {
+internal fun InvestmentEvidence.needsTradeDate(excluded: Set<Int> = emptySet()): Boolean {
     val fields = fieldNames
     val dateIndex = fields.indexOf("成交日期")
     return !todayTrades && "成交时间" in fields &&
-        (dateIndex < 0 || rows.any { !fullDate.matches(it[dateIndex]) })
+        rows.withIndex().any { (index, row) -> index !in excluded && (dateIndex < 0 || !fullDate.matches(row[dateIndex])) }
 }
 
-internal fun InvestmentEvidence.capturedTradeImport(confirmedDate: LocalDate? = null): CapturedTradeImport {
+internal fun InvestmentEvidence.capturedTradeImport(confirmedDate: LocalDate? = null, excluded: Set<Int> = emptySet()): CapturedTradeImport {
     require(scene == InvestmentScene.Trades) { "这份资料需要是同花顺成交列表。" }
     val fields = fieldNames
-    val result = rows.mapIndexed { index, row ->
+    require(excluded.all { it in rows.indices } && excluded.size < rows.size) { "请至少选择一笔成交录入。" }
+    val result = rows.mapIndexedNotNull { index, row ->
+        if (index in excluded) return@mapIndexedNotNull null
         val cells = fields.zip(row).toMap()
         fun number(value: String?) = value?.replace(",", "")?.removePrefix("¥")?.removePrefix("￥")
             ?.trim()?.removeSuffix("元")?.removeSuffix("股")?.removeSuffix("份")?.toBigDecimalOrNull()

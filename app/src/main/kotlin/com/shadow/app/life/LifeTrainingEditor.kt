@@ -79,7 +79,7 @@ import java.time.LocalDate
     }
     if (drop) AlertDialog(onDismissRequest = {drop=false}, title = {Text("放弃这份本机草稿？")},
         dismissButton = { TextButton(onClick = {drop=false}) { Text("继续填写") } },
-        confirmButton = { TextButton(onClick = {drop=false; if (model.discard()) back()}) { Text("放弃草稿") } })
+        confirmButton = { TextButton(onClick = { drop = false; model.discard(back) }) { Text("放弃草稿") } })
     if (custom) CustomExerciseDialog(close = {custom=false}) { exercise ->
         model.change { copy ->
             require(selected.size < 30 && choices.size < 100) { "已达到本次动作数量上限。" }

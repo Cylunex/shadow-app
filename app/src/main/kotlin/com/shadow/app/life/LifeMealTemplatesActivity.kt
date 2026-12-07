@@ -37,29 +37,37 @@ import java.util.UUID
 
 private const val SAVE_TEMPLATE = "life.save_meal_template"
 
-internal data class MealTemplate(val id: String, val revision: Int, val name: String, val foods: List<JSONObject>) {
+internal data class MealTemplate(val id: String, val revision: Int, val name: String, val foods: List<JSONObject>,
+    val state: String? = null) {
     companion object {
         fun read(data: JSONObject): MealTemplate = MealTemplate(
             mealIdValue(data.getString("id")), data.getInt("revision").also { check(it > 0) },
             data.getString("name"), data.getJSONArray("items").mealRows(),
+            data.mealText("state")?.also { require(it in setOf("active", "archived")) },
         )
     }
 }
 
-internal fun saveMealTemplate(name: String, foods: List<JSONObject>, base: MealTemplate?): JournalCommand {
+internal fun saveMealTemplate(name: String, foods: List<JSONObject>, base: MealTemplate?, state: String? = null): JournalCommand {
     val title = name.trim()
     require(title.length in 1..200) { "请填写模板名称，最多 200 字。" }
     require(foods.size in 1..100) { "模板须包含 1 到 100 项菜品。" }
     val input = JSONObject().put("name", title).put("items", JSONArray(foods.map(::mealFoodInput)))
     if (base != null) input.put("template_id", base.id).put("expected_revision", base.revision)
+    if (state != null) {
+        require(base?.state != null && state in setOf("active", "archived"))
+        input.put("state", state)
+    }
     return JournalCommand(SAVE_TEMPLATE, input)
 }
 
 class LifeMealTemplatesActivity : ComponentActivity() {
     companion object {
         internal fun intent(context: Context, owner: ProductSession, date: LocalDate, sourceMealId: String? = null) =
-            Intent(context, LifeMealTemplatesActivity::class.java).putExtra("owner", owner.accountId)
-                .putExtra("subject", owner.subjectId).putExtra("generation", owner.generation)
+            intent(context, owner.accountId, owner.subjectId, owner.generation, date, sourceMealId)
+        internal fun intent(context: Context, owner: String, subject: String, generation: Long, date: LocalDate, sourceMealId: String? = null) =
+            Intent(context, LifeMealTemplatesActivity::class.java).putExtra("owner", owner)
+                .putExtra("subject", subject).putExtra("generation", generation)
                 .putExtra("date", date.toString()).putExtra("sourceMeal", sourceMealId?.let(::mealIdValue))
     }
 
@@ -106,10 +114,8 @@ class LifeMealTemplatesActivity : ComponentActivity() {
     }
 }
 
-private suspend fun readMealTemplates(app: ShadowApp, owner: ProductSession): List<MealTemplate> =
-    readLifeApi(app, owner, "/api/life/meal-templates") { input ->
-        input.readLifeJson().getJSONArray("items").mealRows().map(MealTemplate::read)
-    }
+private const val templatePath = "/api/life/meal-templates?include_archived=1"
+private fun JSONObject.templates() = getJSONArray("items").mealRows().map(MealTemplate::read)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun MealTemplateBar(back: () -> Unit) = ShadowTopAppBar(title = { Text("餐食模板") }, navigationIcon = {
@@ -120,11 +126,14 @@ private suspend fun readMealTemplates(app: ShadowApp, owner: ProductSession): Li
     source: String?, refresh: Int, exit: () -> Unit, apply: (MealTemplate) -> Unit) {
     var templates by remember { mutableStateOf<List<MealTemplate>?>(null) }
     var sourceFoods by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var cachedAt by remember { mutableStateOf<Long?>(null) }
     var sourceEditor by rememberSaveable { mutableStateOf(source != null) }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var editRevision by rememberSaveable { mutableIntStateOf(0) }
     var name by rememberSaveable { mutableStateOf("") }
     var initialName by rememberSaveable { mutableStateOf("") }
+    var editedFoods by rememberSaveable { mutableStateOf<String?>(null) }
+    var editState by rememberSaveable { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     var verify by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -134,13 +143,17 @@ private suspend fun readMealTemplates(app: ShadowApp, owner: ProductSession): Li
     val editing = sourceEditor || editId != null
     val receipt = draft.receipt?.takeIf { editing && it.commandId == draft.draftId }
     val previous = templates.orEmpty().firstOrNull { it.id == editId && it.revision == editRevision }
-    val foods = if (sourceEditor) sourceFoods else previous?.foods.orEmpty()
-    fun closeEditor() { sourceEditor = false; editId = null; error = null }
+    val originalFoods = if (sourceEditor) sourceFoods else previous?.foods.orEmpty()
+    val foods = remember(editedFoods, originalFoods) { editedFoods?.let { JSONArray(it).mealRows() } ?: originalFoods }
+    val modified = editedFoods?.let { it != JSONArray(originalFoods).toString() } == true || editState != previous?.state
+    fun closeEditor() { sourceEditor = false; editId = null; editedFoods = null; editState = null; error = null }
     LaunchedEffect(refresh, reload) {
         error = null
         try {
-            templates = readMealTemplates(app, owner)
-            if (source != null && sourceEditor) sourceFoods = readLifeApi(app, owner, "/api/life/records/$source") { input ->
+            val snapshot = readLifeBrowseJson(app, owner, templatePath)
+            templates = snapshot.value.templates()
+            cachedAt = snapshot.cachedAt
+            if (source != null && sourceEditor && cachedAt == null) sourceFoods = readLifeApi(app, owner, "/api/life/records/$source") { input ->
                 MealDetails.read(source, input.readLifeJson()).items.map { JSONObject(it.input) }
             }
         } catch (cancel: CancellationException) { throw cancel }
@@ -152,15 +165,15 @@ private suspend fun readMealTemplates(app: ShadowApp, owner: ProductSession): Li
         try {
             val result = store.committedReceipt(owner, receipt.commandId, SAVE_TEMPLATE)
             val item = result.getJSONArray("resources").mealRows().single { it.getString("type") == "meal_template" }
-            val refreshed = readMealTemplates(app, owner)
+            val refreshed = readLifeApi(app, owner, templatePath) { it.readLifeJson().templates() }
             check(refreshed.any { it.id == item.getString("id") && it.revision >= item.getInt("revision") }) { "已提交，最新模板暂未读到。" }
-            templates = refreshed
+            templates = refreshed; cachedAt = null
             closeEditor()
             notice = "餐食模板已保存。"
         } catch (cancel: CancellationException) { throw cancel }
         catch (failure: Exception) { error = failure.message ?: "暂时无法核对模板回执。" }
     }
-    val back = rememberDraftBack(editing && receipt == null && name != initialName, busy) {
+    val back = rememberDraftBack(editing && receipt == null && (name != initialName || modified), busy) {
         if (editing && !sourceEditor && receipt == null) closeEditor() else exit()
     }
     BackHandler(onBack = back)
@@ -168,6 +181,7 @@ private suspend fun readMealTemplates(app: ShadowApp, owner: ProductSession): Li
         LazyColumn(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(), contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (error != null) item { JournalError(requireNotNull(error)) { if (receipt?.status == JournalStatus.COMMITTED) verify++ else reload++ } }
+            if (cachedAt != null) item { LifeOfflineLabel(cachedAt); TextButton(onClick = { reload++ }) { Text("重新联网读取") } }
             notice?.let { item { Text(it, color = MaterialTheme.colorScheme.primary) } }
             when {
                 templates == null -> if (error == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -178,13 +192,14 @@ private suspend fun readMealTemplates(app: ShadowApp, owner: ProductSession): Li
                             Text(template.name, style = MaterialTheme.typography.titleLarge)
                             Text(template.foods.joinToString("、") { it.getString("name") })
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilledTonalButton(onClick = { apply(template) }) { Text("按模板记一餐") }
-                                TextButton(onClick = {
+                                if (template.state != "archived") FilledTonalButton(onClick = { apply(template) }) { Text("按模板记一餐") }
+                                else Text("已停用", Modifier.align(androidx.compose.ui.Alignment.CenterVertically))
+                                if (cachedAt == null) TextButton(onClick = {
                                     draft.draftId = journalCommandId(UUID.randomUUID().toString())
                                     editId = template.id; editRevision = template.revision
-                                    initialName = template.name; name = template.name; notice = null
+                                    initialName = template.name; name = template.name; notice = null; editState = template.state
                                     draft.observe(owner, store)
-                                }) { Text("改名") }
+                                }) { Text("编辑模板") }
                             }
                         }
                     }
@@ -209,14 +224,49 @@ private suspend fun readMealTemplates(app: ShadowApp, owner: ProductSession): Li
                 draft.checking -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 draft.observationError -> item { JournalError("无法读取本机提交记录。") { draft.observe(owner, store, force = true) } }
                 else -> {
-                    val editable = !busy && foods.isNotEmpty()
-                    if (sourceEditor && foods.isEmpty() && error == null) item { Text("此餐需要有菜品才能保存为模板。") }
+                    val editable = !busy && cachedAt == null && originalFoods.isNotEmpty()
+                    if (sourceEditor && originalFoods.isEmpty() && error == null) item {
+                        Text(if (cachedAt != null) "联网后可从原餐食创建模板。" else "此餐需要有菜品才能保存为模板。")
+                    }
                     if (!sourceEditor && previous == null) item { JournalError("模板已更新，请打开最新版本。") { closeEditor(); reload++ } }
                     item { ShadowTextField(name, { name = it.take(200) }, Modifier.fillMaxWidth(), enabled = editable, singleLine = true,
                         label = { Text("模板名称") }) }
-                    items(foods) { MealFoodRow(it.mealFoodForDisplay()) }
-                    item { Button(enabled = editable && name.isNotBlank() && (sourceEditor || name.trim() != initialName), onClick = {
-                        val request = try { saveMealTemplate(name, foods, previous) }
+                    if (previous?.state != null) item {
+                        com.shadow.app.ShadowSwitchRow("启用模板", editState != "archived",
+                            { editState = if (it) "active" else "archived" }, enabled = editable)
+                    }
+                    items(foods.size) { index ->
+                        val row = foods[index]
+                        fun update(key: String, value: String) {
+                            val food = JSONObject(row.toString())
+                            if (key == "name" && value.trim() != food.optString("name").trim()) food.remove("food_ref_id")
+                            food.put(key, value)
+                            editedFoods = JSONArray(foods).put(index, food).toString()
+                        }
+                        ShadowCard(padding = 12.dp) {
+                            MealField("菜品名称", row, "name", editable) { update("name", it.take(200)) }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.weight(1f)) { MealField("份量", row, "quantity", editable, true) { update("quantity", it) } }
+                                Box(Modifier.weight(1f)) { MealField("单位", row, "unit", editable) { update("unit", it) } }
+                            }
+                            var nutrition by rememberSaveable(index) { mutableStateOf(false) }
+                            TextButton(onClick = { nutrition = !nutrition }) { Text(if (nutrition) "收起营养字段" else "查看或更正营养字段") }
+                            if (nutrition) {
+                                for ((key, label) in nutrientFields) {
+                                    if (key == "consumed_fraction") MealPercentField(row, editable) { update("consumed_percent", it) }
+                                    else MealField(label, row, key, editable, true) { update(key, it) }
+                                }
+                            }
+                            if (foods.size > 1) TextButton(enabled = editable,
+                                onClick = { editedFoods = JSONArray(foods.filterIndexed { item, _ -> item != index }).toString() }) { Text("从模板移除") }
+                        }
+                    }
+                    item {
+                        TextButton(enabled = editable && foods.size < 100,
+                            onClick = { editedFoods = JSONArray(foods).put(JSONObject()).toString() }) { Text("添加菜品") }
+                    }
+                    item { Button(enabled = editable && name.isNotBlank() && (sourceEditor || name.trim() != initialName || modified), onClick = {
+                        val request = try { saveMealTemplate(name, foods, previous, editState?.takeUnless { it == previous?.state }) }
                         catch (failure: Exception) { error = failure.message; return@Button }
                         busy = true; error = null
                         scope.launch {

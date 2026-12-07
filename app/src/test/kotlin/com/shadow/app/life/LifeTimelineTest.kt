@@ -72,6 +72,14 @@ class LifeTimelineTest {
         assertTrue(result.rows.single().subtitle.contains("2026-11-15"))
     }
 
+    @Test fun timelineOnlyFormatsRealMoneyTimestamps() {
+        val body = page(listOf("money_record_a", "money_record_b"), null)
+        body.getJSONArray("items").getJSONObject(0).put("has_exact_time", true)
+            .put("happened_at", "2026-11-21T03:30:00Z")
+        val day = readDaySlice(body, date, zone)
+        assertEquals(listOf("11:30", null), day.items.map { it.time })
+    }
+
     @Test fun utcDaysFromOlderServersUseLocalMidnightForObservedInstantsAndKeepOriginalCalendarFacts() {
         val body=page(listOf("capture_fixture","meal_fixture_1"),null)
         val rows=body.getJSONArray("items")

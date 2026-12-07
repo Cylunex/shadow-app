@@ -73,6 +73,8 @@ class LifeDailyEntryActivity : ComponentActivity() {
         internal fun templateIntent(context: Context, owner: ProductSession, template: MealTemplate, date: LocalDate): Intent =
             intent(context, owner, DailyEntry.TemplateMeal, template.id, date = date)
                 .putExtra("recipeRevision", template.revision).putExtra("recipeTitle", template.name)
+                .putExtra("templatePreview", template.foods.joinToString("、", limit = 12, truncated = "…") { it.optString("name") })
+                .putExtra("templateEnergy", mealEnergy(template.foods.map { it.mealFoodForDisplay() })?.first)
 
         internal fun intent(context: Context, owner: ProductSession, form: DailyEntry, parent: String? = null,
                             currency: String? = null, zone: String? = null, date: LocalDate? = null, visitPlaceTitle: String? = null): Intent {
@@ -100,6 +102,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
         val parent = intent.getStringExtra("parent")
         val currency = intent.getStringExtra("currency")
         if (form == null || runCatching { form.checkOrigin(parent, currency) }.isFailure) { finish(); return }
+        val templatePreview = listOfNotNull(intent.getStringExtra("templatePreview"), intent.getStringExtra("templateEnergy"))
         setContent { BotTheme {
             val launchChild = rememberLifeChildLauncher(this@LifeDailyEntryActivity)
             var owner by remember { mutableStateOf<ProductSession?>(null) }
@@ -133,7 +136,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                         else -> draftState.SaveableStateProvider(active.generation) {
                             DailyForm(form, active, parent, currency, intent.getStringExtra("zone"), intent.getStringExtra("date"),
                                 intent.getIntExtra("recipeRevision",0), intent.getStringExtra("recipeTitle").orEmpty(), intent.getStringExtra("visitPlaceTitle").orEmpty(),
-                                draft, store, onBack = back, editing = { dirty, saving ->
+                                draft, store, templatePreview = templatePreview, onBack = back, editing = { dirty, saving ->
                                     formDirty = dirty
                                     formSaving = saving
                                 }, open = { target ->
@@ -149,7 +152,8 @@ class LifeDailyEntryActivity : ComponentActivity() {
 
 @Composable private fun DailyForm(
     form: DailyEntry, owner: ProductSession, parent: String?, currency: String?, originZone: String?, originDate: String?,
-    recipeRevision: Int, recipeTitle: String, visitPlaceTitle: String, draft: JournalCommandDraft, store: AndroidLifeJournalStore, onBack: () -> Unit, editing: (Boolean, Boolean) -> Unit, open: (DayRecordTarget) -> Unit,
+    recipeRevision: Int, recipeTitle: String, visitPlaceTitle: String, draft: JournalCommandDraft, store: AndroidLifeJournalStore,
+    templatePreview: List<String>, onBack: () -> Unit, editing: (Boolean, Boolean) -> Unit, open: (DayRecordTarget) -> Unit,
 ) {
     var zone by rememberSaveable { mutableStateOf(originZone ?: ZoneId.systemDefault().id) }
     val initialDate = remember(originZone, originDate) { originDate ?: LocalDate.now(originZone?.let(ZoneId::of) ?: ZoneId.systemDefault()).toString() }
@@ -160,7 +164,9 @@ class LifeDailyEntryActivity : ComponentActivity() {
     var lines by rememberSaveable { mutableStateOf("") }
     var amount by rememberSaveable { mutableStateOf(if (form == DailyEntry.RecipeMeal) "100" else "") }
     val usesMealSource = form == DailyEntry.RecipeMeal || form == DailyEntry.TemplateMeal
-    val initialChoice = if (usesMealSource) "lunch" else "offline_purchase"
+    val initialChoice = rememberSaveable {
+        if (usesMealSource) suggestedMeal(java.time.LocalTime.now(ZoneId.of(zone)).hour) else "offline_purchase"
+    }
     var choice by rememberSaveable { mutableStateOf(initialChoice) }
     var minutes by rememberSaveable { mutableStateOf("") }
     var url by rememberSaveable { mutableStateOf("") }
@@ -227,7 +233,10 @@ class LifeDailyEntryActivity : ComponentActivity() {
                     DailyField("旅程时区", zone, { zone = it }, next = true)
                 }
                 if (usesMealSource) {
-                    item { Text(recipeTitle, style = MaterialTheme.typography.titleLarge) }
+                    item {
+                        Text(recipeTitle, style = MaterialTheme.typography.titleLarge)
+                        if (form == DailyEntry.TemplateMeal) templatePreview.forEach { DataCaption(it) }
+                    }
                     item {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             mealLabels.forEach { (key, label) ->

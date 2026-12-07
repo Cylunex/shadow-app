@@ -26,6 +26,8 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
     private var readingPhoto: Job? = null
     val mealId: String? = saved["mealId"]
     private val day = saved.get<String>("day") ?: LocalDate.now().toString()
+    private val initialMealType = saved.get<String>("initialType") ?: saved.get<String>("defaultMealType")
+        ?: suggestedMeal(java.time.LocalTime.now().hour).also { saved["defaultMealType"] = it }
     private var commandId = saved.get<String>("command") ?: newId()
     private var owner: ProductSession? = null
     private var reading: Job? = null
@@ -36,6 +38,8 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         private set
     var draft by mutableStateOf(saved.get<String>("draft")?.let(::JSONObject) ?: initialDraft().also { saved["draft"] = it.toString() })
         private set
+    val draftChanged: Boolean
+        get() = mode != null && draft.toString() != (saved.get<String>("initialDraft") ?: initialDraft().toString())
     var visible by mutableStateOf(false)
         private set
     var ready by mutableStateOf(false)
@@ -71,7 +75,7 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
             if(source?.mealText("food_ref_id")==food && source.mealText("name")==names.single()) rows.put(0,source)
             else rows.getJSONObject(0).put("food_ref_id",food)
         }
-        return JSONObject().put("date", day).put("zone", ZoneId.systemDefault().id).put("type", saved.get<String>("initialType") ?: "lunch")
+        return JSONObject().put("date", day).put("zone", ZoneId.systemDefault().id).put("type", initialMealType)
             .put("note", saved.get<String>("initialNote").orEmpty()).put("paymentDate", day).put("photoDate", day).put("foods", rows)
     }
 
@@ -172,6 +176,7 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         mode = action
         saved["mode"] = action.name
         commandId = newId()
+        saved["initialDraft"] = next.toString()
         persistDraft(next)
         observe(account)
     }
@@ -280,6 +285,7 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         mode = null
         saved.remove<String>("mode")
         saved.remove<String>("draft")
+        saved.remove<String>("initialDraft")
         receipt = null
         resume()
     }

@@ -200,7 +200,11 @@ class LifeHealthTravelDisplayTest {
                 itinerary.performScrollToNode(hasText("海岸列车"))
                 ui.onNodeWithText("日期未记录").assertDoesNotExist()
                 ui.onNodeWithText("海岸列车").performClick()
-                scenario.onActivity { assertEquals("reservation_fixture", shadowOf(it).nextStartedActivity.getStringExtra("id")) }
+                scenario.onActivity {
+                    val target = shadowOf(it).nextStartedActivity
+                    assertEquals(LifeReservationActivity::class.java.name, target.component?.className)
+                    assertEquals("reservation_fixture", target.getStringExtra("reservation"))
+                }
             }
         }
     }
