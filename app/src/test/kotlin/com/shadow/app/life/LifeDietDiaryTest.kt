@@ -52,7 +52,7 @@ class LifeDietDiaryTest {
     }
     @Test fun wellnessDayOpenersUseThePickedDayAndItsOriginalRecords(){
         fun entry(date:LocalDate,withFacts:Boolean)=JSONObject().put("date",date.toString()).put("meals",if(withFacts)1 else 0)
-            .put("weight",if(withFacts)JSONObject().put("kind","observation").put("id","sample_weight_001").put("unit","kg").put("value","66.2") else null)
+            .put("weight",if(withFacts)JSONObject().put("kind","observation").put("id","sample_weight_001").put("unit","kg").put("value","66.199999") else null)
             .put("sleep",if(withFacts)JSONObject().put("id","sample_sleep_001").put("minutes",423) else null)
             .put("workouts",JSONObject().put("sessions",0)).put("nutrients",JSONObject().put("energy_kcal",JSONObject().put("known_items",0).put("estimated_items",0)))
         val prior=day.minusDays(1)

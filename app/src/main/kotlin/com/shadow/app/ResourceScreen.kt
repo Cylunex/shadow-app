@@ -33,6 +33,7 @@ import com.shadow.bot.provides
 import androidx.compose.ui.platform.LocalContext
 import com.shadow.app.life.LifeWorkspaceActivity
 import com.shadow.app.life.cardScope
+import com.shadow.app.life.healthNumberText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,7 +42,6 @@ import com.shadow.life.ProductSession
 import android.content.Context
 import android.content.Intent
 import java.time.LocalDate
-import java.text.NumberFormat
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun ResourceScreen(state: ScreenState, vm: BotViewModel, ref: ResourceRef, onBack: () -> Unit, invalidateList: () -> Unit = {}) {
@@ -275,10 +275,7 @@ private fun classifyCardField(kind: String, label: String): String = when {
     }
 }
 
-private fun ResourcePoint.weightText(): String = NumberFormat.getNumberInstance().apply {
-    maximumFractionDigits = 2
-    isGroupingUsed = false
-}.format(value)
+private fun ResourcePoint.weightText(): String = value.toString().healthNumberText()
 
 @Composable internal fun WeightTrendChart(points: List<ResourcePoint>, heading: @Composable ColumnScope.() -> Unit = {}) {
     val first = points.first()

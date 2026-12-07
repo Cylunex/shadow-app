@@ -169,7 +169,11 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
     fun append(row: JSONObject, vararg columns: Pair<String, String>) {
         for ((label, field) in columns) {
             val value = row.field(field)
-            add(label, if (field in setOf("distance_km", "calories_kcal", "effective_calories_kcal", "latitude", "longitude")) value?.decimalText() else value)
+            add(label, when (field) {
+                "distance_km", "calories_kcal", "effective_calories_kcal" -> value?.healthNumberText()
+                "latitude", "longitude" -> value?.decimalText()
+                else -> value
+            })
         }
     }
     if (domain == "meals") {
@@ -245,7 +249,7 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
                 add("数据来源", lifeRecordLabel(source?.let(::syncLabel)))
             }
             if (fact.optBoolean("autofilled")) add("数值来源", "自动填入")
-            add("测量值", fact.numberWithUnit("value", "unit"))
+            add("测量值", fact.healthReadingText())
             append(fact, "记录日期" to "occurred_on", "起床日期" to "wake_date", "总时长（分钟）" to "total_minutes",
                 "步数" to "steps", "活动分钟数" to "active_minutes", "运动时长（分钟）" to "duration_minutes",
                 "距离（公里）" to "distance_km", "活动热量（千卡）" to "effective_calories_kcal", "运动热量（千卡）" to "calories_kcal",
@@ -258,7 +262,7 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
                     measurementTime(LocalDate.parse(date), raw, fact.zone()) else timeOf(raw, fact.zone()))
             }
             fact.optJSONArray("related_observations")?.objects()?.filter { it.field("id") != fact.field("id") }?.forEach {
-                val value = it.numberWithUnit("value", "unit")
+                val value = it.healthReadingText()
                 if (value != null) observations += RelatedReading(it.field("id"), metricName(it) ?: "关联指标", value, it.optBoolean("autofilled"))
             }
             label ?: when (kind) {

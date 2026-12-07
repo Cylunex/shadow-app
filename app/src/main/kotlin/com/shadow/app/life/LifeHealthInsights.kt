@@ -43,7 +43,7 @@ internal fun insightTrend(key:String,raw:JSONObject):InsightTrend {
         val label=providerMetrics[variant] ?: bodyMetrics.getValue(key)
         val points=rows.map{r->
             val number=r.getString("value")
-            InsightPoint(LocalDate.parse(r.getString("occurred_on")),number.toDouble().also{require(it.isFinite())},number.decimalText(),
+            InsightPoint(LocalDate.parse(r.getString("occurred_on")),number.toDouble().also{require(it.isFinite())},number.healthNumberText(key),
                 reviewId(r.getString("id")),r.getString("source_kind"),r.reviewText("occurred_at"))
         }.sortedBy{it.day}
         InsightSeries(variant,if(field==null || field==points.singleOrNull()?.id) label else "$label · $field",unit,points)
@@ -66,7 +66,7 @@ internal fun deriveTrend(key:String,left:InsightTrend,right:InsightTrend):Insigh
                 else partners.singleOrNull()?.takeIf{rows.size==1}
             if(b==null || a.value<=0 || b.value<=0 || mass && b.value>100)return@mapNotNull null
             val v=when(key){"fat_mass"->a.value*b.value/100;"lean_mass"->a.value*(1-b.value/100);else->a.value/b.value*100}
-            val text=java.math.BigDecimal.valueOf(v).setScale(2,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+            val text=v.toString().healthNumberText()
             InsightPoint(day,v,text,a.id,"同日测量推算",a.time,b.id)
         }
     }.sortedBy{it.day}

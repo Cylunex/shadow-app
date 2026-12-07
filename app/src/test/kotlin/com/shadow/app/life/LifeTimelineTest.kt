@@ -80,6 +80,22 @@ class LifeTimelineTest {
         assertEquals(listOf("11:30", null), day.items.map { it.time })
     }
 
+    @Test fun recentRecordsAndSearchFormatWeightsFromOlderServers() {
+        val body = page(listOf("raw_weight_fixture"), null)
+            .put("authorized_domains", JSONArray(listOf("health")))
+        body.getJSONArray("items").getJSONObject(0)
+            .put("domain", "health").put("kind", "observation")
+            .put("title", "身体测量 · 68.399989 kg · 3 项指标")
+            .put("supporting", "weight 68.399989 kg · body_fat 22.123456 % · lab_value 0.123400 mg")
+            .remove("amount")
+        val recent = readDaySlice(body, date, zone).items.single().collectionRow()
+        assertEquals("身体测量 · 68.4 kg · 3 项指标", recent.title)
+        assertEquals("raw_weight_fixture", recent.target?.id)
+        val search = LifeCollection.Search.page(body, "体重").rows.single()
+        assertEquals(recent.title, search.title)
+        assertEquals("weight 68.4 kg · body_fat 22.12 % · lab_value 0.1234 mg", search.supporting)
+    }
+
     @Test fun utcDaysFromOlderServersUseLocalMidnightForObservedInstantsAndKeepOriginalCalendarFacts() {
         val body=page(listOf("capture_fixture","meal_fixture_1"),null)
         val rows=body.getJSONArray("items")

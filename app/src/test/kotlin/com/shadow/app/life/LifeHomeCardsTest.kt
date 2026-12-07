@@ -27,7 +27,7 @@ class LifeHomeCardsTest {
         assertTrue(runCatching{homeTodayCards(data,date.plusDays(1))}.isFailure)
     }
     @Test fun actualSleepAndNapOpenTheirOwnIdWithZeroStepsKept(){
-        val d=JSONObject("""{"occurred_on":"2026-11-30","result":{"facts":[{"kind":"measurement","id":"measure_fixture","key":"weight","value":"61.5","unit":"kg"}],"activity":{"steps":0,"active_minutes":null},"workouts":[{"session_type":"strength_training","id":"workout_fixture","duration_minutes":20}],"sleep":{"id":"sleep_original","total_minutes":360,"total_day_minutes":400,"naps":[{"id":"sleep_fixture_nap","total_minutes":40}]}}}""")
+        val d=JSONObject("""{"occurred_on":"2026-11-30","result":{"facts":[{"kind":"measurement","id":"measure_fixture","key":"weight","value":"61.499999","unit":"kg"}],"activity":{"steps":0,"active_minutes":null},"workouts":[{"session_type":"strength_training","id":"workout_fixture","duration_minutes":20}],"sleep":{"id":"sleep_original","total_minutes":360,"total_day_minutes":400,"naps":[{"id":"sleep_fixture_nap","total_minutes":40}]}}}""")
         val cards=homeHealthCards(d,date)
         assertEquals("0 步",cards.getValue(HomeSection.Activity).summary)
         assertEquals(listOf("步数" to "0 步"), cards.getValue(HomeSection.Activity).metrics)

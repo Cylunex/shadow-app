@@ -32,6 +32,14 @@ class LifeHealthInsightsTest {
         assertTrue(deriveTrend("lean_mass",weight,trend("body_fat",row(2,"20","%"),row(3,"21","%"))).series.isEmpty())
         assertTrue(deriveTrend("fat_mass",trend("weight",row(4,"160","lb")),body).series.isEmpty())
     }
+    @Test fun measurementLabelsRoundWithoutChangingTrendValuesOrSmallReadings() {
+        val weight = trend("weight", row(1, "68.399989", "kg")).series.single().points.single()
+        assertEquals("68.4", weight.text)
+        assertEquals(68.399989, weight.value, 0.0)
+        assertEquals("0", "0.000000".healthNumberText())
+        assertEquals("0.00125", "0.001250".healthNumberText())
+        assertEquals("0.1234", "0.123400".healthNumberText("lab_value"))
+    }
     @Test fun missingNutritionAndSamsungAwakeTimeKeepTheirSemantics(){
         val missing=JSONObject().put("known_total",JSONObject.NULL).put("known_items",0).put("estimated_items",0)
         assertTrue(nutrientSummary("sodium_mg",missing).contains("未记录"))

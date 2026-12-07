@@ -73,6 +73,12 @@ private val domainNames = mapOf("meals" to "饮食", "money" to "收支", "healt
 private val stableId = Regex("[a-z][a-z0-9_]{7,127}")
 private val mealNames = mapOf("breakfast" to "早餐", "lunch" to "午餐", "dinner" to "晚餐", "snack" to "加餐", "other" to "其他餐食")
 
+private fun dayEventTitle(domain: String, kind: String, title: String): String = when {
+    kind == "meal" -> mealNames[title] ?: title
+    domain == "health" && kind == "observation" -> healthObservationTitle(title)
+    else -> title
+}
+
 internal fun dayPath(date: LocalDate, zone: ZoneId, cursor: String?, facts: Boolean = false): String =
     "/api/life/day?view=${if (facts) "facts" else "events"}&date=$date&time_zone=${Uri.encode(zone.id)}&limit=30" +
         (cursor?.let { "&cursor=${Uri.encode(it)}" } ?: "")
@@ -110,7 +116,7 @@ internal fun readDaySlice(json: JSONObject, date: LocalDate, zone: ZoneId): DayS
             val recordId = if (row.isNull("record_id")) null else row.getString("record_id")
             val target = DayRecordTarget(domain, kind, id, recordId)
             add(DayEvent("$domain/$kind/$id", domainNames[domain] ?: domain,
-                if (kind == "meal") mealNames[title] ?: title else title, time, amount, related,
+                dayEventTitle(domain, kind, title), time, amount, related,
                 detail = target.takeIf { it.path != null },
                 libraryId = id.takeIf { kind == "library_item" && domain == "library" && id.startsWith("library_") && stableId.matches(id) }))
         }
@@ -417,7 +423,7 @@ internal fun readLifeMemories(json:JSONObject,date:LocalDate,zone:ZoneId):List<P
             val target=DayRecordTarget(domain,kind,id,row.opt("record_id") as? String)
             val title=row.getString("title")
             add(row.getInt("years_ago") to DayEvent("$domain/$kind/$id",domainNames[domain] ?: domain,
-                if(kind=="meal") mealNames[title] ?: title else title,null,null,emptyList(),target.takeIf { it.path!=null }))
+                dayEventTitle(domain, kind, title),null,null,emptyList(),target.takeIf { it.path!=null }))
         }
     }
 }

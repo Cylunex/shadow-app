@@ -108,7 +108,7 @@ private fun sleepDurationReading(record: JSONObject) =
                         }
                         val weights = data?.reviewRows("facts").orEmpty().filter { it.reviewText("key") == "weight" }
                         for ((index, measure) in weights.withIndex()) {
-                            val reading = listOfNotNull(measure.reviewText("value")?.decimalText(), measure.reviewText("unit")).joinToString(" ")
+                            val reading = measure.healthReadingText().orEmpty()
                             InsightFactCard("体重", if (weights.size > 1) "当天第 ${index + 1} 条记录" else "", listOf("读数" to reading)) { record(measure.getString("kind"), measure.getString("id")) }
                         }
                         for (workout in data?.reviewRows("workouts").orEmpty()) {
@@ -239,7 +239,7 @@ private fun sleepDurationReading(record: JSONObject) =
                         style = MaterialTheme.typography.titleMedium)
                     LifeMetricGrid(listOf("previous" to "前期", "current" to "本期").map { (key, label) ->
                         val period = v.getJSONObject(key)
-                        val value = period.reviewText("mean")?.let { "$it ${v.getString("unit")}" } ?: "无可比读数"
+                        val value = period.reviewText("mean")?.let { "${it.healthNumberText(metric)} ${v.getString("unit")}" } ?: "无可比读数"
                         "$label · ${period.getInt("days")} 天" to value
                     })
                 }

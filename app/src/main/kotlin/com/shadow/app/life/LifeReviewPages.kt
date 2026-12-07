@@ -180,7 +180,7 @@ internal fun agendaProject(row:JSONObject):DayRecordTarget? {
     InsightChoices(weeks[week].associate { it.key to it.value },date.toString(), inset = 0.dp){picked=it}
     val energy=current.getJSONObject("nutrients").getJSONObject("energy_kcal")
     ReviewRow("$date · ${current.getInt("meals")} 餐",nutrientSummary("energy_kcal",energy)){meals(date)}
-    current.optJSONObject("weight")?.let{w->ReviewRow("当天体重 ${w.getString("value")} ${w.getString("unit")}","查看原测量"){
+    current.optJSONObject("weight")?.let{w->ReviewRow("当天体重 ${w.healthReadingText().orEmpty()}","查看原测量"){
         open(DayRecordTarget("health",w.getString("kind"),w.getString("id"),null))}}
     current.optJSONObject("sleep")?.let{sleep->ReviewRow(listOfNotNull("主睡眠", durationLabel(sleep.reviewText("minutes"))).joinToString(" "),"查看这晚的原始记录"){
         open(DayRecordTarget("health","sleep_session",sleep.getString("id"),null))}}

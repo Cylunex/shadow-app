@@ -107,7 +107,7 @@ internal fun homeHealthCards(data:JSONObject,day:LocalDate,settings:HomeHealthSe
     val multipleWeights = facts.count { it.getString("key") == "weight" } > 1
     val lines = facts.map { fact ->
         val key = fact.getString("key")
-        val value = fact.getString("value").decimalText()
+        val value = fact.getString("value")
         val unit = fact.getString("unit")
         val label = bodyMetrics[key] ?: lifeRecordLabel(key).orEmpty()
         val measuredAt = if (key == "weight" && multipleWeights) {
@@ -115,7 +115,7 @@ internal fun homeHealthCards(data:JSONObject,day:LocalDate,settings:HomeHealthSe
                 ?.let { if (it.startsWith("$day ")) it.substringAfter(' ') else it }
         } else null
         record(label, "health", fact.getString("kind"), fact.getString("id"),
-            listOf("实测读数" to "$value $unit"), listOfNotNull(settings.annotation(key, value.toDoubleOrNull(), unit),
+            listOf("实测读数" to "${value.healthNumberText(key)} $unit"), listOfNotNull(settings.annotation(key, value.toDoubleOrNull(), unit),
                 measuredAt).joinToString(" · ").ifBlank { null })
     }
     val body = facts.zip(lines).filter { (fact, _) -> fact.getString("key") in bodyMetrics || fact.getString("key") == "body_fat_pct" }.map { it.second }
@@ -124,9 +124,9 @@ internal fun homeHealthCards(data:JSONObject,day:LocalDate,settings:HomeHealthSe
         Triple("steps", "步数", "步"), Triple("active_minutes", "活跃", "分钟"), Triple("calories_kcal", "活动消耗", "kcal"),
     ).mapNotNull { (field, label, unit) ->
         val metric = if (field == "calories_kcal") "active_calories" else field
-        val value = activity?.mealText(field)?.decimalText()?.takeUnless { metric in settings.hidden || field in settings.hidden } ?: return@mapNotNull null
+        val value = activity?.mealText(field)?.takeUnless { metric in settings.hidden || field in settings.hidden } ?: return@mapNotNull null
         val annotation = settings.annotation(metric, value.toDoubleOrNull(), unit)
-        Triple(label, "$value $unit", annotation)
+        Triple(label, "${value.healthNumberText()} $unit", annotation)
     }
     val workouts = r.getJSONArray("workouts").mealRows().map { workout ->
         record(trainingType(workout.getString("session_type")), "health", "workout_session", workout.getString("id"),
@@ -269,7 +269,7 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
 }
 
 internal fun homeScaleCard(devices: com.shadow.life.DeviceSyncStatus, subject: String): HomeCard {
-    val weight = devices.scaleLastWeight?.takeIf { devices.scaleMeasurementSubject == subject }?.decimalText()
+    val weight = devices.scaleLastWeight?.takeIf { devices.scaleMeasurementSubject == subject }?.healthNumberText()
     return if (weight == null) HomeCard("还没有此账号在本机接收的读数。")
     else HomeCard("本机最近一次读数 $weight kg", metrics = listOf("本机最近体重" to "$weight kg"))
 }

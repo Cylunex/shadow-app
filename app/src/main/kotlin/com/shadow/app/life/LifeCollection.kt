@@ -81,16 +81,20 @@ internal fun LifeCollection.page(data: JSONObject, query: String): CollectionPag
             LifeCollection.Plans -> "project"
             else -> item.getString("kind")
         }
-        val title = if ((this == LifeCollection.Health || this == LifeCollection.Search) && kind in setOf("measurement", "observation")) {
-            lifeRecordLabel(sourceTitle) ?: sourceTitle
-        } else sourceTitle
         val sourceDomain = if (this == LifeCollection.Search) item.getString("domain") else domain
+        val healthReading = sourceDomain == "health" && kind in setOf("measurement", "observation")
+        val title = if (healthReading) {
+            lifeRecordLabel(healthObservationTitle(sourceTitle)) ?: sourceTitle
+        } else sourceTitle
         val target = DayRecordTarget(sourceDomain, kind, id, item.stringOrNull("record_id"))
         val preview = item.optJSONObject("library_preview")
+        val summary = item.stringOrNull("supporting")?.let {
+            if (healthReading && this == LifeCollection.Search) healthSearchReading(kind, sourceTitle, it) else it
+        }
         val details = when (this) {
             LifeCollection.Items -> listOf(item.stringOrNull("location"), item.stringOrNull("warranty_ends_on")?.let { "保修至 $it" })
             LifeCollection.Plans -> listOf(item.stringOrNull("goal"), item.stringOrNull("ends_on"))
-            else -> listOf(item.stringOrNull("happened_on"), item.stringOrNull("supporting"),
+            else -> listOf(item.stringOrNull("happened_on"), summary,
                 when (item.stringOrNull("entry_type")) { "expense" -> "支出"; "income" -> "收入"; "refund" -> "退款"; else -> null },
                 item.stringOrNull("amount")?.let { amount ->
                     item.stringOrNull("currency")?.let { currency -> lifeMoneyText(amount, currency) }
@@ -100,7 +104,7 @@ internal fun LifeCollection.page(data: JSONObject, query: String): CollectionPag
         if (this == LifeCollection.Plans && !title.contains(query, true) && !details.contains(query, true)) return@mapNotNull null
         val date = item.stringOrNull("happened_on") ?: if (this == LifeCollection.Plans) item.stringOrNull("ends_on") else null
         val rawState = item.stringOrNull("ownership_state") ?: item.stringOrNull("state")
-        val supporting = item.stringOrNull("supporting")?.takeUnless { it == date || it == rawState }
+        val supporting = summary?.takeUnless { it == date || it == rawState }
         val kindLabel = recordKindTitle(kind) ?: LifeCollection.entries.find { it.domain == sourceDomain }?.title
         val previewData = when {
             sourceDomain == "money" -> CollectionPreview.Money(

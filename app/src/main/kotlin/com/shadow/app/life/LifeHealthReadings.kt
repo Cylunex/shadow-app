@@ -15,7 +15,14 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
 internal fun JSONObject.readings(vararg fields: Triple<String, String, String>) = fields.mapNotNull { (key, label, unit) ->
-    reviewText(key)?.let { label to listOf(if (unit.isBlank()) it else it.decimalText(), unit).filter(String::isNotBlank).joinToString(" ") }
+    reviewText(key)?.let {
+        val reading = when {
+            key in setOf("distance_km", "calories_kcal", "effective_calories_kcal") -> it.healthNumberText()
+            unit.isNotBlank() -> it.decimalText()
+            else -> it
+        }
+        label to listOf(reading, unit).filter(String::isNotBlank).joinToString(" ")
+    }
 }
 
 @Composable internal fun TrainingSetTable(sets: List<JSONObject>) {
@@ -33,7 +40,7 @@ internal fun JSONObject.readings(vararg fields: Triple<String, String, String>) 
                 Text("第 ${index + 1} 组", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = Mark.Health.ink)
                 val reps = set.mealText("reps")
                 Text(reps?.let { "$it 次" } ?: set.mealText("seconds")?.let { "$it 秒" } ?: "未记录", Modifier.weight(1f))
-                if (load) Text(set.mealText("load_kg")?.let { "${it.decimalText()} kg" } ?: "未记录", Modifier.weight(1f))
+                if (load) Text(set.mealText("load_kg")?.let { "${it.healthNumberText()} kg" } ?: "未记录", Modifier.weight(1f))
             }
         }
     }

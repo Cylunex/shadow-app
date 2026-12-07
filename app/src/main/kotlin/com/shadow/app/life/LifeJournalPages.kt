@@ -33,7 +33,6 @@ import androidx.compose.ui.unit.dp
 import com.shadow.app.WeightTrendChart
 import com.shadow.bot.ResourcePoint
 import com.shadow.bot.ResourceRef
-import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
 import java.time.LocalDate
@@ -45,10 +44,7 @@ internal val mealLabels = linkedMapOf(
 )
 
 private val calendarDate = DateTimeFormatter.ofPattern("yyyy年M月d日 E", Locale.SIMPLIFIED_CHINESE)
-private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
-    maximumFractionDigits = 2
-    isGroupingUsed = false
-}.format(this)
+private fun Double.weightText() = toString().healthNumberText()
 
 @Composable internal fun JournalDateSelector(date: LocalDate, onDate: (LocalDate) -> Unit, step: Boolean = true,
     monthOnly: Boolean = false, compact: Boolean = false) {

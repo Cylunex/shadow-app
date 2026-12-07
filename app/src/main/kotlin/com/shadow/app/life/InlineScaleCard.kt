@@ -130,8 +130,8 @@ import kotlinx.coroutines.flow.catch
             .collectAsStateWithLifecycle(initialValue = null)
         scaleUploadLabel(state)
     } else null
-    val caption = live?.weight?.let { "本次读数 · ${it.decimalText()} kg" }
-        ?: saved?.let { listOfNotNull("上次称重 · ${it.decimalText()} kg", uploadState).joinToString(" · ") } ?: "蓝牙称重"
+    val caption = live?.weight?.let { "本次读数 · ${it.healthNumberText()} kg" }
+        ?: saved?.let { listOfNotNull("上次称重 · ${it.healthNumberText()} kg", uploadState).joinToString(" · ") } ?: "蓝牙称重"
     val message = when {
         live != null -> live.message
         starting -> "正在启动扫描…"

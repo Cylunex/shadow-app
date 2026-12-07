@@ -83,7 +83,7 @@ internal fun ScaleMeasurementPanel(
                 if (weight != null) {
                     Text(if (liveWeight != null) "本次测量" else "最近一次本机读数", style = MaterialTheme.typography.titleMedium)
                     Text(buildAnnotatedString {
-                        append(weight.decimalText())
+                        append(weight.healthNumberText())
                         withStyle(SpanStyle(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(" kg") }
                     }, style = MaterialTheme.typography.displaySmall)
                     if (liveWeight == null && latest != null) {
@@ -102,7 +102,7 @@ internal fun ScaleMeasurementPanel(
                             }
                         }
                         if (savedSync != null) DataCaption(savedSync)
-                    } else latest?.scaleLastWeight?.let { DataCaption("上次称重 · ${it.decimalText()} kg") }
+                    } else latest?.scaleLastWeight?.let { DataCaption("上次称重 · ${it.healthNumberText()} kg") }
                 }
                 if (showStatus) {
                     if (weight != null) HorizontalDivider(thickness = .5.dp)
@@ -173,5 +173,5 @@ private fun scaleMetricReading(item: ScaleMetric): Pair<String, String> {
         else -> item.unit
     }
     val label = bodyMetrics[item.key] ?: item.key
-    return (if (item.estimated) "$label · 估算" else label) to "${item.value.decimalText()} $unit"
+    return (if (item.estimated) "$label · 估算" else label) to "${item.value.healthNumberText(item.key)} $unit"
 }
