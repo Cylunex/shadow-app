@@ -111,8 +111,12 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
                             ShadowSplitRow(leading = {
                                 FundPlanIdentity(row.folioText("name"), row.folioText("code"))
                                 Text(row.scheduleLabel(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                when (row.folioText("schedule_status")) {
+                                    "needs_anchor" -> DataCaption("待补起始日期")
+                                    "pending_calendar", "needs_calendar" -> DataCaption("待交易日历")
+                                }
                             }, trailing = {
-                                Text("每期 " + row.folioValue("amount", " 元"), style = MaterialTheme.typography.titleMedium)
+                                Text("每期 " + row.folioValue("amount", " 元"), style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
                                 FolioBadge(if (enabled) "执行中" else "已停用", enabled)
                             })
                         }
@@ -351,12 +355,14 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
                     }
                 }
             } else {
-                val day = row.folioText("confirmation_date") ?: row.folioText("trade_date")
+                val confirmed = row.folioText("confirmation_date")
+                val traded = row.folioText("trade_date")
                 ShadowCard(Modifier.padding(bottom = 6.dp), padding = 16.dp) {
                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.folioText("txn_type")?.let { FolioBadge(it) }
-                            day?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
+                            confirmed?.let { Text("确认 $it", style = MaterialTheme.typography.labelLarge) }
+                            traded?.takeUnless { it == confirmed }?.let { Text("交易 $it", style = MaterialTheme.typography.labelLarge) }
                         }
                         val fields = listOf("amount" to "金额（元）", "shares" to "份额", "nav" to "成交净值", "fee" to "费用（元）")
                             .mapNotNull { (key, label) -> row.folioNumber(key)?.let {

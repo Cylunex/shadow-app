@@ -38,6 +38,8 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
     var receipt by mutableStateOf<JournalSubmission?>(null);private set
     var edit by mutableStateOf(saved.get<String>("edit")?.let(CaptureEdit::valueOf));private set
     var fields by mutableStateOf(JSONObject(saved.get<String>("fields")?:"{}"));private set
+    private var initialFields = saved.get<String>("initialFields")
+    val draftChanged get() = edit != null && command == null && fields.toString() != initialFields
     var command by mutableStateOf(saved.get<String>("command"));private set
     var message by mutableStateOf<String?>(null);private set
     var removed by mutableStateOf(false);private set
@@ -205,13 +207,15 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
     }
     fun begin(next:CaptureEdit,initial:JSONObject){
         if(busy||command!=null||next.cap !in caps || next==CaptureEdit.Classify && "life.projects" !in caps)return
+        initialFields=initial.toString();saved["initialFields"]=initialFields
         edit=next;saved["edit"]=next.name;set(initial);issue=null;message=null
     }
     fun set(f:JSONObject){if(command!=null)return;fields=f;saved["fields"]=f.toString()}
     fun reset(){
         if(busy)return
         edit=null;command=null;receipt=null;issue=null;watch?.cancel();fields=JSONObject()
-        for(key in listOf("edit","command","fields"))saved.remove<String>(key)
+        initialFields=null
+        for(key in listOf("edit","command","fields","initialFields"))saved.remove<String>(key)
     }
     fun save(){
         val account=owner?:return;val action=edit?:return

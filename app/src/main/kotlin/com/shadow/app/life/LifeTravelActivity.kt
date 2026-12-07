@@ -118,14 +118,14 @@ class LifeTravelActivity:ComponentActivity(){
                             val t=data.target
                             model.status?.let { Text(it,Modifier.padding(horizontal=16.dp)) }
                             model.result?.takeIf { it!=t }?.let { next->TextButton(onClick={open(next)}){Text("查看刚保存的记录")} }
-                            if(model.offline)Text("离线行程单 · ${data.workspace.getString("as_of")}",Modifier.padding(horizontal=16.dp))
+                            if(model.offline)Text(listOfNotNull("离线行程单", com.shadow.app.localTimestampLabel(data.workspace.travelText("as_of"), data.zone)).joinToString(" · "),Modifier.padding(horizontal=16.dp))
                             if(t.kind!=null)TravelDetailPage(model,data,t.kind,data.exact(t.kind,requireNotNull(t.id)),open,fact,library,{id,day->
                                 launch(LifeCaptureActivity.intent(this@LifeTravelActivity,owner,"recording",id,LocalDate.parse(day)))
                             },{ name->launch(LifeDailyEntryActivity.intent(this@LifeTravelActivity,owner,DailyEntry.Visit,t.tripId,zone=data.zone.id,visitPlaceTitle=name)) },
                                 { trip,place->launch(intent(this@LifeTravelActivity,owner,trip,plannedPlace=place)) }){k,id,parent->
                                 if(!model.offline)DayRecordTarget("travel",k,id,parent).cardRef()?.let{LifeRecordDiscussion(this@LifeTravelActivity,owner,it)}
                             } else workspaces.SaveableStateProvider(libraryOwnerKey(owner, "travel/${t.tripId.orEmpty()}")) {
-                                TravelOverview(model, data, intent.getBooleanExtra("mapTab", false), open, fact, library,
+                                TravelOverview(model, owner.subjectId, data, intent.getBooleanExtra("mapTab", false), open, fact, library,
                                     { booking -> launch(LifeReservationActivity.intent(this@LifeTravelActivity, owner, requireNotNull(t.tripId), booking)) },
                                     { day -> launch(LifeDailyEntryActivity.intent(this@LifeTravelActivity, owner, DailyEntry.Visit, t.tripId, zone = data.zone.id, date = day)) },
                                     { launch(LifeTripExportActivity.intent(this@LifeTravelActivity, owner, requireNotNull(t.tripId))) }) {
@@ -147,14 +147,15 @@ class LifeTravelActivity:ComponentActivity(){
     FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)){for((key,label)in choices)ShadowFilterChip(selected==key,{select(key)},label={Text(label)})}
 }
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun TravelOverview(model:LifeTravelModel,data:TravelData,mapTab:Boolean,open:(TravelTarget)->Unit,
+@Composable private fun TravelOverview(model:LifeTravelModel,subject:String,data:TravelData,mapTab:Boolean,open:(TravelTarget)->Unit,
     fact:(String,String,String?)->Unit,library:(String)->Unit,book:(String?)->Unit,visit:(LocalDate?)->Unit,export:()->Unit,discussion:@Composable ()->Unit){
     val trip=data.trip;val id=data.target.tripId
-    var tab by rememberSaveable { mutableStateOf(if(mapTab)"map" else if(trip==null)"trips" else "plan") }
-    val edit= data.role(model.owner!!.subjectId) in setOf("owner","editor") && !model.offline
+    var savedTab by rememberSaveable { mutableStateOf(if(mapTab)"map" else if(trip==null)"trips" else "plan") }
+    val edit= data.role(subject) in setOf("owner","editor") && !model.offline
     val caps=if(model.offline)emptySet() else data.caps
     val choices=if(trip==null)linkedMapOf("trips" to "旅程","map" to "地图","places" to "收藏") else linkedMapOf("plan" to "行程","map" to "地图",
         "bags" to "行李","diary" to "旅记","money" to "账目票据","offline" to "离线")
+    val tab = savedTab.takeIf { it in choices } ?: choices.keys.first()
     var placeQuery by rememberSaveable { mutableStateOf("") };var favorites by rememberSaveable { mutableStateOf(false) }
     var dayKey by rememberSaveable(id) { mutableStateOf("") }
     var mapDay by rememberSaveable { mutableStateOf<String?>(null) }
@@ -173,11 +174,11 @@ class LifeTravelActivity:ComponentActivity(){
                     discussion()
                 }
             }
-            if (trip == null) ShadowTabs(choices, tab, { tab = it })
+            if (trip == null) ShadowTabs(choices, tab, { savedTab = it })
             else {
                 FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     choices.forEach { (key, label) ->
-                        ShadowFilterChip(tab == key, { tab = key }, compact = true,
+                        ShadowFilterChip(tab == key, { savedTab = key }, compact = true,
                             label = { Text(label, style = MaterialTheme.typography.labelMedium) })
                     }
                 }

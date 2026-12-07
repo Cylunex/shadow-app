@@ -33,7 +33,7 @@ class LifeEventReadingTest {
           "related_observations":[{"id":"obs_weight","metric_key":"weight","value":"68.40","unit":"kg"},{"id":"obs_muscle","metric_key":"muscle_rate","value":"42.60","unit":"%","autofilled":true},{"id":"obs_hrate","metric_key":"heart_rate","value":"65","unit":"bpm"}]}}"""))
         assertTrue("数据来源" to "体脂秤" in record.fields)
         assertTrue("记录时间" to "2026-11-23 09:06:34" in record.fields)
-        assertTrue("记录编号" to "obs_weight" in record.fields)
+        assertTrue(record.fields.none { it.second == "obs_weight" })
         var open: DayRecordTarget? = null
         ui.setContent { BotTheme { Surface { LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             dayDetailFacts(origin, record) { open = it }

@@ -18,24 +18,25 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable internal fun MobileSettings(state: ScreenState, vm: BotViewModel) {
     val context = LocalContext.current
-    var enabled by remember { mutableStateOf(RealtimePush.enabled(context)) }
-    var pushState by remember { mutableStateOf(RealtimePush.status(context)) }
+    val revision by RealtimePush.revision.collectAsState()
+    val display by produceState(false to "off", state.baseUrl, state.deviceManaged, revision) {
+        value = withContext(Dispatchers.IO) { RealtimePush.displayState(context) }
+    }
+    val (enabled, pushState) = display
     val enable = { context.activity()?.let(vm::enableRealtimePush); Unit }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) enable() else vm.shareError("通知权限未开启，可在系统设置中开启。") }
-    LaunchedEffect(state.baseUrl, state.deviceManaged) {
-        while (true) { enabled = RealtimePush.enabled(context); pushState = RealtimePush.status(context); delay(1000) }
-    }
     ShadowCard(padding = 16.dp) {
         Text("设备与实时通知", style = MaterialTheme.typography.titleLarge)
         if (!state.deviceManaged && !state.directGateway) Text("重新登录或用口令连接后，可启用本机设备会话。", style = MaterialTheme.typography.bodyMedium)
         if ("realtimePush" in state.bot.capabilities && state.deviceManaged) {
             val canToggle = !state.connecting && !state.bot.needsLogin
             val toggle: (Boolean) -> Unit = { checked ->
-                if (!checked) { RealtimePush.disable(context); enabled = false }
+                if (!checked) RealtimePush.disable(context)
                 else if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 else enable()
             }
@@ -71,6 +72,11 @@ import kotlinx.coroutines.delay
                         localTimestampLabel(device.expiresAt)?.let { "到期 $it" },
                     ).joinToString(" · ").ifBlank { "暂无会话时间" } else "已失效",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (device.active) when (device.push) {
+                        "ready" -> Text("实时通知已连接", style = MaterialTheme.typography.labelSmall)
+                        "retrying" -> Text("实时通知正在重试", style = MaterialTheme.typography.labelSmall)
+                        "expired" -> Text("实时通知已过期", style = MaterialTheme.typography.labelSmall)
+                    }
                 }
                 if (device.active && confirmingDevice != device.id) TextButton(onClick = { confirmingDevice = device.id },
                     enabled = !state.deviceBusy && !state.deviceLoading && !state.connecting) { Text("撤销", color = MaterialTheme.colorScheme.error) }

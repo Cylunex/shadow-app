@@ -19,13 +19,19 @@ internal data class Reading(
     val failed: Boolean = false, val goalProgress: Float? = null, val label: String? = null,
 )
 
-internal suspend fun investmentReading(read: FoliantRead): Reading {
-    val reader = FoliantBrowseReader(read)
-    val portfolio = reader.read("portfolio", "")
-    if (reader.features?.contains(COMBINED_ASSET_VIEW) == true) {
-        val summary = checkNotNull(reader.read(COMBINED_ASSET_PATH, "").combinedAssetSummary())
-        return Reading(summary.value?.investmentAmount().orEmpty(), "元", summary.note, label = summary.label)
+internal suspend fun investmentReading(read: FoliantRead, views: Set<String>? = null): Reading {
+    val reader = FoliantBrowseReader(views, read)
+    suspend fun combined(): Reading? {
+        val summary = try { reader.read(COMBINED_ASSET_PATH, "").combinedAssetSummary() }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (error: com.shadow.bot.ApiFailure) { if (error.status == 401) throw error else null }
+        catch (_: Exception) { null }
+        return summary?.let { Reading(it.value?.investmentAmount().orEmpty(), "元", it.note, label = it.label) }
     }
+    val advertised = views?.contains(COMBINED_ASSET_VIEW) == true
+    if (advertised) combined()?.let { return it }
+    val portfolio = reader.read("portfolio", "")
+    if (!advertised && reader.features?.contains(COMBINED_ASSET_VIEW) == true) combined()?.let { return it }
     val valuation = portfolio.stockValuation()
     return Reading(valuation.marketValue?.investmentAmount().orEmpty(), "元",
         if (valuation.marketValue == null) "暂无估值" else valuation.marketNotes.joinToString(" · "), label = "股票 · ${valuation.marketLabel}")
@@ -87,14 +93,15 @@ internal data class OverviewReadings(val values: Map<Indicator, Reading>, val re
     }
     val context = LocalContext.current
     val identity by FoliantClient.identityChanges.collectAsState()
+    val ledgerRevision by FoliantClient.ledgerRevision.collectAsState()
     val investment by key(identity) {
-        produceState<Pair<Int, Reading>?>(null, resumed, retry) {
+        produceState<Pair<Int, Reading>?>(null, resumed, retry, ledgerRevision) {
             if (!resumed) return@produceState
             val reading = if (!FoliantClient.configured) Reading(note = "暂无估值") else try {
                 val grant = FoliantClient.activeGrant(context)
-                if (grant == null) Reading(note = "登录后查看") else investmentReading { path, query ->
+                if (grant == null) Reading(note = "登录后查看") else investmentReading(read = { path, query ->
                     FoliantClient.read(context, path, grant.generation, query)
-                }
+                }, views = grant.mobileViews)
             } catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) { Reading(note = domainReadError(error), failed = true) }
             value = retry to reading

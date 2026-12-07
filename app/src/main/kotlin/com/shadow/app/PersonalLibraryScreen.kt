@@ -47,6 +47,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 @Composable internal fun PersonalLibraryContent(vm: PersonalLibraryViewModel, onDiscuss: (String) -> Unit,
     incomingText: String?, onIncomingHandled: (String) -> Unit, onBack: (() -> Unit)? = null) {
     LaunchedEffect(vm) { vm.load() }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { vm.flushDraft() }
     val handled by rememberUpdatedState(onIncomingHandled)
     val draft = vm.editor
     LaunchedEffect(incomingText, vm.ready, draft?.note?.id) {

@@ -143,12 +143,11 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     val history = key(date, zone, facts) { rememberSaveableStateHolder() }
     val scope = rememberCoroutineScope()
     LifecycleResumeEffect(attempt) {
-        epoch++
-        ready = false
         val job = scope.launch {
             try {
                 owner = withContext(Dispatchers.IO) { app.sessions.active() }
                 identityError = false
+                epoch++
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 owner = null
@@ -158,8 +157,6 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
         }
         onPauseOrDispose {
             job.cancel()
-            ready = false
-            owner = null
         }
     }
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
@@ -222,6 +219,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                             ShadowFilterChip(showMemories, { showMemories = !showMemories }, { Text(if (showMemories) "收起往年今日" else "往年今日") })
                         }
                         if (showMemories) key(epoch) { LifeMemories(date,zone,openEvent) { path -> readLifeBrowseJson(app,session,path) } }
+                        DailyRecordCheck(app, session, date, zone)
                     }) { cursor ->
                         val result = readLifeBrowseJson(app, session, dayPath(date, zone, cursor, facts))
                         readDaySlice(result.value, date, zone).copy(cachedAt = result.cachedAt)
@@ -232,20 +230,54 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     }
 }
 
+@Composable private fun DailyRecordCheck(app: ShadowApp, session: ProductSession, day: LocalDate, zone: ZoneId) {
+    var open by rememberSaveable(day, zone) { mutableStateOf(false) }
+    var revision by remember { mutableIntStateOf(0) }
+    TextButton(onClick = { open = !open }) { Text(if (open) "收起当日记录核查" else "核查当日记录") }
+    if (!open) return
+    val result by produceState<Result<JSONObject>?>(null, day, zone, revision) {
+        value = try {
+            val row = assistantPost(app, session, "/api/life/daily-record-check",
+                JSONObject().put("date", day.toString()).put("time_zone", zone.id))
+            check(row.optString("date") == day.toString() && row.optString("time_zone") == zone.id)
+            Result.success(row)
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (error: Exception) { Result.failure(error) }
+    }
+    ShadowCard(padding = 12.dp) {
+        val row = result?.getOrNull()
+        when {
+            result == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            row == null -> JournalError("暂时无法核查当日记录，请确认当前账号有饮食、财务与健康读取权限。") { revision++ }
+            else -> {
+                LifeMetricGrid(listOf("餐食" to ("meals" to "count"), "购买" to ("purchases" to "records"),
+                    "流水" to ("money" to "entries"), "健康记录" to ("health" to "facts")).mapNotNull { (label, path) ->
+                    row.optJSONObject(path.first)?.optInt(path.second, -1)?.takeIf { it >= 0 }?.let { label to it.toString() }
+                })
+                val messages = row.optJSONArray("actionable_messages")
+                for (i in 0 until (messages?.length() ?: 0)) messages?.optString(i)?.takeIf { it.isNotBlank() }?.let { DataCaption(it) }
+                com.shadow.app.localTimestampLabel(row.optString("as_of"), zone)?.let { DataCaption("核查时间 $it") }
+                TextButton(onClick = { revision++ }) { Text("重新核查") }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun DayEventList(date: LocalDate, selectDate: (LocalDate) -> Unit, onOpen: (DayEvent) -> Unit,
     extras: (@Composable () -> Unit)? = null, refreshEpoch: Int = 0, load: suspend (String?) -> DaySlice) {
-    var content by remember(refreshEpoch) { mutableStateOf<DaySlice?>(null) }
+    var content by remember { mutableStateOf<DaySlice?>(null) }
     var targetDepth by rememberSaveable { mutableIntStateOf(1) }
-    var loadedDepth by remember(refreshEpoch) { mutableIntStateOf(0) }
-    var error by remember(refreshEpoch) { mutableStateOf<String?>(null) }
-    var loading by remember(refreshEpoch) { mutableStateOf(true) }
-    var request by remember(refreshEpoch) { mutableIntStateOf(0) }
+    var loadedDepth by remember { mutableIntStateOf(0) }
+    var loadedEpoch by remember { mutableIntStateOf(refreshEpoch) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var request by remember { mutableIntStateOf(0) }
     var anchor by rememberSaveable { mutableIntStateOf(-1) }
     var offset by rememberSaveable { mutableIntStateOf(0) }
     val list = rememberLazyListState()
     var byType by rememberSaveable { mutableStateOf(true) }
-    val used = remember(refreshEpoch) { mutableSetOf<String>() }
+    val used = remember { mutableSetOf<String>() }
     fun restart() {
         content = null
         used.clear()
@@ -260,16 +292,30 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
         request++
     }
     LaunchedEffect(request, refreshEpoch) {
+        val refreshing = loadedEpoch != refreshEpoch && content != null
+        var nextContent = if (refreshing) null else content
+        var nextDepth = if (refreshing) 0 else loadedDepth
+        val seen = if (refreshing) mutableSetOf() else used
+        loading = true
+        error = null
         try {
-            while (loadedDepth < targetDepth && (loadedDepth == 0 || content?.next != null)) {
-                val previous = content
+            while (nextDepth < targetDepth && (nextDepth == 0 || nextContent?.next != null)) {
+                val previous = nextContent
                 val cursor = previous?.next
                 val page = load(cursor)
-                check(page.next == null || page.next != cursor && page.next !in used) { "分页未能继续，请刷新。" }
-                content = previous?.append(page) ?: page
-                cursor?.let(used::add)
-                loadedDepth++
+                check(page.next == null || page.next != cursor && page.next !in seen) { "分页未能继续，请刷新。" }
+                nextContent = previous?.append(page) ?: page
+                cursor?.let(seen::add)
+                nextDepth++
+                if (!refreshing) { content = nextContent; loadedDepth = nextDepth }
             }
+            if (refreshing) {
+                content = nextContent
+                loadedDepth = nextDepth
+                used.clear()
+                used.addAll(seen)
+            }
+            loadedEpoch = refreshEpoch
             if (anchor >= 0) {
                 list.requestScrollToItem(anchor, offset)
                 anchor = -1

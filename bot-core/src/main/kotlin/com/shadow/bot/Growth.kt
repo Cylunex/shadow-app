@@ -1,7 +1,8 @@
 package com.shadow.bot
 
 data class GrowthHabit(val text: String, val quote: String, val scope: String)
-data class GrowthView(val topic: String, val text: String, val maturity: String, val evidenceQuote: String, val sourceTitle: String)
+data class GrowthView(val topic: String, val text: String, val maturity: String, val evidenceQuote: String, val sourceTitle: String,
+    val previousText: String = "")
 data class GrowthPage(val entryId: String, val personaId: String, val personaName: String,
     val habits: List<GrowthHabit>, val views: List<GrowthView>, val generation: String? = null,
     val epoch: Long? = null, val revision: String? = null, val unchanged: Boolean = false)

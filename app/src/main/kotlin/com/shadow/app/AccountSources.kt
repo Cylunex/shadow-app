@@ -78,7 +78,7 @@ import kotlinx.coroutines.withContext
             state.baseUrl.isBlank() -> "服务未配置"
             else -> "待连接"
         }, statusActive = bot.connected && !bot.needsLogin && !bot.offline && bot.syncIssue == null && !state.connecting,
-            open = { if (shadowAccountConfigured) vm.enterAssistant() else vm.navigate(Destination.Settings) })
+            open = { if (state.baseUrl.isNotBlank() || !shadowAccountConfigured) vm.navigate(Destination.Settings) else vm.enterAssistant() })
         if (state.baseUrl.isNotEmpty() || lifeStatus == "已连接" || foliantConnected) {
             ShadowRowDivider()
             Spacer(Modifier.height(8.dp))

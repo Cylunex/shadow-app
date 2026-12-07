@@ -78,6 +78,21 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("基金持仓").assertIsDisplayed()
     }
 
+    @Test fun overviewFallsBackToStocksWhenAdvertisedCombinedAssetsAreUnavailable() {
+        val requests = mutableListOf<String>()
+        val reading = kotlinx.coroutines.runBlocking {
+            investmentReading(read = { path, _ ->
+                requests += path
+                if (path == COMBINED_ASSET_PATH) throw com.shadow.bot.ApiFailure(503, "合并估值暂不可用")
+                check(path == "portfolio")
+                JSONObject(portfolio)
+            }, views = setOf(COMBINED_ASSET_VIEW))
+        }
+        assertEquals(listOf(COMBINED_ASSET_PATH, "portfolio"), requests)
+        assertTrue(reading.label.orEmpty().startsWith("股票 · "))
+        assertTrue(reading.value.isNotBlank())
+    }
+
     @Test fun fundSkipSendsTheSelectedRevisionAndReloadsPendingRows() {
         val occurrence = "a".repeat(64)
         val revision = "b".repeat(64)
@@ -94,6 +109,7 @@ class FoliantWorkspaceTest {
             else -> error(path)
         } }, resolve = { request ->
             captured += request
+            if (captured.size == 1) throw com.shadow.bot.ApiFailure(503, "暂未收到期次回执。")
             JSONObject().put("occurrence_id", occurrence).put("status", "cancelled").put("confirmed_amount", "0.00")
         })
         ui.onNodeWithText("待确认").performClick()
@@ -106,13 +122,17 @@ class FoliantWorkspaceTest {
         scroll("跳过本期")
         ui.onNodeWithText("跳过本期").performClick()
         ui.onNodeWithText("确认跳过").performClick()
+        ui.onNodeWithText("暂未收到期次回执。").assertIsDisplayed()
+        ui.onNodeWithText("确认跳过").performClick()
         ui.waitUntil(5000) { reads == 2 }
         scroll("暂无待确认期次。")
         ui.onNodeWithText("已跳过本期定投。").assertExists()
         scroll("关闭提示")
         ui.onNodeWithText("关闭提示").performClick()
         ui.onNodeWithText("已跳过本期定投。").assertDoesNotExist()
-        val request = captured.single()
+        assertEquals(2, captured.size)
+        val request = captured.first()
+        assertEquals(request.requestKey, captured.last().requestKey)
         assertEquals(occurrence, request.occurrenceId)
         assertEquals(revision, request.body.getString("revision"))
         assertEquals("skip", request.body.getString("action"))

@@ -164,6 +164,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                                 ShadowFilterChip(selected = days == period, onClick = { days = period }, label = { Text(label) })
                             }
                         }
+                        if (days == 0 && history.size >= 365) DataCaption("已显示服务端最近的 365 条估值记录")
                         val points = visible.map { point -> point.day to when (series) {
                             "持仓成本" -> point.cost
                             "持仓盈亏率" -> point.percentValue
@@ -241,12 +242,12 @@ internal const val MIN_TREND_POINTS = 4
     val grid = MaterialTheme.colorScheme.outlineVariant
     val surface = MaterialTheme.colorScheme.surface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val axisText = MaterialTheme.typography.labelSmall
+    val axisText = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
     val density = LocalDensity.current
     val axisHeight = with(density) { axisText.lineHeight.toDp() }
     val measure = rememberTextMeasurer()
-    val axisLabels = if (span.signum() == 0) emptyList() else listOf(ceiling, (ceiling + floor).divide(BigDecimal(2)), floor)
-        .map { format(it) + unit }
+    val axisValues = if (span.signum() == 0) listOf(floor) else listOf(ceiling, (ceiling + floor).divide(BigDecimal(2)), floor)
+    val axisLabels = axisValues.map { (if (unit == " 元" && it.abs() >= BigDecimal(10_000)) it.compactInvestmentAmount() else format(it)) + unit }
     val desiredGutter = remember(axisLabels, measure, axisText, density) {
         with(density) {
             (axisLabels.maxOfOrNull { measure.measure(it, axisText, maxLines = 1, softWrap = false).size.width } ?: 0).toDp()
@@ -412,27 +413,32 @@ internal const val MIN_TREND_POINTS = 4
             }
             val tickOffset = axisHeight / 2 + chartHeight * .12f
             val ticks = listOf(Alignment.TopStart to tickOffset, Alignment.CenterStart to 0.dp, Alignment.BottomStart to -tickOffset)
-            for ((value, tick) in axisLabels.zip(ticks)) {
+            val labelPositions = if (axisLabels.size == 1) listOf(ticks[1]) else ticks
+            for ((value, tick) in axisLabels.zip(labelPositions)) {
                 Text(value, Modifier.align(tick.first).offset(y = tick.second).width(gutter), style = axisText, color = muted,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (dragging && days > 0) {
-                val width = minOf(148.dp, maxWidth)
+                val caption = "${day.monthValue}/${day.dayOfMonth}  ${format(value)}$unit"
+                val textWidth = with(density) { measure.measure(caption, axisText, maxLines = 1, softWrap = false).size.width.toDp() }
+                val width = minOf(textWidth + 18.dp, maxWidth)
                 val fraction = (day.toEpochDay() - first.toEpochDay()).toFloat() / days
                 val x = gutter + inset + (maxWidth - gutter - inset * 2) * fraction
                 val left = (x - width / 2).coerceIn(0.dp, maxWidth - width)
                 Surface(Modifier.offset(x = left, y = axisHeight).width(width), shape = MaterialTheme.shapes.small,
                     tonalElevation = 4.dp, shadowElevation = 2.dp) {
-                    Text("${day.monthValue}/${day.dayOfMonth}  ${format(value)}$unit",
-                        Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = axisText)
+                    Text(caption, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = axisText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
         if (first != last) {
             val sameYear = first.year == last.year
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (sameYear) "${first.monthValue}/${first.dayOfMonth}" else first.toString(), color = muted, style = axisText)
-                Text(if (sameYear) "${last.monthValue}/${last.dayOfMonth}" else last.toString(), color = muted, style = axisText)
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val gutter = minOf(desiredGutter, maxWidth * .38f)
+                Row(Modifier.fillMaxWidth().padding(start = gutter + 6.dp, end = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(if (sameYear) "${first.monthValue}/${first.dayOfMonth}" else first.toString(), color = muted, style = axisText)
+                    Text(if (sameYear) "${last.monthValue}/${last.dayOfMonth}" else last.toString(), color = muted, style = axisText)
+                }
             }
         }
         if (showZero) {

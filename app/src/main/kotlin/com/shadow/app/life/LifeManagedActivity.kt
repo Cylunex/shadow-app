@@ -90,7 +90,7 @@ class LifeManagedActivity : ComponentActivity() {
         item -> "管理物品"
         else -> "管理项目"
     }
-    val back: () -> Unit = {
+    val back = com.shadow.app.rememberDraftBack(edit != null && model.owner != null && model.draftChanged, edit != null && model.busy) {
         when {
             model.canDismissInline -> model.dismissInlineFailure()
             edit != null && model.recordId != null && model.owner != null -> model.leaveEditor()

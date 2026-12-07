@@ -212,12 +212,13 @@ class LifeTrainingActivity : ComponentActivity() {
 @Composable private fun TrainingPlanPage(model: TrainingModel, plan: TrainingPlan, discuss: @Composable () -> Unit) {
     val menu = plan.menu
     val preferred = menu?.let(::trainingPreferred).orEmpty()
-    var records by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var progression by remember(plan.id, plan.revision) { mutableStateOf<TrainingProgression?>(null) }
+    val records = progression?.records
     var issue by remember { mutableStateOf<String?>(null) }
     var tries by remember { mutableIntStateOf(0) }
-    LaunchedEffect(tries) {
+    LaunchedEffect(plan.id, plan.revision, tries) {
         issue = null
-        try { records = model.history() } catch (cancel: CancellationException) { throw cancel }
+        try { progression = model.history() } catch (cancel: CancellationException) { throw cancel }
         catch (failed: Exception) { issue = failed.message ?: "训练历史暂不可读。" }
     }
     LazyColumn(Modifier.fillMaxSize(),contentPadding = PaddingValues(18.dp),verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -242,6 +243,18 @@ class LifeTrainingActivity : ComponentActivity() {
             }
         }
         item { OutlinedButton(onClick = { model.navigate(TrainingScreen.PlanEditor,plan.id) }) { Text("编辑计划") }; discuss() }
+        progression?.let { assessment ->
+            val message = when (assessment.status) {
+                "increase_duration" -> assessment.nextMinutes?.let { "可尝试训练 $it 分钟" }
+                "hold" -> assessment.nextMinutes?.let { "建议维持 $it 分钟" } ?: "建议维持当前时长"
+                "missing_data" -> "记录训练时长和主观强度后可生成建议。"
+                else -> null
+            }
+            if (message != null) item { ShadowCard(padding = 14.dp) {
+                Text("下一次训练", style = MaterialTheme.typography.titleMedium)
+                DataCaption(message)
+            } }
+        }
         if (menu != null) {
             item { Text("计划动作",style = MaterialTheme.typography.titleMedium) }
             val choices = trainingMenuExercises(menu)
@@ -252,9 +265,13 @@ class LifeTrainingActivity : ComponentActivity() {
         when {
             issue != null -> item { JournalError(requireNotNull(issue)) { tries++ } }
             records == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            records!!.isEmpty() -> item { Text("还没有关联这个计划的执行记录。") }
-            else -> items(records.orEmpty(),key = { it.getString("id") }) { actual ->
-                TextButton(onClick = { model.navigate(TrainingScreen.Fact,actual.getString("id")) }) { Text(actual.getString("occurred_on") + " · " + trainingType(actual.getString("session_type"))) }
+            records.isEmpty() -> item { Text("还没有关联这个计划的执行记录。") }
+            else -> items(records,key = { it.getString("id") }) { actual ->
+                TextButton(onClick = { model.navigate(TrainingScreen.Fact,actual.getString("id")) }) {
+                    Text(listOfNotNull(actual.getString("occurred_on"), trainingType(actual.getString("session_type")),
+                        actual.optInt("duration_minutes", -1).takeIf { it >= 0 }?.let { "$it 分钟" },
+                        actual.optInt("rpe", -1).takeIf { it >= 0 }?.let { "主观强度 $it/10" }).joinToString(" · "))
+                }
             }
         }
     }

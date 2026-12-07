@@ -60,6 +60,8 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
     private var child = saved.get<String>("child")?.let(::JSONObject)
     var fields by mutableStateOf(saved.get<Bundle>("fields")?.let { b -> b.keySet().associateWith { b.getString(it).orEmpty() } } ?: emptyMap())
         private set
+    private var initialFields = saved.get<Bundle>("initialFields")?.let { b -> b.keySet().associateWith { b.getString(it).orEmpty() } }
+    val draftChanged get() = mode != null && receipt == null && fields != initialFields
     var receipt by mutableStateOf<JournalSubmission?>(null)
         private set
     var ready by mutableStateOf(false)
@@ -161,6 +163,8 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
         child = selected; saved["child"] = selected?.toString()
         fields = managedFields(edit, packed, selected, LocalDate.now())
         if (completeInline) fields = fields + ("state" to "completed")
+        initialFields = fields
+        saved["initialFields"] = Bundle().apply { fields.forEach { (key, value) -> putString(key, value) } }
         inlineMilestone = if (completeInline) requireNotNull(selected).getString("id") else null
         saved["inlineMilestone"] = inlineMilestone
         persistFields()
@@ -316,6 +320,7 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
         observation?.cancel()
         mode = null; base = null; child = null; draftId = null; receipt = null; fields = emptyMap(); error = null
         inlineMilestone = null
-        for (key in listOf("edit","base","child","cmd","fields","inlineMilestone")) saved.remove<Any>(key)
+        initialFields = null
+        for (key in listOf("edit","base","child","cmd","fields","inlineMilestone","initialFields")) saved.remove<Any>(key)
     }
 }

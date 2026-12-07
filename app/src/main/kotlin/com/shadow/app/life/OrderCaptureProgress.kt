@@ -1,7 +1,10 @@
 package com.shadow.app.life
 
 import androidx.compose.material3.Text
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.shadow.app.ShadowCard
 import com.shadow.life.PendingAttachment
@@ -28,6 +31,7 @@ internal data class OrderCaptureProgress(
 private data class QueuedOrderPart(val batchId:String,val commandId:String,val at:Instant,val count:Int,val state:String)
 private val commandBatch = Regex("^cmd_(order_[a-f0-9]{32})(?:_([0-9]+))?$")
 private val segmentCount = Regex("第\\s*\\d+/(\\d+)\\s*[段屏]")
+private fun JSONObject.orderTime(key: String): Instant? = travelText(key)?.let { runCatching { Instant.parse(it) }.getOrNull() }
 
 internal fun orderCaptureProgress(
     attachments: List<PendingAttachment>, commands: List<PendingCommand>, originals: List<JSONObject>,
@@ -42,8 +46,11 @@ internal fun orderCaptureProgress(
     val registered = commands.filter {
         commandBatch.matches(it.commandId) && Instant.ofEpochMilli(it.createdAt).atZone(zone).toLocalDate() >= day
     }.groupBy { commandBatch.matchEntire(it.commandId)!!.groupValues[1] }
-    val server = originals.mapNotNull { original -> original.optJSONObject("order_screenshot")?.let { original to it } }
-        .groupBy { (_, progress) -> progress.travelText("batch_id") ?: progress.getString("order_id") }
+    val server = originals.mapNotNull { original ->
+        val progress = original.optJSONObject("order_screenshot") ?: return@mapNotNull null
+        val batch = progress.travelText("batch_id") ?: progress.travelText("order_id") ?: return@mapNotNull null
+        batch to (original to progress)
+    }.groupBy({ it.first }, { it.second })
     val batches = queued.keys + server.keys + registered.filter { (_, rows) ->
         rows.any { Instant.ofEpochMilli(it.createdAt).atZone(zone).toLocalDate() == day && it.state != "committed" }
     }.keys
@@ -70,13 +77,13 @@ internal fun orderCaptureProgress(
             else -> "received"
         }
         val localAt = (local.map { it.at } + writes.map { Instant.ofEpochMilli(it.createdAt) }).minOrNull()
-        val savedAt = localAt ?: remote.mapNotNull { (original, _) ->
-            original.travelText("captured_at")?.let(Instant::parse)
-        }.minOrNull() ?: return@mapNotNull null
+        val receivedAt = remote.mapNotNull { it.second.orderTime("received_at") }
+        val recognizedAt = remote.mapNotNull { it.second.orderTime("recognized_at") }
+        val savedAt = localAt ?: remote.mapNotNull { it.first.orderTime("captured_at") }.minOrNull()
+            ?: receivedAt.minOrNull() ?: recognizedAt.minOrNull() ?: return@mapNotNull null
         OrderCaptureProgress(batch, savedAt, expected, received, recognized, stage,
-            remote.mapNotNull { it.second.travelText("received_at")?.let(Instant::parse) }.maxOrNull(),
-            remote.mapNotNull { it.second.travelText("recognized_at")?.let(Instant::parse) }.maxOrNull(),localAt!=null)
-    }.sortedByDescending { it.savedAt }.take(4)
+            receivedAt.maxOrNull(), recognizedAt.maxOrNull(), localAt != null)
+    }.sortedByDescending { it.savedAt }
 }
 
 @Composable internal fun OrderCaptureProgressCard(progress: OrderCaptureProgress, model: LifeCaptureModel, syncEnabled: Boolean) {
@@ -94,6 +101,8 @@ internal fun orderCaptureProgress(
     }
     ShadowCard(padding = 12.dp) {
         Text(stage)
+        val count = if (progress.received < progress.expected || progress.stage == "saved") progress.received else progress.recognized
+        LinearProgressIndicator(progress = { (count.toFloat() / progress.expected).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
         DataCaption("已收到 ${progress.received}/${progress.expected} 段 · 已识别 ${progress.recognized}/${progress.expected} 段")
         val saved = (if(progress.savedLocally) "本地入队 " else "采集 ") + captureClock(model, progress.savedAt.toString())
         val received = progress.receivedAt?.let { "收到 " + captureClock(model, it.toString()) }

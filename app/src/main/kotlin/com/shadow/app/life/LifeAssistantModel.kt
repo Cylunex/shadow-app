@@ -17,7 +17,8 @@ import java.util.UUID
 internal class LifeAssistantModel(application: Application,private val saved: SavedStateHandle): AndroidViewModel(application) {
     private val app=application as ShadowApp
     private val store=AndroidLifeJournalStore(app)
-    val section=saved.get<String>("page") ?: "threads"
+    private val initialSection=saved.get<String>("page") ?: "threads"
+    var section by mutableStateOf(saved.get<String>("section") ?: initialSection);private set
     val thread: String?=saved["thread"]
     var owner by mutableStateOf<ProductSession?>(null);private set
     var focusedMessage by mutableStateOf<JSONObject?>(null)
@@ -63,6 +64,22 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
     fun pause(){observer?.cancel()}
     private var ownerCheck: Job? = null
 
+    fun selectSection(nextSection: String): Boolean {
+        if (owner == null || busy || form != null || thread != null || saved.get<String>("entryId") != null ||
+            selectedReceipt != null || nextSection !in assistantSections || nextSection == section) return false
+        section = nextSection
+        saved["section"] = nextSection
+        items = emptyList()
+        next = null
+        error = null
+        all = false
+        saved["all"] = false
+        resume()
+        return true
+    }
+
+    fun returnToInitialSection() = selectSection(initialSection)
+
     fun resume() {
         ownerCheck?.cancel()
         ownerCheck = viewModelScope.launch {
@@ -90,7 +107,7 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
                         if (form != null && queue?.isActive != true) watchQueue(o)
                     }
                     section!="threads" -> {
-                        if (section=="learning" && form==null && saved.get<Boolean>("usedEvidence")!=true) saved.get<String>("evidence")?.let { id ->
+                        if (section==initialSection && section=="learning" && form==null && saved.get<Boolean>("usedEvidence")!=true) saved.get<String>("evidence")?.let { id ->
                             val op=AssistantOperation.read(get(o,"/api/operations/"+assistantId(id)));require(op.id==id)
                             storeForm(assistantForm(section,null,UUID.randomUUID().toString()).put("operation_ids",JSONArray().put(op.id)))
                             saved["cmd"]=journalCommandId(UUID.randomUUID().toString());saved["usedEvidence"]=true

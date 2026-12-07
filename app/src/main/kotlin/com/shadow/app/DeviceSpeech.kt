@@ -45,9 +45,11 @@ internal class DeviceSpeech(context: Context, private val status: (Boolean, Stri
         if (closed) return
         if (!ready) { pending = text; status(true, null); return }
         stop()
+        val spoken = markdownText(text).text.trim()
+        if (spoken.isEmpty()) return
         if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { status(false, "当前无法播放语音，请稍后重试。"); return }
         val token = UUID.randomUUID().toString(); session = token
-        val chunks = speechChunks(text, TextToSpeech.getMaxSpeechInputLength().coerceAtMost(3000))
+        val chunks = speechChunks(spoken, TextToSpeech.getMaxSpeechInputLength().coerceAtMost(3000))
         status(true, null)
         chunks.forEachIndexed { index, chunk ->
             val id = if (index == chunks.lastIndex) token else "$token:$index"

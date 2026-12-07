@@ -67,19 +67,27 @@ internal fun JSONObject.combinedAssetSummary(): CombinedAssetSummary? {
     val colors = MaterialTheme.colorScheme
     val assets = listOf("stocks" to "股票", "funds" to "基金", "cash" to "现金")
     val palette = listOf(Mark.Investment.ink, colors.tertiary, colors.secondary)
-    val segments = assets.map { (kind, _) -> summary.rows[kind]?.folioNumber("amount") ?: BigDecimal.ZERO }
-    // Use the component amounts for the shape so currency rounding never leaves a gap in the bar.
+    val segments = assets.map { (kind, _) -> summary.rows[kind]?.folioNumber("amount")?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO }
+    val hasNegative = assets.any { (kind, _) -> summary.rows[kind]?.folioNumber("amount")?.signum() == -1 }
     val segmentTotal = segments.sumOf { it }
-    val note = if (summary.total == null && segmentTotal.signum() > 0) "${summary.note}，占比按已知资产计算" else summary.note
+    val note = when {
+        hasNegative -> "${summary.note}，占比按正值分项计算"
+        summary.total == null && segmentTotal.signum() > 0 -> "${summary.note}，占比按已知资产计算"
+        else -> summary.note
+    }
     FolioBanner(summary.label, summary.value?.let { "¥" + it.investmentAmount() },
         listOf(note), emptyLabel = "暂无可汇总金额", emphasizedAmount = true, highlight = summary.value != null) {
         if (segmentTotal.signum() > 0) {
             Canvas(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
+                val gap = 1.5.dp.toPx()
+                val available = (size.width - gap * (segments.count { it.signum() > 0 } - 1)).coerceAtLeast(0f)
                 var left = 0f
                 segments.forEachIndexed { index, amount ->
-                    val width = amount.divide(segmentTotal, MathContext.DECIMAL64).toFloat() * size.width
-                    if (width > 0f) drawRect(palette[index], Offset(left, 0f), Size(width, size.height))
-                    left += width
+                    if (amount.signum() > 0) {
+                        val width = amount.divide(segmentTotal, MathContext.DECIMAL64).toFloat() * available
+                        if (width > 0f) drawRect(palette[index], Offset(left, 0f), Size(width, size.height))
+                        left += width + gap
+                    }
                 }
             }
         } else HorizontalDivider(thickness = .5.dp)
@@ -87,7 +95,7 @@ internal fun JSONObject.combinedAssetSummary(): CombinedAssetSummary? {
             val (kind, label) = entry
             val row = summary.rows[kind]
             val amount = row?.folioNumber("amount")
-            val weight = if (segmentTotal.signum() > 0 && amount != null) amount.movePointRight(2).divide(segmentTotal, 1, RoundingMode.HALF_UP) else null
+            val weight = if (segmentTotal.signum() > 0 && amount != null && amount.signum() >= 0) amount.movePointRight(2).divide(segmentTotal, 1, RoundingMode.HALF_UP) else null
             val open = when (kind) { "stocks" -> openStocks; "funds" -> openFunds; else -> null }
             val action = if (open == null) Modifier else Modifier.clip(MaterialTheme.shapes.small)
                 .clickable(role = Role.Button, onClickLabel = "查看${label}持仓", onClick = open).heightIn(min = 48.dp)
@@ -104,7 +112,7 @@ internal fun JSONObject.combinedAssetSummary(): CombinedAssetSummary? {
                     Text(amount?.let { "¥" + it.investmentAmount() } ?: "待核对",
                         style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
                     if (weight != null) Text("${weight.investmentText()}%",
-                        style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = colors.onSurfaceVariant)
                 })
             }
         }

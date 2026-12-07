@@ -235,6 +235,11 @@ import kotlinx.coroutines.launch
     Column(Modifier.fillMaxSize()) {
         if (bot.offline) Text("离线副本 · 连接后核对最新内容", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val ongoing = bot.works.count { it.isOngoing() }
+        if (bot.browserHandoffCount > 0 && !bot.offline && bot.syncIssue == null && !bot.needsLogin && "browserHandoff" in bot.capabilities) {
+            TextButton(onClick = { vm.navigate(Destination.Browser) }, modifier = Modifier.padding(horizontal = 16.dp)) {
+                Text("${bot.browserHandoffCount} 个浏览器页面待接手")
+            }
+        }
         if (ongoing > 0 && (!state.directGateway || "work" in bot.capabilities)) Surface(onClick = { vm.navigate(Destination.Progress) },
             color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
@@ -294,6 +299,10 @@ import kotlinx.coroutines.launch
                         val caption = listOfNotNull(author, messageTime(message.at).takeUnless { sameMinute }).filter(String::isNotBlank).joinToString(" · ")
                         MessageBubble(message.text, message.role == "user", caption, message.attachments, vm, message.id, state.deviceManaged && "companionVoice" in state.bot.capabilities,
                             message.resourceRef, message.resourceTitle)
+                        if (message.role == "assistant" && message.artifactId != null && "artifactText" in bot.capabilities &&
+                            "workDetails" in bot.capabilities && !bot.offline && !bot.needsLogin) {
+                            TextButton(onClick = { vm.openMessageArtifact(message) }, enabled = !bot.busy && !state.connecting) { Text("查看回复成果") }
+                        }
                     }
                 }
                 if (bot.historyCursor != null && (!state.directGateway || "messageHistory" in bot.capabilities)) item(key = "history-loader") {
@@ -359,15 +368,20 @@ import kotlinx.coroutines.launch
                         if (canAttach) DropdownMenuItem(text = { Text("选择文件") }, enabled = attachments.size < 8, onClick = { attachmentMenu = false; files.launch(arrayOf("*/*")) })
                     }
                 }
-                BasicTextField(text, { if (it.length <= 4000) { tooLong = false; onChange(it) } else tooLong = true },
+                BasicTextField(text, { value ->
+                    tooLong = value.length > 4000
+                    onChange(if (tooLong) value.take(4000).dropLastWhile(Char::isHighSurrogate) else value)
+                },
                     modifier = Modifier.weight(1f).heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 11.dp)
                         .semantics { contentDescription = "消息输入框" }, maxLines = 6, interactionSource = interactions,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     decorationBox = { inner ->
-                        if (text.isEmpty()) Text("说点什么…", color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        inner()
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                            if (text.isEmpty()) Text("说点什么…", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            inner()
+                        }
                     })
                 FilledIconButton(onClick = onSend, enabled = (text.isNotBlank() || attachments.isNotEmpty() || hasResource) && (!hasResource || canPickResource) && enabled && attachments.all { it.uploaded != null }, modifier = Modifier.size(48.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.primary,
@@ -377,7 +391,7 @@ import kotlinx.coroutines.launch
                 }
             }
         }
-        if (tooLong || text.length >= 3600) Text(if (tooLong) "最多 4000 字，请分段粘贴或发送。" else "${text.length} / 4000",
+        if (tooLong || text.length >= 3600) Text(if (tooLong) "已保留前 4000 字，可以继续编辑。" else "${text.length} / 4000",
             Modifier.align(Alignment.End).padding(top = 4.dp, end = 12.dp), style = MaterialTheme.typography.labelSmall,
             color = if (tooLong) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
     }

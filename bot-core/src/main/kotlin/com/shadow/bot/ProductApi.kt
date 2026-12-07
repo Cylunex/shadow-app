@@ -123,7 +123,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         val builder = Request.Builder().url(endpoint(path)).header("Accept", "application/json")
         if (body != null) builder.header("X-Losna-Request", "1").post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
         client.newBuilder().callTimeout(timeout, TimeUnit.SECONDS).readTimeout(timeout, TimeUnit.SECONDS).build().newCall(authorized(builder.build())).readResponse { response ->
-            if (!response.isSuccessful) throw ApiFailure(response.code, when (response.code) {
+            if (!response.isSuccessful) throw ApiFailure(response.code, productError(response) ?: when (response.code) {
                 401 -> "登录已过期，请重新连接。"
                 403 -> "服务拒绝了当前请求，请检查入口配置。"
                 404 -> "内容已不可用，可能已被移除或遗忘。"
@@ -148,6 +148,16 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
             if (limit != null) require(!jsonBody.source().request(limit + 1)) { "项目数据超出读取范围。" }
             JSONObject(jsonBody.string())
         }
+    }
+    private fun productError(response: okhttp3.Response): String? {
+        if (gateway != null || response.code !in setOf(400, 404, 409, 422) ||
+            response.body?.contentType()?.subtype != "json") return null
+        return runCatching {
+            val body = response.peekBody(4097).string().takeIf { it.length <= 4096 } ?: return null
+            (JSONObject(body).opt("error") as? String)?.trim()?.takeIf { message ->
+                message.length in 1..240 && message.none { it.isISOControl() }
+            }
+        }.getOrNull()
     }
     override suspend fun enrollDevice(name: String): DeviceGrant = request("auth/devices", JSONObject().put("name", name)).let { DeviceGrant(it.getString("id"), it.getString("token"), it.getLong("expiresAt")) }
     override suspend fun devices(): List<BotDevice> = request("auth/devices").getJSONArray("items").objects().map(::parseDevice)
@@ -212,7 +222,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         val persona = row.getJSONObject("persona")
         return GrowthPage(row.getString("entryId"), persona.getString("id"), persona.getString("name"),
             row.getJSONArray("habits").objects().map { GrowthHabit(it.getString("text"), it.string("quote"), it.string("scope")) },
-            row.getJSONArray("views").objects().map { GrowthView(it.getString("topic"), it.getString("text"), it.string("maturity"), it.string("evidenceQuote"), it.string("sourceTitle")) },
+            row.getJSONArray("views").objects().map { GrowthView(it.getString("topic"), it.getString("text"), it.string("maturity"), it.string("evidenceQuote"), it.string("sourceTitle"), it.string("previousText").take(4000)) },
             row.string("generation").takeIf(String::isNotEmpty), if (row.has("epoch")) row.getLong("epoch") else null,
             row.string("revision").takeIf(String::isNotEmpty), row.optBoolean("unchanged"))
     }
@@ -272,15 +282,20 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
     }
     override suspend fun snapshot(entryId: String): Snapshot {
         val row = request("snapshot?entryId=${encode(entryId)}")
+        val sessions = row.optJSONArray("browserSessions") ?: JSONArray()
+        val handoffs = (0 until sessions.length()).mapNotNull(sessions::optJSONObject)
+            .filter { it.optString("state") == "handoff" && it.optString("entryId") == entryId }
+            .mapNotNull { it.string("id").takeIf(String::isNotBlank) }.distinct().size
         return Snapshot(row.getString("generation"), row.getJSONObject("conversation").getString("id"),
             row.getJSONArray("messages").objects().map(::parseMessage),
-            (row.optJSONArray("entryWorks") ?: row.getJSONArray("works")).objects().map(::parseWork), row.getLong("cursor"), row.string("historyCursor").takeIf(String::isNotEmpty), row.optLong("memoryEpoch"))
+            (row.optJSONArray("entryWorks") ?: row.getJSONArray("works")).objects().map(::parseWork), row.getLong("cursor"), row.string("historyCursor").takeIf(String::isNotEmpty), row.optLong("memoryEpoch"), handoffs)
     }
     override suspend fun live(entryId: String): LiveReplyState = request("live?entryId=${encode(entryId)}").let { row ->
         LiveReplyState(row.getString("generation"), row.getString("entryId"), row.optJSONObject("reply")?.let { LiveReply(it.getString("id"), it.getString("text")) })
     }
     private fun parseMessage(it: JSONObject) = Message(it.getString("id"), it.getString("role"), it.string("text"), it.optLong("at"), it.string("personaName"), it.string("state"),
-        (it.optJSONArray("attachments") ?: JSONArray()).objects().map(::parseAttachment), parseResourceRef(it.optJSONObject("resourceRef"), it.opt("lifeSourceScope")), it.string("resourceTitle").take(160))
+        (it.optJSONArray("attachments") ?: JSONArray()).objects().map(::parseAttachment), parseResourceRef(it.optJSONObject("resourceRef"), it.opt("lifeSourceScope")),
+        it.string("resourceTitle").take(160), it.string("artifactId").takeIf { id -> id.length in 1..256 })
     override suspend fun history(entryId: String, before: String?, query: String): MessagePage {
         val row = request("history?entryId=${encode(entryId)}&query=${encode(query)}" + (before?.let { "&before=${encode(it)}" } ?: ""))
         return MessagePage(row.getString("generation"), row.getString("entryId"), row.getLong("epoch"), row.getString("query"),
@@ -332,7 +347,8 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         })
     }
     private fun parseWork(row: JSONObject) = Work(row.getString("id"), row.optString("entryId", "losna"), row.string("goal"), row.string("state"),
-        row.string("result"), row.string("nextStep"), row.optLong("version"), row.optBoolean("paused"), row.string("match"))
+        row.string("result"), row.string("nextStep"), row.optLong("version"), row.optBoolean("paused"), row.string("match"),
+        row.string("waitingReason").take(400), row.optInt("artifactCount").coerceAtLeast(0))
     override suspend fun workPage(entryId: String, query: String, status: String, before: String?, ifRevision: String?, limit: Int): WorkPage {
         val row = request("work-page?entryId=${encode(entryId)}&query=${encode(query)}&status=${encode(status)}&limit=$limit" +
             (before?.let { "&before=${encode(it)}" } ?: "") + (ifRevision?.let { "&ifRevision=${encode(it)}" } ?: ""))
@@ -343,8 +359,8 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         val actions = row.getJSONArray("allowedActions")
         WorkDetail(parseWork(row), row.getJSONArray("plan").objects().map { PlanStep(it.string("content"), it.string("status")) },
             row.getJSONArray("runs").objects().map { WorkRun(it.getString("id"), it.string("state"), it.optLong("startedAt"), it.optLong("finishedAt"), it.string("result"), it.optBoolean("resultTruncated")) },
-            row.getJSONArray("artifacts").objects().map { Artifact(it.getString("id"), it.string("name"), it.optLong("size"), it.string("type"), it.optBoolean("textPreview"), it.string("sha256"), it.optBoolean("downloadable")) },
-            (0 until actions.length()).map(actions::getString).toSet(), row.optBoolean("resultTruncated"), row.optBoolean("planTruncated"))
+            row.getJSONArray("artifacts").objects().map { Artifact(it.getString("id"), it.string("name"), it.optLong("size"), it.string("type"), it.optBoolean("textPreview"), it.string("sha256"), it.optBoolean("downloadable"), it.optLong("createdAt")) },
+            (0 until actions.length()).map(actions::getString).toSet(), row.optBoolean("resultTruncated"), row.optBoolean("planTruncated"), row.string("resultDetail").take(64_000))
     }
     override suspend fun artifact(id: String, entryId: String): ArtifactText = request("artifact-text/${encode(id)}?entryId=${encode(entryId)}").let {
         ArtifactText(it.getString("id"), it.getString("workId"), it.getString("name"), it.getString("text"), it.getBoolean("truncated"))

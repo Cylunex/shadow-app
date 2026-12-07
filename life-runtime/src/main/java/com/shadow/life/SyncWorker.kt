@@ -243,7 +243,7 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
 
   private suspend fun commitVerified(app:ShadowApp,command:PendingCommand,receipt:String){
     try{app.queue.commit(command,receipt)}catch(_:QueueKeyUnavailableException){app.database.commands().commitWithHealthRound(command,"")}
-    if (command.capability=="life.capture_screenshot" && command.commandId.startsWith("cmd_order_")) Log.i(TAG,"Order part received; command=${command.commandId}")
+    if (command.capability=="life.capture_screenshot" && command.commandId.startsWith("cmd_order_")) Log.i(TAG,"Order part receipt verified; command=${command.commandId}")
     when{command.commandId.startsWith("cmd_scale_")->app.deviceSync.updateScale(command.accountId,"committed","称重数据已同步到 Life");command.commandId.startsWith("cmd_samsung_")->app.deviceSync.recordSamsungUpload(command.accountId)}
   }
 
@@ -345,7 +345,6 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
     val code=runCatching{JSONObject(body).optString("code")}.getOrDefault("")
     app.database.commands().setCommandState(command.commandId,state,queueHttpIssue(status,code))
     val message=when(code){"conflict"->"服务器拒绝了旧版本或冲突数据，请重新发起同步";"validation"->"数据字段与服务器不兼容，请升级后重新同步";"permission_denied"->"当前账户没有健康数据写入权限";else->"数据上传失败（HTTP $status），请在数据状态中重试"}
-    if (command.capability=="life.capture_screenshot" && command.commandId.startsWith("cmd_order_")) Log.i(TAG,"Order part received; command=${command.commandId}")
     when{command.commandId.startsWith("cmd_scale_")->app.deviceSync.updateScale(command.accountId,"error",message)}
     Log.w(TAG,"command rejected status=$status code=${code.ifBlank{"unknown"}} capability=${command.capability}")
   }

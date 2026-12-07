@@ -90,7 +90,7 @@ class LifeCaptureActivity:ComponentActivity(){
                 section = next
             }
             val sourceSettings = section == "sources" && model.target == null && model.edit == null && model.command == null
-            val back = {
+            val back = com.shadow.app.rememberDraftBack(model.owner != null && model.draftChanged, model.edit != null && model.busy) {
                 if (model.edit != null && model.command == null && !model.busy) model.reset()
                 else if (model.owner != null && model.target == null && model.edit == null && model.command == null && sectionHistory.isNotEmpty()) {
                     section = sectionHistory.last()
@@ -243,6 +243,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
         }
     }
     var orderFilter by rememberSaveable { mutableStateOf("全部订单") }
+    var showOlderProgress by rememberSaveable(model.day) { mutableStateOf(false) }
     val tabPages = rememberSaveableStateHolder()
     tabPages.SaveableStateProvider(section) {
       key(model.day) {
@@ -253,7 +254,11 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
         if (section != "archive") item(key="day"){JournalDateSelector(model.day,model::chooseDay);model.message?.let{Text(it)}}
         if(section=="orders" && orderProgress.isNotEmpty()) {
             item(key="order-progress-heading"){TravelHeading("长图同步与识别")}
-            items(orderProgress,key={"order-progress/"+it.batchId}){OrderCaptureProgressCard(it,model,runCatching{CaptureAppPermissions.sync(model.app,owner)}.getOrDefault(true))}
+            val shown = if (showOlderProgress) orderProgress else orderProgress.take(4)
+            items(shown,key={"order-progress/"+it.batchId}){OrderCaptureProgressCard(it,model,runCatching{CaptureAppPermissions.sync(model.app,owner)}.getOrDefault(true))}
+            if (orderProgress.size > 4) item(key = "order-progress-more") {
+                TextButton(onClick = { showOlderProgress = !showOlderProgress }) { Text(if (showOlderProgress) "收起较早批次" else "查看全部 ${orderProgress.size} 批") }
+            }
         }
         if (w == null) return@LazyColumn
         when(section){

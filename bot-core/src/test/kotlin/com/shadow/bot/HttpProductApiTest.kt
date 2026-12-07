@@ -7,6 +7,42 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HttpProductApiTest {
+    @Test fun snapshotCountsOnlyThisContactsPendingBrowserSessionsAndReadsReplyArtifacts() = runBlocking {
+        MockWebServer().use { server ->
+            val api = HttpProductApi.fixture(server.url("/"))
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{
+                "generation":"host","cursor":8,"conversation":{"id":"c"},"entryWorks":[],
+                "messages":[{"id":"m","role":"assistant","text":"结果","artifactId":"artifact-test"}],
+                "browserSessions":[{"id":"visible","entryId":"losna","state":"handoff"},
+                    {"id":"visible","entryId":"losna","state":"handoff"},
+                    {"id":"busy","entryId":"losna","state":"running"},
+                    {"id":"other","entryId":"doll","state":"handoff"}]
+            }"""))
+            val snapshot = api.snapshot("losna")
+            assertEquals(1, snapshot.browserHandoffCount)
+            assertEquals("artifact-test", snapshot.messages.single().artifactId)
+        }
+    }
+
+    @Test fun displaysNativeValidationErrorsWithoutShowingUpstreamOrAuthenticationBodies() = runBlocking {
+        MockWebServer().use { server ->
+            val api = HttpProductApi.fixture(server.url("/"))
+            fun response(status: Int, type: String, body: String) {
+                server.enqueue(MockResponse().setResponseCode(status).setHeader("Content-Type", type).setBody(body))
+            }
+            suspend fun error() = runCatching { api.handshake() }.exceptionOrNull() as ApiFailure
+
+            response(422, "application/json", """{"error":"请填写伙伴名称。"}""")
+            assertEquals("请填写伙伴名称。", error().message)
+            response(401, "application/json", """{"error":"private auth diagnostic"}""")
+            assertEquals("登录已过期，请重新连接。", error().message)
+            response(400, "text/html", "<html>proxy diagnostics</html>")
+            assertEquals("服务暂时不可用（400）。", error().message)
+            response(400, "application/json", """{"error":"${"x".repeat(5000)}"}""")
+            assertEquals("服务暂时不可用（400）。", error().message)
+        }
+    }
+
     @Test fun attachmentLimitIsCheckedWithBoundedReads() {
         fun source(bytes: Long) = AttachmentSource {
             object : java.io.InputStream() {

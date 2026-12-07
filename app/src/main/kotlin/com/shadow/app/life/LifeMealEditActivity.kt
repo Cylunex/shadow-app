@@ -54,8 +54,10 @@ class LifeMealEditActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent { BotTheme {
             WatchLifeBrowseOwner(application as ShadowApp) { model.checkOwner() }
+            val back = com.shadow.app.rememberDraftBack(model.visible && model.draftChanged && model.receipt == null, model.busy, ::finish)
+            androidx.activity.compose.BackHandler(onBack = back)
             Scaffold(topBar = { ShadowTopAppBar(title = { Text("更正餐食") }, navigationIcon = {
-                IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
+                IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
             }) }) { padding -> Box(Modifier.padding(padding).consumeWindowInsets(padding)) { MealEditForm(model, ::finish) } }
         } }
     }
@@ -87,6 +89,7 @@ internal class MealEditModel(app: Application, private val saved: SavedStateHand
         private set
     var error by mutableStateOf<String?>(null)
         private set
+    val draftChanged get() = original?.let { type != it.type || note != it.note } == true
 
     private fun newDraft() = journalCommandId(UUID.randomUUID().toString()).also { saved["command"] = it }
     fun changeType(value: String) { type = value; saved["type"] = value }

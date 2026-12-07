@@ -66,6 +66,11 @@ import androidx.compose.ui.unit.dp
                                 style = MaterialTheme.typography.labelMedium, color = Mark.Library.ink)
                             Text(view.topic, style = MaterialTheme.typography.titleLarge)
                             SelectionContainer { MarkdownText(view.text, style = MaterialTheme.typography.bodyMedium) }
+                            if (view.previousText.isNotBlank()) {
+                                var previous by rememberSaveable { mutableStateOf(false) }
+                                TextButton(onClick = { previous = !previous }) { Text(if (previous) "收起此前看法" else "查看此前看法") }
+                                if (previous) SelectionContainer { MarkdownText(view.previousText, style = MaterialTheme.typography.bodyMedium) }
+                            }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             TextButton(onClick = { expanded = if (index in expanded) expanded - index else expanded + index }) {
                                 Text(if (index in expanded) "收起阅读依据" else "查看阅读依据")

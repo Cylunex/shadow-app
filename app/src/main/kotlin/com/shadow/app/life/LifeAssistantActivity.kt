@@ -82,7 +82,14 @@ class LifeAssistantActivity:ComponentActivity() {
             WatchLifeBrowseOwner(application as com.shadow.life.ShadowApp) { m.resume() }
             val owner=m.owner;val host=this@LifeAssistantActivity
             val child=rememberLifeChildLauncher(host);val drafts=rememberSaveableStateHolder()
-            val back={ if(m.selectedReceipt!=null)m.closeReceipt() else if(m.form!=null && m.known && !m.busy && (m.submission==null || m.verified))m.cancelForm() else finish() }
+            val back: () -> Unit = {
+                when {
+                    m.selectedReceipt != null -> m.closeReceipt()
+                    m.form != null && m.known && !m.busy && (m.submission == null || m.verified) -> m.cancelForm()
+                    m.returnToInitialSection() -> Unit
+                    else -> finish()
+                }
+            }
             BackHandler(onBack=back)
             Scaffold(topBar={ShadowTopAppBar(title={Text(if(m.section=="threads")"生活助手" else assistantSections[m.section].orEmpty())},navigationIcon={
                 IconButton(onClick=back){Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回")}
@@ -94,7 +101,7 @@ class LifeAssistantActivity:ComponentActivity() {
                     var prompt by rememberSaveable(m.thread){mutableStateOf("")}
                     var title by rememberSaveable{mutableStateOf("")}
                     val receipt=m.selectedReceipt
-                    val history = rememberLazyListState()
+                    val history = key(m.section) { rememberLazyListState() }
                     val scope = rememberCoroutineScope()
                     var followLatest by rememberSaveable(m.thread) { mutableStateOf(intent.getStringExtra("focusMessage") == null) }
                     val dragging by history.interactionSource.collectIsDraggedAsState()
@@ -119,6 +126,13 @@ class LifeAssistantActivity:ComponentActivity() {
                         if (m.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = history, contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                             m.error?.let{item{JournalError(it,m::resume)}}
+                            if (receipt == null && m.form == null && m.focusedEntry == null && m.thread == null && intent.getStringExtra("entryId") == null) item {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    assistantSections.forEach { (section, label) ->
+                                        ShadowFilterChip(section == m.section, { m.selectSection(section) }, label = { Text(label) }, enabled = !m.busy)
+                                    }
+                                }
+                            }
                             when {
                                 receipt!=null -> {
                                     item{Text("执行回执",style=MaterialTheme.typography.headlineSmall);Text(receipt.capability);SelectionContainer{Text(receipt.id)}}
@@ -148,13 +162,6 @@ class LifeAssistantActivity:ComponentActivity() {
                                     if(m.next!=null)item{TextButton(onClick=m::moreItems,enabled=!m.busy){Text("更多记录")}}
                                 }
                                 m.thread==null -> {
-                                    item {
-                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            assistantSections.forEach { (section, label) ->
-                                                ShadowFilterChip(section == "threads", { if (section != "threads") go(section) }, label = { Text(label) })
-                                            }
-                                        }
-                                    }
                                     item {
                                         ShadowCard(padding = 14.dp) {
                                             ShadowTextField(title, { title = it.take(500) }, Modifier.fillMaxWidth(),

@@ -242,7 +242,6 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
             if (kind == "measurement" || kind == "observation") {
                 val source = json.optJSONObject("raw")?.field("source_type") ?: json.optJSONObject("source")?.field("kind")
                 add("数据来源", lifeRecordLabel(source?.let(::syncLabel)))
-                add("记录编号", fact.getString("id"))
             }
             if (fact.optBoolean("autofilled")) add("数值来源", "自动填入")
             add("测量值", fact.numberWithUnit("value", "unit"))

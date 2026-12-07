@@ -23,7 +23,10 @@ import com.shadow.bot.*
 @Composable internal fun PersonaEditor(state: ScreenState, vm: BotViewModel) {
     val draft = state.personaDraft ?: state.persona
     if (draft == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { BusyMark(Mark.Assistant, 28.dp) }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (state.notice == null && state.bot.error == null) BusyMark(Mark.Assistant, 28.dp)
+            else TextButton(onClick = { vm.navigate(Destination.Persona) }) { Text("重新读取人设") }
+        }
         return
     }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), vm::importPersona)

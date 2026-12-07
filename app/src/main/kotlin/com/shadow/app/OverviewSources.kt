@@ -29,11 +29,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.shadow.bot.ApiFailure
 import com.shadow.app.life.*
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.CancellationException
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -178,7 +181,9 @@ internal data class OverviewRow(
     val context = LocalContext.current
     val store = remember(context) { SecureStateStore(context) }
     val identityRevision by FoliantClient.identityChanges.collectAsState()
-    SourceRows(query, store to identityRevision, "投资", if (query.isEmpty()) "暂无成交记录" else "没有匹配的持仓或成交", retained = if (query.isEmpty()) vm.directTradeSummary(identityRevision) else null,
+    val ledgerRevision by FoliantClient.ledgerRevision.collectAsState()
+    val source = identityRevision to ledgerRevision
+    SourceRows(query, store to source, "投资", if (query.isEmpty()) "暂无成交记录" else "没有匹配的持仓或成交", retained = if (query.isEmpty()) vm.directTradeSummary(source) else null,
         scope = if (query.isEmpty()) vm.viewModelScope else null, refresh = refresh, revision = revision, inset = query.isEmpty(), render = { row: OverviewRow ->
         if (query.isEmpty()) ShadowRow(Mark.Investment, row.title, row.subtitle + " · " + row.fields.first().second,
             row.fields.last().second, open = row.open)
@@ -187,30 +192,39 @@ internal data class OverviewRow(
         val (generation, scope) = FoliantClient.activeGrant(context)
             ?: throw OverviewAuthorization("登录 Shadow 后可查看投资账本。")
         val origin = if (query.isEmpty()) Destination.Ecosystem else Destination.OverviewSearch
-        val summary = if (query.isEmpty()) emptyList() else {
-            val data = FoliantClient.read(context, "portfolio", generation)
-            val holdings = data.getJSONArray("holdings")
-            (0 until holdings.length()).map { holdings.getJSONObject(it) }.filter {
-                it.optString("name").contains(query, true) || it.optString("code").contains(query, true)
-            }.take(3).map { row ->
-                OverviewRow(row.getString("name"), "持仓 · ${row.getString("code")}",
-                    listOf("持仓数量" to row.folioNumber("quantity").investmentText(),
-                        "单位成本（元）" to row.folioNumber("cost_price").investmentText())) {
-                    vm.navigate(Destination.InvestmentHolding(row.getString("code"), scope, Destination.OverviewSearch))
+        fun holdings(data: JSONObject, fund: Boolean): List<OverviewRow> = data.folioRows("holdings").mapNotNull { row ->
+                val code = row.folioText("code") ?: return@mapNotNull null
+                val name = row.folioText("name") ?: code
+                if (!name.contains(query, true) && !code.contains(query, true)) return@mapNotNull null
+                OverviewRow(name, "${if (fund) "基金持仓" else "股票持仓"} · $code",
+                    listOf("持仓数量" to row.folioNumber(if (fund) "shares" else "quantity").investmentText(),
+                        "单位成本（元）" to row.folioNumber(if (fund) "cost_nav" else "cost_price").investmentText())) {
+                    vm.navigate(Destination.InvestmentHolding(code, scope, Destination.OverviewSearch, fund))
                 }
-            }
+        }.take(3)
+        val summary = if (query.isEmpty()) emptyList() else {
+            val reader = FoliantBrowseReader { path, filter -> FoliantClient.read(context, path, generation, filter) }
+            val stocks = holdings(reader.read("portfolio", ""), fund = false)
+            val funds = if (reader.features?.contains("funds") == true) {
+                try { holdings(reader.read("funds", ""), fund = true) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (error: ApiFailure) { if (error.status == 401) throw error else emptyList() }
+                catch (_: Exception) { emptyList() }
+            } else emptyList()
+            stocks + funds
         }
         val trades = FoliantClient.read(context, "trades", generation, query).getJSONArray("records")
         val limit = if (query.isEmpty()) 1 else 3
-        summary + (0 until minOf(limit, trades.length())).map { i ->
-            val row = trades.getJSONObject(i)
-            val target = Destination.InvestmentTrade(row.getLong("id"), scope, origin)
+        summary + (0 until trades.length()).asSequence().mapNotNull { i ->
+            val row = trades.optJSONObject(i) ?: return@mapNotNull null
+            val id = row.optLong("id").takeIf { it > 0 } ?: return@mapNotNull null
+            val target = Destination.InvestmentTrade(id, scope, origin)
             val trade = TradeTime.parse(row.folioText("trade_time"))
-            OverviewRow(row.getString("name"), listOfNotNull(row.folioText("code"), row.folioText("trade_type")).joinToString(" · "),
+            OverviewRow(row.folioText("name") ?: row.folioText("code") ?: "成交记录", listOfNotNull(row.folioText("code"), row.folioText("trade_type")).joinToString(" · "),
                 listOf("成交时间" to trade.overviewTime(), "成交金额" to (row.folioNumber("amount")?.let { it.moneyText() + " 元" } ?: "未提供"))) {
                 vm.navigate(target)
             }
-        }
+        }.take(limit).toList()
     }
 }
 

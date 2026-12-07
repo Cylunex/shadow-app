@@ -62,8 +62,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shadow.bot.*
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 
@@ -175,13 +176,14 @@ class MainActivity : ComponentActivity() {
         Destination.Investments -> state.investmentOrigin
         Destination.OverviewSearch, Destination.Profile, Destination.Conversations -> Destination.Ecosystem
         Destination.Settings -> state.settingsOrigin
-        Destination.MessageContext -> Destination.Search
+        Destination.MessageContext -> state.messageContextOrigin
         Destination.WorkDetail -> state.workOrigin
         Destination.ArtifactPreview -> Destination.WorkDetail
         Destination.Search, Destination.Progress, Destination.Persona, Destination.Memories, Destination.Commitments, Destination.Browser, Destination.Growth, Destination.AttachmentPreview -> Destination.Chat
         else -> Destination.Conversations
     }
-    val back = {
+    val back = rememberDraftBack(state.destination == Destination.Persona && state.personaDraft != state.persona,
+        busy = state.destination == Destination.Persona && state.bot.busy) {
         when {
             state.destination == Destination.Memories && state.bot.memoryBrowser.detail != null -> vm.closeMemory()
             state.destination == Destination.Browser && state.bot.currentBrowserPage != null -> vm.closeBrowserPage()
@@ -309,7 +311,10 @@ class MainActivity : ComponentActivity() {
                     Destination.Ecosystem -> overviewPages.SaveableStateProvider("overview-" + vm.overviewSessionKey) { EcosystemScreen(state, vm, projectBrowser) }
                     Destination.Profile -> overviewPages.SaveableStateProvider("profile") { ProfileScreen(state, vm) }
                     Destination.OverviewSearch -> overviewPages.SaveableStateProvider("search-" + vm.overviewSessionKey) { OverviewSearchScreen(state, vm) }
-                    Destination.ResourcePicker, is Destination.Project -> EcosystemScreen(state, vm, projectBrowser)
+                    Destination.ResourcePicker -> EcosystemScreen(state, vm, projectBrowser)
+                    is Destination.Project -> overviewPages.SaveableStateProvider("project-${vm.overviewSessionKey}-${destination.id}-${destination.picking}") {
+                        EcosystemScreen(state, vm, projectBrowser)
+                    }
                     Destination.Investments -> overviewPages.SaveableStateProvider("investments") { FoliantScreen(vm) }
                     is Destination.InvestmentTrade -> FoliantScreen(vm, "${destination.id}_${destination.ledger}")
                     is Destination.InvestmentHolding -> FoliantScreen(vm, initialHolding = destination)
@@ -582,7 +587,15 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
 }
 
 @Composable private fun Empty(text: String) { Text(text, Modifier.fillMaxWidth().padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-internal fun time(at: Long) = if (at <= 0) "" else SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(at))
+private val recentTime = DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.CHINA)
+private val historicalTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.CHINA)
+internal fun time(at: Long): String {
+    if (at <= 0) return ""
+    val zone = ZoneId.systemDefault()
+    val date = Instant.ofEpochMilli(at).atZone(zone)
+    val pattern = if (date.year == java.time.Year.now(zone).value) recentTime else historicalTime
+    return date.format(pattern)
+}
 internal fun workState(value: String) = when(value) {
     "queued" -> "等待处理"; "running" -> "正在处理"; "waiting" -> "等待继续"; "completed" -> "已完成"; "cancelled" -> "已取消"; "failed" -> "暂未完成"; "excluded" -> "已停止使用"; "interrupted" -> "执行中断"; "superseded" -> "已被新的要求接替"; else -> "状态待更新"
 }

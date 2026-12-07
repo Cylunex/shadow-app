@@ -10,6 +10,7 @@ import com.shadow.life.ProductSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -18,11 +19,18 @@ import java.io.InputStream
 import java.net.URI
 import java.util.UUID
 
-internal data class FoliantGrant(val generation: String, val ledger: String)
+internal data class FoliantGrant(val generation: String, val ledger: String, val mobileViews: Set<String>? = null)
+
+internal fun JSONObject.foliantMobileViews(): Set<String> = optJSONArray("mobile_views")?.let { views ->
+    (0 until views.length()).mapNotNull { views.opt(it) as? String }.toSet()
+}.orEmpty()
 
 internal object FoliantClient {
     private val changes = MutableStateFlow(0L)
     val identityChanges = changes.asStateFlow()
+    private val ledgerChanges = MutableStateFlow(0)
+    val ledgerRevision = ledgerChanges.asStateFlow()
+    fun ledgerChanged() { ledgerChanges.update { it + 1 } }
     const val redirect = "com.shadow.app:/foliant/oauth2redirect"
     const val scope = "openid profile offline_access portfolio.read"
     private const val occurrenceScope = "portfolio.fund.occurrence.write"
@@ -58,7 +66,7 @@ internal object FoliantClient {
                     me.getString("client_id") == BuildConfig.SHADOW_OIDC_CLIENT_ID && me.getString("ledger") == "primary")
                 val ledger = me.getString("source_scope")
                 require(ledger.matches(Regex("[a-f0-9]{64}")))
-                FoliantGrant(UUID.randomUUID().toString(), ledger).also { sharedGrant = account to it }
+                FoliantGrant(UUID.randomUUID().toString(), ledger, me.foliantMobileViews()).also { sharedGrant = account to it }
             }
         }
     }
@@ -110,15 +118,15 @@ internal object FoliantClient {
     }
 
     suspend fun read(context: Context, path: String, generation: String, query: String = ""): JSONObject =
-        withGrant(context, generation, reading = true) { bearer, ledger, root -> request(path, bearer, query, ledger, root) }
+        withGrant(context, generation, clearOnForbidden = path != COMBINED_ASSET_PATH) { bearer, ledger, root -> request(path, bearer, query, ledger, root) }
 
     suspend fun resolveOccurrence(context: Context, generation: String, decision: FundOccurrenceDecision): JSONObject =
-        withGrant(context, generation, reading = false) { bearer, ledger, root ->
+        withGrant(context, generation, clearOnForbidden = false) { bearer, ledger, root ->
             request("fund-occurrences/${decision.occurrenceId}/action", bearer, ledger = ledger, root = root,
                 body = decision.body, requestKey = decision.requestKey)
-        }
+        }.also { ledgerChanged() }
 
-    private suspend fun withGrant(context: Context, generation: String, reading: Boolean,
+    private suspend fun withGrant(context: Context, generation: String, clearOnForbidden: Boolean,
         send: suspend (String, String, String) -> JSONObject): JSONObject = withContext(Dispatchers.IO) {
         if (useSharedAccount) {
             val owner = context.shadowAccount() ?: throw ApiFailure(401, "请登录 Shadow 后查看投资账本。")
@@ -129,7 +137,7 @@ internal object FoliantClient {
                     owner.requireCurrent(context)
                 }
             } catch (error: ApiFailure) {
-                if (error.status == 401 || reading && error.status == 403) mutex.withLock {
+                if (error.status == 401 || clearOnForbidden && error.status == 403) mutex.withLock {
                     if (sharedGrant?.second == current) sharedGrant = null
                 }
                 throw error
@@ -147,7 +155,7 @@ internal object FoliantClient {
                 if (grant(store)?.getString("generation") != generation) throw ApiFailure(401, "投资账号已切换。")
             }
         } catch (denied: ApiFailure) {
-            if (denied.status == 401 || reading && denied.status == 403) mutex.withLock {
+            if (denied.status == 401 || clearOnForbidden && denied.status == 403) mutex.withLock {
                 if (grant(store)?.getString("generation") == generation) {
                     store.writePrivate(file, "{}")
                     changes.value++

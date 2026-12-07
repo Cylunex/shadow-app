@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import com.shadow.app.FoliantClient
+
 import com.shadow.app.ShadowTopAppBar
 import com.shadow.app.BusyMark
 import androidx.compose.material.icons.Icons
@@ -168,7 +170,10 @@ class InvestmentCaptureActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         load?.cancel()
-        val kind = requireNotNull(scene)
+        val kind = scene ?: run {
+            error = "无法读取本次投资采集，请重新打开采集记录。"
+            return
+        }
         val receipt = submissionId
         val submittedVersion = submittedDraftVersion
         load = lifecycleScope.launch {
@@ -395,6 +400,7 @@ class InvestmentCaptureActivity : ComponentActivity() {
         check(isOwner(app.sessions.active())) { "生活账号已切换。" }
         try {
             val receipt = request.record(app, active)
+            FoliantClient.ledgerChanged()
             foliantReceipt = request.summary(receipt)
         } catch (e: ApiFailure) {
             throw e

@@ -2,16 +2,16 @@ package com.shadow.app
 
 import android.content.ClipData
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,6 +35,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.commonmark.ext.gfm.strikethrough.Strikethrough
 import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
@@ -129,18 +130,30 @@ private data class MarkdownStyles(val code: SpanStyle, val quote: SpanStyle, val
     val colors = MaterialTheme.colorScheme
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(colors.surfaceContainerHigh)) {
+    var lastCopy by remember(code) { mutableIntStateOf(0) }
+    var copied by remember(code) { mutableStateOf(false) }
+    LaunchedEffect(lastCopy) {
+        if (copied) { delay(1800); copied = false }
+    }
+    val shape = MaterialTheme.shapes.medium
+    Column(Modifier.fillMaxWidth().border(shadowCardBorder(), shape).clip(shape).background(colors.surfaceContainerHigh)) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 if (language.isNotBlank()) Text(language, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
             }
-            TextButton(onClick = { scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("代码", code))) } }) {
-                Text("复制代码")
+            TextButton(onClick = { scope.launch {
+                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("代码", code)))
+                copied = true
+                lastCopy++
+            } }) {
+                Text(if (copied) "已复制" else "复制代码")
             }
         }
         HorizontalDivider()
         Box(Modifier.horizontalScroll(rememberScrollState()).padding(12.dp)) {
-            Text(code, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), softWrap = false)
+            SelectionContainer {
+                Text(code, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), softWrap = false)
+            }
         }
     }
 }
@@ -160,11 +173,13 @@ private data class MarkdownStyles(val code: SpanStyle, val quote: SpanStyle, val
     val cells = remember(rows, styles) { rows.map { (header, row) -> header to row.map { renderMarkdown(listOf(it), styles) } } }
     val widths = remember(cells) {
         List(columnCount) { index ->
-            (cells.maxOf { it.second.getOrNull(index)?.length ?: 0 }.coerceIn(11, 24) * 8 + 24).dp
+            (cells.maxOf { it.second.getOrNull(index)?.text?.fold(0) { width, c -> width + if (c.code >= 0x2e80) 2 else 1 } ?: 0 }
+                .coerceIn(11, 24) * 8 + 24).dp
         }
     }
     val tableWidth = widths.fold(0.dp) { width, cell -> width + cell } + (columnCount - 1).coerceAtLeast(0).dp
-    Column(Modifier.clip(MaterialTheme.shapes.medium).background(colors.surfaceContainerLow).horizontalScroll(rememberScrollState())) {
+    val shape = MaterialTheme.shapes.medium
+    Column(Modifier.border(shadowCardBorder(), shape).clip(shape).background(colors.surfaceContainerLow).horizontalScroll(rememberScrollState())) {
         for ((index, item) in cells.withIndex()) {
             val (header, row) = item
             if (index > 0) HorizontalDivider(Modifier.width(tableWidth))
@@ -208,7 +223,19 @@ private class MarkdownContents(
     private var nesting = 0
 
     private fun contents(parent: Node, depth: Int, separator: String = "") {
-        check(nesting < 64)
+        if (nesting >= 64) {
+            val pending = ArrayDeque<Node>()
+            parent.children().toList().asReversed().forEach(pending::addLast)
+            while (pending.isNotEmpty()) {
+                when (val child = pending.removeLast()) {
+                    is MarkdownLiteral -> text.append(child.literal)
+                    is Code -> text.append(child.literal)
+                    is HardLineBreak, is SoftLineBreak -> text.append('\n')
+                    else -> child.children().toList().asReversed().forEach(pending::addLast)
+                }
+            }
+            return
+        }
         nesting++
         try {
             parent.children().filterNot { it is LinkReferenceDefinition }.forEachIndexed { index, child ->

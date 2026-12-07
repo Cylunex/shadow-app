@@ -9,6 +9,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -27,6 +29,7 @@ internal class PersonalLibraryViewModel(
     private val resolver = application.contentResolver
     private val draftLock = Mutex()
     private val operations = Mutex()
+    private var draftWrite: Job? = null
     private var pending = 0
     var notes by mutableStateOf(emptyList<PersonalNote>())
         private set
@@ -93,8 +96,16 @@ internal class PersonalLibraryViewModel(
     fun edit(value: LibraryEditor) {
         if (!ready || busy) return
         editor = value
-        viewModelScope.launch {
+        persistDraft(value, 200)
+    }
+
+    fun flushDraft() { editor?.let { persistDraft(it, 0) } }
+
+    private fun persistDraft(value: LibraryEditor, delayMs: Long) {
+        draftWrite?.cancel()
+        draftWrite = viewModelScope.launch {
             try {
+                delay(delayMs)
                 draftLock.withLock {
                     if (editor == value) withContext(Dispatchers.IO) { writeDraft(value) }
                 }
@@ -104,6 +115,7 @@ internal class PersonalLibraryViewModel(
     }
 
     private suspend fun closeEditor() {
+        draftWrite?.cancel()
         draftLock.withLock {
             withContext(Dispatchers.IO) { writeDraft(null) }
             editor = null

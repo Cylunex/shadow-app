@@ -180,7 +180,7 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
         } else if (tab != null) {
             if (records.isEmpty()) item { ShadowEmptyState(Mark.Meal, if (tab == "recipes" && model.search.isNotBlank()) "没有匹配的食谱。" else "暂无${kind.label}。") }
             val groups = records.groupBy { row -> when (kind) {
-                KitchenKind.Lot -> if (row.getString("quantity").toBigDecimal().signum() == 0) "已用完" else row.kText("expires_on")?.let { LocalDate.parse(it) }?.let {
+                KitchenKind.Lot -> if (row.kText("quantity")?.toBigDecimalOrNull()?.signum() == 0) "已用完" else row.kText("expires_on")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let {
                     when { it < model.day -> "已到期"; it <= model.day.plusDays(7) -> "七天内到期"; else -> "较晚到期" }
                 } ?: "到期日未记录"
                 KitchenKind.Recipe -> if (row.kText("state") == "archived") "已归档" else "可用食谱"

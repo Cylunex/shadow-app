@@ -158,6 +158,7 @@ import com.shadow.bot.BotState
                 WorkStatusPill(if (work.paused) "已暂停" else workState(work.state))
                 Text(work.goal, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                 if (work.nextStep.isNotBlank()) Text(work.nextStep, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (work.waitingReason.isNotBlank()) EvidenceExcerpt("等待原因", work.waitingReason)
             }
         }
         if (work.result.isNotBlank()) item {
@@ -169,7 +170,15 @@ import com.shadow.bot.BotState
                 if (detail.resultTruncated) Text("结果较长，已显示前 16000 字；可在聊天中继续询问。", style = MaterialTheme.typography.labelSmall)
             }
         }
-        if (detail.artifacts.isNotEmpty()) item { SectionTitle("成果 · ${detail.artifacts.size}") }
+        if (detail.resultDetail.isNotBlank() && detail.resultDetail != work.result) item {
+            var expanded by rememberSaveable(work.id) { mutableStateOf(false) }
+            TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起完整结果" else "查看完整结果") }
+            if (expanded) SelectionContainer { MarkdownText(detail.resultDetail, style = MaterialTheme.typography.bodyMedium) }
+        }
+        if (detail.artifacts.isNotEmpty()) item {
+            val shown = detail.artifacts.size
+            SectionTitle(if (work.artifactCount > shown) "成果 · 已显示 $shown/${work.artifactCount}" else "成果 · $shown")
+        }
         items(detail.artifacts, key = { it.id }) { artifact ->
             val canPreview = artifact.textPreview && "artifactText" in state.bot.capabilities
             Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = shadowCardBorder(),
@@ -181,6 +190,7 @@ import com.shadow.bot.BotState
                         val fileType = fileTypeTitle(artifact.type)
                         Text(if (artifact.size > 0) "${attachmentSize(artifact.size)} · $fileType" else fileType,
                             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (artifact.createdAt > 0) Text(time(artifact.createdAt), style = MaterialTheme.typography.labelMedium)
                         val canExport = artifact.downloadable && "artifactDownload" in state.bot.capabilities
                         if (canPreview || !canExport) Text(if (canPreview) "查看内容" else "在工作台查看",
                             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

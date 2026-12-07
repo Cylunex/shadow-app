@@ -12,9 +12,12 @@ import androidx.compose.ui.unit.dp
 import com.shadow.bot.EcosystemProject
 import com.shadow.bot.ProjectActivity
 import com.shadow.bot.ProjectDirectory
+import com.shadow.bot.ProjectMessage
+import com.shadow.bot.ProjectWork
 
 @Composable internal fun ProjectActivityView(directory: ProjectDirectory, project: EcosystemProject, readable: Boolean,
-    read: suspend () -> ProjectActivity, onBack: () -> Unit, onRefreshConnection: () -> Unit, header: @Composable () -> Unit = {}) {
+    read: suspend () -> ProjectActivity, onBack: () -> Unit, onRefreshConnection: () -> Unit,
+    openMessage: ((ProjectMessage) -> Unit)? = null, openWork: ((ProjectWork) -> Unit)? = null, header: @Composable () -> Unit = {}) {
     var revision by remember(directory, project) { mutableIntStateOf(0) }
     val result = readDomainData(directory, project, revision, readable && directory.projectActivity, read)
     val activity = result.value
@@ -51,7 +54,8 @@ import com.shadow.bot.ProjectDirectory
                             .filterNotNull().joinToString(" · ")
                         Box(Modifier.fillMaxWidth(), contentAlignment = if (message.role == "user") androidx.compose.ui.Alignment.CenterEnd else androidx.compose.ui.Alignment.CenterStart) {
                             ActivityEntry(title = author, meta = meta, preview = message.text, detailLabel = "消息内容", detail = message.text,
-                                modifier = Modifier.fillMaxWidth(.9f), fromUser = message.role == "user")
+                                modifier = Modifier.fillMaxWidth(.9f), fromUser = message.role == "user",
+                                action = openMessage?.let { "查看消息前后文" to { it(message) } })
                         }
                     }
                     item { Text("最近事项 · ${works.size}", style = MaterialTheme.typography.titleMedium) }
@@ -59,7 +63,8 @@ import com.shadow.bot.ProjectDirectory
                     items(works) { work ->
                         val state = work.state.takeIf(String::isNotBlank)?.let(::workState) ?: "暂无状态"
                         ActivityEntry(title = work.goal.ifBlank { "事项 ${work.id}" }, meta = work.entryName, preview = "", status = state,
-                            detailLabel = "事项结果", detail = work.result.ifBlank { "尚无结果。" }, modifier = Modifier.fillMaxWidth())
+                            detailLabel = "事项结果", detail = work.result.ifBlank { "尚无结果。" }, modifier = Modifier.fillMaxWidth(),
+                            action = openWork?.let { "打开事项详情" to { it(work) } })
                     }
                 }
             }
@@ -68,7 +73,7 @@ import com.shadow.bot.ProjectDirectory
 }
 
 @Composable private fun ActivityEntry(title: String, meta: String, preview: String, detailLabel: String, detail: String,
-    modifier: Modifier = Modifier, fromUser: Boolean = false, status: String? = null) {
+    modifier: Modifier = Modifier, fromUser: Boolean = false, status: String? = null, action: Pair<String, () -> Unit>? = null) {
     var expanded by remember(title, meta, preview, detail) { mutableStateOf(false) }
     ShadowCard(modifier = modifier, onClick = { expanded = !expanded }, padding = 16.dp,
         color = if (fromUser) Mark.Assistant.wash else MaterialTheme.colorScheme.surface) {
@@ -84,6 +89,7 @@ import com.shadow.bot.ProjectDirectory
                 if (detail.length == 600 || title.length == 600) Text("项目活动每个字段最多显示 600 字。", style = MaterialTheme.typography.bodySmall)
             } else if (preview.isNotBlank()) Text(preview, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(if (expanded) "收起" else "展开$detailLabel", style = MaterialTheme.typography.labelMedium, color = Mark.Assistant.ink)
+            if (action != null) TextButton(onClick = action.second) { Text(action.first) }
         }
     }
 }

@@ -195,9 +195,10 @@ internal class RecentReading<T> {
 @Composable private fun ProjectDataView(directory: ProjectDirectory, project: EcosystemProject,
     readable: Boolean, native: Boolean, route: Destination.Project, vm: BotViewModel, memory: ProjectBrowseMemory) {
     val picking = route.picking
+    val screen by vm.state.collectAsState()
     fun current() = vm.state.value.bot.projectDirectory == directory && !vm.state.value.connecting
     val domains = project.preview != null || native && project.weightTrend
-    var activityTab by remember(directory, project, picking) { mutableStateOf(!domains) }
+    var activityTab by androidx.compose.runtime.saveable.rememberSaveable(directory.generation, directory.epoch, project.id, picking) { mutableStateOf(!domains) }
     val header: @Composable () -> Unit = {
         if (!picking && domains && directory.projectActivity) {
             ShadowTabs(linkedMapOf("records" to "项目记录", "activity" to "对话与事项"),
@@ -208,7 +209,10 @@ internal class RecentReading<T> {
     val back = { vm.navigate(if (picking) Destination.ResourcePicker else route.origin) }
     if (!picking && directory.projectActivity && activityTab) {
         ProjectActivityView(directory, project, readable, read = { vm.readProjectActivity(directory, project) },
-            onBack = back, onRefreshConnection = vm::refresh, header = header)
+            onBack = back, onRefreshConnection = vm::refresh,
+            openMessage = if (readable && "messageContext" in screen.bot.capabilities) ({ if (current()) vm.openProjectMessage(it) }) else null,
+            openWork = if (readable && "workDetails" in screen.bot.capabilities) ({ if (current()) vm.openProjectWork(it) }) else null,
+            header = header)
     } else {
         ProjectRecords(directory, project, readable, native, picking, read = { cursor ->
             if (directory.resourceLists) vm.readResourceList(directory, project, cursor)

@@ -1,5 +1,7 @@
 package com.shadow.app
 
+import com.shadow.app.life.DataCaption
+
 import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -335,6 +337,10 @@ private enum class HoldingSort(val title: String, val field: String = "") {
         else knownCosts.takeIf { it.isNotEmpty() }?.sumOf { it }
     val costLabel = if (complete) "持仓成本（元）" else "已知持仓成本（元）"
     val dailyPnl = valuation.dailyPnl
+    val comparable = remember(holdings) { holdings.filter { it.folioNumber("mv") != null && it.folioNumber("pnl") != null } }
+    val comparableCosts = comparable.mapNotNull { it.costAmount() }
+    val comparableCost = comparableCosts.takeIf { it.size == comparable.size }?.sumOf { it }?.takeIf { it.signum() > 0 }
+    val holdingRate = valuation.holdingPnl?.let { pnl -> comparableCost?.let { pnl.movePointRight(2).divide(it, 2, RoundingMode.HALF_UP) } }
     val dailyLabel = "${valuation.dailyLabel}（元）"
     val caption = valuation.marketNotes + listOfNotNull(
         if (dailyPnl != null) cost?.let { "${costLabel.substringBefore('（')} ${it.moneyText()} 元" } else null,
@@ -345,6 +351,7 @@ private enum class HoldingSort(val title: String, val field: String = "") {
             else dailyLabel to dailyPnl.signedInvestmentAmount()
         MetricGrid(listOf(market, metric), MaterialTheme.typography.titleLarge,
             valueColors = mapOf(dailyLabel to investmentChangeColor(dailyPnl)))
+        HoldingChanges(valuation.holdingPnlLabel, valuation.holdingPnl, holdingRate)
         if (caption.isNotEmpty()) Text(caption.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -380,6 +387,7 @@ private fun BigDecimal.unitPrice(): String {
     val snapshot = row.folioText("valuation_basis") == "snapshot"
     val quotes = listOfNotNull(
         row.folioNumber("price")?.let { (if (snapshot) "快照价 " else "现价 ") + it.unitPrice() },
+        shortDay(row.folioText("valuation_date"))?.takeIf { snapshot }?.let { "估值于 $it" },
         row.folioNumber("cost_price")?.let { "成本价 " + it.unitPrice() },
     )
     ShadowCard(onClick = open, onClickLabel = "查看持仓详情", padding = 14.dp) {
@@ -469,6 +477,7 @@ private fun BigDecimal.unitPrice(): String {
                         Text(row.folioText("name") ?: symbol, style = MaterialTheme.typography.titleMedium)
                         Text("$symbol · " + row.folioValue("shares", " 份", 6), style = MaterialTheme.typography.bodySmall)
                         navStatus[row.folioText("state")]?.let { FolioBadge(it, row.folioText("state") == "ready") }
+                        if (row.optBoolean("unknown_cost_history")) DataCaption("期初成本历史不全")
                     }, trailing = {
                         Text("市值 " + (amount?.compactInvestmentAmount()?.plus(" 元") ?: "暂无"),
                             style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
@@ -484,6 +493,8 @@ private fun BigDecimal.unitPrice(): String {
                     val disclosure = listOfNotNull(
                         row.folioText("nav_date")?.let { "披露 $it" },
                         row.disclosureText("nav", " 元").takeUnless { it == "未披露" }?.let { row.navLabel() + " " + it },
+                        row.folioNumber("income_per_10000")?.let { "每万份收益 ${it.display(4)} 元" },
+                        row.folioNumber("yield_7d")?.let { "七日年化 ${it.display(4)}%" },
                     )
                     if (disclosure.isNotEmpty()) Text(disclosure.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                     row.folioNumber("today_pnl")?.let { pnl ->
@@ -492,7 +503,7 @@ private fun BigDecimal.unitPrice(): String {
                     }
                     if (share != null) {
                         Text("已估值市值占比 " + share.movePointRight(2).display(1) + "%",
-                            style = MaterialTheme.typography.labelMedium)
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
                         CostShareBar(share)
                     }
                 }

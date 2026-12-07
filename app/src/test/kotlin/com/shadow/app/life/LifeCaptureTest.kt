@@ -62,6 +62,11 @@ class LifeCaptureTest {
         assertEquals("completed",completed.stage)
         assertEquals(2,completed.recognized)
         assertEquals(java.time.Instant.parse("2026-11-30T11:15:00Z"),completed.recognizedAt)
+        val partialTimestamp = remote(false,"queued").put("captured_at", "unknown")
+        partialTimestamp.getJSONObject("order_screenshot").put("recognized_at", "not an instant")
+        val restored = rows(emptyList(), emptyList(), partialTimestamp)
+        assertEquals(java.time.Instant.parse("2026-11-30T11:14:00Z"), restored.savedAt)
+        assertNull(restored.recognizedAt)
     }
 
     @Test fun archiveUsesTheOriginalActivityIdentity() {

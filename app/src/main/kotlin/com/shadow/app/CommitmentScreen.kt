@@ -87,6 +87,11 @@ import java.time.ZoneId
                             WorkStatusPill(when (item.state) { "active" -> "跟进中"; "waiting" -> "等待条件"; "paused" -> "已暂停"; "completed" -> "已完成"; "cancelled" -> "已停止"; else -> item.state })
                             if (item.match.isNotBlank()) Text(item.match, color = MaterialTheme.colorScheme.primary)
                             Text(item.goal, style = MaterialTheme.typography.titleMedium)
+                            when (item.waitKind) {
+                                "user_input" -> DataCaption("等待你的补充")
+                                "external_event" -> DataCaption("等待外部进展")
+                                "reconcile" -> DataCaption("等待结果核对")
+                            }
                             if (item.waitReason.isNotBlank()) EvidenceExcerpt("等待原因", item.waitReason)
                             item.nextCheckAt?.takeIf { it > 0 }?.let {
                                 val checkTime = if (scheduledDay == null) time(it) else Instant.ofEpochMilli(it).atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm"))

@@ -11,17 +11,30 @@ import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.util.concurrent.TimeUnit
 
 /** Endpoint capability URLs and auth keys stay in the encrypted private store. */
 internal object RealtimePush {
+    private val updates = MutableStateFlow(0L)
+    val revision = updates.asStateFlow()
     fun accepts(row: JSONObject, sessionId: String?, instance: String) = row.optBoolean("enabled") && !sessionId.isNullOrBlank() && row.optString("session") == sessionId && row.optString("instance") == instance
     fun state(context: Context): JSONObject = SecureStateStore(context).readPrivate("push")?.let(::JSONObject) ?: JSONObject()
     fun enabled(context: Context): Boolean = runCatching {
         val row = state(context); row.optBoolean("enabled") && row.optString("session") == SecureStateStore(context).read().session?.id
     }.getOrDefault(false)
-    fun status(context: Context): String = runCatching { state(context).optString("status", "off") }.getOrDefault("error")
-    private fun save(context: Context, row: JSONObject) { SecureStateStore(context).writePrivate("push", row.put("revision", state(context).optLong("revision") + 1).toString()) }
+    private fun save(context: Context, row: JSONObject) {
+        SecureStateStore(context).writePrivate("push", row.put("revision", state(context).optLong("revision") + 1).toString())
+        updates.update { it + 1 }
+    }
+    fun displayState(context: Context): Pair<Boolean, String> = runCatching {
+        val row = state(context)
+        if (row.optString("session") == SecureStateStore(context).read().session?.id) {
+            row.optBoolean("enabled") to row.optString("status", "off")
+        } else false to "off"
+    }.getOrDefault(false to "error")
     @Synchronized fun enable(activity: Activity, session: Session, config: PushConfig, report: (String) -> Unit) {
         require(session.device != null && config.enabled)
         val previousRevision = state(activity).optLong("revision")
@@ -68,6 +81,7 @@ internal object RealtimePush {
         if (row.optString("instance") != instance || expectedRevision != null && row.optLong("revision") != expectedRevision ||
             expectedRevision == null && !row.optBoolean("enabled")) return
         SecureStateStore(context).writePrivate("push", row.put("status", value).toString())
+        updates.update { it + 1 }
     }
     @Synchronized fun unregistered(context: Context, instance: String) {
         val row = state(context); if (!accepts(row, SecureStateStore(context).read().session?.id, instance)) return

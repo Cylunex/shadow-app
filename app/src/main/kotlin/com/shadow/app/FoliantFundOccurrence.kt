@@ -14,6 +14,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
@@ -126,6 +127,7 @@ internal data class FundReceiptDraft(
     val action = selection.action
     var draft by remember(selection) { mutableStateOf(FundReceiptDraft.from(target)) }
     var problem by remember(selection) { mutableStateOf<String?>(null) }
+    var lastRequest by remember(selection) { mutableStateOf<Pair<String, String>?>(null) }
     fun send() {
         problem = null
         val body = JSONObject().put("action", action.wire).put("revision", target.revision)
@@ -134,12 +136,14 @@ internal data class FundReceiptDraft(
             catch (error: IllegalArgumentException) { problem = error.message; return }
             body.put("receipt", receipt)
         }
-        val key = "dca_" + UUID.randomUUID().toString().replace("-", "")
+        val payload = body.toString()
+        val key = lastRequest?.takeIf { it.first == payload }?.second ?: ("dca_" + UUID.randomUUID().toString().replace("-", ""))
+        lastRequest = payload to key
         submit(FundOccurrenceDecision(target.id, action, key, body))
     }
     @Composable fun number(value: String, label: String, change: (String) -> Unit) {
         ShadowTextField(value, { change(it.take(24)) }, Modifier.fillMaxWidth(), enabled = !busy,
-            label = { Text(label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+            label = { Text(label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), imeAction = ImeAction.Next)
     }
     val installment = "${target.name} · ${shortDay(target.execution.toString())}"
     if (action == FundOccurrenceAction.Skip) {
@@ -147,6 +151,7 @@ internal data class FundReceiptDraft(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(installment)
                 Text("跳过后，本期从待确认列表移除。")
+                serverError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         }, confirmButton = { Button(onClick = ::send, enabled = !busy) { Text(if (busy) "处理中…" else "确认跳过") } },
             dismissButton = { TextButton(onClick = close, enabled = !busy) { Text("取消") } })
@@ -154,7 +159,7 @@ internal data class FundReceiptDraft(
     }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !busy })
     ModalBottomSheet(onDismissRequest = { if (!busy) close() }, sheetState = sheet, sheetGesturesEnabled = !busy) {
-        Column(Modifier.fillMaxHeight(.96f).padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
+        Column(Modifier.fillMaxHeight(.96f).navigationBarsPadding().imePadding().padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(action.title, style = MaterialTheme.typography.headlineSmall)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {

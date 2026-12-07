@@ -75,7 +75,10 @@ internal suspend fun readTrainingPlan(app: ShadowApp, owner: ProductSession, id:
 }
 internal suspend fun readTrainingFact(app: ShadowApp, owner: ProductSession, id: String): JSONObject =
     readLifeApi(app,owner,"/api/health/records/${trainingId(id)}") { trainingFact(id,it.readLifeJson()) }
-internal suspend fun readTrainingHistory(app: ShadowApp, owner: ProductSession, plan: String): List<JSONObject> =
+internal data class TrainingProgression(val records: List<JSONObject>, val status: String, val nextMinutes: Int?)
+
+internal suspend fun readTrainingHistory(app: ShadowApp, owner: ProductSession, plan: String): TrainingProgression =
     readLifeApi(app,owner,"/api/health/workout-progression?plan_id=${trainingId(plan)}") {
-        it.readLifeJson().getJSONArray("plans").mealRows().single { row -> row.getString("id") == plan }.getJSONArray("evidence").mealRows()
+        val row = it.readLifeJson().getJSONArray("plans").mealRows().single { row -> row.getString("id") == plan }
+        TrainingProgression(row.getJSONArray("evidence").mealRows(), row.optString("status"), row.optInt("next_duration_minutes", -1).takeIf { it >= 0 })
     }

@@ -26,6 +26,7 @@ data class BotState(
     val browser: BrowserHandoffState = BrowserHandoffState(),
     val commitments: CommitmentState = CommitmentState(),
     val projectDirectory: ProjectDirectory? = null,
+    val browserHandoffCount: Int = 0,
 )
 
 /** Serializes user writes with snapshot/event refresh; cursors are never shared between contacts. */
@@ -507,6 +508,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         }
         var messages = if (selected == null) emptyList() else previous.messages
         var works = if (selected == null) emptyList() else previous.works
+        var browserHandoffCount = 0
         var nextCursor = cursor
         if (selected == null && "inbox" in hello.capabilities) {
             val inbox = api.inbox()
@@ -539,6 +541,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
             if (olderMessages.isNotEmpty()) olderMessages = previous.messages.filter { (it.role to it.id) !in currentIds }
             messages = olderMessages.filter { (it.role to it.id) !in currentIds } + snapshot.messages
             works = if (boundSession?.gateway == null || "work" in hello.capabilities) snapshot.works.filter { it.entryId == selected } else emptyList()
+            if ("browserHandoff" in hello.capabilities) browserHandoffCount = snapshot.browserHandoffCount
             boundSession?.let { session -> withContext(Dispatchers.IO) { runCatching { store.markRead(session, selected, snapshot.messages.lastOrNull()?.id.orEmpty(), snapshot.cursor) } } }
         }
         if (!currentSession()) return
@@ -546,7 +549,8 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         if (selected == null) memoryEpoch = hello.memoryEpoch
         cursor = nextCursor
         mutable.value = mutable.value.copy(connected = true, needsLogin = false, roles = roles,
-            capabilities = hello.capabilities, selected = selected, messages = messages, works = works, historyCursor = olderCursor, syncIssue = null, offline = false, cachedAt = 0)
+            capabilities = hello.capabilities, selected = selected, messages = messages, works = works, historyCursor = olderCursor, syncIssue = null, offline = false, cachedAt = 0,
+            browserHandoffCount = browserHandoffCount)
         if (selected == null || "messageContext" !in hello.capabilities) clearMessageContext()
         if (selected == null) clearWorks(close = true)
         if (selected == null) clearBrowser(close = true)
@@ -572,7 +576,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         clearMemories(close = true)
         clearMessageContext()
         require(entryId == null || mutable.value.roles.any { it.id == entryId })
-        mutable.value = mutable.value.copy(commitments = CommitmentState(), selected = entryId, messages = emptyList(), works = emptyList(), liveReply = null, workBrowser = WorkBrowserState())
+        mutable.value = mutable.value.copy(commitments = CommitmentState(), selected = entryId, messages = emptyList(), works = emptyList(), liveReply = null, workBrowser = WorkBrowserState(), browserHandoffCount = 0)
         cursor = 0; memoryEpoch = -1; olderMessages = emptyList(); olderCursor = null
         mutable.value = mutable.value.copy(historyCursor = null, searchResults = emptyList(), searchCursor = null, searchQuery = "", searchDone = false)
         clearWorkLocked()
@@ -762,6 +766,26 @@ class BotRepository(private val api: ProductApi, private val store: StateStore) 
         openArtifactId = id
         mutable.value = mutable.value.copy(artifactText = null)
         refreshWorkLocked()
+    }
+    suspend fun openMessageArtifact(message: Message): ArtifactText? {
+        var opened: ArtifactText? = null
+        operation {
+            val state = mutable.value
+            val entry = state.selected ?: return@operation
+            val id = message.artifactId ?: return@operation
+            require(message.role == "assistant" && message in state.messages && "artifactText" in state.capabilities && "workDetails" in state.capabilities)
+            val preview = api.artifact(id, entry)
+            check(preview.id == id)
+            val work = api.work(preview.workId, entry)
+            check(work.work.entryId == entry && work.work.id == preview.workId && work.artifacts.any { it.id == id && it.textPreview })
+            if (currentSession() && mutable.value.selected == entry && message in mutable.value.messages) {
+                openWorkId = work.work.id
+                openArtifactId = id
+                mutable.value = mutable.value.copy(workDetail = work, artifactText = preview)
+                opened = preview
+            }
+        }
+        return opened
     }
     suspend fun submitCommitment(item: Commitment, action: String, text: String): Boolean {
         var queued = false

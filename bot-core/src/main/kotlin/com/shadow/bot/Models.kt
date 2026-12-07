@@ -14,14 +14,15 @@ data class Attachment(val id: String, val name: String, val mediaType: String, v
     }
 }
 data class Message(val id: String, val role: String, val text: String, val at: Long, val personaName: String = "", val state: String = "", val attachments: List<Attachment> = emptyList(),
-    val resourceRef: ResourceRef? = null, val resourceTitle: String = "")
+    val resourceRef: ResourceRef? = null, val resourceTitle: String = "", val artifactId: String? = null)
 
 data class ResourceDraft(val ref: ResourceRef, val title: String = "") {
     init { require(title.length <= 160) }
 }
 
 internal fun ResourceRef.wireJson() = JSONObject().put("kind", kind).put("id", id).put("parentId", parentId)
-data class Work(val id: String, val entryId: String, val goal: String, val state: String, val result: String, val nextStep: String, val version: Long = 0, val paused: Boolean = false, val match: String = "")
+data class Work(val id: String, val entryId: String, val goal: String, val state: String, val result: String, val nextStep: String,
+    val version: Long = 0, val paused: Boolean = false, val match: String = "", val waitingReason: String = "", val artifactCount: Int = 0)
 data class WorkPage(val generation: String, val epoch: Long, val entryId: String, val query: String, val status: String,
     val revision: String, val items: List<Work>, val next: String?, val total: Int, val unchanged: Boolean = false)
 data class WorkBrowserState(val active: Boolean = false, val query: String = "", val status: String = "",
@@ -36,7 +37,8 @@ data class MemoryBrowserState(val active: Boolean = false, val query: String = "
     val items: List<MemoryItem> = emptyList(), val next: String? = null, val revision: String? = null,
     val detail: MemoryDetail? = null, val loading: Boolean = false, val loaded: Boolean = false, val error: String? = null)
 data class Handshake(val generation: String, val roles: List<BotRole>, val capabilities: Set<String>, val memoryEpoch: Long = 0, val projects: List<EcosystemProject>? = null)
-data class Snapshot(val generation: String, val conversationId: String, val messages: List<Message>, val works: List<Work>, val cursor: Long, val historyCursor: String? = null, val memoryEpoch: Long = 0)
+data class Snapshot(val generation: String, val conversationId: String, val messages: List<Message>, val works: List<Work>, val cursor: Long,
+    val historyCursor: String? = null, val memoryEpoch: Long = 0, val browserHandoffCount: Int = 0)
 data class MessagePage(val generation: String, val entryId: String, val epoch: Long, val query: String, val items: List<Message>, val next: String?)
 data class MessageRef(val id: String, val role: String)
 data class MessageContextPage(val generation: String, val entryId: String, val epoch: Long, val anchor: MessageRef,
@@ -72,9 +74,10 @@ fun PendingCommand.supportedBy(capabilities: Set<String>, directGateway: Boolean
 data class Inbox(val generation: String, val items: List<InboxItem>)
 data class PlanStep(val content: String, val status: String)
 data class WorkRun(val id: String, val state: String, val startedAt: Long, val finishedAt: Long, val result: String, val truncated: Boolean)
-data class Artifact(val id: String, val name: String, val size: Long, val type: String, val textPreview: Boolean, val sha256: String = "", val downloadable: Boolean = false)
+data class Artifact(val id: String, val name: String, val size: Long, val type: String, val textPreview: Boolean,
+    val sha256: String = "", val downloadable: Boolean = false, val createdAt: Long = 0)
 data class WorkDetail(val work: Work, val plan: List<PlanStep>, val runs: List<WorkRun>, val artifacts: List<Artifact>,
-    val allowedActions: Set<String>, val resultTruncated: Boolean, val planTruncated: Boolean)
+    val allowedActions: Set<String>, val resultTruncated: Boolean, val planTruncated: Boolean, val resultDetail: String = "")
 data class ArtifactText(val id: String, val workId: String, val name: String, val text: String, val truncated: Boolean)
 data class PersonaCard(val id: String, val name: String, val displayName: String, val instructions: String, val inheritIdentity: Boolean)
 data class PersonaSettings(val entryId: String, val revision: Int, val active: String, val contactEnabled: Boolean, val cards: List<PersonaCard>)

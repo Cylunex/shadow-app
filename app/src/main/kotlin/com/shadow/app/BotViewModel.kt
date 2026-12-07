@@ -24,7 +24,7 @@ import java.util.UUID
 sealed interface Destination {
     data object Investments : Destination
     data class InvestmentTrade(val id: Long, val ledger: String, val origin: Destination = Ecosystem) : Destination
-    data class InvestmentHolding(val code: String, val ledger: String, val origin: Destination = Ecosystem) : Destination
+    data class InvestmentHolding(val code: String, val ledger: String, val origin: Destination = Ecosystem, val fund: Boolean = false) : Destination
     data object Ecosystem : Destination
     data object OverviewSearch : Destination
     data object Profile : Destination
@@ -64,7 +64,7 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
     val investmentOrigin: Destination = Destination.Ecosystem, val chatOrigin: Destination = Destination.Conversations, val settingsOrigin: Destination = Destination.Ecosystem, val libraryIncomingText: String? = null, val systemShare: Boolean = false,
     val confirmingDraftRemoval: Boolean = false, val resourceDrafts: Map<String, ResourceDraft> = emptyMap(),
     val sharedResource: ResourceDraft? = null, val libraryOrigin: Destination = Destination.Profile,
-    val replyWait: ReplyWait? = null)
+    val replyWait: ReplyWait? = null, val messageContextOrigin: Destination = Destination.Search)
 
 class BotViewModel(application: Application, private val savedNavigation: SavedStateHandle = SavedStateHandle()) : AndroidViewModel(application) {
     private val lifeResultKey = "life.workspace.return"
@@ -123,9 +123,9 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         if (recentDirectory != directory) { summaries.clear(); recentDirectory = directory }
         return summaries.getOrPut(project.id) { RecentReading() }
     }
-    private var directRevision: Long? = null
+    private var directRevision: Pair<Long, Int>? = null
     private var directTrades = RecentReading<List<OverviewRow>>()
-    internal fun directTradeSummary(revision: Long): RecentReading<List<OverviewRow>> {
+    internal fun directTradeSummary(revision: Pair<Long, Int>): RecentReading<List<OverviewRow>> {
         if (directRevision != revision) { directTrades = RecentReading(); directRevision = revision }
         return directTrades
     }
@@ -698,9 +698,11 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         }
     }
     fun loadHistory() { viewModelScope.launch { repository?.loadHistory() } }
-    fun openMessageContext(message: Message) {
+    fun openMessageContext(message: Message) = openMessageContext(MessageRef(message.id, message.role))
+    private fun openMessageContext(ref: MessageRef) {
+        mutable.value = mutable.value.copy(messageContextOrigin = mutable.value.destination)
         navigate(Destination.MessageContext)
-        viewModelScope.launch { repository?.openMessageContext(MessageRef(message.id, message.role)) }
+        viewModelScope.launch { repository?.openMessageContext(ref) }
     }
     fun moreMessageContext(older: Boolean) { viewModelScope.launch { repository?.moreMessageContext(older) } }
     fun resetMessageContext() {
@@ -826,9 +828,30 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 repo.state.value.selected == work.entryId && !repo.state.value.needsLogin) openWork(work.id)
         }
     }
+    internal fun openProjectMessage(message: ProjectMessage) = fromProjectActivity(message.entryId, "messageContext") {
+        openMessageContext(MessageRef(message.id, message.role))
+    }
+    internal fun openProjectWork(work: ProjectWork) = fromProjectActivity(work.entryId, "workDetails") { openWork(work.id) }
+
+    private fun fromProjectActivity(entry: String, capability: String, open: () -> Unit) {
+        val repo = repository ?: return
+        val origin = mutable.value.destination as? Destination.Project ?: return
+        val directory = repo.state.value.projectDirectory ?: return
+        val epoch = navigationEpoch
+        viewModelScope.launch {
+            if (repo.state.value.selected != entry) repo.select(entry)
+            val bot = repo.state.value
+            if (repository === repo && epoch == navigationEpoch && mutable.value.destination == origin &&
+                bot.projectDirectory == directory && bot.selected == entry && bot.connected &&
+                !bot.offline && !bot.needsLogin && bot.syncIssue == null && capability in bot.capabilities) open()
+        }
+    }
     fun openWork(id: String) {
         if (mutable.value.connecting) return
-        mutable.value = mutable.value.copy(viewedWorkId = id, viewedArtifactId = null, workOrigin = when (mutable.value.destination) { Destination.Ecosystem, Destination.OverviewSearch -> mutable.value.destination; Destination.Commitments -> Destination.Commitments; Destination.Browser -> Destination.Browser; else -> Destination.Progress })
+        mutable.value = mutable.value.copy(viewedWorkId = id, viewedArtifactId = null, workOrigin = when (val origin = mutable.value.destination) {
+            Destination.Ecosystem, Destination.OverviewSearch, Destination.Commitments, Destination.Browser, is Destination.Project -> origin
+            else -> Destination.Progress
+        })
         navigate(Destination.WorkDetail)
         viewModelScope.launch { repository?.openWork(id) }
     }
@@ -841,6 +864,18 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     fun workDraft(value: String) {
         val id = mutable.value.bot.workDetail?.work?.id ?: return
         bufferText(DraftField.Work, id, value, mutable.value.copy(workDrafts = mutable.value.workDrafts + (id to value)))
+    }
+    internal fun openMessageArtifact(message: Message) {
+        val repo = repository ?: return
+        val epoch = navigationEpoch
+        if (mutable.value.destination != Destination.Chat || mutable.value.bot.busy || mutable.value.connecting) return
+        viewModelScope.launch {
+            val preview = repo.openMessageArtifact(message) ?: return@launch
+            if (repository === repo && epoch == navigationEpoch && mutable.value.destination == Destination.Chat) {
+                mutable.value = mutable.value.copy(viewedWorkId = preview.workId, viewedArtifactId = preview.id, workOrigin = Destination.Chat)
+                navigate(Destination.ArtifactPreview)
+            }
+        }
     }
     fun submitWork(action: String) {
         if (mutable.value.connecting || mutation?.isActive == true) return
@@ -892,7 +927,10 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         if (destination == Destination.Memories) searchMemories("", "")
         if (destination == Destination.Progress) openWorks()
         else if (destination !in listOf(Destination.WorkDetail, Destination.ArtifactPreview)) repository?.clearWorks(close = true)
-        if (destination == Destination.Browser) openBrowser() else repository?.clearBrowser(close = true)
+        if (destination == Destination.Browser) openBrowser()
+        else if (destination !in listOf(Destination.WorkDetail, Destination.ArtifactPreview) || mutable.value.workOrigin != Destination.Browser) {
+            repository?.clearBrowser(close = true)
+        }
         if (destination == Destination.Commitments) openCommitments()
         else if (destination !in listOf(Destination.WorkDetail, Destination.ArtifactPreview)) repository?.clearCommitments(close = true)
         if (destination == Destination.Growth) openGrowth() else repository?.clearGrowth(close = true)

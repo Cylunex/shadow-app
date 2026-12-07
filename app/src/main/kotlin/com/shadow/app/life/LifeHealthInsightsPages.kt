@@ -107,9 +107,9 @@ private fun sleepDurationReading(record: JSONObject) =
                                 listOfNotNull(sleepDurationReading(main))) { record("sleep_session", main.getString("id")) }
                         }
                         val weights = data?.reviewRows("facts").orEmpty().filter { it.reviewText("key") == "weight" }
-                        for (measure in weights) {
+                        for ((index, measure) in weights.withIndex()) {
                             val reading = listOfNotNull(measure.reviewText("value")?.decimalText(), measure.reviewText("unit")).joinToString(" ")
-                            InsightFactCard("体重", if (weights.size > 1) "记录尾号 ${measure.getString("id").takeLast(8)}" else "", listOf("读数" to reading)) { record(measure.getString("kind"), measure.getString("id")) }
+                            InsightFactCard("体重", if (weights.size > 1) "当天第 ${index + 1} 条记录" else "", listOf("读数" to reading)) { record(measure.getString("kind"), measure.getString("id")) }
                         }
                         for (workout in data?.reviewRows("workouts").orEmpty()) {
                             InsightFactCard(trainingType(workout.getString("session_type")), "",
@@ -160,7 +160,8 @@ private fun sleepDurationReading(record: JSONObject) =
                 r.reviewText("consumed_fraction")?.toDoubleOrNull()?.let{"吃了 ${insightNumber(it*100)}%"},r.labels("groups").ifBlank{null},
                 if(r.getBoolean("staple"))"主食" else null)
             if(portion.isNotEmpty())Text(portion.joinToString(" · "))
-            val evidence = listOfNotNull(if(r.getBoolean("estimated"))"含估算" else null,r.reviewText("weight_basis")?.let{if(it=="measured_net")"净重实称" else "由付款折算"},
+            val basis = when (r.reviewText("weight_basis")) { "measured_net" -> "净重实称"; "payment_derived" -> "由付款折算"; else -> null }
+            val evidence = listOfNotNull(if(r.getBoolean("estimated"))"含估算" else null, basis,
                 r.reviewText("basis"),r.reviewText("merchant"),r.reviewText("stall")).joinToString(" · ")
             if (evidence.isNotBlank()) DataCaption(evidence)
             val data=r.getJSONObject("nutrients")

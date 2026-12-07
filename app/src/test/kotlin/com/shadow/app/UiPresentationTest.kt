@@ -29,6 +29,15 @@ class UiPresentationTest {
 
     private fun at(value: String) = Instant.parse(value).toEpochMilli()
 
+    @Test fun deeplyNestedMarkdownStillShowsItsText() {
+        val nested = (1..90).fold("保留正文") { inner, depth ->
+            if (depth % 2 == 0) "**前 $inner 后**" else "*前 $inner 后*"
+        }
+        val rendered = markdownText(nested).text
+        assertTrue("保留正文" in rendered)
+        assertFalse("**" in rendered)
+    }
+
     @Test fun markdownPreservesCodeAndOnlyLinksToValidatedWebAddresses() {
         val rendered = markdownText("""
             ## 标题

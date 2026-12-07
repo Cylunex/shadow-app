@@ -247,7 +247,7 @@ internal class TrainingModel(application: Application, private val saved: SavedS
         return trainingWithExtras(data.optJSONObject("menu") ?: data.optJSONObject("base")?.let(::TrainingPlan)?.menu ?: catalog,data)
     }
     suspend fun list(kind: String, cursor: String?) = trainingPage(app,requireNotNull(owner),kind,cursor)
-    suspend fun history() = readTrainingHistory(app,requireNotNull(owner),requireNotNull(id))
+    suspend fun history(): TrainingProgression = readTrainingHistory(app,requireNotNull(owner),requireNotNull(id))
     suspend fun prior(exercise: JSONObject, after: String?): List<JSONObject> {
         val account = requireNotNull(owner)
         val path = "/api/health/exercise-history?id=${android.net.Uri.encode(exercise.getString("id"))}" +
