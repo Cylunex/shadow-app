@@ -10,8 +10,14 @@ internal fun samsungPermissionFingerprint(permissions: Set<Pair<String, String>>
   samsungSyncDigest(permissions.sortedWith(compareBy({ it.first }, { it.second }))
     .joinToString("\n") { (type, access) -> "$type:$access" })
 
-internal fun samsungReadDays(now: Long, lastSync: Long, previousFingerprint: String?, fingerprint: String): Long {
-  if (lastSync == 0L || previousFingerprint != null && previousFingerprint != fingerprint) return 30
+internal fun samsungReadDays(
+  now: Long,
+  lastSync: Long,
+  previousFingerprint: String?,
+  fingerprint: String,
+  projectionChanged: Boolean = false,
+): Long {
+  if (projectionChanged || lastSync == 0L || previousFingerprint != null && previousFingerprint != fingerprint) return 30
   return ((now - lastSync) / 86_400_000L + 2).coerceIn(2, 30)
 }
 

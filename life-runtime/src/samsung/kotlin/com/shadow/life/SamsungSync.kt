@@ -6,12 +6,6 @@ import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import android.widget.Toast
-import androidx.health.connect.client.HealthConnectClient
-import androidx.health.connect.client.permission.HealthPermission
-import androidx.health.connect.client.records.ExerciseSessionRecord
-import androidx.health.connect.client.records.SleepSessionRecord
-import androidx.health.connect.client.records.StepsRecord
-import androidx.health.connect.client.records.WeightRecord
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -55,6 +49,15 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
+private const val SAMSUNG_PROJECTION_VERSION = "samsung-first-1"
+
+private fun updateSamsungConnection(context: Context, accountId: String, connected: Boolean) {
+  val app = context.applicationContext as ShadowApp
+  if (app.deviceSync.setSamsungConnected(accountId, connected) && connected) {
+    HealthConnectScheduler.cancel(context, accountId)
+  }
+}
+
 object SamsungSync {
   private val scope=CoroutineScope(Dispatchers.Main)
   private val readableTypes=listOf(
@@ -75,6 +78,7 @@ object SamsungSync {
       val store=HealthDataService.getStore(activity.applicationContext)
       var granted=store.getGrantedPermissions(PERMISSIONS)
       if(!granted.containsAll(PERMISSIONS))granted=store.requestPermissions(PERMISSIONS,activity)
+      withContext(Dispatchers.IO) { updateSamsungConnection(activity, accountId, granted.isNotEmpty()) }
       if(granted.isEmpty()){
         status(activity).updateSamsung(accountId,"needs_permission","尚未授权，点此重新连接")
         Toast.makeText(activity,"未授予 Samsung Health 读取权限",Toast.LENGTH_LONG).show()
@@ -93,7 +97,11 @@ object SamsungSync {
 
   @JvmStatic fun startIfAuthorized(context:Context,accountId:String){scope.launch{
     try{
-      val granted=withContext(Dispatchers.IO){HealthDataService.getStore(context.applicationContext).getGrantedPermissions(PERMISSIONS)}
+      val granted = withContext(Dispatchers.IO) {
+        HealthDataService.getStore(context.applicationContext).getGrantedPermissions(PERMISSIONS).also {
+          updateSamsungConnection(context, accountId, it.isNotEmpty())
+        }
+      }
       if(granted.isEmpty()){
         status(context).updateSamsung(accountId,"needs_permission","尚未授权，点此连接")
         return@launch
@@ -155,6 +163,7 @@ class SamsungSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker
       val store=HealthDataService.getStore(applicationContext)
       val granted=withTimeoutOrNull(20_000L){store.getGrantedPermissions(SamsungSync.PERMISSIONS)}
         ?:error("读取 Samsung Health 权限超时")
+      updateSamsungConnection(applicationContext, accountId, granted.isNotEmpty())
       if(granted.isEmpty()){
         status.updateSamsung(accountId,"needs_permission","权限已撤销，点此重新连接")
         return Result.success(workDataOf("reason" to "permissions_required"))
@@ -167,10 +176,13 @@ class SamsungSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker
       val previousFingerprint=prefs.getString(stableFingerprintKey,null)
       // Old digests can still match historical content when that day is read again.
       val legacyFingerprint=prefs.getString("permission_fingerprint_$accountId",null)
-      val days=samsungReadDays(now,last,previousFingerprint,permissionFingerprint)
+      val projectionKey = "projection_version_$accountId"
+      val days = samsungReadDays(now, last, previousFingerprint, permissionFingerprint,
+        projectionChanged = prefs.getString(projectionKey, null) != SAMSUNG_PROJECTION_VERSION)
       val through=LocalDate.now()
-      val healthConnectPermissions=if(HealthConnectSync.available(applicationContext))HealthConnectClient.getOrCreate(applicationContext).permissionController.getGrantedPermissions() else emptySet()
-      fun readScopeFor(fingerprint:String)=samsungSyncDigest(listOf(session.subjectId,fingerprint,ZoneId.systemDefault().id,healthConnectPermissions.sorted().joinToString("|"),SAMSUNG_PARSE_VERSION).joinToString("|"))
+      fun readScopeFor(fingerprint: String) = samsungSyncDigest(listOf(
+        session.subjectId, fingerprint, ZoneId.systemDefault().id, SAMSUNG_PARSE_VERSION, SAMSUNG_PROJECTION_VERSION
+      ).joinToString("|"))
       val readScope=readScopeFor(permissionFingerprint)
       val legacyScope=legacyFingerprint?.takeIf{previousFingerprint==null}?.let(::readScopeFor)
       val previousProgress=status.samsungProgress(accountId)
@@ -202,7 +214,7 @@ class SamsungSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker
       }
       val failed=try{
         withTimeoutOrNull(180_000L){
-          readCommands(store,session,progress.from,progress.through,readVersion,granted,permissionFingerprint,healthConnectPermissions,
+          readCommands(store,session,progress.from,progress.through,readVersion,granted,permissionFingerprint,
             progress={progress},saveProgress=::save
           ){command,content->
             val key=content?.let{prefix+it.first}
@@ -242,7 +254,9 @@ class SamsungSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker
         status.updateSamsung(accountId,"error","${failed.size} 类数据读取未完成，将从断点重试",queuedCount)
         return Result.retry()
       }
-      check(prefs.edit().putLong("last_sync_$accountId",progress.startedAt).putString(stableFingerprintKey,permissionFingerprint).commit()){"无法保存本轮同步结果"}
+      check(prefs.edit().putLong("last_sync_$accountId", progress.startedAt)
+        .putString(stableFingerprintKey, permissionFingerprint)
+        .putString(projectionKey, SAMSUNG_PROJECTION_VERSION).commit()) { "无法保存本轮同步结果" }
       status.saveSamsungProgress(accountId,null)
       val state=if(missing>0)"needs_permission" else "complete"
       val message=if(missing>0)"已读完授权数据，仍有 $missing 类权限未授予" else "Samsung Health 已完成读取"
@@ -261,7 +275,7 @@ class SamsungSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker
     }
   }
 
-  private suspend fun readCommands(store:HealthDataStore,session:ProductSession,start:LocalDate,end:LocalDate,version:Long,samsungPermissions:Set<Permission>,fingerprint:String,healthConnectPermissions:Set<String>,progress:()->SamsungReadProgress,saveProgress:(SamsungReadProgress)->Unit,enqueue:suspend(HealthQueuedCommand,Pair<String,String>?)->Unit):Set<String>{
+  private suspend fun readCommands(store:HealthDataStore,session:ProductSession,start:LocalDate,end:LocalDate,version:Long,samsungPermissions:Set<Permission>,fingerprint:String,progress:()->SamsungReadProgress,saveProgress:(SamsungReadProgress)->Unit,enqueue:suspend(HealthQueuedCommand,Pair<String,String>?)->Unit):Set<String>{
     val failed=linkedSetOf<String>()
     val zone=ZoneId.systemDefault()
     val instance="android-samsung-${samsungSyncDigest(android.provider.Settings.Secure.getString(applicationContext.contentResolver,android.provider.Settings.Secure.ANDROID_ID)?:"unknown").take(24)}"
@@ -315,7 +329,7 @@ class SamsungSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker
       if(permitted(DataTypes.STEPS)){
         val points=store.aggregateData(DataType.StepsType.TOTAL.requestBuilder.setLocalTimeFilterWithGroup(timeFilter,LocalTimeGroup.of(LocalTimeGroupUnit.DAILY,1)).build()).dataList
         archiveAggregates(DataTypes.STEPS,"total",points)
-        if(HealthPermission.getReadPermission(StepsRecord::class) !in healthConnectPermissions)points.forEach{point->point.value?.takeIf{it>0}?.let{steps->
+        points.forEach{point->point.value?.takeIf{it>=0}?.let{steps->
           val payload=activityPayload(point.getStartLocalDateTime().toLocalDate());payload.put("steps",steps);payload.getJSONObject("field_sources").put("steps","samsung_data_sdk")
         }}
       }
@@ -343,7 +357,6 @@ class SamsungSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker
 
     attempt(DataTypes.SLEEP){forEachDual(store,DataTypes.SLEEP,DataTypes.SLEEP.name,timeFilter,progress,saveProgress){point->
       archive(DataTypes.SLEEP,point)
-      if(HealthPermission.getReadPermission(SleepSessionRecord::class) in healthConnectPermissions)return@forEachDual
       val uid=point.uid?:return@forEachDual;val endTime=point.endTime?:return@forEachDual;var light=0L;var deep=0L;var rem=0L;var awake=0L
       point.getValue(DataType.SleepType.SESSIONS)?.forEach{sessionPoint->sessionPoint.stages?.forEach{stage->val minutes=Duration.between(stage.startTime,stage.endTime).toMinutes();when(stage.stage){DataType.SleepType.StageType.LIGHT->light+=minutes;DataType.SleepType.StageType.DEEP->deep+=minutes;DataType.SleepType.StageType.REM->rem+=minutes;DataType.SleepType.StageType.AWAKE->awake+=minutes;else->Unit}}}
       val total=point.getValue(DataType.SleepType.DURATION)?.toMinutes()?:Duration.between(point.startTime,endTime).toMinutes();val wake=endTime.atZone(zone).toLocalDate()
@@ -352,7 +365,6 @@ class SamsungSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker
 
     attempt(DataTypes.EXERCISE){forEachDual(store,DataTypes.EXERCISE,DataTypes.EXERCISE.name,timeFilter,progress,saveProgress){point->
       archive(DataTypes.EXERCISE,point)
-      if(HealthPermission.getReadPermission(ExerciseSessionRecord::class) in healthConnectPermissions)return@forEachDual
       val uid=point.uid?:return@forEachDual;val started=point.startTime?:return@forEachDual;val sessionPoint=point.getValue(DataType.ExerciseType.SESSIONS)?.firstOrNull();val predefined=point.getValue(DataType.ExerciseType.EXERCISE_TYPE);val customTitle=point.getValue(DataType.ExerciseType.CUSTOM_TITLE)?.trim()?.takeIf{it.isNotBlank()};val mapping=samsungExerciseMapping(predefined?.name,customTitle)
       val detail=JSONObject().put("source","samsung_health").putOpt("provider_type",predefined?.name).putOpt("custom_title",customTitle).put("excluded_from_activity",mapping.releaseEvent);sessionPoint?.autoDetected?.let{detail.put("auto_detected",it)}
       val payload=JSONObject().put("occurred_on",started.atZone(zone).toLocalDate().toString()).put("time_zone",zone.id).put("session_type",mapping.sessionType).put("started_at",started.toString()).put("detail",detail)
@@ -362,8 +374,13 @@ class SamsungSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker
 
     attempt(DataTypes.BODY_COMPOSITION){forEachDual(store,DataTypes.BODY_COMPOSITION,DataTypes.BODY_COMPOSITION.name,timeFilter,progress,saveProgress){point->
       archive(DataTypes.BODY_COMPOSITION,point)
-      val observations=JSONArray();if(HealthPermission.getReadPermission(WeightRecord::class) !in healthConnectPermissions)point.getValue(DataType.BodyCompositionType.WEIGHT)?.let{observations.put(observation("weight",decimal(it.toDouble()),"kg","samsung:weight"))};point.getValue(DataType.BodyCompositionType.HEIGHT)?.let{observations.put(observation("height",decimal(it.toDouble()),"cm","samsung:height"))};point.getValue(DataType.BodyCompositionType.BODY_MASS_INDEX)?.let{observations.put(observation("bmi",decimal(it.toDouble()),"kg/m²","samsung:bmi"))};point.getValue(DataType.BodyCompositionType.BODY_FAT)?.let{observations.put(observation("body_fat",decimal(it.toDouble()),"%","samsung:body_fat"))};point.getValue(DataType.BodyCompositionType.BODY_FAT_MASS)?.let{observations.put(observation("fat_mass",decimal(it.toDouble()),"kg","samsung:fat_mass"))};(point.getValue(DataType.BodyCompositionType.FAT_FREE_MASS)?:point.getValue(DataType.BodyCompositionType.FAT_FREE))?.let{observations.put(observation("lean_mass",decimal(it.toDouble()),"kg","samsung:lean_mass"))};(point.getValue(DataType.BodyCompositionType.SKELETAL_MUSCLE_MASS)?:point.getValue(DataType.BodyCompositionType.SKELETAL_MUSCLE))?.let{observations.put(observation("skeletal_muscle",decimal(it.toDouble()),"kg","samsung:skeletal_muscle"))};point.getValue(DataType.BodyCompositionType.MUSCLE_MASS)?.let{observations.put(observation("muscle_mass",decimal(it.toDouble()),"kg","samsung:muscle_mass"))};point.getValue(DataType.BodyCompositionType.TOTAL_BODY_WATER)?.let{observations.put(observation("body_water",decimal(it.toDouble()),"kg","samsung:body_water"))};point.getValue(DataType.BodyCompositionType.BASAL_METABOLIC_RATE)?.let{observations.put(observation("bmr",decimal(it.toDouble()),"kcal/day","samsung:bmr"))}
-      if(observations.length()>0){val instant=point.startTime?:return@forEachDual;add("body","samsung-body-${point.uid?:instant.toEpochMilli()}",bodyPayload(instant.atZone(zone).toLocalDate(),instant,zone,observations),pointVersion(point))}
+      val observations=JSONArray();point.getValue(DataType.BodyCompositionType.WEIGHT)?.let{observations.put(observation("weight",decimal(it.toDouble()),"kg","samsung:weight"))};point.getValue(DataType.BodyCompositionType.HEIGHT)?.let{observations.put(observation("height",decimal(it.toDouble()),"cm","samsung:height"))};point.getValue(DataType.BodyCompositionType.BODY_MASS_INDEX)?.let{observations.put(observation("bmi",decimal(it.toDouble()),"kg/m²","samsung:bmi"))};point.getValue(DataType.BodyCompositionType.BODY_FAT)?.let{observations.put(observation("body_fat",decimal(it.toDouble()),"%","samsung:body_fat"))};point.getValue(DataType.BodyCompositionType.BODY_FAT_MASS)?.let{observations.put(observation("fat_mass",decimal(it.toDouble()),"kg","samsung:fat_mass"))};(point.getValue(DataType.BodyCompositionType.FAT_FREE_MASS)?:point.getValue(DataType.BodyCompositionType.FAT_FREE))?.let{observations.put(observation("lean_mass",decimal(it.toDouble()),"kg","samsung:lean_mass"))};(point.getValue(DataType.BodyCompositionType.SKELETAL_MUSCLE_MASS)?:point.getValue(DataType.BodyCompositionType.SKELETAL_MUSCLE))?.let{observations.put(observation("skeletal_muscle",decimal(it.toDouble()),"kg","samsung:skeletal_muscle"))};point.getValue(DataType.BodyCompositionType.MUSCLE_MASS)?.let{observations.put(observation("muscle_mass",decimal(it.toDouble()),"kg","samsung:muscle_mass"))};point.getValue(DataType.BodyCompositionType.TOTAL_BODY_WATER)?.let{observations.put(observation("body_water",decimal(it.toDouble()),"kg","samsung:body_water"))};point.getValue(DataType.BodyCompositionType.BASAL_METABOLIC_RATE)?.let{observations.put(observation("bmr",decimal(it.toDouble()),"kcal/day","samsung:bmr"))}
+      if (observations.length() > 0) {
+        val instant = point.startTime ?: return@forEachDual
+        // Adding weight can change the projection without changing the original Samsung record version.
+        add("body", "samsung-body-${point.uid ?: instant.toEpochMilli()}",
+          bodyPayload(instant.atZone(zone).toLocalDate(), instant, zone, observations))
+      }
     }}
 
     suspend fun vital(type:DataType.Readable<HealthDataPoint,ReadDataRequest.DualTimeBuilder<HealthDataPoint>>,prefix:String,values:(HealthDataPoint)->JSONArray){

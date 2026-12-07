@@ -19,6 +19,7 @@ class SamsungSyncFingerprintTest {
     assertEquals(2L, samsungReadDays(now, now - 25, null, "stable"))
     assertEquals(2L, samsungReadDays(now, now - 25, "stable", "stable"))
     assertEquals(30L, samsungReadDays(now, now - 25, "old stable", "stable"))
+    assertEquals(30L, samsungReadDays(now, now - 25, "stable", "stable", projectionChanged = true))
     assertEquals(30L, samsungReadDays(now, 0, null, "stable"))
     assertEquals(8L, samsungReadDays(now, now - 86_400_000L * 6, "stable", "stable"))
   }

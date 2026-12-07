@@ -137,7 +137,8 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
     if (reconciliation is ListenableWorker.Result.Failure) return reconciliation
     needsRetry=reconciliation!=null
 
-    val pendingCommands=dao.readyCommands(accountId,session.subjectId,CaptureLocalSettings.canSync(applicationContext,app,accountId),MAX_COMMANDS_PER_RUN)
+    val pendingCommands=dao.readyCommands(accountId,session.subjectId,CaptureLocalSettings.canSync(applicationContext,app,accountId),
+      MAX_COMMANDS_PER_RUN,includeHealthConnect=HealthConnectSync.selected(app,accountId))
     val handledByBatch=mutableSetOf<String>()
     val batchCandidates=mutableListOf<Pair<PendingCommand,String>>()
     for(command in pendingCommands.filter{it.capability=="health.ingest_raw"}){
@@ -155,6 +156,8 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
 
     for(command in pendingCommands.filterNot{it.commandId in handledByBatch}){
       if(command.capability in CaptureLocalSettings.commands&&!CaptureLocalSettings.canSync(applicationContext,app,accountId))continue
+      val healthConnectCommand=command.capability in setOf("health.ingest_batch","health.set_source_state")
+      if(healthConnectCommand&&!HealthConnectSync.selected(app,accountId))continue
       val body=try{app.queue.commandBody(command)}catch(_:QueueKeyUnavailableException){dao.setCommandState(command.commandId,"blocked","key_unavailable");continue}
       dao.mark(command.commandId,"uploading")
       var connection:HttpURLConnection?=null
@@ -166,7 +169,11 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
           doOutput=true
         }
         connection=activeConnection
-        activeConnection.outputStream.use{if(command.capability in CaptureLocalSettings.commands&&!CaptureLocalSettings.canSync(applicationContext,app,accountId))throw CaptureSyncPaused();it.write(body.toByteArray(StandardCharsets.UTF_8))}
+        activeConnection.outputStream.use{
+          if(command.capability in CaptureLocalSettings.commands&&!CaptureLocalSettings.canSync(applicationContext,app,accountId))throw CaptureSyncPaused()
+          if(healthConnectCommand&&!HealthConnectSync.selected(app,accountId))throw HealthSourceChanged()
+          it.write(body.toByteArray(StandardCharsets.UTF_8))
+        }
         val code=activeConnection.responseCode
         if(code==401){dao.setCommandState(command.commandId,"unknown");app.sessions.revoke(accountId);return Result.failure(workDataOf("reason" to "reauth_required"))}
         if(code in listOf(200,201)){
@@ -189,6 +196,7 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
         val terminal=if(isDeterministicCommandFailure(code))"blocked" else "failed"
         recordRejection(app,command,terminal,code,errorBody)
       }catch(_:CaptureSyncPaused){dao.setCommandState(command.commandId,"pending")
+      }catch(_:HealthSourceChanged){dao.setCommandState(command.commandId,"pending")
       }catch(error:CancellationException){throw error
       }catch(_:QueueKeyUnavailableException){dao.setCommandState(command.commandId,"blocked","key_unavailable")
       }catch(_:Exception){
@@ -197,9 +205,11 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
       }finally{connection?.disconnect()}
     }
     // Also recovers a process death after the atomic receipt commit but before the wake-up.
-    if(HealthConnectSync.enabled()&&dao.healthRound(accountId,session.subjectId)?.progress?.ready==true)HealthConnectScheduler.resume(applicationContext,accountId)
+    val healthConnectSelected=HealthConnectSync.selected(app,accountId)
+    if(healthConnectSelected&&dao.healthRound(accountId,session.subjectId)?.progress?.ready==true)HealthConnectScheduler.resume(applicationContext,accountId)
     val includeCaptures=CaptureLocalSettings.canSync(applicationContext,app,accountId)
-    val remaining=dao.readyCommands(accountId,session.subjectId,includeCaptures,1).size+dao.readyAttachments(accountId,session.subjectId,includeCaptures,1).size
+    val remaining=dao.readyCommands(accountId,session.subjectId,includeCaptures,1,includeHealthConnect=healthConnectSelected).size+
+      dao.readyAttachments(accountId,session.subjectId,includeCaptures,1).size
     val awaitingReceipt=dao.commandsAwaitingReceipt(accountId,session.subjectId,includeCaptures,1).isNotEmpty()
     if(!needsRetry&&(remaining>0||awaitingReceipt))SyncScheduler.schedule(applicationContext,accountId,ensureNext=true)
     Log.i(TAG,"sync finished recovered=$recoveredCommands committed=$committedCommands retry=$needsRetry remaining=$remaining")

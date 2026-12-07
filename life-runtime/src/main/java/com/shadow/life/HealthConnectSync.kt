@@ -50,6 +50,8 @@ object HealthConnectSync {
   fun hasAnySupportedPermission(granted:Set<String>)=granted.any{it in permissions}
   fun enabled()=BuildConfig.HEALTH_CONNECT_ENABLED
   fun available(context:Context)=enabled()&&HealthConnectClient.getSdkStatus(context)==HealthConnectClient.SDK_AVAILABLE
+  fun selected(app:ShadowApp,accountId:String)=enabled() &&
+    !(SamsungHealthBridge.available() && app.deviceSync.samsungConnected(accountId))
 }
 
 object HealthConnectScheduler {
@@ -57,8 +59,8 @@ object HealthConnectScheduler {
   fun schedule(context:Context,accountId:String)=enqueue(context,accountId,UUID.randomUUID().toString())
   fun resume(context:Context,accountId:String)=enqueue(context,accountId,null)
   private fun enqueue(context:Context,accountId:String,startRequestId:String?){
-    if(!HealthConnectSync.enabled()){
-      WorkManager.getInstance(context).cancelUniqueWork(workName(accountId))
+    if(!HealthConnectSync.selected(context.applicationContext as ShadowApp,accountId)){
+      cancel(context,accountId)
       return
     }
     val request=OneTimeWorkRequestBuilder<HealthConnectSyncWorker>()
@@ -67,13 +69,14 @@ object HealthConnectScheduler {
       .build()
     WorkManager.getInstance(context).enqueueUniqueWork(workName(accountId),if(startRequestId==null)ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,request)
   }
+  internal fun cancel(context:Context,accountId:String){WorkManager.getInstance(context).cancelUniqueWork(workName(accountId))}
 }
 
 class HealthConnectSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(context,params){
   override suspend fun doWork():Result=withContext(Dispatchers.IO){
-    if(!HealthConnectSync.enabled())return@withContext Result.success(workDataOf("state" to "disabled"))
     val accountId=inputData.getString("account_id")?:return@withContext Result.failure()
     val app=applicationContext as ShadowApp
+    if(!HealthConnectSync.selected(app,accountId))return@withContext Result.success(workDataOf("state" to "disabled"))
     val fresh=when(val refresh=app.sessions.fresh(accountId,applicationContext)){
       is SessionRefresh.Ready->refresh.value
       SessionRefresh.Retryable->return@withContext Result.retry()
@@ -97,6 +100,7 @@ class HealthConnectSyncWorker(context:Context,params:WorkerParameters):Coroutine
     val source=try{fetchSource(session,fresh.accessToken,instanceKey)}catch(_:Exception){return@withContext Result.retry()}
     if(relevant.isEmpty()){
       if(source?.permissionState!="revoked"||source.fingerprint!=fingerprint){
+        if(!HealthConnectSync.selected(app,accountId))return@withContext Result.success()
         enqueueState(app,session,instanceKey,fingerprint,(source?.syncEpoch?:0)+1,"revoked","Health Connect permission is incomplete")
         SyncScheduler.schedule(applicationContext,accountId,ensureNext=true)
       }
@@ -130,9 +134,10 @@ class HealthConnectSyncWorker(context:Context,params:WorkerParameters):Coroutine
         HealthRoundResult.COMPLETE->"up_to_date"
       }))
     }catch(error:CancellationException){throw error
+    }catch(_:HealthSourceChanged){Result.success()
     }catch(_:HealthScanTooLargeException){Result.failure(workDataOf("reason" to "bootstrap_too_large"))
     }catch(_:SecurityException){
-      if(source?.permissionState!="revoked"){enqueueState(app,session,instanceKey,fingerprint,(source?.syncEpoch?:0)+1,"revoked","Health Connect permission was revoked");SyncScheduler.schedule(applicationContext,accountId,ensureNext=true)}
+      if(HealthConnectSync.selected(app,accountId)&&source?.permissionState!="revoked"){enqueueState(app,session,instanceKey,fingerprint,(source?.syncEpoch?:0)+1,"revoked","Health Connect permission was revoked");SyncScheduler.schedule(applicationContext,accountId,ensureNext=true)}
       Result.failure(workDataOf("reason" to "permissions_revoked"))
     }catch(error:Exception){Result.retry()}
   }
@@ -156,12 +161,15 @@ private class QueuedHealthRoundStore(private val app:ShadowApp,private val sessi
   override suspend fun save(state:HealthRoundState)=dao.saveHealthRound(HealthSyncRoundRow(session.accountId,session.subjectId,state))
   override suspend fun enqueue(command:HealthQueuedCommand,state:HealthRoundState){
     app.database.withTransaction{
+      if(!HealthConnectSync.selected(app,session.accountId))throw HealthSourceChanged()
       app.queue.enqueueCommand(session,command.commandId,command.capability,command.body)
       // A replay already committed locally must not leave a continuation waiting forever.
       save(if(dao.command(command.commandId)?.state=="committed")state.confirmed(command.commandId) else state)
     }
   }
 }
+
+internal class HealthSourceChanged : IllegalStateException()
 
 private data class HealthSpec<T:Record>(val recordClass:KClass<T>,val serverType:String,val encode:(T)->JSONObject){val permission:String=HealthPermission.getReadPermission(recordClass)}
 private data class ServerCursor(val deviceId:String,val recordType:String,val cursor:String?,val state:String)

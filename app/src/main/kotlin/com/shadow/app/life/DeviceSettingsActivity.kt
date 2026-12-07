@@ -49,9 +49,11 @@ import com.shadow.life.ShadowApp
 import com.shadow.life.recoverLocationCheckpoint
 import com.shadow.life.recoverRecordingSegments
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal data class DeviceOwner(val id: String, val generation: Long, val subject: String)
 internal enum class DeviceCapture { Scale, Recording, Location }
@@ -189,7 +191,7 @@ class DeviceSettingsActivity : ComponentActivity() {
                                     if (stop) control(capture, current, true) else start(capture, current)
                                 },
                                 onKey = { key -> saveKey(current, key) },
-                                healthAvailable = HealthConnectSync.enabled(),
+                                healthAvailable = HealthConnectSync.enabled() && !(devices.samsungConnected && SamsungHealthBridge.available()),
                                 onHealth = { scheduleHealth(current, requestMissing = true) },
                                 samsungAvailable = SamsungHealthBridge.available(),
                                 onSamsung = { resume ->
@@ -395,6 +397,10 @@ class DeviceSettingsActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             try {
+                if (!withContext(Dispatchers.IO) { HealthConnectSync.selected(app, current.id) }) {
+                    notice = "当前使用 Samsung Health 同步。"
+                    return@launch
+                }
                 val client = HealthConnectClient.getOrCreate(this@DeviceSettingsActivity)
                 val granted = client.permissionController.getGrantedPermissions()
                 if (!matches(current)) return@launch

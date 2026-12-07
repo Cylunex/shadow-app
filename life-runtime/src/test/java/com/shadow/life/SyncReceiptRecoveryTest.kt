@@ -57,4 +57,22 @@ class SyncReceiptRecoveryTest {
       database.close()
     }
   }
+
+  @Test fun `paused Health Connect uploads do not block Samsung or other writes`() = runBlocking {
+    val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ShadowDatabase::class.java).build()
+    try {
+      val dao = database.commands()
+      dao.enqueue(command.copy(commandId = "batch", capability = "health.ingest_batch", createdAt = 1))
+      dao.enqueue(command.copy(commandId = "source", capability = "health.set_source_state", createdAt = 2))
+      dao.enqueue(command.copy(createdAt = 3))
+      dao.enqueue(command.copy(commandId = "manual", capability = "health.record_measurement", createdAt = 4))
+
+      val samsungOnly = dao.readyCommands("account", "subject", true, 2, includeHealthConnect = false)
+      assertEquals(listOf(command.commandId, "manual"), samsungOnly.map { it.commandId })
+      assertEquals(listOf("batch", "source", command.commandId, "manual"),
+        dao.readyCommands("account", "subject", true, 4).map { it.commandId })
+    } finally {
+      database.close()
+    }
+  }
 }

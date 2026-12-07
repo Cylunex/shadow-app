@@ -24,7 +24,7 @@ data class DeviceSyncStatus(
   val scaleState:String="idle",val scaleMessage:String="尚未开始称重",val scaleUpdatedAt:Long=0,
   val scaleLastWeight:String?=null,val scaleLastModel:String?=null,val scaleMeasuredAt:Long=0,
   val scalePendingWeight:String?=null,val samsungLastReadAt:Long=0,val samsungLastUploadedAt:Long=0,
-  val scaleMeasurementSubject:String?=null,val scaleLastCommandId:String?=null
+  val scaleMeasurementSubject:String?=null,val scaleLastCommandId:String?=null,val samsungConnected:Boolean=false
 ){
   val samsungReading get()=samsungState in setOf("authorizing","syncing")
   val scaleActive get()=scaleState in setOf("starting","scanning","detected","collecting","reading","needs_config","key_mismatch")
@@ -58,7 +58,8 @@ class DeviceSyncStatusStore(context:Context){
       scaleMeasuredAt=values.getLong(key(accountId,"scale_measured_at"),0),
       scalePendingWeight=values.getString(key(accountId,"scale_pending_weight"),null),
       samsungLastReadAt=values.getLong(key(accountId,"samsung_last_read_at"),0),
-      samsungLastUploadedAt=values.getLong(key(accountId,"samsung_last_uploaded_at"),if(state=="committed")updatedAt else 0)
+      samsungLastUploadedAt=values.getLong(key(accountId,"samsung_last_uploaded_at"),if(state=="committed")updatedAt else 0),
+      samsungConnected=samsungConnected(accountId)
     )
   }
   fun observe(accountId:String):Flow<DeviceSyncStatus> = callbackFlow{
@@ -78,6 +79,15 @@ class DeviceSyncStatusStore(context:Context){
   }
   fun recordSamsungUpload(accountId:String){
     writeStatus { putLong(key(accountId,"samsung_last_uploaded_at"),System.currentTimeMillis()) }
+  }
+  internal fun samsungConnected(accountId:String):Boolean = values.getBoolean(key(accountId,"samsung_connected"),
+    values.getLong(key(accountId,"samsung_last_read_at"),0)>0 ||
+      values.getLong(key(accountId,"samsung_last_uploaded_at"),0)>0 || values.getString(key(accountId,"samsung_state"),null)=="committed")
+  internal fun setSamsungConnected(accountId:String,connected:Boolean):Boolean {
+    val preference=key(accountId,"samsung_connected")
+    if(values.contains(preference)&&values.getBoolean(preference,false)==connected)return false
+    check(values.edit().putBoolean(preference,connected).commit()){ "无法保存健康数据来源" }
+    return true
   }
   internal fun samsungProgress(accountId:String)=SamsungReadProgress.decode(values.getString(key(accountId,"samsung_read_progress"),null))
   internal fun saveSamsungProgress(accountId:String,progress:SamsungReadProgress?){
