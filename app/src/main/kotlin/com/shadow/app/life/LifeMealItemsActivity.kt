@@ -91,9 +91,10 @@ class LifeMealItemsActivity : ComponentActivity() {
                         model.mode != null -> key(model.mode) { MealItemsEditor(model,
                             takePhoto={runCatching { camera.launch(model.cameraUri()) }.onFailure{model.cameraUnavailable()}},
                             pickPhoto={gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))}) }
-                        else -> model.details?.let { MealItemsList(it, model::begin, model::preview) { payment ->
-                            model.paymentIntent(this@LifeMealItemsActivity, payment)?.let(openChild)
-                        } }
+                        else -> model.details?.let { MealItemsList(it, model::begin, model::preview,
+                            saveTemplate = { model.templateIntent(this@LifeMealItemsActivity)?.let(openChild) },
+                            openPayment = { payment -> model.paymentIntent(this@LifeMealItemsActivity, payment)?.let(openChild) })
+                        }
                     }
                 }
             }
@@ -103,7 +104,7 @@ class LifeMealItemsActivity : ComponentActivity() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun MealItemsList(data: MealDetails, begin: (MealAction, MealItemData?) -> Unit,
-    preview: suspend (String, Int) -> android.graphics.Bitmap, openPayment: (MealPayment) -> Unit) {
+    preview: suspend (String, Int) -> android.graphics.Bitmap, saveTemplate: () -> Unit, openPayment: (MealPayment) -> Unit) {
     val foods = remember(data.items) { data.items.map { JSONObject(it.input).mealFoodForDisplay() } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
@@ -114,7 +115,10 @@ class LifeMealItemsActivity : ComponentActivity() {
             }
             data.meal.note?.let { Text(it) }
         }
-        item { FilledTonalButton(onClick = { begin(MealAction.AddFood, null) }) { Text("添加菜品") } }
+        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(onClick = { begin(MealAction.AddFood, null) }) { Text("添加菜品") }
+            if (foods.isNotEmpty()) TextButton(onClick = saveTemplate) { Text("存为餐食模板") }
+        } }
         items(data.items.size,key = { data.items[it].id }) { index ->
             val item = data.items[index]
             MealFoodRow(foods[index]) {

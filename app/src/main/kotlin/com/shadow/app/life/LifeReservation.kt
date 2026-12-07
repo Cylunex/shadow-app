@@ -11,6 +11,12 @@ internal val reservationFields = linkedMapOf("origin" to "出发地", "destinati
     "confirmation_code" to "确认码", "seat" to "座位")
 private val localTime = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm")
 private val utcMicros = DateTimeFormatterBuilder().appendInstant(6).toFormatter()
+internal const val VOID_RESERVATION = "travel.void_reservation"
+
+internal fun reservationSupportsForeignFare(capability: JSONObject): Boolean =
+    capability.optJSONObject("input_schema")?.optJSONObject("properties")?.optJSONObject("fare")
+        ?.optJSONArray("anyOf")?.mealRows()?.any { it.optJSONObject("properties")?.has("source_scale") == true } == true
+
 internal data class ReservationRecord(val tripId: String, val tripTitle: String, val zone: ZoneId, val row: JSONObject?, val writableTrip: Boolean) {
     val canEdit get() = writableTrip && (row == null || row.has("confirmation_code") && row.has("seat"))
     fun localStamp(instant: String?): String = instant?.let { Instant.parse(it).atZone(zone).format(localTime) }.orEmpty()
@@ -66,10 +72,18 @@ internal data class ReservationRecord(val tripId: String, val tripTitle: String,
         }
         if (form.optBoolean("hasFare")) {
             val paid = LocalDate.parse(form.getString("fareDate"))
-            val money = LifeMoneyInput(paid,"expense",form.optString("fare"),"CNY").command(zone).input
-            input.put("fare",JSONObject().put("occurred_on",paid.toString()).put("time_zone",zone.id).put("currency","CNY").put("amount",money.getString("amount")))
+            val money = LifeMoneyInput(paid, "expense", form.optString("fare"), form.optString("fareCurrency", "CNY")).command(zone).input
+            money.remove("entry_type")
+            input.put("fare", money)
         }
         return JournalCommand("travel.add_reservation",input.put("trip_id",tripId))
+    }
+    fun voidCommand(reason: String): JournalCommand {
+        require(canEdit && row != null) { "当前预订不可作废。" }
+        val explanation = reason.trim()
+        require(explanation.length in 1..500) { "请填写作废原因，最多 500 字。" }
+        return JournalCommand(VOID_RESERVATION, JSONObject().put("reservation_id", row.getString("id"))
+            .put("expected_revision", row.getInt("revision")).put("reason", explanation))
     }
     fun json() = JSONObject().put("tripId",tripId).put("tripTitle",tripTitle).put("zone",zone.id).put("row",row ?: JSONObject.NULL).put("writableTrip",writableTrip)
     companion object {

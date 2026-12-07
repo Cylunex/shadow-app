@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.takeWhile
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -170,20 +171,43 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
         val t=assistantId(requireNotNull(thread));assistantId(id)
         observer?.cancel();saved["run"]=id
         observer=viewModelScope.launch {
-            var current = run?.takeIf { it.id == id && it.thread == t } ?: AssistantRun(id, t, "running")
+            var current = run?.takeIf { it.id == id && it.thread == t && it.status == "running" } ?: AssistantRun(id, t, "running")
             var sawRunning = current.status == "running" && current.sequence > 0
-            var replayed = false
+            var streaming = runs.firstOrNull { it.getString("id") == id }?.getString("status").let { it == null || it == "running" }
+            fun publish(page: JSONObject) {
+                if (owner != o || saved.get<String>("run") != id) throw CancellationException("Run observation changed")
+                current = current.page(page, o.subjectId)
+                run = current
+                if (current.status == "running") sawRunning = true
+            }
             try {
                 do {
-                    val page=get(o,"/api/runs/$id?after=${current.sequence}&limit=100")
-                    current=current.page(page,o.subjectId)
-                    if(owner!=o || saved.get<String>("run")!=id) return@launch
-                    run=current
-                    if(current.status=="running") sawRunning=true
-                    if(current.status!="running" && !current.more && sawRunning && !replayed) { replayed=true;current=AssistantRun(id,t,"running");continue }
-                    if(!current.more && current.status!="running") { if(sawRunning) history(o,null);break }
-                    if(!current.more) delay(1250)
+                    if (streaming) {
+                        try {
+                            assistantRunPages(app, o, id, current.sequence).takeWhile {
+                                publish(it)
+                                current.more || current.status == "running"
+                            }.collect {}
+                        } catch (failure: LifeHttpFailure) {
+                            if (failure.status !in listOf(404, 408, 429, 502, 503, 504)) throw failure
+                            streaming = false
+                            continue
+                        } catch (_: LifeConnectionUnavailable) {
+                            streaming = false
+                            continue
+                        }
+                    } else publish(get(o,"/api/runs/$id?after=${current.sequence}&limit=100"))
+                    if (!current.more && current.status != "running") break
+                    if (!current.more) delay(if (streaming) 250 else 1250)
                 } while(isActive)
+                if (sawRunning && current.status != "running") {
+                    // Replay through the authorized read path to revalidate any results accumulated before completion.
+                    var replay = AssistantRun(id, t, "running")
+                    do { replay = replay.page(get(o,"/api/runs/$id?after=${replay.sequence}&limit=100"), o.subjectId) } while (replay.more)
+                    if (owner != o || saved.get<String>("run") != id) return@launch
+                    run = replay
+                    history(o,null)
+                }
             } catch(c:CancellationException){throw c}
             catch(e:Exception){ if(still(o))error=issue(e) else owner=null }
         }

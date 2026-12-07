@@ -78,6 +78,27 @@ class LifeReservationTest {
         assertThrows(IllegalStateException::class.java) { ReservationRecord.read("trip_wrong_trip",id,data,"owner") }
         assertThrows(IllegalStateException::class.java) { ReservationRecord.read(trip,"reservation_wrong_row",data,"owner") }
     }
+    @Test fun foreignFarePreservesScaleAndVoidingTargetsOnlyTheReservationRevision() {
+        val data = response("owner")
+        val create = ReservationRecord.read(trip, null, data, "owner")
+        val form = create.form().put("title", "住宿").put("reservation_type", "hotel").put("hasFare", true)
+            .put("fareCurrency", "kwd").put("fare", "18.120").put("fareDate", "2026-10-20")
+        val fare = create.command(form).input.getJSONObject("fare")
+        assertEquals("KWD", fare.getString("currency"))
+        assertEquals("18.120", fare.getString("amount"))
+        assertEquals(3, fare.getInt("source_scale"))
+        assertFalse(fare.has("entry_type"))
+        val capability = JSONObject("""{"input_schema":{"properties":{"fare":{"anyOf":[{"properties":{}},{"properties":{"source_scale":{}}}]}}}}""")
+        assertTrue(reservationSupportsForeignFare(capability))
+        assertFalse(reservationSupportsForeignFare(JSONObject()))
+        val record = ReservationRecord.read(trip, id, data, "owner")
+        val voided = record.voidCommand(" 重复录入 ")
+        assertEquals(VOID_RESERVATION, voided.capability)
+        assertEquals(setOf("reservation_id", "expected_revision", "reason"), voided.input.keys().asSequence().toSet())
+        assertEquals(2, voided.input.getInt("expected_revision"))
+        assertEquals("重复录入", voided.input.getString("reason"))
+        assertThrows(IllegalArgumentException::class.java) { record.voidCommand(" ") }
+    }
     private fun awaitText(value: String) {
         val deadline = System.nanoTime() + 9_000_000_000L
         do {
@@ -135,7 +156,7 @@ class LifeReservationTest {
                 assertEquals("05A",input.getString("seat"))
                 assertEquals(owner.subjectId,row.subjectId)
                 cancelled.set(true)
-                val receipt = JSONObject().put("capability","travel.correct_reservation").put("command_id",row.commandId)
+                val receipt = JSONObject().put("protocol","shadow.execution-result").put("capability","travel.correct_reservation").put("command_id",row.commandId)
                     .put("status","committed").put("actual_values",JSONObject().put("reservation_id",id).put("revision",3))
                     .put("resources",JSONArray().put(JSONObject().put("type","reservation").put("id",id).put("revision",3)))
                 runBlocking { app.queue.commit(row,receipt.toString()) }

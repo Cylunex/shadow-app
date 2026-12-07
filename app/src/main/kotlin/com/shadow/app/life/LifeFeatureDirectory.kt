@@ -14,6 +14,7 @@ internal fun lifeFeatures(groups:List<PersonalGroup>):List<LifeFeature> = buildL
         add(LifeFeature(group,title,words,key,route))
     }
     addPage("饮食","记录一餐","餐食 餐照 早饭 午饭 午餐 晚餐 菜品 营养","meal"){c,s,d->LifeMealItemsActivity.intent(c,s.accountId,s.subjectId,s.generation,d)}
+    addPage("饮食","餐食模板","常吃 复用 早餐 午餐 晚餐","meal-templates"){c,s,d->LifeMealTemplatesActivity.intent(c,s,d)}
     for((key,label) in insightTabs) addPage("健康与饮食",label,when(key){
         "body"->"参考范围 体成分 骨骼肌 心率 血氧 温度 血糖 指标 曲线"
         "sleep"->"小睡 效率 深睡 入睡时间 阶段";"activity"->"步数 时长 能量 活动趋势"
@@ -50,7 +51,7 @@ internal fun lifeFeatures(groups:List<PersonalGroup>):List<LifeFeature> = buildL
     for((page,label) in assistantSections)addPage("生活助手",label,"助手 对话 AI","assistant/$page"){c,s,_->LifeAssistantActivity.intent(c,s,page)}
     for((tab,label) in captureFeatureTabs)addPage("采集",label,if(tab=="sources")"采集来源 摇一摇 同花顺 支付宝 投资 设备 权限" else "采集 录音 原件 订单 规则","capture/$tab"){c,s,d->LifeCaptureActivity.intent(c,s,date=d).putExtra("featureTab",tab)}
     for(section in LifeCollection.entries)addPage("浏览",section.title,section.description,"browse/${section.name}"){c,s,d->LifeCollectionsActivity.intent(c,s.accountId,s.subjectId,section,date=d)}
-    for(type in DailyEntry.entries.filter{it!=DailyEntry.RecipeMeal})addPage("快速记录",type.label,type.capability,"entry/${type.name}"){c,s,d->
+    for(type in DailyEntry.entries.filter{it !in setOf(DailyEntry.RecipeMeal, DailyEntry.TemplateMeal)})addPage("快速记录",type.label,type.capability,"entry/${type.name}"){c,s,d->
         if(type==DailyEntry.Refund)LifeCollectionsActivity.intent(c,s.accountId,s.subjectId,LifeCollection.Money,true,d)
         else LifeDailyEntryActivity.intent(c,s,type,date=d)
     }

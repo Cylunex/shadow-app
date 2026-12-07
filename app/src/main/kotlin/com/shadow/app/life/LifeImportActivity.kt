@@ -127,6 +127,9 @@ class LifeImportActivity : ComponentActivity() {
                                 m.candidateId != null && b != null -> {
                                     val row = b.exact(m.candidateId)
                                     item { ImportCandidatePage(m,b,row,::ledger,{ id -> m.findCandidate(id) { parent -> target(parent,id) } }) }
+                                    row.raw.optJSONObject("source_proposed")?.importText("counterparty")?.takeIf { it.length <= 200 }?.let { merchant -> item {
+                                        TextButton(onClick = { child(LifeImportRulesActivity.intent(host, owner, merchant)) }) { Text("查看该商户的导入规则") }
+                                    } }
                                     item { LifeRecordDiscussion(host,owner,ResourceRef("life.import_candidate",row.id,parentId=b.id)) }
                                 }
                                 m.batchId != null && b != null -> {
@@ -143,6 +146,7 @@ class LifeImportActivity : ComponentActivity() {
                                             LifeSectionTitle("账单处理")
                                             Button(onClick = { creating = true }, enabled = !m.busy) { Text("选择账单并导入") }
                                             OutlinedButton(onClick = { monthly = true }) { Text("按月核对账单") }
+                                            OutlinedButton(onClick = { child(LifeImportRulesActivity.intent(host, owner)) }) { Text("管理导入规则") }
                                         }
                                     }
                                     item { LifeSectionTitle("导入历史") }

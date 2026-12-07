@@ -102,7 +102,7 @@ class LifeDailyWorkflowTest {
 
     @Test fun aMealFromARecipeKeepsTheChosenRevisionDateAndActualShare() {
         val date = java.time.LocalDate.parse("2026-11-30")
-        val draft = DailyEntryInput(date,"Asia/Shanghai",amount="25",choice="lunch",recipeRevision=3)
+        val draft = DailyEntryInput(date,"Asia/Shanghai",amount="25",choice="lunch",mealSourceRevision=3)
         val recorded = draft.command(DailyEntry.RecipeMeal,"recipe_lunch",null)
         assertEquals("life.record_meal_from_recipe",recorded.capability)
         assertEquals("0.25",recorded.input.getString("consumed_fraction"))
@@ -115,4 +115,35 @@ class LifeDailyWorkflowTest {
         }
     }
 
+    @Test fun aMealTemplateKeepsFoodEvidenceAndUsesTheRevisionThatWasShown() {
+        val food = JSONObject().put("name", "燕麦").put("amount_g", "70").put("consumed_fraction", "0.5")
+            .put("estimate", true).put("evidence_note", "按份量估算").put("provenance", "estimated")
+            .put("id", "intake_original").put("payment", "8.00")
+        val template = MealTemplate("template_oats", 2, "早饭", listOf(food))
+        val saved = saveMealTemplate(" 常吃燕麦 ", template.foods, template).input
+        val copy = saved.getJSONArray("items").getJSONObject(0)
+        assertEquals("0.5", copy.getString("consumed_fraction"))
+        assertEquals("按份量估算", copy.getString("evidence_note"))
+        assertFalse(copy.has("id"))
+        assertFalse(copy.has("payment"))
+        assertEquals(2, saved.getInt("expected_revision"))
+        val entry = DailyEntryInput(date, "Asia/Shanghai", choice = "breakfast", mealSourceRevision = template.revision)
+            .command(DailyEntry.TemplateMeal, template.id, null).input
+        assertEquals(template.id, entry.getString("template_id"))
+        assertEquals(2, entry.getInt("expected_template_revision"))
+        assertEquals("breakfast", entry.getString("meal_type"))
+        assertFalse(entry.has("payment"))
+    }
+
+    @Test fun editingAnImportRuleKeepsTheSourceMatchAndVersionSeparateFromTheReplacement() {
+        val base = JSONObject().put("id", "import_rule_fixture").put("match_value", " 原始商户 ").put("revision", 3)
+        val fields = JSONObject().put("counterparty", " 自定义商户 ").put("payment_method", "alipay").put("enabled", false)
+        val input = importRuleCommand("原始商户", fields, base).input
+        assertEquals("原始商户", input.getString("match_value"))
+        assertEquals("自定义商户", input.getJSONObject("replacements").getString("counterparty"))
+        assertEquals("alipay", input.getJSONObject("replacements").getString("payment_method"))
+        assertEquals(3, input.getInt("expected_revision"))
+        assertEquals("disabled", input.getString("state"))
+        assertThrows(IllegalStateException::class.java) { importRuleCommand("另一商户", fields, base) }
+    }
 }

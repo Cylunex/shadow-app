@@ -50,6 +50,17 @@ class LifeAssistantTest {
         val fake=result().put("resources",JSONArray().put(JSONObject().put("type","money_entry").put("id","money_other").put("revision",1)))
         assertFalse(good.operations.single().matches(AssistantOperation.read(fake)))
     }
+    @Test fun streamedPagesSkipHeartbeatAndUseOnlyCompleteFramesWithMatchingCursor() {
+        val item = page(committed())
+        val body = "event: keepalive\r\ndata: {}\r\n\r\nevent: run.page\r\nid: 1\r\ndata: $item\r\n\r\nevent: run.page\nid: 2\ndata: {"
+        val pages = mutableListOf<JSONObject>()
+        body.byteInputStream().readRunPages { pages.add(it) }
+        assertEquals(1, pages.size)
+        assertEquals("money_example", AssistantRun(r,t,"running").page(pages.single(),sub).operations.single().targets().single().id)
+        assertThrows(IllegalStateException::class.java) {
+            "event: run.page\nid: 3\ndata: $item\n\n".byteInputStream().readRunPages {}
+        }
+    }
     @Test fun foundationEditsRetainEvidenceAndProtectLeaseRevisionAndLearning(){
         val base=assistantForm("tasks",null,"checkpoint_key").put("title","本周复盘").put("object_refs",JSONArray().put(JSONObject().put("kind","meal").put("id","meal_example").put("revision",3)))
             .put("id","agent_task_example").put("revision",4)

@@ -6,7 +6,13 @@ import com.shadow.life.ShadowApp
 import com.shadow.life.fresh
 import java.net.HttpURLConnection
 import java.net.URL
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.trySendBlocking
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -40,4 +46,56 @@ internal suspend fun assistantPost(app: ShadowApp,o: ProductSession,path: String
         app.checkLifeAccount(o)
         value
     } finally { c.disconnect() }
+}
+
+internal fun assistantRunPages(app: ShadowApp, owner: ProductSession, runId: String, after: Int) = callbackFlow {
+    var received = false
+    readLifeApi(app, owner, "/api/runs/${assistantId(runId)}/stream?after=$after&limit=100", readTimeoutMillis = 8_000) { input ->
+        input.readRunPages(checkActive = { coroutineContext.ensureActive() }) { page ->
+            app.checkLifeAccount(owner)
+            received = true
+            trySendBlocking(page).getOrThrow()
+        }
+    }
+    if (!received) throw LifeConnectionUnavailable("服务端未返回运行进度。")
+    close()
+}.buffer(1)
+
+internal fun InputStream.readRunPages(checkActive: () -> Unit = {}, page: (JSONObject) -> Unit) {
+    val reader = buffered()
+    val line = ByteArrayOutputStream()
+    var name: String? = null
+    var id: Int? = null
+    var payload: String? = null
+    val maxFrameBytes = 12 * 1024 * 1024
+    while (true) {
+        val byte = reader.read()
+        if (byte == -1) break
+        if (byte != 10) {
+            check(line.size() < maxFrameBytes) { "运行事件超出读取范围。" }
+            line.write(byte)
+            continue
+        }
+        val field = line.toString(Charsets.UTF_8.name()).removeSuffix("\r")
+        line.reset()
+        when {
+            field.isEmpty() -> {
+                checkActive()
+                if (name == "run.page") {
+                    val result = JSONObject(requireNotNull(payload))
+                    check(id == result.getInt("next_after")) { "运行事件与续读位置不一致。" }
+                    page(result)
+                }
+                name = null
+                id = null
+                payload = null
+            }
+            field.startsWith("event:") -> name = field.substringAfter(':').trim()
+            field.startsWith("id:") -> id = field.substringAfter(':').trim().toIntOrNull()
+            field.startsWith("data:") -> {
+                check(payload == null) { "运行事件包含重复内容。" }
+                payload = field.substringAfter(':').removePrefix(" ")
+            }
+        }
+    }
 }

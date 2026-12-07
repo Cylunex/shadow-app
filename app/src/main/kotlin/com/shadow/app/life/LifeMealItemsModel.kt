@@ -55,6 +55,11 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
     fun paymentIntent(context: android.content.Context, payment: MealPayment): android.content.Intent? = owner?.let {
         LifeDayDetailActivity.intent(context, it, DayRecordTarget("money", "money_entry", payment.recordId, null))
     }
+    fun templateIntent(context: android.content.Context): android.content.Intent? {
+        val account = owner ?: return null
+        val source = details?.meal ?: return null
+        return LifeMealTemplatesActivity.intent(context, account, source.date, source.id)
+    }
 
     private fun newId() = journalCommandId(UUID.randomUUID().toString()).also { saved["command"] = it }
     private fun initialDraft(): JSONObject {

@@ -37,12 +37,21 @@ internal class ReservationModel(application: Application, private val saved: Sav
         private set
     var verified by mutableStateOf(false)
         private set
+    var foreignFare by mutableStateOf(false)
+        private set
+    val voiding get() = draft?.has("voidReason") == true
     private fun nextId() = journalCommandId(UUID.randomUUID().toString()).also { saved["command"] = it }
     private fun rememberDraft(value: JSONObject) { draft = value; saved["draft"] = value.toString(); error = null }
     fun change(key: String, value: Any) { draft?.let { rememberDraft(JSONObject(it.toString()).put(key,value)) } }
-    private suspend fun read(account: ProductSession,id: String?): ReservationRecord {
+    private suspend fun read(account: ProductSession,id: String?, absent: String? = null): ReservationRecord {
         id?.let(::mealIdValue)
-        return readLifeApi(app,account,"/api/travel/trips/${mealIdValue(tripId)}") { ReservationRecord.read(tripId,id,it.readLifeJson(),account.subjectId) }
+        return readLifeApi(app,account,"/api/travel/trips/${mealIdValue(tripId)}") {
+            val data = it.readLifeJson()
+            if (absent != null) check(data.getJSONArray("reservations").mealRows().none { row -> row.getString("id") == absent }) {
+                "旅程仍显示此预订，请重新读取。"
+            }
+            ReservationRecord.read(tripId,id,data,account.subjectId)
+        }
     }
 
     fun resume() {
@@ -70,6 +79,11 @@ internal class ReservationModel(application: Application, private val saved: Sav
                     record = data
                     if (data.row == null && data.canEdit) edit(false) else ready = true
                 }
+                if (initialId == null) {
+                    foreignFare = try {
+                        readLifeApi(app, account, "/api/capabilities/travel.add_reservation") { reservationSupportsForeignFare(it.readLifeJson()) }
+                    } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { false }
+                }
             } catch (cancel: CancellationException) { throw cancel }
             catch (failure: Exception) { error = displayError(failure) }
         }
@@ -87,12 +101,12 @@ internal class ReservationModel(application: Application, private val saved: Sav
         saved.remove<String>("base")
     }
 
-    fun edit(cancelled: Boolean) {
+    fun edit(cancelled: Boolean, forVoid: Boolean = false) {
         val account = owner ?: return
         val current = record ?: return
-        if (!current.canEdit) return
+        if (!current.canEdit || (forVoid && current.row == null)) return
         saved["base"] = current.json().toString()
-        val value = current.form()
+        val value = if (forVoid) JSONObject().put("voidReason","") else current.form()
         saved["initialDraft"] = value.toString()
         if (cancelled) value.put("state","cancelled")
         rememberDraft(value)
@@ -119,9 +133,11 @@ internal class ReservationModel(application: Application, private val saved: Sav
         if (!ready || busy || receipt != null) return
         val payload = try {
             val candidate = requireNotNull(draft)
-            val proposed = current.command(candidate)
-            require(current.row == null || proposed.input.toString() != current.command(current.form()).input.toString()) { "预订内容没有变化。" }
-            proposed
+            if (voiding) current.voidCommand(candidate.getString("voidReason")) else {
+                val proposed = current.command(candidate)
+                require(current.row == null || proposed.input.toString() != current.command(current.form()).input.toString()) { "预订内容没有变化。" }
+                proposed
+            }
         } catch (invalid: Exception) { error = (invalid as? IllegalArgumentException)?.message ?: "请核对预订信息。"; return }
         busy = true
         error = null
@@ -149,27 +165,27 @@ internal class ReservationModel(application: Application, private val saved: Sav
             try {
                 error = null
                 val base = ReservationRecord.restore(requireNotNull(saved.get<String>("base")))
-                val expectedCapability = if (base.row == null) "travel.add_reservation" else "travel.correct_reservation"
-                val verifiedResource = withContext(Dispatchers.IO) {
-                    app.checkLifeAccount(account)
-                    val row = app.database.commands().command(idempotencyKey)
-                    check(row != null && row.accountId == account.accountId && row.subjectId == account.subjectId &&
-                        row.state == "committed" && row.capability == expectedCapability)
-                    val data = JSONObject(app.queue.receiptBody(row))
-                    check(data.getString("command_id") == idempotencyKey && data.getString("status") == "committed" &&
-                        data.getString("capability") == expectedCapability)
-                    val resource = data.getJSONArray("resources").mealRows().single { it.optString("type") == "reservation" }
-                    val resourceId = resource.getString("id")
-                    val resourceRevision = resource.getInt("revision")
-                    check(data.getJSONObject("actual_values").getString("reservation_id") == resourceId && resourceRevision > 0)
-                    resourceId to resourceRevision
+                val wasVoid = voiding
+                val expectedCapability = when {
+                    wasVoid -> VOID_RESERVATION
+                    base.row == null -> "travel.add_reservation"
+                    else -> "travel.correct_reservation"
                 }
-                val (id, revision) = verifiedResource
+                val data = store.committedReceipt(account, idempotencyKey, expectedCapability)
+                val resource = data.getJSONArray("resources").mealRows().single { it.optString("type") == "reservation" }
+                val id = resource.getString("id")
+                val revision = resource.getInt("revision")
+                val actual = data.getJSONObject("actual_values")
+                check(actual.getString("reservation_id") == id && revision > 0)
                 check(base.row == null || (base.row.getString("id") == id && revision > base.row.getInt("revision")))
-                val confirmed = read(account,id)
-                check(confirmed.row != null && confirmed.row.getInt("revision") >= revision) { "最新预订版本暂未可见，请重新读取。" }
+                val confirmed = if (wasVoid) {
+                    check(actual.getString("state") == "voided" && actual.getInt("revision") == revision)
+                    read(account, null, absent = id)
+                } else read(account,id).also {
+                    check(it.row != null && it.row.getInt("revision") >= revision) { "最新预订版本暂未可见，请重新读取。" }
+                }
                 if (owner.matchesInboxOwner(account) && command == idempotencyKey) {
-                    record = confirmed
+                    if (!wasVoid) record = confirmed
                     verified = true
                 }
             } catch (cancel: CancellationException) { throw cancel }
@@ -179,6 +195,7 @@ internal class ReservationModel(application: Application, private val saved: Sav
     fun reloadForEdit() {
         val account = owner ?: return
         val selected = record?.row?.getString("id") ?: initialId
+        val forVoid = voiding
         ready = false
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
@@ -187,7 +204,7 @@ internal class ReservationModel(application: Application, private val saved: Sav
                 record = latest
                 ready = true
                 if (latest.canEdit) {
-                    edit(false)
+                    edit(false, forVoid = forVoid)
                 } else {
                     statusJob?.cancel()
                     saved.remove<String>("draft")

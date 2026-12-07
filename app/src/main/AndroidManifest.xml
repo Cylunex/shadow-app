@@ -41,6 +41,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".life.LifeMealItemsActivity" android:windowSoftInputMode="adjustResize" android:exported="false" />
+        <activity android:name=".life.LifeMealTemplatesActivity" android:windowSoftInputMode="adjustResize" android:exported="false" />
         <activity android:name=".life.LifeCaptureActivity" android:windowSoftInputMode="adjustResize" android:exported="false" />
         <activity android:name=".life.LifeFinanceActivity" android:windowSoftInputMode="adjustResize" android:exported="false" />
         <activity android:name=".life.LifeAssistantActivity" android:windowSoftInputMode="adjustResize" android:exported="false" />
@@ -52,6 +53,7 @@
         <activity android:name=".life.LifeRecordVoidActivity" android:windowSoftInputMode="adjustResize" android:exported="false" />
         <activity android:name=".life.LifePersonalActivity" android:windowSoftInputMode="adjustResize" android:exported="false" />
         <activity android:name=".life.LifeImportActivity" android:windowSoftInputMode="adjustResize" android:exported="false" />
+        <activity android:name=".life.LifeImportRulesActivity" android:windowSoftInputMode="adjustResize" android:exported="false" />
         <activity android:name=".life.LifeTravelActivity" android:windowSoftInputMode="adjustResize" android:exported="false" />
         <activity android:name=".life.LifeReviewActivity" android:windowSoftInputMode="adjustResize" android:exported="false" />
         <activity android:name=".life.LifeKitchenActivity" android:windowSoftInputMode="adjustResize" android:exported="false" />

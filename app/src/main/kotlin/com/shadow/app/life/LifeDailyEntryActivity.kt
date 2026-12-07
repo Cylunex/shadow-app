@@ -70,6 +70,10 @@ class LifeDailyEntryActivity : ComponentActivity() {
                 .putExtra("recipeRevision", revision).putExtra("recipeTitle", title)
         }
 
+        internal fun templateIntent(context: Context, owner: ProductSession, template: MealTemplate, date: LocalDate): Intent =
+            intent(context, owner, DailyEntry.TemplateMeal, template.id, date = date)
+                .putExtra("recipeRevision", template.revision).putExtra("recipeTitle", template.name)
+
         internal fun intent(context: Context, owner: ProductSession, form: DailyEntry, parent: String? = null,
                             currency: String? = null, zone: String? = null, date: LocalDate? = null, visitPlaceTitle: String? = null): Intent {
             form.checkOrigin(parent, currency)
@@ -155,7 +159,9 @@ class LifeDailyEntryActivity : ComponentActivity() {
     var note by rememberSaveable { mutableStateOf("") }
     var lines by rememberSaveable { mutableStateOf("") }
     var amount by rememberSaveable { mutableStateOf(if (form == DailyEntry.RecipeMeal) "100" else "") }
-    var choice by rememberSaveable { mutableStateOf(if (form == DailyEntry.RecipeMeal) "lunch" else "offline_purchase") }
+    val usesMealSource = form == DailyEntry.RecipeMeal || form == DailyEntry.TemplateMeal
+    val initialChoice = if (usesMealSource) "lunch" else "offline_purchase"
+    var choice by rememberSaveable { mutableStateOf(initialChoice) }
     var minutes by rememberSaveable { mutableStateOf("") }
     var url by rememberSaveable { mutableStateOf("") }
     var metric by rememberSaveable { mutableStateOf("heart_rate") }
@@ -167,7 +173,6 @@ class LifeDailyEntryActivity : ComponentActivity() {
     val receipt = draft.receipt
     val initialName = if (form == DailyEntry.Visit) visitPlaceTitle else ""
     val initialAmount = if (form == DailyEntry.RecipeMeal) "100" else ""
-    val initialChoice = if (form == DailyEntry.RecipeMeal) "lunch" else "offline_purchase"
     val dirty = receipt == null && (zone != (originZone ?: ZoneId.systemDefault().id) || date != initialDate ||
         end != initialDate || name != initialName || note.isNotEmpty() || lines.isNotEmpty() || amount != initialAmount ||
         choice != initialChoice || minutes.isNotEmpty() || url.isNotEmpty() || metric != "heart_rate" || unit.isNotEmpty() || distance.isNotEmpty())
@@ -191,6 +196,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                 Text(receipt.message)
                 when {
                     receipt.conflict && form == DailyEntry.RecipeMeal -> TextButton(onClick = onBack) { Text("返回食谱，核对最新版本") }
+                    receipt.conflict && form == DailyEntry.TemplateMeal -> TextButton(onClick = onBack) { Text("返回餐食模板，核对最新版本") }
                     receipt.canCorrect || receipt.conflict -> TextButton(onClick = {
                         draft.draftId = journalCommandId(UUID.randomUUID().toString())
                         draft.observe(owner, store)
@@ -220,7 +226,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                     JournalDateSelector(LocalDate.parse(end), { end = it.toString() }, step = false)
                     DailyField("旅程时区", zone, { zone = it }, next = true)
                 }
-                if (form == DailyEntry.RecipeMeal) {
+                if (usesMealSource) {
                     item { Text(recipeTitle, style = MaterialTheme.typography.titleLarge) }
                     item {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -229,9 +235,9 @@ class LifeDailyEntryActivity : ComponentActivity() {
                             }
                         }
                     }
-                    item { DailyField("吃了整份食谱的百分之几（%）", amount, { amount = it }, KeyboardType.Decimal, next = true) }
+                    if (form == DailyEntry.RecipeMeal) item { DailyField("吃了整份食谱的百分之几（%）", amount, { amount = it }, KeyboardType.Decimal, next = true) }
                 }
-                if (form !in setOf(DailyEntry.Purchase, DailyEntry.Refund, DailyEntry.Measurement, DailyEntry.RecipeMeal)) item {
+                if (!usesMealSource && form !in setOf(DailyEntry.Purchase, DailyEntry.Refund, DailyEntry.Measurement)) item {
                     DailyField(when (form) {
                         DailyEntry.Workout -> "训练名称"
                         DailyEntry.Trip -> "旅程名称"

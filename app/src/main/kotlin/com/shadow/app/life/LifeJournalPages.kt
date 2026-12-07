@@ -158,7 +158,7 @@ private fun Double.weightText() = NumberFormat.getNumberInstance().apply {
                 Box {
                     TextButton(onClick = { expanded = true }) { Text("更多饮食功能") }
                     DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-                        for (action in listOf(LifeQuickAction.Kitchen, LifeQuickAction.Dining)) {
+                        for (action in listOf(LifeQuickAction.MealTemplates, LifeQuickAction.Kitchen, LifeQuickAction.Dining)) {
                             DropdownMenuItem(text = { Text(action.title) }, onClick = { expanded = false; onQuick(action) })
                         }
                     }

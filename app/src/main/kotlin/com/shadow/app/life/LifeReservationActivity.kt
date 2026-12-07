@@ -80,12 +80,17 @@ class LifeReservationActivity : ComponentActivity() {
                             Text(receipt.message)
                             when {
                                 receipt.conflict || receipt.canCorrect -> OutlinedButton(onClick = model::reloadForEdit) { Text("读取最新版本并重新编辑") }
-                                receipt.status == JournalStatus.COMMITTED && !model.verified -> TextButton(onClick = model::verifyCommitted) { Text("读取已保存预订") }
+                                receipt.status == JournalStatus.COMMITTED && !model.verified -> TextButton(onClick = model::verifyCommitted) { Text("重新核对预订") }
                                 receipt.status != JournalStatus.COMMITTED -> TextButton(enabled = !model.busy,onClick = model::retry) { Text("按原记录重试") }
                             }
                         }
                         val row = current.row
-                        if ((model.draft == null || model.verified) && row != null) {
+                        if (model.verified && model.voiding) {
+                            item {
+                                Text("预订已作废", style = MaterialTheme.typography.titleLarge)
+                                Button(onClick = ::finish) { Text("返回旅程") }
+                            }
+                        } else if ((model.draft == null || model.verified) && row != null) {
                             item {
                                 ShadowCard(padding = 16.dp) {
                                     Text(listOfNotNull(reservationKinds[row.mealText("reservation_type")], reservationStates[row.mealText("state")],
@@ -118,6 +123,7 @@ class LifeReservationActivity : ComponentActivity() {
                                     if (current.canEdit) {
                                         FilledTonalButton(onClick = { model.edit(false) }) { Text("修改预订") }
                                         if (row.optString("state") != "cancelled") TextButton(onClick = { model.edit(true) }) { Text("登记取消") }
+                                        TextButton(onClick = { model.edit(false, forVoid = true) }) { Text("作废误录") }
                                     }
                                     val ref = DayRecordTarget("travel","reservation",row.getString("id"),current.tripId).cardRef()
                                     if (ref != null) LifeRecordDiscussion(this@LifeReservationActivity,account,ref)
@@ -125,6 +131,14 @@ class LifeReservationActivity : ComponentActivity() {
                             }
                         } else if (row == null && !current.canEdit) {
                             item { Text("你在这个旅程中只有查看权限。") }
+                        } else if (model.voiding && receipt == null) {
+                            val form = requireNotNull(model.draft)
+                            item {
+                                Text("作废 ${row?.getString("title").orEmpty()}", style = MaterialTheme.typography.titleLarge)
+                                Text("这条误录将从旅程中移除。已关联的付款仍保留在账本。")
+                            }
+                            item { ReservationText("作废原因", form, "voidReason", !model.busy) { model.change("voidReason", it.take(500)) } }
+                            item { Button(onClick = model::save, enabled = !model.busy && form.optString("voidReason").isNotBlank()) { Text("确认作废") } }
                         } else if (receipt == null) {
                             val form = model.draft
                             if (form != null) {
@@ -145,7 +159,11 @@ class LifeReservationActivity : ComponentActivity() {
                                 if (row == null) {
                                     item { ShadowCheckRow("同时记录已实际支付的票价", form.optBoolean("hasFare"), { model.change("hasFare", it) }, enabled = active) }
                                     if (form.optBoolean("hasFare")) {
-                                        item { ReservationText("实付金额（元）",form,"fare",active,true) { model.change("fare",it) } }
+                                        if (model.foreignFare || form.has("fareCurrency")) item {
+                                            ShadowTextField(form.optString("fareCurrency", "CNY"), { model.change("fareCurrency", it.take(3)) },
+                                                Modifier.fillMaxWidth(), enabled = active, singleLine = true, label = { Text("实付币种（如 CNY、USD、JPY）") })
+                                        }
+                                        item { ReservationText("实付金额",form,"fare",active,true) { model.change("fare",it) } }
                                         item {
                                             Text("实际付款日期")
                                             JournalDateSelector(LocalDate.parse(form.getString("fareDate")),{model.change("fareDate",it.toString())},step=false)

@@ -27,7 +27,8 @@ internal class LifeHttpFailure(val status:Int, message:String):IllegalStateExcep
 
 internal suspend fun <T> readLifeApi(
     app: ShadowApp, session: ProductSession, path: String, body: JSONObject? = null,
-    onHeaders: ((length: Long, etag: String?) -> Unit)? = null, read: (InputStream) -> T
+    onHeaders: ((length: Long, etag: String?) -> Unit)? = null, readTimeoutMillis: Int = 30_000,
+    read: (InputStream) -> T
 ): T = withContext(Dispatchers.IO) {
     require(path.startsWith("/api/"))
     app.checkLifeAccount(session)
@@ -44,7 +45,7 @@ internal suspend fun <T> readLifeApi(
     try {
         connection.instanceFollowRedirects = false
         connection.connectTimeout = 10_000
-        connection.readTimeout = 30_000
+        connection.readTimeout = readTimeoutMillis
         connection.setRequestProperty("Authorization", "Bearer ${fresh.accessToken}")
         if (body != null) {
             val bytes = body.toString().toByteArray(Charsets.UTF_8)

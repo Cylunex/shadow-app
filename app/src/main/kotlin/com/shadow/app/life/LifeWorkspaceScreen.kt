@@ -37,7 +37,7 @@ internal enum class LifeWorkspacePage(val title: String) {
 internal enum class LifeQuickAction(val title: String) {
     Directory("关联项目"), Finance("消费规划"), Assistant("生活助手"), Capture("采集与归档"), Dining("食堂与饮食偏好"),
     Personal("个人记录"), Import("账单导入"), Travel("旅行地图"), Review("复盘与健康档案"),
-    Training("训练计划"), AfterSale("购买售后"), Kitchen("厨房"),
+    Training("训练计划"), AfterSale("购买售后"), Kitchen("厨房"), MealTemplates("餐食模板"),
     Money("记收支"), Purchase("记购买"), Refund("选支出记退款"), Workout("记训练"),
     Trip("新建旅程"), Visit("记录到访"), Measurement("记健康指标"), Library("收存资料"), Item("新建物品"), Project("新建项目")
 }

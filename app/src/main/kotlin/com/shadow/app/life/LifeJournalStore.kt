@@ -107,6 +107,18 @@ internal class AndroidLifeJournalStore(private val application: Application) : L
         target
     }
 
+    suspend fun committedReceipt(owner: ProductSession, id: String, capability: String): JSONObject = withContext(Dispatchers.IO) {
+        app.checkLifeAccount(owner)
+        val row = app.database.commands().command(id)
+        check(row != null && row.accountId == owner.accountId && row.subjectId == owner.subjectId &&
+            row.state == "committed" && row.capability == capability) { "暂未读到已提交的回执。" }
+        val receipt = JSONObject(app.queue.receiptBody(row))
+        check(receipt.optString("protocol") == "shadow.execution-result" && receipt.optString("status") == "committed" &&
+            receipt.optString("command_id") == id && receipt.optString("capability", capability) == capability) { "提交回执与原请求不符。" }
+        app.checkLifeAccount(owner)
+        receipt
+    }
+
     override suspend fun retry(session: ProductSession, id: String) = withContext(Dispatchers.IO) {
         app.checkLifeAccount(session)
         val dao = app.database.commands()
