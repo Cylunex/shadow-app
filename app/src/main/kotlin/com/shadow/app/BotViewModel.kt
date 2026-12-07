@@ -500,13 +500,13 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 attachedSession?.let { check(flushText(it)) }
                 val cleaned = withContext(Dispatchers.IO) {
                     val next = connectShadowLosna(app, store, owner, previous)
-                    check(previous == null || previous.baseUrl == next.baseUrl) { "原助手连接使用了其他服务地址。" }
+                    val migrated = previous?.onShadowLosnaBase(next.baseUrl)
                     store.update { current ->
                         owner.requireCurrent(app)
                         check(current.session == previous) { "助手连接已切换。" }
-                        current.withConnection(next)
+                        current.copy(session = migrated).withConnection(next)
                     }
-                    val keepData = previous?.canKeepData(next) == true
+                    val keepData = migrated?.canKeepData(next) == true
                     runCatching { store.cleanConnectionFiles(app.cacheDir, changedAccount = !keepData) }.getOrDefault(false)
                 }
                 val current = mutable.value

@@ -9,6 +9,8 @@ import java.io.File
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
+import androidx.work.Configuration
+import androidx.work.WorkManager
 import com.shadow.app.TestLifeEncryptedPreferences
 import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.enqueueLifeCommand
@@ -68,6 +70,7 @@ class DeviceSettingsActivityTest {
     }
 
     @Test fun deviceQueueRequiresConfirmationAndKeepsTheOpenFormsReceipt() {
+        if (!WorkManager.isInitialized()) WorkManager.initialize(app, Configuration.Builder().build())
         val owner = testLifeSession(app, "confirm_queue")
         val dao = app.database.commands()
         for (id in listOf("working_form", "finished_form")) runBlocking {

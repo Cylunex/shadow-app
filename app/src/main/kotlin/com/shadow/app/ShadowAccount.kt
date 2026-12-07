@@ -60,6 +60,12 @@ internal fun Session.usesShadowAccount(): Boolean = oidc?.let {
 internal fun Session.belongsTo(owner: ProductSession?): Boolean = owner != null &&
     oidc?.let { it.issuer == owner.issuer && it.subject == owner.oidcSub } == true
 
+internal fun Session.onShadowLosnaBase(base: String): Session {
+    if (baseUrl == base) return this
+    check(URI(base).rawPath == "/" && baseUrl == "${base}losna/dsh/") { "原助手连接使用了其他服务地址。" }
+    return copy(baseUrl = base)
+}
+
 internal const val shadowDeviceAttempt = "shadow-losna-device"
 
 internal suspend fun connectShadowLosna(context: Context, store: SecureStateStore, owner: ProductSession, previous: Session?): Session {

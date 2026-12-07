@@ -513,6 +513,12 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
                 }
             }
             if (!direct) {
+            if (state.bot.needsLogin && context.shadowAccount() != null) item {
+                Button(onClick = vm::connectShadowAssistant, enabled = !state.connecting && !state.storageError && !state.bot.busy,
+                    modifier = Modifier.fillMaxWidth()) {
+                    Text(if (state.connecting) "正在连接…" else "用 Shadow 账号重连")
+                }
+            }
             state.loginName?.let { name -> item { Text("统一登录 · $name", style = MaterialTheme.typography.bodyMedium) } }
             item { Button(onClick = {
                 vm.beginUnifiedLogin(address)?.let { base ->

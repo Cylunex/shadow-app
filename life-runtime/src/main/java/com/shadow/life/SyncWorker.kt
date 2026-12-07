@@ -12,6 +12,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.await
 import androidx.work.workDataOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -33,24 +34,36 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.concurrent.TimeUnit
 
+private val uploadMutex = Mutex()
+
 object SyncScheduler {
   fun workName(accountId:String)="shadow-sync-$accountId"
-  fun schedule(context:Context,accountId:String,ensureNext:Boolean=true,expedited:Boolean=false){
-    val request=OneTimeWorkRequestBuilder<SyncWorker>()
+  private fun request(accountId:String,expedited:Boolean)=OneTimeWorkRequestBuilder<SyncWorker>()
       .setInputData(workDataOf("account_id" to accountId))
       .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
       .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,10,TimeUnit.SECONDS)
       .apply { if (expedited && android.os.Build.VERSION.SDK_INT>=31) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST) }
       .build()
-    WorkManager.getInstance(context).enqueueUniqueWork(workName(accountId),if(ensureNext)ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,request)
+
+  fun schedule(context:Context,accountId:String,ensureNext:Boolean=true,expedited:Boolean=false){
+    WorkManager.getInstance(context).enqueueUniqueWork(workName(accountId),if(ensureNext)ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,request(accountId,expedited))
   }
-  fun retryNow(context:Context,accountId:String){
-    val request=OneTimeWorkRequestBuilder<SyncWorker>()
-      .setInputData(workDataOf("account_id" to accountId))
-      .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-      .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,10,TimeUnit.SECONDS)
-      .build()
-    WorkManager.getInstance(context).enqueueUniqueWork(workName(accountId),ExistingWorkPolicy.REPLACE,request)
+
+  suspend fun retryNow(context:Context,accountId:String){
+    val manager=WorkManager.getInstance(context)
+    val next=request(accountId,expedited=true)
+    // A tap can bypass backoff, but let an active upload finish before starting its successor.
+    if(!uploadMutex.tryLock()){
+      manager.enqueueUniqueWork(workName(accountId),ExistingWorkPolicy.APPEND_OR_REPLACE,next).await()
+      return
+    }
+    try{
+      withContext(NonCancellable) {
+        manager.enqueueUniqueWork(workName(accountId),ExistingWorkPolicy.REPLACE,next).await()
+      }
+    }finally{
+      uploadMutex.unlock()
+    }
   }
 }
 
@@ -63,7 +76,7 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
   private suspend fun sync():Result {
     val accountId=inputData.getString("account_id")?:return Result.failure()
     val app=applicationContext as ShadowApp
-    // Persist a rotated refresh token even if manual retry cancels this worker mid-refresh.
+    // Persist a rotated refresh token even if WorkManager stops this worker mid-refresh.
     val fresh=when(val refresh=withContext(NonCancellable){app.sessions.fresh(accountId,applicationContext)}){
       is SessionRefresh.Ready->refresh.value
       SessionRefresh.Retryable->{Log.w(TAG,"sync waiting for session refresh");return Result.retry()}
@@ -341,7 +354,6 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
     private const val MAX_COMMANDS_PER_RUN=24
     private const val MAX_ATTACHMENTS_PER_RUN=4
     private const val MAX_CONCURRENT_RECEIPT_LOOKUPS=4
-    private val uploadMutex=Mutex()
   }
 }
 

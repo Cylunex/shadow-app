@@ -14,6 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.shadow.life.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -129,6 +131,10 @@ internal fun deviceSources(data: JSONObject, zone: ZoneId = ZoneId.systemDefault
         }.catch { queueError = "无法读取本账号的离线队列，请重新读取。" }
     }
     val summary by queueFlow.collectAsStateWithLifecycle(initialValue = null)
+    val workFlow = remember(app, owner) { WorkManager.getInstance(app).getWorkInfosForUniqueWorkFlow(SyncScheduler.workName(owner.id)) }
+    val scheduledWork by workFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val syncing = scheduledWork.any { it.state == WorkInfo.State.RUNNING }
+    val retryScheduled = scheduledWork.any { it.state == WorkInfo.State.ENQUEUED && it.runAttemptCount > 0 }
     var sourceError by remember(revision) { mutableStateOf<String?>(null) }
     var sources by remember(revision) { mutableStateOf<List<DeviceSource>?>(null) }
     LaunchedEffect(owner, revision) {
@@ -177,8 +183,9 @@ internal fun deviceSources(data: JSONObject, zone: ZoneId = ZoneId.systemDefault
                         queueError != null -> JournalError(queueError.orEmpty()) { revision++ }
                         status == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                         else -> {
-                            if (status.waiting + status.reconciling + status.attachments + status.failed > 0)
-                                OutlinedButton(onClick = { update(false) }, enabled = !busy) { Text("重试同步") }
+                            if (syncing || status.waiting + status.reconciling + status.attachments + status.failed > 0)
+                                OutlinedButton(onClick = { update(false) }, enabled = !busy && !syncing) { Text(if (syncing) "正在同步…" else "重试同步") }
+                            if (!syncing && retryScheduled) Text("暂未同步完成，系统会自动重试。")
                             if (status.terminal > 0) TextButton(onClick = { confirm = true }, enabled = !busy) { Text("清理已结束记录") }
                             notice?.let { Text(it) }
                             LifeMetricGrid(listOf("待发送" to "${status.waiting} 项","回执核对" to "${status.reconciling} 项",
