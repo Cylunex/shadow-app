@@ -65,7 +65,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun FoliantScreen(vm: BotViewModel, initialTrade: String? = null,
-    initialHolding: Destination.InvestmentHolding? = null) {
+    initialHolding: Destination.InvestmentHolding? = null, initialSearch: Destination.InvestmentSearch? = null) {
     val context = LocalContext.current
     val life = rememberLifeLauncher(vm, vm.state.collectAsState().value)
     val store = remember(context) { SecureStateStore(context) }
@@ -91,7 +91,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
             ready = true
         }
         val current = grant
-        val externalScope = initialTrade?.substringAfter('_') ?: initialHolding?.ledger
+        val externalScope = initialTrade?.substringAfter('_') ?: initialHolding?.ledger ?: initialSearch?.ledger
         val id = initialTrade?.substringBefore('_')?.toLongOrNull()
         val scope = rememberCoroutineScope()
         val onExit = {
@@ -99,6 +99,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                 is Destination.Resource -> route.origin
                 is Destination.InvestmentTrade -> route.origin
                 is Destination.InvestmentHolding -> route.origin
+                is Destination.InvestmentSearch -> Destination.OverviewSearch
                 else -> vm.state.value.investmentOrigin
             })
         }
@@ -123,6 +124,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                     val start = when {
                         id != null -> "trade/$id"
                         initialHolding != null -> (if (initialHolding.fund) "fund/" else "stock/") + Uri.encode(initialHolding.code)
+                        initialSearch != null -> initialSearch.section + "/" + Uri.encode(initialSearch.query)
                         else -> "overview"
                     }
                     history.SaveableStateProvider(current.generation + "/" + start) {

@@ -32,7 +32,12 @@ internal fun ShadowApp.checkLifeAccount(expected: ProductSession) {
 
 internal class LifeConnectionUnavailable(message: String) : IllegalStateException(message)
 
-internal class LifeHttpFailure(val status:Int, message:String):IllegalStateException(message)
+internal class LifeHttpFailure(val status:Int, message:String):IllegalStateException(message) {
+    val temporary get() = status == 408 || status == 429 || status in 500..599
+}
+
+internal fun Throwable.isTemporaryLifeReadFailure() =
+    this is LifeConnectionUnavailable || this is LifeHttpFailure && temporary
 
 internal suspend fun ShadowApp.lifeReadToken(session: ProductSession): String {
     checkLifeAccount(session)

@@ -17,6 +17,41 @@ import org.robolectric.annotation.Config
 class LifeCollectionTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun librarySearchAndTypeRemainReachableAfterScrolling() {
+        val types = mutableListOf<String?>()
+        compose.setContent { MaterialTheme {
+            CollectionList(LifeCollection.Library, load = { _, _ -> error("使用资料类型查询") },
+                filteredLibrary = { _, _, type ->
+                    types += type
+                    val rows = if (type == "document") listOf(CollectionRow("library_file", "资料文件", "", null, true))
+                    else List(30) { index -> CollectionRow("library_$index", "资料 $index", "", null, true) }
+                    CollectionPage(rows, null, false)
+                }) {}
+        } }
+        compose.onNodeWithText("图片").performClick()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("资料 29"))
+        compose.onNodeWithContentDescription("搜索生活资料").assertIsDisplayed()
+        compose.onNodeWithText("文件").assertIsDisplayed().performClick()
+        compose.onNodeWithText("资料文件").assertIsDisplayed()
+        assertEquals(listOf(null, "image", "document"), types)
+    }
+
+    @Test fun overviewSearchOpensTheSameQueryAndFactResultsWithoutSubmittingAgain() {
+        var request: Pair<Boolean, String>? = null
+        compose.setContent { MaterialTheme {
+            CollectionList(LifeCollection.Search, initialQuery = "书店",
+                browse = { options, term, _ ->
+                    request = options.facts to term
+                    CollectionPage(listOf(CollectionRow("library_book", "书店游记", "", null, true)), null, false)
+                },
+                load = { _, _ -> error("使用跨分类查询") }) {}
+        } }
+        compose.onNodeWithContentDescription("搜索生活记录").assertTextContains("书店")
+        compose.onNodeWithText("书店游记").assertIsDisplayed()
+        assertEquals(true to "书店", request)
+    }
+
     @Test fun libraryFiltersIncludeHistoricalItemAliasesOnEveryPageAndKeepTheBatchAndThumbnail() {
         val uri=android.net.Uri.parse(LifeCollection.Library.path("海边","cursor/2",libraryType="image"))
         assertEquals("image,photo,screenshot",uri.getQueryParameter("item_types"))

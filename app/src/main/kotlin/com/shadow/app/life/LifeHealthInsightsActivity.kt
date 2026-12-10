@@ -106,7 +106,8 @@ class LifeHealthInsightsActivity:ComponentActivity() {
                         }
                     }
                     val record:(String,String)->Unit={kind,id->open(LifeDayDetailActivity.intent(this@LifeHealthInsightsActivity,s,DayRecordTarget("health",kind,id,null)))}
-                    key(tab) { when(tab){
+                    val tabs = rememberSaveableStateHolder()
+                    tabs.SaveableStateProvider(tab) { when(tab){
                         "body"->InsightRead(libraryOwnerKey(s, "health-preferences"),
                             { withContext(Dispatchers.IO) { HomeHealthPreferences(app,s).read() } }, revision = visible) { prefs ->
                             BodyTrends(store,prefs,day,revision=visible,record={record("weight_sample",it)},configure={k,u->

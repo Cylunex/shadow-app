@@ -13,18 +13,48 @@ import org.json.JSONObject
 internal fun usageCaptureGranted(context: Context): Boolean = context.getSystemService(AppOpsManager::class.java)
     .unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName) == AppOpsManager.MODE_ALLOWED
 
-internal fun readUsage(context:Context,date:LocalDate):List<JSONObject>{
+private const val USAGE_DAY_MILLIS = 86_400_000L
+
+internal fun readUsage(context: Context, date: LocalDate): List<JSONObject> {
+  val zone = ZoneId.systemDefault()
+  val from = date.atStartOfDay(zone).toInstant().toEpochMilli()
+  val until = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+  val observedUntil = minOf(System.currentTimeMillis(), until + USAGE_DAY_MILLIS)
+  return observedUsage(context, from, observedUntil)
+    .filter { it.start < until }
+    .map { it.copy(end = minOf(it.end, until)).usageJson(context, zone) }
+}
+
+internal fun observedUsage(context: Context, from: Long, observedUntil: Long): List<AppUsageInterval> {
   check(usageCaptureGranted(context)){"请先授予应用使用情况访问权限"}
-  val zone=ZoneId.systemDefault();val from=date.atStartOfDay(zone).toInstant().toEpochMilli();val to=minOf(date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),System.currentTimeMillis())
-  val manager=context.getSystemService(UsageStatsManager::class.java);val source=manager.queryEvents(from-86_400_000,to)?:error("设备尚未解锁，使用事件不可读取")
+  if (observedUntil <= from) return emptyList()
+  val manager=context.getSystemService(UsageStatsManager::class.java)
+  val source=manager.queryEvents(from-USAGE_DAY_MILLIS, observedUntil)?:error("设备尚未解锁，使用事件不可读取")
   val events=mutableListOf<AppUsageEvent>();val event=UsageEvents.Event()
   while(source.hasNextEvent()){source.getNextEvent(event);when(event.eventType){
     UsageEvents.Event.ACTIVITY_RESUMED->events+=AppUsageEvent(event.timeStamp,event.packageName.orEmpty(),resumed=true)
     UsageEvents.Event.ACTIVITY_PAUSED->events+=AppUsageEvent(event.timeStamp,event.packageName.orEmpty())
     UsageEvents.Event.SCREEN_NON_INTERACTIVE,UsageEvents.Event.DEVICE_SHUTDOWN->events+=AppUsageEvent(event.timeStamp,"",screenOff=true)
   }}
-  return appUsageIntervals(events,from,to).map{value->
-    val key="${value.packageName}:${value.start}:${value.end}";val hash=usageHash(key)
-    JSONObject().put("app_category",runCatching{when(context.packageManager.getApplicationInfo(value.packageName,0).category){android.content.pm.ApplicationInfo.CATEGORY_PRODUCTIVITY->"productivity";android.content.pm.ApplicationInfo.CATEGORY_NEWS->"news";android.content.pm.ApplicationInfo.CATEGORY_SOCIAL->"social";android.content.pm.ApplicationInfo.CATEGORY_AUDIO->"audio";android.content.pm.ApplicationInfo.CATEGORY_VIDEO->"video";android.content.pm.ApplicationInfo.CATEGORY_GAME->"game";android.content.pm.ApplicationInfo.CATEGORY_MAPS->"maps";else->"unknown"}}.getOrDefault("unknown")).put("source_id","usage_$hash").put("kind","app_usage").put("title",value.packageName.take(200)).put("app_package",value.packageName).put("started_at",Instant.ofEpochMilli(value.start).toString()).put("ended_at",Instant.ofEpochMilli(value.end).toString()).put("time_zone",zone.id)
-  }
+  return appUsageIntervals(events,from,observedUntil)
+}
+
+internal fun AppUsageInterval.usageJson(context: Context, zone: ZoneId): JSONObject {
+  val hash = usageHash("$packageName:$start:$end")
+  val category = runCatching {
+    when (context.packageManager.getApplicationInfo(packageName, 0).category) {
+      android.content.pm.ApplicationInfo.CATEGORY_PRODUCTIVITY -> "productivity"
+      android.content.pm.ApplicationInfo.CATEGORY_NEWS -> "news"
+      android.content.pm.ApplicationInfo.CATEGORY_SOCIAL -> "social"
+      android.content.pm.ApplicationInfo.CATEGORY_AUDIO -> "audio"
+      android.content.pm.ApplicationInfo.CATEGORY_VIDEO -> "video"
+      android.content.pm.ApplicationInfo.CATEGORY_GAME -> "game"
+      android.content.pm.ApplicationInfo.CATEGORY_MAPS -> "maps"
+      else -> "unknown"
+    }
+  }.getOrDefault("unknown")
+  return JSONObject().put("app_category", category).put("source_id", "usage_$hash").put("kind", "app_usage")
+    .put("title", packageName.take(200)).put("app_package", packageName)
+    .put("started_at", Instant.ofEpochMilli(start).toString()).put("ended_at", Instant.ofEpochMilli(end).toString())
+    .put("time_zone", zone.id)
 }

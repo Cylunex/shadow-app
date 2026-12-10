@@ -177,6 +177,7 @@ class LifeWorkspaceScreenTest {
         scrollTo("番茄炒蛋").performClick()
         compose.onNodeWithText("关联图片 · 2 张").assertIsDisplayed()
         compose.onNodeWithContentDescription("餐照缩略图").assertIsDisplayed()
+        compose.onNodeWithText("图片未能加载\n点按重试").assertIsDisplayed()
         screenshot("meal-linked-photos-320.png")
         compose.onNodeWithContentDescription("餐照缩略图").performClick()
         compose.onNodeWithContentDescription("餐照预览").assertIsDisplayed()

@@ -47,6 +47,9 @@ class LifeMoneyEntryTest {
         ActivityScenario.launch<LifeMoneyEntryActivity>(LifeMoneyEntryActivity.intent(app, owner)).use { scenario ->
             awaitText("支出")
             compose.onNodeWithText("收入").performClick()
+            compose.onNodeWithContentDescription("返回").performClick()
+            compose.onNodeWithText("放弃更改").assertIsDisplayed()
+            compose.onNodeWithText("继续编辑").performClick()
             compose.onNodeWithText("金额").performTextInput("12.3250")
             compose.onNodeWithText("原币币种").performTextReplacement("USD")
             scenario.recreate()

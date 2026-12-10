@@ -44,14 +44,16 @@ import kotlinx.coroutines.withContext
 private class OverviewAuthorization(val explanation: String) : Exception(explanation)
 
 internal data class OverviewRow(
-    val title: String, val subtitle: String, val fields: List<Pair<String, String>> = emptyList(), val open: () -> Unit,
+    val title: String, val subtitle: String, val fields: List<Pair<String, String>> = emptyList(),
+    val actionOnly: Boolean = false, val open: () -> Unit,
 )
 
 @Composable private fun <T> SourceRows(
     query: String, source: Any?, label: String, noResults: String,
     retained: RecentReading<List<T>>? = null, scope: kotlinx.coroutines.CoroutineScope? = null,
     status: @Composable () -> Unit = {}, refresh: Boolean = true, inset: Boolean = false, revision: Int = 0,
-    empty: @Composable () -> Unit = { Text(noResults) }, render: @Composable (T) -> Unit, read: suspend () -> List<T>,
+    empty: @Composable () -> Unit = { Text(noResults) }, more: @Composable () -> Unit = {},
+    render: @Composable (T) -> Unit, read: suspend () -> List<T>,
 ) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
@@ -92,11 +94,16 @@ internal data class OverviewRow(
             }
         }
         if (failure != null && grantMessage == null) TextButton(onClick = { retry++ }) { Text("暂时无法读取，点击重试") }
+        if (result != null && grantMessage == null) more()
         if (refresh && result != null) IconButton(onClick = { current.invalidate(); retry++ }, modifier = Modifier.align(Alignment.End)) { Icon(Icons.Outlined.Refresh, "刷新${label}摘要") }
     }
 }
 
 @Composable private fun OverviewReading(row: OverviewRow) {
+    if (row.actionOnly) {
+        TextButton(onClick = row.open) { Text(row.title) }
+        return
+    }
     Column(Modifier.fillMaxWidth().clickable(onClick = row.open).padding(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -139,6 +146,7 @@ internal data class OverviewRow(
     }
     val identity = libraryOwnerKey(current, current.apiBase)
     var cachedAt by remember(query, identity) { mutableStateOf<Long?>(null) }
+    var hasMore by remember(query, identity) { mutableStateOf(false) }
     val emptyLabel = if (query.isEmpty()) "今天暂无生活记录" else "没有找到生活记录"
     SourceRows(query, identity to day, "生活", emptyLabel,
         status = { LifeOfflineLabel(cachedAt) }, refresh = refresh, revision = revision, empty = {
@@ -153,6 +161,10 @@ internal data class OverviewRow(
                         label = { Text(label) }, leadingIcon = { Icon(Icons.Outlined.Add, null, Modifier.size(15.dp)) })
                 }
             }
+        }, more = {
+            if (query.isNotEmpty() && hasMore) TextButton(onClick = {
+                launch.value(LifeCollectionsActivity.searchIntent(context, current, query))
+            }) { Text("查看全部生活结果") }
         }, render = { row: CollectionRow ->
             CollectionRecord(row, preview = null, open = {
                 val target = if (row.library) LifeReferenceActivity.forAccount(context, row.id, current.accountId, current.subjectId)
@@ -160,6 +172,7 @@ internal data class OverviewRow(
                 launch.value(target)
             })
         }) {
+        var next: String? = null
         val rows = if (query.isEmpty()) {
             val zone = ZoneId.systemDefault()
             val today = day
@@ -171,9 +184,13 @@ internal data class OverviewRow(
             val search = LifeCollection.Search
             val snapshot = readLifeBrowseJson(app, current, search.path(query, null))
             cachedAt = snapshot.cachedAt
-            search.page(snapshot.value, query).rows
+            val page = search.page(snapshot.value, query)
+            next = page.next
+            page.rows
         }
-        rows.filter { it.library || it.target?.path != null }.take(3)
+        val available = rows.filter { it.library || it.target?.path != null }
+        hasMore = available.size > 3 || next != null
+        available.take(3)
     }
 }
 
@@ -193,7 +210,11 @@ internal data class OverviewRow(
         val (generation, scope) = FoliantClient.activeGrant(context)
             ?: throw OverviewAuthorization("登录 Shadow 后可查看投资账本。")
         val origin = if (query.isEmpty()) Destination.Ecosystem else Destination.OverviewSearch
-        fun holdings(data: JSONObject, fund: Boolean): List<OverviewRow> = data.folioRows("holdings").mapNotNull { row ->
+        fun more(title: String, section: String) = OverviewRow(title, "", actionOnly = true) {
+            vm.navigate(Destination.InvestmentSearch(section, query, scope))
+        }
+        fun holdings(data: JSONObject, fund: Boolean): List<OverviewRow> {
+            val matches = data.folioRows("holdings").mapNotNull { row ->
                 val code = row.folioText("code") ?: return@mapNotNull null
                 val name = row.folioText("name") ?: code
                 if (!name.contains(query, true) && !code.contains(query, true)) return@mapNotNull null
@@ -202,7 +223,10 @@ internal data class OverviewRow(
                         "单位成本（元）" to row.folioNumber(if (fund) "cost_nav" else "cost_price").investmentText())) {
                     vm.navigate(Destination.InvestmentHolding(code, scope, Destination.OverviewSearch, fund))
                 }
-        }.take(3)
+            }
+            return matches.take(3) + listOfNotNull(if (matches.size > 3)
+                more(if (fund) "查看全部基金持仓结果" else "查看全部股票持仓结果", if (fund) "funds" else "stocks") else null)
+        }
         val summary = if (query.isEmpty()) emptyList() else {
             val reader = FoliantBrowseReader { path, filter -> FoliantClient.read(context, path, generation, filter) }
             val stocks = holdings(reader.read("portfolio", ""), fund = false)
@@ -214,9 +238,10 @@ internal data class OverviewRow(
             } else emptyList()
             stocks + funds
         }
-        val trades = FoliantClient.read(context, "trades", generation, query).getJSONArray("records")
+        val page = FoliantClient.read(context, "trades", generation, query)
+        val trades = page.getJSONArray("records")
         val limit = if (query.isEmpty()) 1 else 3
-        summary + (0 until trades.length()).asSequence().mapNotNull { i ->
+        val matches = (0 until trades.length()).asSequence().mapNotNull { i ->
             val row = trades.optJSONObject(i) ?: return@mapNotNull null
             val id = row.optLong("id").takeIf { it > 0 } ?: return@mapNotNull null
             val target = Destination.InvestmentTrade(id, scope, origin)
@@ -225,7 +250,10 @@ internal data class OverviewRow(
                 listOf("成交时间" to trade.overviewTime(), "成交金额" to (row.folioNumber("amount")?.let { it.moneyText() + " 元" } ?: "未提供"))) {
                 vm.navigate(target)
             }
-        }.take(limit).toList()
+        }.take(limit + 1).toList()
+        val moreTrades = if (query.isNotEmpty() && (matches.size > limit || page.folioText("next_cursor") != null))
+            more("查看全部成交结果", "trades") else null
+        summary + matches.take(limit) + listOfNotNull(moreTrades)
     }
 }
 
@@ -242,9 +270,9 @@ internal data class OverviewRow(
 @Composable internal fun OverviewSearchScreen(state: ScreenState, vm: BotViewModel) {
     var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val query = input.trim()
-    val stateOfList = androidx.compose.foundation.lazy.rememberLazyListState()
+    val stateOfList = key(query) { androidx.compose.foundation.lazy.rememberLazyListState() }
     Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp)) {
-        ShadowSearchBar(input, { input = it.take(120) }, "搜索记录或事项", autofocus = true)
+        ShadowSearchBar(input, { input = it.take(120) }, "搜索记录或事项", autofocus = input.isEmpty())
         androidx.compose.foundation.lazy.LazyColumn(state = stateOfList,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {

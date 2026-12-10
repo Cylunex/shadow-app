@@ -29,6 +29,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -68,29 +69,34 @@ import com.shadow.app.shadowCardBorder
     var thumbnail by remember { mutableStateOf<Bitmap?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (showHeading) Text("关联图片 · ${images.size} 张", style = MaterialTheme.typography.titleMedium)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(images, key = { requireNotNull(it.imageId) }) { photo ->
-                val id = requireNotNull(photo.imageId)
-                val result = key(retries[id]) { mealPhoto(id, 512, preview) }
-                val shape = MaterialTheme.shapes.medium
-                val image = result?.getOrNull()
-                Column(Modifier.width(164.dp).clip(shape).border(shadowCardBorder(), shape).background(MaterialTheme.colorScheme.surface)
-                    .clickable(enabled = result != null, role = Role.Button,
-                        onClickLabel = if (image != null) "放大图片" else "重试") {
-                        if (image != null) { thumbnail = image; selected = id }
-                        else retries[id] = (retries[id] ?: 0) + 1
-                    }) {
-                    Box(Modifier.fillMaxWidth().aspectRatio(1.25f).background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                        contentAlignment = Alignment.Center) {
-                        when {
-                            image != null -> Image(image.asImageBitmap(), "${photo.label}缩略图", Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop)
-                            result == null -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            else -> Text("图片未能加载 · 点按重试", style = MaterialTheme.typography.bodySmall)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val gap = 10.dp
+            val width = if (images.size == 2) ((maxWidth - gap) / 2).coerceIn(112.dp, 164.dp) else 164.dp
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                items(images, key = { requireNotNull(it.imageId) }) { photo ->
+                    val id = requireNotNull(photo.imageId)
+                    val result = key(retries[id]) { mealPhoto(id, 512, preview) }
+                    val shape = MaterialTheme.shapes.medium
+                    val image = result?.getOrNull()
+                    Column(Modifier.width(width).clip(shape).border(shadowCardBorder(), shape).background(MaterialTheme.colorScheme.surface)
+                        .clickable(enabled = result != null, role = Role.Button,
+                            onClickLabel = if (image != null) "放大图片" else "重试") {
+                            if (image != null) { thumbnail = image; selected = id }
+                            else retries[id] = (retries[id] ?: 0) + 1
+                        }) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(1.25f).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center) {
+                            when {
+                                image != null -> Image(image.asImageBitmap(), "${photo.label}缩略图", Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop)
+                                result == null -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                else -> Text("图片未能加载\n点按重试", Modifier.padding(horizontal = 8.dp),
+                                    textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
+                            }
                         }
+                        Text(photo.label, Modifier.padding(horizontal = 10.dp, vertical = 8.dp), maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                     }
-                    Text(photo.label, Modifier.padding(horizontal = 10.dp, vertical = 8.dp), maxLines = 2,
-                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                 }
             }
         }

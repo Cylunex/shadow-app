@@ -36,8 +36,8 @@ internal suspend fun readLifeBrowseJson(app: ShadowApp, session: ProductSession,
                     try { cache.writeCurrent(read, value.toString()) } catch (_: Exception) {}
                 }
                 LifeBrowseSnapshot(value)
-            } catch (unavailable: LifeConnectionUnavailable) {
-                if (!allowCached) throw unavailable
+            } catch (unavailable: Exception) {
+                if (!allowCached || !unavailable.isTemporaryLifeReadFailure()) throw unavailable
                 app.checkLifeAccount(session)
                 val (body, at) = cache?.read(session, path) ?: throw unavailable
                 LifeBrowseSnapshot(JSONObject(body), at)

@@ -63,6 +63,20 @@ class LifeBrowseCacheTest {
             assertNull(read().cachedAt)
             val cache = app.readCache
             assertNotNull(cache.read(owner,path))
+            for (temporary in listOf(408, 429, 503)) {
+                status.set(temporary)
+                val cached = read()
+                assertNotNull(cached.cachedAt)
+                assertEquals("meal_cache_test", cached.value.getJSONArray("items").getJSONObject(0).getString("id"))
+                val live = assertThrows(LifeHttpFailure::class.java) {
+                    runBlocking { readLifeBrowseJson(app, owner, path, allowCached = false) }
+                }
+                assertEquals(temporary, live.status)
+                assertEquals(temporary, assertThrows(LifeHttpFailure::class.java) {
+                    runBlocking { readLifeBrowseJson(app, owner, "/api/meals?occurred_on=2026-11-18") }
+                }.status)
+            }
+            status.set(200)
             assertNull(cache.read(owner,"/api/meals?occurred_on=2026-11-18"))
             assertNull(cache.read(owner.copy(subjectId = "other"),path))
             assertNull(cache.read(owner.copy(generation = owner.generation + 1),path))

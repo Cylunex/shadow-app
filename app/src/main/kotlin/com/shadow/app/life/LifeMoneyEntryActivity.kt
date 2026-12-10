@@ -45,18 +45,25 @@ import java.util.UUID
 
 @OptIn(SavedStateHandleSaveableApi::class)
 internal class MoneyEntryDraft(saved: SavedStateHandle) : JournalCommandDraft(saved) {
-    var type by saved.saveable { mutableStateOf("expense") }
-    var dateText by saved.saveable { mutableStateOf(saved.get<String>("defaultDate") ?: LocalDate.now().toString()) }
+    private var initialType by saved.saveable { mutableStateOf("expense") }
+    private var initialDate by saved.saveable { mutableStateOf(saved.get<String>("defaultDate") ?: LocalDate.now().toString()) }
+    private var initialCurrency by saved.saveable { mutableStateOf("CNY") }
+    var type by saved.saveable { mutableStateOf(initialType) }
+    var dateText by saved.saveable { mutableStateOf(initialDate) }
     var amount by saved.saveable { mutableStateOf("") }
-    var currency by saved.saveable { mutableStateOf("CNY") }
+    var currency by saved.saveable { mutableStateOf(initialCurrency) }
     var counterparty by saved.saveable { mutableStateOf("") }
     var category by saved.saveable { mutableStateOf("") }
     var note by saved.saveable { mutableStateOf("") }
 
-    val changed get() = amount.isNotBlank() || counterparty.isNotBlank() || category.isNotBlank() || note.isNotBlank()
+    val changed get() = type != initialType || dateText != initialDate || currency.trim().uppercase(java.util.Locale.ROOT) != initialCurrency ||
+        amount.isNotBlank() || counterparty.isNotBlank() || category.isNotBlank() || note.isNotBlank()
     fun restart() {
         draftId = journalCommandId(UUID.randomUUID().toString())
         amount = ""; counterparty = ""; category = ""; note = ""
+        initialType = type
+        initialDate = dateText
+        initialCurrency = currency.trim().uppercase(java.util.Locale.ROOT)
     }
 }
 

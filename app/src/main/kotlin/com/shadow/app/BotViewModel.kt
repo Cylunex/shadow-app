@@ -28,6 +28,9 @@ sealed interface Destination {
     data object Investments : Destination
     data class InvestmentTrade(val id: Long, val ledger: String, val origin: Destination = Ecosystem) : Destination
     data class InvestmentHolding(val code: String, val ledger: String, val origin: Destination = Ecosystem, val fund: Boolean = false) : Destination
+    data class InvestmentSearch(val section: String, val query: String, val ledger: String) : Destination {
+        init { require(section in setOf("stocks", "funds", "trades")) }
+    }
     data object Ecosystem : Destination
     data object OverviewSearch : Destination
     data object Profile : Destination
@@ -513,7 +516,8 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         } == true
         val keepPage = sameOwner || reconnecting && (previous.destination.isHomeTab ||
             previous.destination in setOf(Destination.Library, Destination.Investments, Destination.Settings) ||
-            previous.destination is Destination.InvestmentTrade || previous.destination is Destination.InvestmentHolding)
+            previous.destination is Destination.InvestmentTrade || previous.destination is Destination.InvestmentHolding ||
+            previous.destination is Destination.InvestmentSearch)
         runCatching { BackgroundChecks.bind(getApplication(), attachedSession, session, coldStart) }
         mutable.value.attachmentPreview?.close()
         attachedSession = session

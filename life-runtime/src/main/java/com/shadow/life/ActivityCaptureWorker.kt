@@ -20,6 +20,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.time.Instant
+import java.time.Duration
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
@@ -40,40 +41,42 @@ class ActivityCaptureWorker(context: Context, parameters: WorkerParameters) : Co
         if ((scheduledScope != null && scheduledScope != scope) || !canCapture(app, owner)) return Result.success()
 
         val zone = ZoneId.systemDefault()
-        val today = LocalDate.now(zone)
+        val now = Instant.now()
+        val today = now.atZone(zone).toLocalDate()
         val prefs = usagePreferences(app)
         val checkpoint = "usage_capture:$scope:$zone"
-        val closedThrough = prefs.getLong("$checkpoint:closed_day", today.minusDays(2).toEpochDay())
         val backfill = inputData.getBoolean("backfill", false)
-        val since = prefs.getLong("usage_enabled_from:$scope", 0).takeIf { it > 0 }?.let(Instant::ofEpochMilli)
-        val recoveryStart = usageCaptureStart(today, closedThrough, backfill)
-        val earliest = if (since != null && !backfill) maxOf(recoveryStart, since.atZone(zone).toLocalDate().coerceAtMost(today)) else recoveryStart
-        val previousEnd = prefs.getString("$checkpoint:today_end", null)?.let(Instant::parse)
+        val since = prefs.getLong("usage_enabled_from:$scope", 0).takeIf { it > 0 } ?: Long.MIN_VALUE
+        val observedUntil = prefs.getLong("$checkpoint:observed_until", 0).takeIf { it in 1..now.toEpochMilli() }
+            ?.let(Instant::ofEpochMilli)
+        val hadDailyCheckpoint = prefs.contains("$checkpoint:closed_day") || prefs.contains("$checkpoint:today_end")
+        val recoveryStart = usageCaptureStart(today, zone, observedUntil, backfill, hadDailyCheckpoint)
+        val consentDate = Instant.ofEpochMilli(since).atZone(zone).toLocalDate()
+        val earliest = if (backfill) recoveryStart else maxOf(recoveryStart, consentDate.coerceAtMost(today))
+        val after = observedUntil?.takeUnless { backfill }?.toEpochMilli()
+        val migrate = !backfill && observedUntil == null && hadDailyCheckpoint
+        val legacyClosedDay = prefs.getLong("$checkpoint:closed_day", today.minusDays(2).toEpochDay())
+        val legacyTodayEnd = prefs.getString("$checkpoint:today_end", null)
             ?.takeIf { prefs.getString("$checkpoint:today_date", null) == today.toString() }
+            ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
         var queued = false
         return try {
-            for (day in generateSequence(earliest) { it.plusDays(1) }.takeWhile { it <= today }) {
+            val rows = observedUsage(app, earliest.atStartOfDay(zone).toInstant().toEpochMilli(), now.toEpochMilli())
+                .asSequence()
+                .filter { after == null || it.end > after }
+                .flatMap { it.splitByLocalDay(zone) }
+                .filter { backfill || it.start >= since }
+                .filter { !migrate || couldBeMissingFromDailyCapture(it, zone, today, legacyClosedDay, legacyTodayEnd) }
+                .map { it.usageJson(app, zone) }
+            for (batch in rows.chunked(100)) {
                 if (!canCapture(app, owner) || ZoneId.systemDefault() != zone) return Result.success()
-                val after = previousEnd?.takeIf { day == today && !backfill }
-                val rows = readUsage(app, day).filter { item ->
-                    (backfill || since == null || Instant.parse(item.getString("started_at")) >= since) &&
-                        (after == null || Instant.parse(item.getString("ended_at")) > after)
-                }
-                for (batch in rows.chunked(100)) {
-                    if (!canCapture(app, owner)) return Result.success()
-                    val items = JSONArray(batch)
-                    val id = "$USAGE_COMMAND_PREFIX${usageHash(scope + items)}"
-                    queued = true
-                    app.enqueueActivities(app, items, account, expectedOwner = owner, stableCommandId = id, scheduleSync = false)
-                }
-                if (!canCapture(app, owner)) return Result.success()
-                if (day < today) {
-                    prefs.edit().putLong("$checkpoint:closed_day", maxOf(closedThrough, day.toEpochDay())).apply()
-                } else if (rows.isNotEmpty()) {
-                    val lastEnd = maxOf(previousEnd ?: Instant.MIN, rows.maxOf { Instant.parse(it.getString("ended_at")) })
-                    prefs.edit().putString("$checkpoint:today_date", today.toString())
-                        .putString("$checkpoint:today_end", lastEnd.toString()).apply()
-                }
+                val items = JSONArray(batch)
+                val id = "$USAGE_COMMAND_PREFIX${usageHash(scope + items)}"
+                queued = true
+                app.enqueueActivities(app, items, account, expectedOwner = owner, stableCommandId = id, scheduleSync = false)
+            }
+            if (!backfill && canCapture(app, owner) && ZoneId.systemDefault() == zone) {
+                prefs.edit().putLong("$checkpoint:observed_until", now.toEpochMilli()).apply()
             }
             Result.success()
         } catch (cancelled: CancellationException) {
@@ -162,7 +165,18 @@ internal fun usageHash(value: String) = java.security.MessageDigest.getInstance(
 private fun usageOwnerKey(owner: ProductSession) = usageHash(JSONArray(listOf(owner.accountId, owner.subjectId, owner.apiBase)).toString())
 internal fun usageReceiptKey(owner: ProductSession) = "usage_receipt:${usageOwnerKey(owner)}"
 
-internal fun usageCaptureStart(today: LocalDate, closedThrough: Long, backfill: Boolean): LocalDate {
+internal fun usageCaptureStart(today: LocalDate, zone: ZoneId, observedUntil: Instant?, backfill: Boolean,
+    hadDailyCheckpoint: Boolean): LocalDate {
     val oldest = today.minusDays(6)
-    return if (backfill) oldest else LocalDate.ofEpochDay(closedThrough.coerceIn(oldest.toEpochDay() - 1, today.toEpochDay() - 1)).plusDays(1)
+    if (backfill || observedUntil == null && hadDailyCheckpoint) return oldest
+    return observedUntil?.minus(Duration.ofDays(1))?.atZone(zone)?.toLocalDate()?.coerceIn(oldest, today)
+        ?: today.minusDays(1)
+}
+
+internal fun couldBeMissingFromDailyCapture(interval: AppUsageInterval, zone: ZoneId, today: LocalDate,
+    closedDay: Long, todayEnd: Long?): Boolean {
+    val day = Instant.ofEpochMilli(interval.start).atZone(zone).toLocalDate()
+    // The old query stopped at midnight, before it could pair these starts with their ends.
+    if (Instant.ofEpochMilli(interval.end).atZone(zone).toLocalDate() != day) return true
+    return if (day == today) todayEnd == null || interval.end > todayEnd else day.toEpochDay() > closedDay
 }

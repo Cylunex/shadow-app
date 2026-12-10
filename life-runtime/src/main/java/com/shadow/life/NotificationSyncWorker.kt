@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import androidx.room.withTransaction
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -96,13 +97,32 @@ class NotificationSyncWorker(context:Context,params:WorkerParameters):CoroutineW
       for(item in items) {
         val delivery = notificationDeliveryAttempt(item, installationId) ?: continue
         val id=item.getString("id")
+        val commandId = notificationDeliveryCommandId(item, installationId)
+        val dao = app.database.commands()
+        if (dao.command(commandId) != null) continue
+        // A previous build used the first-delivery key for a snoozed notice without a server receipt.
+        val snoozedUntil = notificationSnoozedUntil(item)
+        if (delivery == 1 && snoozedUntil != null) {
+          val legacy = dao.command(firstNotificationDeliveryId(id, installationId))
+          if (legacy != null && legacy.createdAt >= snoozedUntil.toEpochMilli()) continue
+        }
         val intent=lifeWorkspaceIntent(applicationContext, "com.shadow.life.INBOX_ACTIVITY").putExtra(OPEN_INBOX_EXTRA,true).putExtra("com.shadow.life.NOTIFICATION_ACCOUNT", accountId).putExtra("com.shadow.life.NOTIFICATION_SUBJECT", fresh.session.subjectId).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         item.optJSONObject("target")?.let { intent.putExtra(NOTICE_TARGET, it.toString()) }
-        val pending=PendingIntent.getActivity(applicationContext,id.hashCode(),intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val tag = "shadow-life:" + digest("$accountId:$id").take(32)
+        intent.data = Uri.Builder().scheme("shadow-life-reminder").authority(applicationContext.packageName).appendPath(tag).build()
+        val pending=PendingIntent.getActivity(applicationContext,0,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         if(!app.sessions.isCurrent(active.generation,accountId)) return@withContext Result.success()
-        manager.notify(id.hashCode(),Notification.Builder(applicationContext,CHANNEL_ID).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Shadow Life").setContentText("有一项生活安排待处理").setContentIntent(pending).setAutoCancel(true).setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PRIVATE).build())
+        if(!NotificationSyncScheduler.authorized(applicationContext)) return@withContext Result.success()
+        val visible = manager.activeNotifications.firstOrNull { it.tag == tag }
+        if (visible?.notification?.extras?.getString(DELIVERY_KEY) != commandId) {
+          if (visible != null) manager.cancel(tag, 0)
+          manager.notify(tag, 0, Notification.Builder(applicationContext,CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Shadow Life")
+            .setContentText("有一项生活安排待处理").setContentIntent(pending).setAutoCancel(true)
+            .setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PRIVATE)
+            .addExtras(Bundle().apply { putString(DELIVERY_KEY, commandId) }).build())
+        }
         val input=JSONObject().put("notification_id",id).put("installation_id",installationId).put("state","delivered").put("attempt",delivery)
-        val commandId="cmd_android_delivery_${digest(if(delivery==1) "$id:$installationId" else "$id:$installationId:${item.optString("snoozed_until")}").take(48)}"
         val body=JSONObject().put("protocol","shadow.command").put("capability","notifications.set_delivery_state").put("command_id",commandId).put("input",input).toString()
         app.queue.enqueueCommand(fresh.session,commandId,"notifications.set_delivery_state",body)
       }
@@ -124,14 +144,26 @@ internal fun notificationDeliveryAttempt(item: JSONObject, installation: String)
   if(item.optString("delivery_state") != "ready" || item.optString("read_state") == "read") return null
   val previous = item.optJSONArray("deliveries").objects().firstOrNull { it.optString("installation_id") == installation }
   if(previous == null || previous.optString("state") !in setOf("scheduled","delivered")) return 1
-  if(item.optString("state") != "snoozed") return null
-  val until = runCatching { Instant.parse(item.getString("snoozed_until")) }.getOrNull() ?: return null
+  val until = notificationSnoozedUntil(item) ?: return null
   val delivered = runCatching { Instant.parse(previous.getString("updated_at")) }.getOrNull() ?: return null
   return if(delivered < until) previous.optInt("attempt",1) + 1 else null
 }
+
+internal fun notificationDeliveryCommandId(item: JSONObject, installation: String): String {
+  val id = item.getString("id")
+  if (notificationSnoozedUntil(item) == null) return firstNotificationDeliveryId(id, installation)
+  return "cmd_android_delivery_${digest("$id:$installation:${item.getString("snoozed_until")}").take(48)}"
+}
+
+private fun firstNotificationDeliveryId(id: String, installation: String) =
+  "cmd_android_delivery_${digest("$id:$installation").take(48)}"
+
+private fun notificationSnoozedUntil(item: JSONObject) =
+  if (item.optString("state") == "snoozed") runCatching { Instant.parse(item.getString("snoozed_until")) }.getOrNull() else null
 
 private fun JSONArray?.objects():List<JSONObject>{if(this==null)return emptyList();return (0 until length()).mapNotNull{optJSONObject(it)}}
 private fun digest(value:String)=MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString(""){"%02x".format(it)}
 const val NOTICE_TARGET="com.shadow.life.NOTIFICATION_TARGET"
 internal const val OPEN_INBOX_EXTRA="com.shadow.life.OPEN_INBOX"
 private const val CHANNEL_ID="shadow_life_reminders"
+private const val DELIVERY_KEY="com.shadow.life.DELIVERY_ID"

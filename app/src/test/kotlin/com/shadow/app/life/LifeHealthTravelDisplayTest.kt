@@ -98,6 +98,13 @@ class LifeHealthTravelDisplayTest {
     }) { owner ->
         ActivityScenario.launch<LifeHealthInsightsActivity>(LifeHealthInsightsActivity.intent(app,owner,"activity",day)).use { scenario ->
             await("近七天 · 步数")
+            ui.onNodeWithText("活动分钟").performClick()
+            await("近七天 · 活动分钟")
+            ui.onNodeWithText("睡眠").performClick()
+            ui.onNodeWithText("日常活动").performClick()
+            await("近七天 · 活动分钟")
+            ui.onAllNodesWithText("步数").filter(hasClickAction()).onFirst().performClick()
+            await("近七天 · 步数")
             val body = ui.onNode(hasScrollToIndexAction() and hasScrollAction() and hasAnyDescendant(hasText("近七天 · 步数")))
             body.performScrollToNode(hasText("未记录的日期留白"))
             ui.onNodeWithText("6 天有记录").assertIsDisplayed()

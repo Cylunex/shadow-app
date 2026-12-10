@@ -170,6 +170,7 @@ class MainActivity : ComponentActivity() {
         Destination.ResourcePicker -> Destination.Chat
         is Destination.InvestmentTrade -> destination.origin
         is Destination.InvestmentHolding -> destination.origin
+        is Destination.InvestmentSearch -> Destination.OverviewSearch
         Destination.Library -> state.libraryOrigin
         Destination.Chat -> state.chatOrigin
         Destination.Investments -> state.investmentOrigin
@@ -204,7 +205,7 @@ class MainActivity : ComponentActivity() {
     }
     SideEffect { lastPage = state.destination to parent }
     val investmentDestination = when (val current = state.destination) {
-        Destination.Investments, is Destination.InvestmentTrade, is Destination.InvestmentHolding -> true
+        Destination.Investments, is Destination.InvestmentTrade, is Destination.InvestmentHolding, is Destination.InvestmentSearch -> true
         is Destination.Resource -> current.ref.kind == "foliant.trade" && FoliantClient.configured
         else -> false
     }
@@ -239,6 +240,7 @@ class MainActivity : ComponentActivity() {
             Destination.ResourcePicker -> "选择项目卡片"
             is Destination.InvestmentTrade -> "成交详情"
             is Destination.InvestmentHolding -> "持仓详情"
+            is Destination.InvestmentSearch -> "投资搜索"
             Destination.Investments -> "投资组合"
             Destination.Ecosystem -> "今日概览"
             Destination.OverviewSearch -> "搜索"
@@ -323,6 +325,7 @@ class MainActivity : ComponentActivity() {
                     Destination.Investments -> overviewPages.SaveableStateProvider("investments") { FoliantScreen(vm) }
                     is Destination.InvestmentTrade -> FoliantScreen(vm, "${destination.id}_${destination.ledger}")
                     is Destination.InvestmentHolding -> FoliantScreen(vm, initialHolding = destination)
+                    is Destination.InvestmentSearch -> FoliantScreen(vm, initialSearch = destination)
                     is Destination.Resource -> if (nativeResource) ResourceScreen(state, vm, destination.ref, back, projectBrowser::refresh)
                         else FoliantScreen(vm, destination.ref.id)
                     Destination.Library -> PersonalLibraryScreen(vm::discussInAssistant, state.libraryIncomingText, vm::libraryTextHandled, onBack = back)

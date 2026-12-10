@@ -128,6 +128,10 @@ class LifeLibraryEditTest {
                             "/api/capabilities" -> JSONObject().put("subject_id",owner.subjectId)
                                 .put("capabilities",JSONArray().put(JSONObject().put("name","library.annotate")))
                             "/api/library/items/$id" -> data().apply {
+                                getJSONArray("sources").put(JSONObject(
+                                    """{"source":{"kind":"document","asset_version_id":"assetv_sample"},
+                                        "asset":{"id":"assetv_sample","media_type":"application/octet-stream","byte_size":2048,"sha256":"fixture"}}"""
+                                ))
                                 if (noted.get()) getJSONArray("annotations").put(JSONObject().put("id","annotation_reading")
                                     .put("item_id",id).put("note","带地图").put("anchor",JSONObject().put("item_revision",2)))
                             }
@@ -146,6 +150,16 @@ class LifeLibraryEditTest {
             ActivityScenario.launch<LifeReferenceActivity>(LifeReferenceActivity.forAccount(app,id,owner.accountId,owner.subjectId)).use { scenario ->
                 waitText("写笔记")
                 compose.onNodeWithText("修订资料").assertDoesNotExist()
+                compose.onNodeWithText("原件与来源").performClick()
+                compose.onNodeWithText("查看原件 ·", substring = true).performClick()
+                compose.onNodeWithText("资料原件").assertIsDisplayed()
+                compose.onNodeWithContentDescription("返回资料").performClick()
+                waitText("原始来源")
+                compose.onNodeWithText("查看原件 ·", substring = true).performClick()
+                compose.onNodeWithText("资料原件").assertIsDisplayed()
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                waitText("原始来源")
+                compose.onNodeWithText("正文").performClick()
                 compose.onNodeWithText("写笔记").performClick()
                 compose.onNodeWithText("笔记内容").performTextInput("带地图")
                 scenario.recreate()

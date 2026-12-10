@@ -57,6 +57,10 @@ class EcosystemScreenTest {
         compose.onNodeWithContentDescription("搜索记录或事项").assertIsFocused().performTextInput("工资")
         compose.onNodeWithText("生活记录").assertIsDisplayed()
         compose.captureUiPage("overview-search")
+        compose.runOnIdle { vm.navigate(Destination.Profile) }
+        compose.runOnIdle { assertEquals(Destination.Profile, vm.state.value.destination) }
+        compose.runOnIdle { vm.navigate(Destination.OverviewSearch) }
+        compose.onNodeWithContentDescription("搜索记录或事项").assertTextContains("工资").assertIsNotFocused()
         compose.onNodeWithContentDescription("清除搜索").performClick()
         compose.onNodeWithText("生活记录").assertDoesNotExist()
         compose.onNodeWithContentDescription("返回").performClick()

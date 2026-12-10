@@ -276,6 +276,7 @@ class FoliantWorkspaceTest {
         scroll("全部持仓")
         ui.onNodeWithText("全部持仓").performClick()
         ui.onNodeWithContentDescription("搜索名称或代码").performTextInput("证券乙")
+        ui.onNodeWithText("组合快照市值（元）").assertDoesNotExist()
         scroll("按市值")
         ui.onNodeWithText("按市值").performClick()
         ui.onNodeWithText("证券代码").performClick()

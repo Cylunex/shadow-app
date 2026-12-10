@@ -244,8 +244,8 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
         } else HoldingDetail(row, funds, data, refresh, canRefresh) { navigate((if (funds) "fund-history/" else "trades/") + Uri.encode(code)) }
         return
     }
-    if (funds) FundHoldingList(data, holdings, navigate)
-    else StockHoldingList(data, holdings, navigate)
+    if (funds) FundHoldingList(data, holdings, code, navigate)
+    else StockHoldingList(data, holdings, code, navigate)
 }
 
 private fun JSONObject.matchesHolding(query: String) = listOf("code", "name").any { field ->
@@ -302,8 +302,8 @@ private enum class HoldingSort(val title: String, val field: String = "") {
     }
 }
 
-@Composable private fun StockHoldingList(data: JSONObject, holdings: List<JSONObject>, navigate: (String) -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
+@Composable private fun StockHoldingList(data: JSONObject, holdings: List<JSONObject>, initialQuery: String, navigate: (String) -> Unit) {
+    var query by rememberSaveable(initialQuery) { mutableStateOf(initialQuery) }
     var sort by rememberSaveable { mutableStateOf(HoldingSort.MARKET) }
     var ascending by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
@@ -312,13 +312,14 @@ private enum class HoldingSort(val title: String, val field: String = "") {
     }
     LazyColumn(state = list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { StockHoldingTotals(data, holdings) }
-        item {
-            ShadowSearchBar(query, { query = it.take(120) }, "搜索名称或代码")
+        if (query.isBlank()) item(key = "totals") { StockHoldingTotals(data, holdings) }
+        item(key = "filters") {
+            ShadowSearchBar(query, { query = it.take(120); list.requestScrollToItem(0) }, "搜索名称或代码")
             HoldingSortControls(HoldingSort.entries - HoldingSort.FUND_DAILY_PNL, sort, ascending) { next, direction ->
                 sort = next
                 ascending = direction
-                if (list.firstVisibleItemIndex > 1) list.requestScrollToItem(1)
+                val filterIndex = if (query.isBlank()) 1 else 0
+                if (list.firstVisibleItemIndex > filterIndex) list.requestScrollToItem(filterIndex)
             }
         }
         if (visible.isEmpty()) item {
@@ -418,8 +419,8 @@ private fun BigDecimal.unitPrice(): String {
     }
 }
 
-@Composable private fun FundHoldingList(data: JSONObject, holdings: List<JSONObject>, navigate: (String) -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
+@Composable private fun FundHoldingList(data: JSONObject, holdings: List<JSONObject>, initialQuery: String, navigate: (String) -> Unit) {
+    var query by rememberSaveable(initialQuery) { mutableStateOf(initialQuery) }
     var sort by rememberSaveable { mutableStateOf(HoldingSort.MARKET) }
     var ascending by rememberSaveable { mutableStateOf(false) }
     var pendingOnly by rememberSaveable { mutableStateOf(false) }
@@ -449,7 +450,7 @@ private fun BigDecimal.unitPrice(): String {
     val totalRate = if (comparableCost.signum() > 0) comparableReturns.sumOf { it.second }.movePointRight(2)
         .divide(comparableCost, 2, RoundingMode.HALF_UP) else null
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
+        if (query.isBlank()) item(key = "totals") {
             FolioBanner("已估值基金市值", data.folioNumber("total_mv")?.let { "¥" + it.investmentAmount() }, listOfNotNull(
                 shortDay(data.folioText("as_of"))?.let { "核算日期 · $it" },
                 "有估值 ${data.folioValue("valuation_count")} / ${data.folioValue("total_count")} 只"),
@@ -469,7 +470,7 @@ private fun BigDecimal.unitPrice(): String {
                 if (totals.isNotEmpty()) FolioMetrics(*totals.toTypedArray(), changes = mapOf(pnlLabel to totalPnl, rateLabel to totalRate))
             }
         }
-        item { ShadowSearchBar(query, { query = it.take(120) }, "搜索名称或代码") }
+        item(key = "search") { ShadowSearchBar(query, { query = it.take(120) }, "搜索名称或代码") }
         item {
             HoldingSortControls(listOf(HoldingSort.MARKET, HoldingSort.CODE, HoldingSort.PNL, HoldingSort.RETURN, HoldingSort.FUND_DAILY_PNL, HoldingSort.COST),
                 sort, ascending) { next, direction -> sort = next; ascending = direction }

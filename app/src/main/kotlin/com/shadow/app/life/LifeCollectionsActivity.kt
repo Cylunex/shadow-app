@@ -20,10 +20,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
@@ -51,6 +54,9 @@ class LifeCollectionsActivity : ComponentActivity() {
                 .putExtra("ledgerMonth", filter.month.toString()).putExtra("ledgerCurrency", filter.currency)
                 .putExtra("ledgerDay", filter.day?.toString()).putExtra("ledgerCategory", filter.category)
                 .putExtra("ledgerGeneration", owner.generation)
+
+        internal fun searchIntent(context: Context, owner: ProductSession, query: String) =
+            intent(context, owner.accountId, owner.subjectId, LifeCollection.Search).putExtra("query", query)
     }
 
     private var resumed by mutableIntStateOf(0)
@@ -120,7 +126,7 @@ class LifeCollectionsActivity : ComponentActivity() {
                             }
                         }
                         else -> pages.SaveableStateProvider(active.accountId + "/" + active.subjectId + "/" + section.name) {
-                            CollectionList(section, browse = if (section == LifeCollection.Search) { options, term, cursor ->
+                            CollectionList(section, initialQuery = intent.getStringExtra("query").orEmpty(), browse = if (section == LifeCollection.Search) { options, term, cursor ->
                                 readBrowseCollection(app, active, options.path(term,cursor)) { options.page(it,term) }
                             } else null, actions = if (selectExpense || ledger != null || section == LifeCollection.Search) null else ({
                                 CollectionActions(this@LifeCollectionsActivity, section, active, date, launchChild)
@@ -173,16 +179,17 @@ class LifeCollectionsActivity : ComponentActivity() {
 @Composable
 internal fun CollectionList(section: LifeCollection, actions: (@Composable () -> Unit)? = null, browse: (suspend (LifeBrowseFilter,String,String?) -> CollectionPage)? = null, load: suspend (String, String?) -> CollectionPage,
     filteredLibrary:(suspend (String,String?,String?)->CollectionPage)?=null,
-    thumbnail:(@Composable (String,Modifier)->Unit)?=null, open: (CollectionRow) -> Unit) {
-    var text by rememberSaveable { mutableStateOf("") }
-    var query by rememberSaveable { mutableStateOf("") }
+    thumbnail:(@Composable (String,Modifier)->Unit)?=null, initialQuery: String = "", open: (CollectionRow) -> Unit) {
+    var text by rememberSaveable { mutableStateOf(initialQuery) }
+    var query by rememberSaveable { mutableStateOf(initialQuery.trim()) }
     var revision by rememberSaveable { mutableIntStateOf(0) }
     var domain by rememberSaveable { mutableStateOf("") }
     var period by rememberSaveable { mutableStateOf(BrowsePeriod.All) }
-    var facts by rememberSaveable { mutableStateOf(false) }
+    var facts by rememberSaveable { mutableStateOf(section == LifeCollection.Search && initialQuery.isNotBlank()) }
     var attention by rememberSaveable(section) { mutableStateOf(CollectionFocus.All) }
     val filter = LifeBrowseFilter(facts,domain,period)
     var libraryType by rememberSaveable { mutableStateOf<String?>(null) }
+    val typeScroll = rememberScrollState()
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val search: () -> Unit = {
         query = text.trim()
@@ -232,7 +239,7 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (problem: Exception) {
-                if (problem !is LifeConnectionUnavailable && !(problem is LifeHttpFailure && (problem.status in 500..599 || problem.status in setOf(408,429)))) {
+                if (!problem.isTemporaryLifeReadFailure()) {
                     cachedAt = null
                     rows = emptyList()
                     next = null
@@ -265,7 +272,7 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
         val showAttention = filters.isNotEmpty() && rows.isNotEmpty()
         val showTypes = section == LifeCollection.Library && filteredLibrary != null
         val showActions = actions != null && cachedAt == null && !busy && error == null
-        val prefix = listOfNotNull("search", "filters".takeIf { browse != null }, "types".takeIf { showTypes },
+        val prefix = listOfNotNull("search", "filters".takeIf { browse != null },
             "offline".takeIf { cachedAt != null }, "actions".takeIf { showActions }, "attention".takeIf { showAttention })
         if (restore && !busy && anchor >= 0) LaunchedEffect(content, columns) {
             val changed = width != openedWidth || density.fontScale != openedScale
@@ -287,27 +294,30 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
             offset = list.firstVisibleItemScrollOffset
             open(row)
         }
+        val searchField: @Composable () -> Unit = {
+            val hint = when (section) {
+                LifeCollection.Plans -> "筛选最近项目"
+                LifeCollection.Search -> "搜索生活记录"
+                else -> "搜索${section.title}"
+            }
+            ShadowSearchBar(text, { text = it.take(200) }, hint, onSubmit = search,
+                onClear = { text = ""; search() })
+        }
         ShadowRefresh(busy && loadedDepth == 0, { revision++ }, "刷新记录", Modifier.fillMaxSize(), enabled = !needsQuery && !busy) {
             LazyColumn(state = list, modifier = Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(12.dp)) {
-                item(key = "search") {
-                    val hint = when (section) {
-                        LifeCollection.Plans -> "筛选最近项目"
-                        LifeCollection.Search -> "搜索生活记录"
-                        else -> "搜索${section.title}"
-                    }
-                    ShadowSearchBar(text, { text = it.take(200) }, hint, onSubmit = search,
-                        onClear = { text = ""; search() })
-                }
-                if (browse != null) item(key = "filters") {
-                    LifeBrowseControls(facts, domain, period, { facts = it }, { domain = it }, { period = it })
-                }
-                if (showTypes) item(key = "types") {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        ShadowFilterChip(libraryType == null, { libraryType = null }, label = { Text("全部") })
-                        libraryTypes.forEach { (key, option) ->
-                            ShadowFilterChip(libraryType == key, { libraryType = key }, label = { Text(option.first) })
+                if (showTypes) stickyHeader(key = "search") {
+                    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
+                        searchField()
+                        Row(Modifier.horizontalScroll(typeScroll), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            ShadowFilterChip(libraryType == null, { libraryType = null }, label = { Text("全部") })
+                            libraryTypes.forEach { (key, option) ->
+                                ShadowFilterChip(libraryType == key, { libraryType = key }, label = { Text(option.first) })
+                            }
                         }
                     }
+                } else item(key = "search") { searchField() }
+                if (browse != null) item(key = "filters") {
+                    LifeBrowseControls(facts, domain, period, { facts = it }, { domain = it }, { period = it })
                 }
                 if (cachedAt != null) item(key = "offline") {
                     Column {

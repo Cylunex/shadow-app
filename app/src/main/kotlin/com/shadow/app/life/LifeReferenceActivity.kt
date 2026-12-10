@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
@@ -115,7 +116,7 @@ class LifeReferenceActivity : ComponentActivity() {
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (e: LibraryRevisionChanged) { article = null; error = e.message; newerRevision = true }
                 catch (e: IllegalStateException) {
-                    if (e !is LifeConnectionUnavailable && (e !is LifeHttpFailure || e.status !in 500..599)) {
+                    if (!e.isTemporaryLifeReadFailure()) {
                         article = null; session = null; openOriginal = null
                     }
                     error = e.message ?: "无法读取生活资料。"
@@ -125,6 +126,8 @@ class LifeReferenceActivity : ComponentActivity() {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 val original = article?.takeIf { it.revision == originalRevision }?.originals?.find { it.id == openOriginal }
                 val owner = session
+                val recordKey = if (owner != null && link != null) libraryOwnerKey(owner, link.id) else null
+                val pages = key(recordKey, article?.revision) { rememberSaveableStateHolder() }
                 if (original != null && owner != null) {
                     androidx.activity.compose.BackHandler { openOriginal = null }
                     Column(Modifier.fillMaxSize()) {
@@ -146,11 +149,17 @@ class LifeReferenceActivity : ComponentActivity() {
                             })
                     }
                 } else if (article != null && owner != null && link != null) {
-                    LifeLibraryPage(this@LifeReferenceActivity, owner, link.id, requireNotNull(article), editor,
-                        openOriginal = { asset, page ->
-                            originalRevision = requireNotNull(article).revision
-                            initialPage = page; openOriginal = asset
-                        }, reportPage = intent.getIntExtra("pdfPage",0).takeIf { it > 0 && !readLatest && link.revision == article?.revision }, refresh = { generation++ })
+                    pages.SaveableStateProvider("article") {
+                        LifeLibraryPage(this@LifeReferenceActivity, owner, link.id, requireNotNull(article), editor,
+                            openOriginal = { asset, page ->
+                                originalRevision = requireNotNull(article).revision
+                                initialPage = page
+                                openOriginal = asset
+                            },
+                            reportPage = intent.getIntExtra("pdfPage", 0)
+                                .takeIf { it > 0 && !readLatest && link.revision == article?.revision },
+                            refresh = { generation++ })
+                    }
                 } else LazyColumn(Modifier.safeDrawingPadding().fillMaxSize(), contentPadding = PaddingValues(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item { TextButton(onClick = { finish() }) { Text("返回") } }
