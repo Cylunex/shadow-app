@@ -26,6 +26,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -123,6 +125,15 @@ internal data class OverviewRow(
     val app = context.applicationContext as? ShadowApp
     if (app == null) { fallback(); return }
     val launch = rememberUpdatedState(rememberLifeIntentLauncher(vm, state))
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun open(intent: android.content.Intent) {
+        if (query.isNotEmpty()) {
+            focus.clearFocus()
+            keyboard?.hide()
+        }
+        launch.value(intent)
+    }
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     var ownerRevision by remember { mutableIntStateOf(0) }
@@ -163,13 +174,13 @@ internal data class OverviewRow(
             }
         }, more = {
             if (query.isNotEmpty() && hasMore) TextButton(onClick = {
-                launch.value(LifeCollectionsActivity.searchIntent(context, current, query))
+                open(LifeCollectionsActivity.searchIntent(context, current, query))
             }) { Text("查看全部生活结果") }
         }, render = { row: CollectionRow ->
             CollectionRecord(row, preview = null, open = {
                 val target = if (row.library) LifeReferenceActivity.forAccount(context, row.id, current.accountId, current.subjectId)
                     else LifeDayDetailActivity.intent(context, current, requireNotNull(row.target))
-                launch.value(target)
+                open(target)
             })
         }) {
         var next: String? = null

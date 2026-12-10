@@ -19,8 +19,25 @@ class AppUsageIntervalsTest {
    val end = midnight + 600_000
    val events = listOf(AppUsageEvent(start, "browser", true), AppUsageEvent(end, "browser"))
    assertEquals(emptyList<AppUsageInterval>(), appUsageIntervals(events, start, midnight))
-   val complete = appUsageIntervals(events, start, end).single()
+   val complete = appUsageIntervals(events, start, end + 1).single()
    assertEquals(listOf(AppUsageInterval("browser", start, midnight), AppUsageInterval("browser", midnight, end)),
      complete.splitByLocalDay(zone))
+ }
+
+ @Test fun takesTheCompletionOnAPollBoundaryExactlyOnce() {
+   val events = listOf(AppUsageEvent(1, "reader", true), AppUsageEvent(10, "reader"))
+   assertEquals(emptyList<AppUsageInterval>(), appUsageIntervals(events, 0, 10, closedSince = 0))
+   assertEquals(listOf(AppUsageInterval("reader", 1, 10)), appUsageIntervals(events, 0, 20, closedSince = 10))
+   assertEquals(emptyList<AppUsageInterval>(), appUsageIntervals(events, 0, 30, closedSince = 20))
+ }
+
+ @Test fun switchingActivitiesInsideOnePackageDoesNotEndItsForegroundSession() {
+   val events = listOf(
+     AppUsageEvent(1, "reader", true, activity = "List"),
+     AppUsageEvent(2, "reader", true, activity = "Book"),
+     AppUsageEvent(3, "reader", activity = "List"),
+     AppUsageEvent(4, "reader", activity = "Book"),
+   )
+   assertEquals(listOf(AppUsageInterval("reader", 1, 4)), appUsageIntervals(events, 0, 5))
  }
 }

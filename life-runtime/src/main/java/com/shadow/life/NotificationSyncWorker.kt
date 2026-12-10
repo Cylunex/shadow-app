@@ -21,6 +21,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -89,48 +90,57 @@ class NotificationSyncWorker(context:Context,params:WorkerParameters):CoroutineW
     val installationId=app.sessions.installationId()
     var cursor: String? = null
     val seen = mutableSetOf<String>()
-    do {
-      if(!app.sessions.isCurrent(active.generation,accountId)) return@withContext Result.success()
-      val response=runCatching{get(fresh,cursor)}.getOrElse{return@withContext Result.retry()}
-      if(response.optJSONObject("preferences")?.optBoolean("enabled",true)==false) return@withContext Result.success()
-      val items=response.optJSONArray("items").objects()
-      for(item in items) {
-        val delivery = notificationDeliveryAttempt(item, installationId) ?: continue
-        val id=item.getString("id")
-        val commandId = notificationDeliveryCommandId(item, installationId)
-        val dao = app.database.commands()
-        if (dao.command(commandId) != null) continue
-        // A previous build used the first-delivery key for a snoozed notice without a server receipt.
-        val snoozedUntil = notificationSnoozedUntil(item)
-        if (delivery == 1 && snoozedUntil != null) {
-          val legacy = dao.command(firstNotificationDeliveryId(id, installationId))
-          if (legacy != null && legacy.createdAt >= snoozedUntil.toEpochMilli()) continue
-        }
-        val intent=lifeWorkspaceIntent(applicationContext, "com.shadow.life.INBOX_ACTIVITY").putExtra(OPEN_INBOX_EXTRA,true).putExtra("com.shadow.life.NOTIFICATION_ACCOUNT", accountId).putExtra("com.shadow.life.NOTIFICATION_SUBJECT", fresh.session.subjectId).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        item.optJSONObject("target")?.let { intent.putExtra(NOTICE_TARGET, it.toString()) }
-        val tag = "shadow-life:" + digest("$accountId:$id").take(32)
-        intent.data = Uri.Builder().scheme("shadow-life-reminder").authority(applicationContext.packageName).appendPath(tag).build()
-        val pending=PendingIntent.getActivity(applicationContext,0,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val dao = app.database.commands()
+    var needsSync = false
+    try {
+      do {
         if(!app.sessions.isCurrent(active.generation,accountId)) return@withContext Result.success()
-        if(!NotificationSyncScheduler.authorized(applicationContext)) return@withContext Result.success()
-        val visible = manager.activeNotifications.firstOrNull { it.tag == tag }
-        if (visible?.notification?.extras?.getString(DELIVERY_KEY) != commandId) {
-          if (visible != null) manager.cancel(tag, 0)
-          manager.notify(tag, 0, Notification.Builder(applicationContext,CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Shadow Life")
-            .setContentText("有一项生活安排待处理").setContentIntent(pending).setAutoCancel(true)
-            .setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PRIVATE)
-            .addExtras(Bundle().apply { putString(DELIVERY_KEY, commandId) }).build())
+        val response = try { get(fresh, cursor) }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { return@withContext Result.retry() }
+        if(response.optJSONObject("preferences")?.optBoolean("enabled",true)==false) return@withContext Result.success()
+        val items=response.optJSONArray("items").objects()
+        for(item in items) {
+          val delivery = notificationDeliveryAttempt(item, installationId) ?: continue
+          val id=item.getString("id")
+          val commandId = notificationDeliveryCommandId(item, installationId)
+          val snoozedUntil = notificationSnoozedUntil(item)
+          val queued = dao.command(commandId) ?: if (delivery == 1 && snoozedUntil != null) {
+            // Older builds used the first-delivery key before a snoozed notice had a server receipt.
+            dao.command(firstNotificationDeliveryId(id, installationId))?.takeIf { it.createdAt >= snoozedUntil.toEpochMilli() }
+          } else null
+          if (queued != null) {
+            needsSync = needsSync || queued.state in setOf("pending", "uploading", "unknown")
+            continue
+          }
+          val intent=lifeWorkspaceIntent(applicationContext, "com.shadow.life.INBOX_ACTIVITY").putExtra(OPEN_INBOX_EXTRA,true).putExtra("com.shadow.life.NOTIFICATION_ACCOUNT", accountId).putExtra("com.shadow.life.NOTIFICATION_SUBJECT", fresh.session.subjectId).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+          item.optJSONObject("target")?.let { intent.putExtra(NOTICE_TARGET, it.toString()) }
+          val tag = "shadow-life:" + digest("$accountId:$id").take(32)
+          intent.data = Uri.Builder().scheme("shadow-life-reminder").authority(applicationContext.packageName).appendPath(tag).build()
+          val pending=PendingIntent.getActivity(applicationContext,0,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+          if(!app.sessions.isCurrent(active.generation,accountId)) return@withContext Result.success()
+          if(!NotificationSyncScheduler.authorized(applicationContext)) return@withContext Result.success()
+          val visible = manager.activeNotifications.firstOrNull { it.tag == tag }
+          if (visible?.notification?.extras?.getString(DELIVERY_KEY) != commandId) {
+            if (visible != null) manager.cancel(tag, 0)
+            manager.notify(tag, 0, Notification.Builder(applicationContext,CHANNEL_ID)
+              .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Shadow Life")
+              .setContentText("有一项生活安排待处理").setContentIntent(pending).setAutoCancel(true)
+              .setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PRIVATE)
+              .addExtras(Bundle().apply { putString(DELIVERY_KEY, commandId) }).build())
+          }
+          val input=JSONObject().put("notification_id",id).put("installation_id",installationId).put("state","delivered").put("attempt",delivery)
+          val body=JSONObject().put("protocol","shadow.command").put("capability","notifications.set_delivery_state").put("command_id",commandId).put("input",input).toString()
+          app.queue.enqueueCommand(fresh.session,commandId,"notifications.set_delivery_state",body)
+          needsSync = true
         }
-        val input=JSONObject().put("notification_id",id).put("installation_id",installationId).put("state","delivered").put("attempt",delivery)
-        val body=JSONObject().put("protocol","shadow.command").put("capability","notifications.set_delivery_state").put("command_id",commandId).put("input",input).toString()
-        app.queue.enqueueCommand(fresh.session,commandId,"notifications.set_delivery_state",body)
-      }
-      // The service orders by the effective due time. All later pages can wait for the next poll.
-      if(items.any { it.optString("delivery_state") in setOf("scheduled","snoozed") }) break
-      cursor=if(response.isNull("next_cursor")) null else response.optString("next_cursor").takeIf { it.isNotBlank() && seen.add(it) }
-    } while(cursor!=null)
-    SyncScheduler.schedule(applicationContext,accountId)
+        // The service orders by the effective due time. All later pages can wait for the next poll.
+        if(items.any { it.optString("delivery_state") in setOf("scheduled","snoozed") }) break
+        cursor=if(response.isNull("next_cursor")) null else response.optString("next_cursor").takeIf { it.isNotBlank() && seen.add(it) }
+      } while(cursor!=null)
+    } finally {
+      if (needsSync && app.sessions.isCurrent(active.generation, accountId)) SyncScheduler.schedule(applicationContext, accountId)
+    }
     Result.success()
   }
 

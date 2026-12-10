@@ -25,18 +25,18 @@ internal fun readUsage(context: Context, date: LocalDate): List<JSONObject> {
     .map { it.copy(end = minOf(it.end, until)).usageJson(context, zone) }
 }
 
-internal fun observedUsage(context: Context, from: Long, observedUntil: Long): List<AppUsageInterval> {
+internal fun observedUsage(context: Context, from: Long, observedUntil: Long, closedSince: Long = from): List<AppUsageInterval> {
   check(usageCaptureGranted(context)){"请先授予应用使用情况访问权限"}
   if (observedUntil <= from) return emptyList()
   val manager=context.getSystemService(UsageStatsManager::class.java)
   val source=manager.queryEvents(from-USAGE_DAY_MILLIS, observedUntil)?:error("设备尚未解锁，使用事件不可读取")
   val events=mutableListOf<AppUsageEvent>();val event=UsageEvents.Event()
   while(source.hasNextEvent()){source.getNextEvent(event);when(event.eventType){
-    UsageEvents.Event.ACTIVITY_RESUMED->events+=AppUsageEvent(event.timeStamp,event.packageName.orEmpty(),resumed=true)
-    UsageEvents.Event.ACTIVITY_PAUSED->events+=AppUsageEvent(event.timeStamp,event.packageName.orEmpty())
+    UsageEvents.Event.ACTIVITY_RESUMED,UsageEvents.Event.ACTIVITY_PAUSED->events+=AppUsageEvent(
+      event.timeStamp,event.packageName.orEmpty(),resumed=event.eventType==UsageEvents.Event.ACTIVITY_RESUMED,activity=event.className)
     UsageEvents.Event.SCREEN_NON_INTERACTIVE,UsageEvents.Event.DEVICE_SHUTDOWN->events+=AppUsageEvent(event.timeStamp,"",screenOff=true)
   }}
-  return appUsageIntervals(events,from,observedUntil)
+  return appUsageIntervals(events,from,observedUntil,closedSince)
 }
 
 internal fun AppUsageInterval.usageJson(context: Context, zone: ZoneId): JSONObject {

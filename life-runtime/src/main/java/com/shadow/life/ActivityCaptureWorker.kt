@@ -53,7 +53,9 @@ class ActivityCaptureWorker(context: Context, parameters: WorkerParameters) : Co
         val recoveryStart = usageCaptureStart(today, zone, observedUntil, backfill, hadDailyCheckpoint)
         val consentDate = Instant.ofEpochMilli(since).atZone(zone).toLocalDate()
         val earliest = if (backfill) recoveryStart else maxOf(recoveryStart, consentDate.coerceAtMost(today))
-        val after = observedUntil?.takeUnless { backfill }?.toEpochMilli()
+        val from = earliest.atStartOfDay(zone).toInstant().toEpochMilli()
+        // UsageStats excludes the previous poll's ending timestamp, so include completions at it now.
+        val closedSince = observedUntil?.takeUnless { backfill }?.toEpochMilli() ?: from
         val migrate = !backfill && observedUntil == null && hadDailyCheckpoint
         val legacyClosedDay = prefs.getLong("$checkpoint:closed_day", today.minusDays(2).toEpochDay())
         val legacyTodayEnd = prefs.getString("$checkpoint:today_end", null)
@@ -61,9 +63,8 @@ class ActivityCaptureWorker(context: Context, parameters: WorkerParameters) : Co
             ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
         var queued = false
         return try {
-            val rows = observedUsage(app, earliest.atStartOfDay(zone).toInstant().toEpochMilli(), now.toEpochMilli())
+            val rows = observedUsage(app, from, now.toEpochMilli(), closedSince)
                 .asSequence()
-                .filter { after == null || it.end > after }
                 .flatMap { it.splitByLocalDay(zone) }
                 .filter { backfill || it.start >= since }
                 .filter { !migrate || couldBeMissingFromDailyCapture(it, zone, today, legacyClosedDay, legacyTodayEnd) }

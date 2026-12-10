@@ -13,8 +13,13 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.shadow.bot.*
+import com.shadow.app.life.JournalTestKeys
+import com.shadow.app.life.LocalLifeLaunch
 import com.shadow.app.life.LifeWorkspaceActivity
 import com.shadow.app.life.LifeWorkspacePage
+import com.shadow.app.life.testLifeSession
+import com.shadow.app.life.withLifeTestServer
+import com.shadow.life.ShadowApp
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -65,6 +70,36 @@ class EcosystemScreenTest {
         compose.onNodeWithText("生活记录").assertDoesNotExist()
         compose.onNodeWithContentDescription("返回").performClick()
         compose.onNodeWithText("今日概览").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
+        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    fun openingFullLifeResultsClearsFocusWithoutLosingTheSearchTerm() = withLifeTestServer(
+        respond = { path ->
+            if (path.startsWith("/api/search?")) 200 to
+                """{"items":[{"id":"library_book","domain":"library","kind":"library_item","title":"书店记录"}],"next_cursor":"next"}"""
+            else 404 to "{}"
+        },
+    ) { base ->
+        val app = compose.activity.application as ShadowApp
+        val owner = testLifeSession(app, "overview-search").copy(apiBase = base)
+        app.sessions.save(owner)
+        val vm = BotViewModel(app)
+        val launched = mutableListOf<Intent>()
+        compose.setContent {
+            CompositionLocalProvider(LocalLifeLaunch provides { intent, _ -> launched += intent }) {
+                BotTheme { OverviewSearchScreen(ScreenState(), vm) }
+            }
+        }
+        val input = compose.onNodeWithContentDescription("搜索记录或事项")
+        input.assertIsFocused().performTextInput("书店")
+        compose.waitUntil(8_000) {
+            compose.onAllNodesWithText("查看全部生活结果").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("查看全部生活结果").performClick()
+        input.assertIsNotFocused().assertTextContains("书店")
+        assertEquals("书店", launched.single().getStringExtra("query"))
     }
 
     @Test fun portfolioCardShowsLastValuationDateAndKeepsCostWhenNoSnapshotExists() {

@@ -3,18 +3,43 @@ package com.shadow.life
 import java.time.Instant
 import java.time.ZoneId
 
-/** Only completed observed intervals; no invented end time or inferred all-day coverage. */
-data class AppUsageEvent(val at:Long,val packageName:String,val resumed:Boolean=false,val screenOff:Boolean=false)
-data class AppUsageInterval(val packageName:String,val start:Long,val end:Long)
-fun appUsageIntervals(events:List<AppUsageEvent>,from:Long,to:Long):List<AppUsageInterval>{
-  val open=mutableMapOf<String,Long>();val result=mutableListOf<AppUsageInterval>()
-  for(event in events.sortedBy{it.at}){
-    if(event.at>to)break
-    if(event.screenOff){for((name,start) in open)if(event.at>maxOf(start,from))result+=AppUsageInterval(name,maxOf(start,from),event.at);open.clear()}
-    else if(event.resumed)open.putIfAbsent(event.packageName,event.at)
-    else {val start=open.remove(event.packageName);if(start!=null&&event.at>maxOf(start,from))result+=AppUsageInterval(event.packageName,maxOf(start,from),event.at)}
-  }
-  return result.distinct().filter{it.start>=from&&it.end<=to&&it.end-it.start<=86_400_000}
+data class AppUsageEvent(
+    val at: Long, val packageName: String, val resumed: Boolean = false, val screenOff: Boolean = false,
+    val activity: String? = null,
+)
+data class AppUsageInterval(val packageName: String, val start: Long, val end: Long)
+
+private class ActiveUsage(val start: Long) {
+    val activities = mutableSetOf<String?>()
+}
+
+/** Report completed foreground intervals for each package in the observation window. */
+fun appUsageIntervals(events: List<AppUsageEvent>, from: Long, untilExclusive: Long, closedSince: Long = from): List<AppUsageInterval> {
+    val open = mutableMapOf<String, ActiveUsage>()
+    val result = mutableListOf<AppUsageInterval>()
+    fun record(packageName: String, session: ActiveUsage, end: Long) {
+        val start = maxOf(session.start, from)
+        if (end >= closedSince && end - start in 1..86_400_000) result.add(AppUsageInterval(packageName, start, end))
+    }
+    for (event in events.sortedBy { it.at }) {
+        if (event.at >= untilExclusive) break
+        when {
+            event.screenOff -> {
+                open.forEach { (name, session) -> record(name, session, event.at) }
+                open.clear()
+            }
+            event.packageName.isEmpty() -> Unit
+            event.resumed -> open.getOrPut(event.packageName) { ActiveUsage(event.at) }.activities.add(event.activity)
+            else -> {
+                val session = open[event.packageName] ?: continue
+                if (session.activities.remove(event.activity) && session.activities.isEmpty()) {
+                    open.remove(event.packageName)
+                    record(event.packageName, session, event.at)
+                }
+            }
+        }
+    }
+    return result.distinct()
 }
 
 /** Split a completed interval at local midnight, including 23- and 25-hour days. */

@@ -19,8 +19,9 @@ class LifeCollectionTest {
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
     fun librarySearchAndTypeRemainReachableAfterScrolling() {
+        val restore = StateRestorationTester(compose)
         val types = mutableListOf<String?>()
-        compose.setContent { MaterialTheme {
+        restore.setContent { MaterialTheme {
             CollectionList(LifeCollection.Library, load = { _, _ -> error("使用资料类型查询") },
                 filteredLibrary = { _, _, type ->
                     types += type
@@ -31,10 +32,13 @@ class LifeCollectionTest {
         } }
         compose.onNodeWithText("图片").performClick()
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("资料 29"))
+        compose.onNodeWithText("资料 29").performClick()
+        restore.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("资料 29").assertIsDisplayed()
         compose.onNodeWithContentDescription("搜索生活资料").assertIsDisplayed()
         compose.onNodeWithText("文件").assertIsDisplayed().performClick()
         compose.onNodeWithText("资料文件").assertIsDisplayed()
-        assertEquals(listOf(null, "image", "document"), types)
+        assertEquals(listOf(null, "image", "image", "document"), types)
     }
 
     @Test fun overviewSearchOpensTheSameQueryAndFactResultsWithoutSubmittingAgain() {
