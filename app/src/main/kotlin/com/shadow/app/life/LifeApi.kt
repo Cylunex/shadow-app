@@ -70,6 +70,7 @@ internal val lifeReadClient = OkHttpClient.Builder()
 internal suspend fun <T> readLifeApi(
     app: ShadowApp, session: ProductSession, path: String, body: JSONObject? = null,
     onHeaders: ((length: Long, etag: String?) -> Unit)? = null, readTimeoutMillis: Int = 30_000,
+    ifNoneMatch: String? = null, onNotModified: (() -> T)? = null,
     read: (InputStream) -> T
 ): T = withContext(Dispatchers.IO) {
     require(path.startsWith("/api/"))
@@ -77,11 +78,17 @@ internal suspend fun <T> readLifeApi(
     val request = Request.Builder().url(session.apiBase.trimEnd('/') + path)
         .header("Authorization", "Bearer $token")
     if (onHeaders != null) request.header("Accept-Encoding", "identity")
+    if (ifNoneMatch != null) request.header("If-None-Match", ifNoneMatch)
     if (body != null) request.post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
     val client = if (readTimeoutMillis == 30_000) lifeReadClient
         else lifeReadClient.newBuilder().readTimeout(readTimeoutMillis.toLong(), TimeUnit.MILLISECONDS).build()
     try {
         client.newCall(request.build()).readWhileActive { response ->
+            if (response.code == 304 && ifNoneMatch != null && onNotModified != null) {
+                check(response.header("ETag") == ifNoneMatch) { "生活资料版本校验失败。" }
+                app.checkLifeAccount(session)
+                return@readWhileActive onNotModified()
+            }
             app.checkLifeReadStatus(session, path, response.code)
             val content = requireNotNull(response.body)
             onHeaders?.invoke(content.contentLength(), response.header("ETag"))

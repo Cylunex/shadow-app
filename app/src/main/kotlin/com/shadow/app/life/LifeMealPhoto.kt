@@ -2,10 +2,8 @@ package com.shadow.app.life
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.AtomicFile
-import android.util.LruCache
 import androidx.core.content.FileProvider
 import androidx.work.*
 import com.shadow.life.PendingAttachment
@@ -14,13 +12,10 @@ import com.shadow.life.QueueCrypto
 import com.shadow.life.ShadowApp
 import java.io.File
 import java.io.InputStream
-import java.io.RandomAccessFile
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -29,51 +24,8 @@ private val mealPhotoCommand = Regex("cmd_shadow_journal_[0-9a-f]{32}")
 
 internal fun mealPhotoWorkName(id: String, generation: Long) = "meal-photo-$id-$generation"
 
-private data class MealThumbnailKey(
-    val accountId: String, val subjectId: String, val generation: Long, val apiBase: String, val imageId: String, val maxEdge: Int,
-)
-
-private val mealThumbnails = object : LruCache<MealThumbnailKey, Bitmap>(8 * 1024 * 1024) {
-    override fun sizeOf(key: MealThumbnailKey, value: Bitmap): Int = value.allocationByteCount
-}
-
-internal suspend fun readMealPhoto(app: ShadowApp, owner: ProductSession, id: String, maxEdge: Int): Bitmap {
-    val key = MealThumbnailKey(owner.accountId, owner.subjectId, owner.generation, owner.apiBase, mealIdValue(id), maxEdge)
-    if (maxEdge <= 512) {
-        withContext(Dispatchers.IO) { app.checkLifeAccount(owner) }
-        mealThumbnails.get(key)?.let { return it }
-    }
-    val job = currentCoroutineContext()
-    val byteLimit = 32L * 1024 * 1024
-    return readLifeApi(app, owner, "/api/assets/${key.imageId}/preview", onHeaders = { length, _ ->
-        check(length <= byteLimit) { "此图片超过本机预览大小。" }
-    }) { stream ->
-        val path = File.createTempFile("meal-preview-", ".part", app.cacheDir)
-        try {
-            RandomAccessFile(path, "rw").use { file ->
-                check(path.delete()) { "无法打开图片预览。" }
-                val buffer = ByteArray(8192)
-                while (true) {
-                    job.ensureActive()
-                    val size = stream.read(buffer)
-                    if (size < 0) break
-                    check(file.length() + size <= byteLimit) { "此图片超过本机预览大小。" }
-                    file.write(buffer, 0, size)
-                }
-                file.seek(0)
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFileDescriptor(file.fd, null, bounds)
-                check(bounds.outWidth > 0 && bounds.outHeight > 0) { "此原件无法作为图片预览。" }
-                var sampleSize = 1
-                while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > maxEdge) sampleSize *= 2
-                file.seek(0)
-                checkNotNull(BitmapFactory.decodeFileDescriptor(file.fd, null, BitmapFactory.Options().apply {
-                    inSampleSize = sampleSize
-                })) { "无法显示此图片。" }
-            }
-        } finally { path.delete() }
-    }.also { if (maxEdge <= 512) mealThumbnails.put(key, it) }
-}
+internal suspend fun readMealPhoto(app: ShadowApp, owner: ProductSession, id: String, maxEdge: Int): Bitmap =
+    readLifeImagePreview(app, owner, mealIdValue(id), maxEdge)
 
 internal fun mealPhotoMime(bytes:ByteArray):String {
     fun starts(vararg s:Int)=s.size<=bytes.size && s.indices.all{(bytes[it].toInt() and 255)==s[it]}
