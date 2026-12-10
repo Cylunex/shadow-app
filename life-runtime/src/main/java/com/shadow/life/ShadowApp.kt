@@ -33,6 +33,7 @@ open class ShadowApp:Application(){
         val session = sessions.active() ?: return@launch
         refreshNotificationDevice(session)
         queue.secureLegacy(session)
+        ActivityCaptureScheduler.schedule(this@ShadowApp, session.accountId)
         if (SamsungHealthBridge.available() && deviceSync.samsungConnected(session.accountId)) {
           SamsungHealthBridge.startIfAuthorized(this@ShadowApp, session.accountId)
         }

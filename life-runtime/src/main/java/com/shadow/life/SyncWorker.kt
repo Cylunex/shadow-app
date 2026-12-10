@@ -7,7 +7,6 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OutOfQuotaPolicy
-import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -86,10 +85,13 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
     val accessToken=fresh.accessToken
     val dao=app.database.commands()
     dao.pruneCommittedCaptures(accountId,session.subjectId,System.currentTimeMillis()-7L*86_400_000)
-    var needsRetry=false
-    var recoveredCommands=0
     var committedCommands=0
     Log.i(TAG,"sync started")
+
+    // Bound receipt traffic before sending any more requests during gateway throttling.
+    val reconciliation = reconcileReceipts(app, session, accessToken)
+    if (reconciliation.stop != null) return reconciliation.stop
+    var needsRetry = reconciliation.needsRetry
 
     for(attachment in dao.readyAttachments(accountId,session.subjectId,CaptureLocalSettings.canSync(applicationContext,app,accountId),MAX_ATTACHMENTS_PER_RUN)){
       if(attachment.captureMetadata.isNotBlank()&&!CaptureLocalSettings.canSync(applicationContext,app,accountId))continue
@@ -110,7 +112,11 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
         val code=activeConnection.responseCode
         if(code==401){dao.markAttachment(attachment.id,"unknown");app.sessions.revoke(accountId);return Result.failure(workDataOf("reason" to "reauth_required"))}
         if(code !in listOf(200,201)){
-          if(code==429||code>=500){if(attachment.attempts>=7)dao.markAttachment(attachment.id,"failed",queueHttpIssue(code))else{dao.markAttachment(attachment.id,"unknown");needsRetry=true};continue}
+          if (gatewayBackoff(code)) {
+            dao.markAttachment(attachment.id, "unknown")
+            return Result.retry()
+          }
+          if(code>=500){if(attachment.attempts>=7)dao.markAttachment(attachment.id,"failed",queueHttpIssue(code))else{dao.markAttachment(attachment.id,"unknown");needsRetry=true};continue}
           dao.markAttachment(attachment.id,if(code in listOf(403,409,413,422))"blocked" else "failed",queueHttpIssue(code))
           continue
         }
@@ -132,11 +138,6 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
       }finally{connection?.disconnect()}
     }
 
-    // An unrelated deferred receipt must not hold up newly saved screenshots.
-    val reconciliation=reconcileReceipts(app,session,accessToken)
-    if (reconciliation is ListenableWorker.Result.Failure) return reconciliation
-    needsRetry=reconciliation!=null
-
     val pendingCommands=dao.readyCommands(accountId,session.subjectId,CaptureLocalSettings.canSync(applicationContext,app,accountId),
       MAX_COMMANDS_PER_RUN,includeHealthConnect=HealthConnectSync.selected(app,accountId))
     val handledByBatch=mutableSetOf<String>()
@@ -148,9 +149,9 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
     for(batch in healthCommandBatches(batchCandidates)){
       val outcome=uploadHealthBatch(app,session,accessToken,batch)
       if(outcome.reauthRequired)return Result.failure(workDataOf("reason" to "reauth_required"))
+      if(outcome.pauseUploads)return Result.retry()
       if(!outcome.fallbackToSingles)handledByBatch+=batch.map{it.first.commandId}
       needsRetry=needsRetry||outcome.needsRetry
-      recoveredCommands+=outcome.recovered
       committedCommands+=outcome.committed
     }
 
@@ -178,19 +179,29 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
         if(code==401){dao.setCommandState(command.commandId,"unknown");app.sessions.revoke(accountId);return Result.failure(workDataOf("reason" to "reauth_required"))}
         if(code in listOf(200,201)){
           val receiptText=activeConnection.inputStream.bufferedReader().use{it.readText()}
-          val verified=receiptText.takeIf{validReceipt(it,command)}?:lookupReceipt(session,accessToken,command).verifiedBody
-          if(verified!=null){commitVerified(app,command,verified);committedCommands++;continue}
-          if(command.attempts>=7)dao.setCommandState(command.commandId,"failed","unverified")else{dao.setCommandState(command.commandId,"unknown");needsRetry=true};continue
+          if (validReceipt(receiptText, command)) {
+            commitVerified(app, session, command, receiptText)
+            committedCommands++
+            continue
+          }
+          dao.setCommandState(command.commandId, "unknown")
+          needsRetry = true
+          continue
         }
         val errorBody=activeConnection.errorStream?.bufferedReader()?.use{it.readText()}.orEmpty()
         if(code==503&&retryableNotApplied(errorBody)){
-          dao.setCommandState(command.commandId,"pending");showWriteFence(app,command);Log.w("SyncWorker","server kept ${command.capability} behind a migration write fence");needsRetry=true;continue
+          dao.setCommandState(command.commandId, "pending")
+          showWriteFence(app, command)
+          return Result.retry()
         }
-        if(code==429||code>=500){
-          val recovered=if(code>=500)lookupReceipt(session,accessToken,command).verifiedBody else null
-          if(recovered!=null){commitVerified(app,command,recovered);recoveredCommands++}
-          else if(command.attempts>=7)dao.setCommandState(command.commandId,"failed",queueHttpIssue(code))
-          else{dao.setCommandState(command.commandId,"unknown");needsRetry=true}
+        if (gatewayBackoff(code)) {
+          // A proxy error cannot establish whether the command took effect.
+          dao.setCommandState(command.commandId, "unknown")
+          return Result.retry()
+        }
+        if (code >= 500) {
+          dao.setCommandState(command.commandId, "unknown")
+          needsRetry = true
           continue
         }
         val terminal=if(isDeterministicCommandFailure(code))"blocked" else "failed"
@@ -200,8 +211,8 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
       }catch(error:CancellationException){throw error
       }catch(_:QueueKeyUnavailableException){dao.setCommandState(command.commandId,"blocked","key_unavailable")
       }catch(_:Exception){
-        val recovered=lookupReceipt(session,accessToken,command).verifiedBody
-        if(recovered!=null){commitVerified(app,command,recovered);recoveredCommands++}else if(command.attempts>=7)dao.setCommandState(command.commandId,"failed","unverified")else{dao.setCommandState(command.commandId,"unknown");needsRetry=true}
+        dao.setCommandState(command.commandId, "unknown")
+        needsRetry = true
       }finally{connection?.disconnect()}
     }
     // Also recovers a process death after the atomic receipt commit but before the wake-up.
@@ -212,47 +223,55 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
       dao.readyAttachments(accountId,session.subjectId,includeCaptures,1).size
     val awaitingReceipt=dao.commandsAwaitingReceipt(accountId,session.subjectId,includeCaptures,1).isNotEmpty()
     if(!needsRetry&&(remaining>0||awaitingReceipt))SyncScheduler.schedule(applicationContext,accountId,ensureNext=true)
-    Log.i(TAG,"sync finished recovered=$recoveredCommands committed=$committedCommands retry=$needsRetry remaining=$remaining")
+    Log.i(TAG,"sync finished committed=$committedCommands retry=$needsRetry remaining=$remaining")
     return if(needsRetry)Result.retry()else Result.success()
   }
 
-  private suspend fun reconcileReceipts(app:ShadowApp,session:ProductSession,accessToken:String):Result? {
-    val dao=app.database.commands()
-    var checked=0
-    var recovered=0
-    var missing=0
-    var deferred=0
+  private data class Reconciliation(val needsRetry: Boolean = false, val stop: Result? = null)
+
+  private suspend fun reconcileReceipts(app: ShadowApp, session: ProductSession, accessToken: String): Reconciliation {
+    val dao = app.database.commands()
+    val includeCaptures = CaptureLocalSettings.canSync(applicationContext, app, session.accountId)
+    val commands = dao.commandsAwaitingReceipt(session.accountId, session.subjectId, includeCaptures, MAX_COMMANDS_PER_RUN)
+    var checked = 0
+    var recovered = 0
+    var missing = 0
+    var deferred = 0
     try {
-      while(true){
-        val includeCaptures=CaptureLocalSettings.canSync(applicationContext,app,session.accountId)
-        val commands=dao.commandsAwaitingReceipt(session.accountId,session.subjectId,includeCaptures,MAX_COMMANDS_PER_RUN)
-        if(commands.isEmpty())return null
-        val results=commands.chunked(MAX_CONCURRENT_RECEIPT_LOOKUPS).flatMap { group->
-          coroutineScope {
-            group.map{command->async{lookupReceipt(session,accessToken,command)}}.awaitAll()
-          }
-        }
-        for((command,result) in commands.zip(results)){
+      for (group in commands.chunked(MAX_CONCURRENT_RECEIPT_LOOKUPS)) {
+        val results = coroutineScope { group.map { command -> async { lookupReceipt(session, accessToken, command) } }.awaitAll() }
+        for ((command, result) in group.zip(results)) {
           checked++
-          when(result){
-            is ReceiptLookup.Verified->{commitVerified(app,command,result.verifiedBody);recovered++}
-            ReceiptLookup.Missing->{dao.setCommandState(command.commandId,"pending");missing++}
-            ReceiptLookup.ReauthRequired->{
-              app.sessions.revoke(session.accountId)
-              return Result.failure(workDataOf("reason" to "reauth_required"))
+          when (result) {
+            is ReceiptLookup.Verified -> { commitVerified(app, session, command, result.verifiedBody); recovered++ }
+            ReceiptLookup.Missing -> {
+              if (command.attempts >= MAX_COMMAND_ATTEMPTS) dao.setCommandState(command.commandId, "failed", "unverified")
+              else dao.setCommandState(command.commandId, "pending")
+              missing++
             }
-            ReceiptLookup.Deferred->deferred++
+            ReceiptLookup.ReauthRequired -> {
+              app.sessions.revoke(session.accountId)
+              return Reconciliation(stop = Result.failure(workDataOf("reason" to "reauth_required")))
+            }
+            ReceiptLookup.Deferred, ReceiptLookup.Backoff -> deferred++
           }
         }
-        if(deferred>0)return Result.retry()
+        if (ReceiptLookup.Backoff in results) return Reconciliation(stop = Result.retry())
+        // Unrelated new uploads can still progress if receipt reads are temporarily unavailable.
+        if (deferred > 0) break
       }
+      return Reconciliation(needsRetry = deferred > 0)
     } finally {
-      if(checked>0)Log.i(TAG,"receipt reconciliation checked=$checked recovered=$recovered missing=$missing deferred=$deferred")
+      if (checked > 0) Log.i(TAG, "receipt reconciliation checked=$checked recovered=$recovered missing=$missing deferred=$deferred")
     }
   }
 
-  private suspend fun commitVerified(app:ShadowApp,command:PendingCommand,receipt:String){
-    try{app.queue.commit(command,receipt)}catch(_:QueueKeyUnavailableException){app.database.commands().commitWithHealthRound(command,"")}
+  private suspend fun commitVerified(app: ShadowApp, session: ProductSession, command: PendingCommand, receipt: String) {
+    try { app.queue.commit(command, receipt) }
+    catch (_: QueueKeyUnavailableException) { app.database.commands().commitWithHealthRound(command, "") }
+    if (command.capability == "life.ingest_activity" && command.commandId.startsWith(USAGE_COMMAND_PREFIX)) {
+      usagePreferences(app).edit().putLong(usageReceiptKey(session), System.currentTimeMillis()).apply()
+    }
     if (command.capability=="life.capture_screenshot" && command.commandId.startsWith("cmd_order_")) Log.i(TAG,"Order part receipt verified; command=${command.commandId}")
     when{command.commandId.startsWith("cmd_scale_")->app.deviceSync.updateScale(command.accountId,"committed","称重数据已同步到 Life");command.commandId.startsWith("cmd_samsung_")->app.deviceSync.recordSamsungUpload(command.accountId)}
   }
@@ -276,33 +295,31 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
       if(code==404)return BatchUploadOutcome(fallbackToSingles=true)
       if(code!=200){
         val errorBody=activeConnection.errorStream?.bufferedReader()?.use{it.readText()}.orEmpty()
-        if(code==503&&retryableNotApplied(errorBody)){batch.forEach{dao.setCommandState(it.first.commandId,"pending")};return BatchUploadOutcome(needsRetry=true)}
+        if(code==503&&retryableNotApplied(errorBody)){batch.forEach{dao.setCommandState(it.first.commandId,"pending")};return BatchUploadOutcome(pauseUploads=true)}
         if(isDeterministicCommandFailure(code)){batch.forEach{(command,_)->recordRejection(app,command,"blocked",code,errorBody)};return BatchUploadOutcome()}
-        return recoverBatchAfterUnknown(app,session,accessToken,batch)
+        return deferBatchReceipts(app, batch, pauseUploads = gatewayBackoff(code))
       }
       val response=JSONObject(activeConnection.inputStream.bufferedReader().use{it.readText()})
-      if(response.optString("protocol")!="shadow.command-batch-result")return recoverBatchAfterUnknown(app,session,accessToken,batch)
+      if(response.optString("protocol")!="shadow.command-batch-result")return deferBatchReceipts(app, batch)
       val byId=response.optJSONArray("items")?.let{items->(0 until items.length()).mapNotNull{items.optJSONObject(it)}.associateBy{it.optString("command_id")}}.orEmpty()
       var committed=0;var retry=false
       for((command,_) in batch){
         val item=byId[command.commandId]
         if(item==null){
-          if(command.attempts>=7)dao.setCommandState(command.commandId,"failed","unverified")
-          else{dao.setCommandState(command.commandId,"unknown");retry=true}
+          dao.setCommandState(command.commandId, "unknown")
+          retry = true
           continue
         }
         val itemCode=item.optInt("http_status",500)
         val result=item.optJSONObject("result")?.toString()
         val errorBody=item.optJSONObject("error")?.toString().orEmpty()
         when{
-          itemCode in listOf(200,201)&&result!=null&&validReceipt(result,command)->{commitVerified(app,command,result);committed++}
+          itemCode in listOf(200,201)&&result!=null&&validReceipt(result,command)->{commitVerified(app,session,command,result);committed++}
           itemCode==503&&retryableNotApplied(errorBody)->{dao.setCommandState(command.commandId,"pending");showWriteFence(app,command);retry=true}
           isDeterministicCommandFailure(itemCode)->recordRejection(app,command,"blocked",itemCode,errorBody)
           itemCode in listOf(200,201)||itemCode==429||itemCode>=500->{
-            if(command.attempts>=7){
-              val reason=if(itemCode<300)"unverified" else queueHttpIssue(itemCode)
-              dao.setCommandState(command.commandId,"failed",reason)
-            }else{dao.setCommandState(command.commandId,"unknown");retry=true}
+            dao.setCommandState(command.commandId, "unknown")
+            retry = true
           }
           else->recordRejection(app,command,"failed",itemCode,errorBody)
         }
@@ -310,19 +327,15 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
       Log.i(TAG,"batch upload commands=${batch.size} committed=$committed retry=$retry")
       return BatchUploadOutcome(committed=committed,needsRetry=retry)
     }catch(error:CancellationException){throw error
-    }catch(error:Exception){Log.w(TAG,"batch upload outcome unknown commands=${batch.size} type=${error.javaClass.simpleName}");return recoverBatchAfterUnknown(app,session,accessToken,batch)
+    }catch(error:Exception){Log.w(TAG,"batch upload outcome unknown commands=${batch.size} type=${error.javaClass.simpleName}");return deferBatchReceipts(app, batch)
     }finally{connection?.disconnect()}
   }
 
-  private suspend fun recoverBatchAfterUnknown(app:ShadowApp,session:ProductSession,accessToken:String,batch:List<Pair<PendingCommand,String>>):BatchUploadOutcome{
-    val dao=app.database.commands();var recovered=0;var retry=false
-    for((command,_) in batch){
-      val receipt=lookupReceipt(session,accessToken,command).verifiedBody
-      if(receipt!=null){commitVerified(app,command,receipt);recovered++}
-      else if(command.attempts>=7)dao.setCommandState(command.commandId,"failed","unverified")
-      else{dao.setCommandState(command.commandId,"unknown");retry=true}
-    }
-    return BatchUploadOutcome(recovered=recovered,needsRetry=retry)
+  private suspend fun deferBatchReceipts(
+    app: ShadowApp, batch: List<Pair<PendingCommand, String>>, pauseUploads: Boolean = false
+  ): BatchUploadOutcome {
+    for ((command, _) in batch) app.database.commands().setCommandState(command.commandId, "unknown")
+    return BatchUploadOutcome(needsRetry = true, pauseUploads = pauseUploads)
   }
 
   private fun lookupReceipt(session:ProductSession,accessToken:String,command:PendingCommand):ReceiptLookup{
@@ -360,22 +373,25 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
   }
   companion object{
     private const val TAG="SyncWorker"
+    private const val MAX_COMMAND_ATTEMPTS=8
     private const val MAX_COMMANDS_PER_RUN=24
     private const val MAX_ATTACHMENTS_PER_RUN=4
     private const val MAX_CONCURRENT_RECEIPT_LOOKUPS=4
   }
 }
 
-internal sealed class ReceiptLookup(open val verifiedBody:String?=null){
-  data class Verified(override val verifiedBody:String):ReceiptLookup(verifiedBody)
+internal sealed class ReceiptLookup {
+  data class Verified(val verifiedBody: String):ReceiptLookup()
   data object Missing:ReceiptLookup()
   data object ReauthRequired:ReceiptLookup()
   data object Deferred:ReceiptLookup()
+  data object Backoff:ReceiptLookup()
 }
 
 internal fun classifyReceiptLookup(status:Int,body:String,command:PendingCommand):ReceiptLookup=when{
   status==200&&validReceipt(body,command)->ReceiptLookup.Verified(body)
   status==401->ReceiptLookup.ReauthRequired
+  gatewayBackoff(status)->ReceiptLookup.Backoff
   status==404&&runCatching {
     val error=JSONObject(body)
     error.optString("protocol")=="shadow.error"&&error.optString("code")=="not_found"
@@ -388,7 +404,8 @@ private fun validReceipt(text:String,command:PendingCommand):Boolean=runCatching
   receipt.optString("protocol")=="shadow.execution-result"&&receipt.optString("status")=="committed"&&receipt.optString("command_id")==command.commandId&&receipt.optString("capability")==command.capability&&receipt.optString("execution_id").isNotBlank()
 }.getOrDefault(false)
 
-internal data class BatchUploadOutcome(val committed:Int=0,val recovered:Int=0,val needsRetry:Boolean=false,val reauthRequired:Boolean=false,val fallbackToSingles:Boolean=false)
+internal data class BatchUploadOutcome(val committed:Int=0,val needsRetry:Boolean=false,val reauthRequired:Boolean=false,val fallbackToSingles:Boolean=false,val pauseUploads:Boolean=false)
+internal fun gatewayBackoff(status: Int) = status == 429 || status == 502 || status == 503 || status == 504
 internal fun queueHttpIssue(status:Int,code:String=""):String=when{
   status==403||code=="permission_denied"->"permission"
   status==409||code=="conflict"->"conflict"

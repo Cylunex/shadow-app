@@ -24,6 +24,7 @@ suspend fun ShadowApp.enqueueLifeCommand(
     stableCommandId: String? = null,
     expectedAccountId: String? = null,
     expectedOwner: ProductSession? = null,
+    scheduleSync: Boolean = true,
 ): OperationReceipt = withContext(Dispatchers.IO) {
     val session = sessions.active() ?: error("请先登录 Shadow Life")
     check((expectedAccountId == null || session.accountId == expectedAccountId) &&
@@ -32,17 +33,18 @@ suspend fun ShadowApp.enqueueLifeCommand(
     val body = JSONObject().put("protocol", "shadow.command").put("capability", capability)
         .put("command_id", id).put("input", input)
     queue.enqueueCommand(session, id, capability, body.toString())
-    SyncScheduler.schedule(context, session.accountId)
+    if (scheduleSync) SyncScheduler.schedule(context, session.accountId)
     OperationReceipt(capability, id, queued = true)
 }
 
 internal suspend fun ShadowApp.enqueueActivities(
     context: Context, items: JSONArray, accountId: String, recordExpenses: Boolean = false, expectedOwner: ProductSession? = null,
     stableCommandId: String? = null,
+    scheduleSync: Boolean = true,
 ): OperationReceipt = withContext(Dispatchers.IO) {
     val input = JSONObject().put("device_id", sessions.installationId()).put("items", items)
     if (recordExpenses) input.put("record_expenses", true)
-    enqueueLifeCommand(context, "life.ingest_activity", input, stableCommandId, expectedAccountId = accountId, expectedOwner = expectedOwner)
+    enqueueLifeCommand(context, "life.ingest_activity", input, stableCommandId, expectedAccountId = accountId, expectedOwner = expectedOwner, scheduleSync = scheduleSync)
 }
 
 internal fun ProductSession?.sameCaptureOwner(expected: ProductSession?): Boolean = this != null && expected != null &&

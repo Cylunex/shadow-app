@@ -28,7 +28,9 @@ class SyncReceiptRecoveryTest {
     val missing = """{"protocol":"shadow.error","code":"not_found"}"""
     assertEquals(ReceiptLookup.Missing, classifyReceiptLookup(404, missing, command))
     assertEquals(ReceiptLookup.Deferred, classifyReceiptLookup(404, "<html>Not found</html>", command))
-    assertEquals(ReceiptLookup.Deferred, classifyReceiptLookup(503, missing, command))
+    for (code in listOf(429, 502, 503, 504)) {
+      assertEquals(ReceiptLookup.Backoff, classifyReceiptLookup(code, missing, command))
+    }
     assertEquals(ReceiptLookup.ReauthRequired, classifyReceiptLookup(401, "", command))
   }
 

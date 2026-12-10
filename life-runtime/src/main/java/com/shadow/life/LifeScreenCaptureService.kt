@@ -43,7 +43,13 @@ internal object BillShakeStatus{
 class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
  companion object {var active:LifeScreenCaptureService? by mutableStateOf(null);private set}
  private val screenState=object:BroadcastReceiver(){
-   override fun onReceive(context:Context,intent:Intent){if(intent.action==Intent.ACTION_SCREEN_OFF){autoCycle.invalidate();automatic?.cancel();pending?.cancel()};refreshShake()}
+   override fun onReceive(context:Context,intent:Intent){
+     if(intent.action==Intent.ACTION_SCREEN_OFF){
+       autoCycle.invalidate();automatic?.cancel();pending?.cancel()
+     }
+     refreshShake()
+     refreshShakeWatch()
+   }
  }
  private val preferenceWatch=android.content.SharedPreferences.OnSharedPreferenceChangeListener{_,key->
    if(key?.startsWith("payment_auto:")==true){autoCycle.invalidate();automatic?.cancel();automatic=null}
@@ -55,11 +61,24 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
  }
  override fun onServiceConnected(){
    super.onServiceConnected();active=this
-   shakeWatch?.cancel()
    listen(null)
    settings.registerOnSharedPreferenceChangeListener(preferenceWatch)
    refreshShake()
-   shakeWatch=scope.launch(Dispatchers.Main){while(isActive){delay(5000);refreshShake()}}
+   refreshShakeWatch()
+ }
+
+ private fun refreshShakeWatch() {
+   if (!unlocked()) {
+     shakeWatch?.cancel()
+     shakeWatch = null
+   } else if (shakeWatch?.isActive != true) {
+     shakeWatch = scope.launch(Dispatchers.Main) {
+       while (isActive && unlocked()) {
+         delay(5000)
+         if (unlocked()) refreshShake()
+       }
+     }
+   }
  }
 
  private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
