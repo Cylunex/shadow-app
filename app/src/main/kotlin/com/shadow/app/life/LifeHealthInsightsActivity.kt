@@ -48,6 +48,7 @@ import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToLong
 import java.time.LocalDate
@@ -75,6 +76,11 @@ class LifeHealthInsightsActivity:ComponentActivity() {
             val retained=rememberSaveableStateHolder()
             var owner by remember{mutableStateOf<ProductSession?>(null)}
             var failure by remember{mutableStateOf<String?>(null)}
+            val jobs=rememberCoroutineScope()
+            WatchLifeBrowseOwner(app) {
+                owner=null
+                visible++
+            }
             LaunchedEffect(visible) {
                 if(visible<=0)return@LaunchedEffect
                 try{
@@ -96,7 +102,21 @@ class LifeHealthInsightsActivity:ComponentActivity() {
                 if(s==null){if(failure==null)LinearProgressIndicator(Modifier.fillMaxWidth()) else Text(failure.orEmpty())}
                 else retained.SaveableStateProvider(libraryOwnerKey(s,"insights")){
                     val store=remember(s){LifeInsightStore(app,s)}
-                    fun open(i:Intent){try {app.checkLifeAccount(s);child(i)} catch(e:IllegalStateException){owner=null;failure=e.message}}
+                    fun open(i:Intent) {
+                        jobs.launch {
+                            try {
+                                withContext(Dispatchers.IO) { app.checkLifeAccount(s) }
+                                if (owner == s) child(i)
+                            } catch(c:CancellationException) {
+                                throw c
+                            } catch(e:Exception) {
+                                if(owner == s) {
+                                    owner=null
+                                    failure=e.message ?: "无法读取生活账号。"
+                                }
+                            }
+                        }
+                    }
                     var tab by rememberSaveable{mutableStateOf(intent.getStringExtra("tab")?.takeIf{it in insightTabs} ?: "body")}
                     var date by rememberSaveable{mutableStateOf(intent.getStringExtra("date") ?: LocalDate.now().toString())}
                     val day=LocalDate.parse(date)

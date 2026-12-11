@@ -50,14 +50,19 @@ class LifeHomeHealthSettingsActivity:ComponentActivity(){
             var error by remember{mutableStateOf<String?>(null)}
             var saving by remember{mutableStateOf(false)}
             val scope=rememberCoroutineScope()
+            WatchLifeBrowseOwner(app) {
+                store = null
+                setting = null
+                visit++
+            }
             LaunchedEffect(visit){if(visit<=0)return@LaunchedEffect
                 try{
                     error = null
                     val session=withContext(Dispatchers.IO){app.sessions.active()}
                     check(session!=null && session.accountId==intent.getStringExtra("owner") && session.subjectId==intent.getStringExtra("subject") && session.generation==intent.getLongExtra("generation",-1)){"生活账号已变化，请重新打开设置。"}
                     val prefs=HomeHealthPreferences(app,session)
-                    val data=withContext(Dispatchers.IO){prefs.read()}
-                    app.checkLifeAccount(session);setting=data;store=prefs
+                    val data=withContext(Dispatchers.IO) { prefs.read().also { app.checkLifeAccount(session) } }
+                    setting=data;store=prefs
                 }catch(c:CancellationException){throw c}catch(e:Exception){store = null; setting = null; error=e.message ?: "无法读取健康展示偏好。"}
             }
             var dirty by remember(choice, store != null) { mutableStateOf(false) }

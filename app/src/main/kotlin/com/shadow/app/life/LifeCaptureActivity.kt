@@ -56,6 +56,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -78,6 +81,7 @@ class LifeCaptureActivity:ComponentActivity(){
         setContent{BotTheme{
             WatchLifeBrowseOwner(application as com.shadow.life.ShadowApp, model::ownerChanged)
             val launch=rememberLifeChildLauncher(this)
+            val jobs=rememberCoroutineScope()
             val files=rememberCaptureFilePickers(archive)
             val pages = rememberSaveableStateHolder()
             var section by rememberSaveable { mutableStateOf(model.landingTab) }
@@ -178,9 +182,13 @@ class LifeCaptureActivity:ComponentActivity(){
                         }
                         model.target == null -> pages.SaveableStateProvider(libraryOwnerKey(owner, "capture-workspace")) {
                             fun devices() {
-                                if (runCatching { model.app.checkLifeAccount(owner) }.isSuccess)
-                                    launch(Intent(this@LifeCaptureActivity, DeviceSettingsActivity::class.java))
-                                else model.resume()
+                                jobs.launch {
+                                    val verified = withContext(Dispatchers.IO) {
+                                        runCatching { model.app.checkLifeAccount(owner) }.isSuccess
+                                    }
+                                    if (!verified) model.resume()
+                                    else if (model.owner == owner) launch(Intent(this@LifeCaptureActivity, DeviceSettingsActivity::class.java))
+                                }
                             }
                             val workspacePages = rememberSaveableStateHolder()
                             if (section == "sources") LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(16.dp),

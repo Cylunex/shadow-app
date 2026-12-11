@@ -6,7 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -16,6 +16,7 @@ import com.shadow.life.ShadowApp
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -63,18 +64,27 @@ internal suspend fun readLifeBrowseJson(app: ShadowApp, session: ProductSession,
 // A second foreground window can change the account while this activity remains resumed.
 @Composable internal fun WatchLifeBrowseOwner(app: ShadowApp, changed: () -> Unit) {
     val notify by rememberUpdatedState(changed)
-    DisposableEffect(app) {
-        fun identity() = runCatching { app.sessions.active()?.copy(authStateJson = "", tokenRevision = 0L) }.getOrNull()
-        var previous = identity()
-        val check = {
-            val current = identity()
-            if (current != previous) {
-                previous = current
-                notify()
-            }
+    LaunchedEffect(app) {
+        val sessions = withContext(Dispatchers.IO) { runCatching { app.sessions }.getOrNull() } ?: return@LaunchedEffect
+        suspend fun identity() = withContext(Dispatchers.IO) {
+            runCatching { sessions.active()?.copy(authStateJson = "", tokenRevision = 0L) }.getOrNull()
         }
-        val unregister = app.sessions.onSessionChange(check)
-        check()
-        onDispose(unregister)
+        val changes = Channel<Unit>(Channel.CONFLATED)
+        val unregister = sessions.onSessionChange { changes.trySend(Unit) }
+        try {
+            var previous = identity()
+            // An update during the first read may already be reflected in the initial snapshot.
+            if (changes.tryReceive().isSuccess) notify()
+            for (change in changes) {
+                val current = identity()
+                if (current != previous) {
+                    previous = current
+                    notify()
+                }
+            }
+        } finally {
+            unregister()
+            changes.close()
+        }
     }
 }

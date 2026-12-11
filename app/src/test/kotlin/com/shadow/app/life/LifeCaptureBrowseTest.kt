@@ -109,9 +109,12 @@ class LifeCaptureBrowseTest {
             }
             ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("采集权限与设备"))
             ui.onNodeWithText("采集权限与设备").performClick()
-            scenario.onActivity { host ->
-                assertEquals(DeviceSettingsActivity::class.java.name, shadowOf(host).nextStartedActivity.component?.className)
+            var opened: String? = null
+            ui.waitUntil(8_000) {
+                scenario.onActivity { host -> opened = shadowOf(host).nextStartedActivity?.component?.className }
+                opened != null
             }
+            assertEquals(DeviceSettingsActivity::class.java.name, opened)
             testLifeSession(app, "fixture-another-owner")
             awaitText("生活账号已切换，请重新打开采集。")
             ui.onNodeWithText("采集权限与设备").assertDoesNotExist()

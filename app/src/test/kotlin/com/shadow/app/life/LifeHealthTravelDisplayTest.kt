@@ -80,6 +80,21 @@ class LifeHealthTravelDisplayTest {
         }
     }
 
+    @Test fun openHealthInsightsClearsThePreviousAccountAfterADifferentLogin() = serve({ uri ->
+        JSONObject().put("occurred_on", uri.lastPathSegment)
+            .put("result", JSONObject().put("activity", JSONObject().put("steps", 7843)))
+    }) { owner ->
+        ActivityScenario.launch<LifeHealthInsightsActivity>(LifeHealthInsightsActivity.intent(app,owner,"activity",day)).use {
+            await("近七天 · 步数")
+            val body = ui.onNode(hasScrollToIndexAction() and hasScrollAction() and hasAnyDescendant(hasText("近七天 · 步数")))
+            body.performScrollToNode(hasText("7843 步"))
+            ui.onNodeWithText("7843 步").assertIsDisplayed()
+            testLifeSession(app, "another-health-account")
+            await("生活账号已切换，请从当前账号重新打开。")
+            ui.onNodeWithText("7843 步").assertDoesNotExist()
+        }
+    }
+
     @Test fun activityWeekSelectsOneDayAndKeepsZeroDistinctFromMissingReadings() = serve({ uri ->
         val queried = uri.lastPathSegment!!
         val values = when (queried) {
