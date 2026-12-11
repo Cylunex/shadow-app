@@ -7,7 +7,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.foundation.layout.Box
 import com.shadow.bot.ResourceRef
 import com.shadow.app.SecureStateStore
 import com.shadow.app.authenticatedApi
@@ -65,27 +72,64 @@ internal fun rememberLifeIntentLauncher(vm: BotViewModel, state: ScreenState, di
     }
 }
 
-/** A child may return a reference only along the in-app navigation that selected it. */
+internal const val LIFE_SHELL_NAVIGATION = "com.shadow.app.life.SHELL_NAVIGATION"
+
+internal enum class LifeShellDestination(val resultCode: Int, val label: String) {
+    Overview(Activity.RESULT_FIRST_USER, "返回概览"),
+    Assistant(Activity.RESULT_FIRST_USER + 1, "打开助手");
+
+    companion object {
+        fun fromResult(code: Int) = entries.firstOrNull { it.resultCode == code }
+    }
+}
+
+private fun ComponentActivity.canReturnToShadow() =
+    callingActivity?.packageName == packageName && intent.getBooleanExtra(LIFE_SHELL_NAVIGATION, false)
+
+@Composable
+internal fun LifeShellNavigation(host: ComponentActivity) {
+    if (!host.canReturnToShadow()) return
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Outlined.MoreVert, "切换到概览或助手") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            LifeShellDestination.entries.forEach { destination ->
+                DropdownMenuItem(text = { Text(destination.label) }, onClick = {
+                    open = false
+                    host.setResult(destination.resultCode)
+                    host.finish()
+                })
+            }
+        }
+    }
+}
+
+/** Forward card and navigation results along the chain that opened the child. */
 @Composable
 internal fun rememberLifeChildLauncher(host: ComponentActivity): (Intent) -> Unit {
     val gateway = host.intent.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION)
         ?.takeIf { host.callingActivity?.packageName == host.packageName }
+    val shellNavigation = host.canReturnToShadow()
     val child = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val data = result.data
-        if (result.resultCode == Activity.RESULT_OK && gateway != null &&
+        if (shellNavigation && LifeShellDestination.fromResult(result.resultCode) != null) {
+            host.setResult(result.resultCode)
+            host.finish()
+        } else if (result.resultCode == Activity.RESULT_OK && gateway != null &&
             data?.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION) == gateway) {
             host.setResult(Activity.RESULT_OK, data)
             host.finish()
         }
     }
     return { intent ->
-        if (gateway == null) host.startActivity(intent)
-        else child.launch(intent.putExtra(LifeWorkspaceActivity.GATEWAY_SESSION, gateway)
+        if (gateway != null) intent.putExtra(LifeWorkspaceActivity.GATEWAY_SESSION, gateway)
             .putStringArrayListExtra(LIFE_HOST_PROJECTS, host.intent.getStringArrayListExtra(LIFE_HOST_PROJECTS))
             .putStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES, host.intent.getStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES))
-            .putExtra(LifeWorkspaceActivity.RECORD_CARDS, host.intent.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false)))
+            .putExtra(LifeWorkspaceActivity.RECORD_CARDS, host.intent.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false))
+        if (gateway == null && !shellNavigation) host.startActivity(intent)
+        else child.launch(intent.putExtra(LIFE_SHELL_NAVIGATION, shellNavigation))
     }
 }
 

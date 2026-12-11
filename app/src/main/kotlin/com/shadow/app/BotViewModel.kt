@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.content.Intent
 import androidx.lifecycle.SavedStateHandle
 import com.shadow.app.life.LifeReturn
+import com.shadow.app.life.LifeShellDestination
 import com.shadow.app.life.LifeWorkspaceActivity
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -246,6 +247,18 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     internal fun cancelLifeLaunch() {
         savedNavigation.remove<Bundle>(lifeResultKey)
         shareError("无法打开生活工作区，请重新打开。")
+    }
+
+    internal fun switchFromLife(destination: LifeShellDestination) {
+        if (LifeReturn.read(savedNavigation[lifeResultKey]) == null) return
+        savedNavigation.remove<Bundle>(lifeResultKey)
+        restoringLife = false
+        when (destination) {
+            LifeShellDestination.Overview -> navigate(Destination.Ecosystem)
+            LifeShellDestination.Assistant -> {
+                if (state.value.destination != Destination.Chat) enterAssistant()
+            }
+        }
     }
 
     internal fun finishLife(hasCard: Boolean, data: Intent?) {

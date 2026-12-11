@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.Looper
 import androidx.lifecycle.SavedStateHandle
 import com.shadow.app.life.LifeReturn
+import com.shadow.app.life.LifeShellDestination
 import com.shadow.app.life.LifeWorkspaceActivity
 import com.shadow.bot.BotState
 import com.shadow.bot.MessageContextPage
@@ -94,5 +95,19 @@ class LifeCardReturnTest {
         assertTrue(vm.state.value.resourceDrafts.isEmpty())
         assertNotNull(vm.state.value.notice)
         assertTrue(vm.beginLife(false))
+    }
+
+    @Test fun theHostSwitchesToOverviewAndCanOpenLifeAgain() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).create().start().resume()
+        try {
+            val activity = controller.get()
+            val vm = ViewModelProvider(activity)[BotViewModel::class.java]
+            vm.navigate(Destination.Project("life"))
+            activity.openLife(Intent(activity, LifeWorkspaceActivity::class.java), direct = false)
+            val request = requireNotNull(shadowOf(activity).nextStartedActivityForResult)
+            assertTrue(activity.activityResultRegistry.dispatchResult(request.requestCode, LifeShellDestination.Overview.resultCode, null))
+            assertEquals(Destination.Ecosystem, vm.state.value.destination)
+            assertTrue(vm.beginLife(false))
+        } finally { controller.pause().stop().destroy() }
     }
 }

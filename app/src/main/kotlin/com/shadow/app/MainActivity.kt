@@ -6,6 +6,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import android.content.Intent
 import androidx.activity.result.contract.ActivityResultContracts
 import com.shadow.app.life.LocalLifeLaunch
+import com.shadow.app.life.LIFE_SHELL_NAVIGATION
+import com.shadow.app.life.LifeShellDestination
 import android.os.Bundle
 import android.net.Uri
 import androidx.lifecycle.lifecycleScope
@@ -71,11 +73,13 @@ import java.util.UUID
 class MainActivity : ComponentActivity() {
     private val model by lazy { ViewModelProvider(this)[BotViewModel::class.java] }
     private val lifeLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        model.finishLife(result.resultCode == RESULT_OK, result.data)
+        val destination = LifeShellDestination.fromResult(result.resultCode)
+        if (destination == null) model.finishLife(result.resultCode == RESULT_OK, result.data)
+        else model.switchFromLife(destination)
     }
     internal fun openLife(intent: Intent, direct: Boolean) {
         if (model.beginLife(direct)) {
-            try { lifeLauncher.launch(intent) }
+            try { lifeLauncher.launch(intent.putExtra(LIFE_SHELL_NAVIGATION, !direct)) }
             catch (_: RuntimeException) { model.cancelLifeLaunch() }
         }
     }

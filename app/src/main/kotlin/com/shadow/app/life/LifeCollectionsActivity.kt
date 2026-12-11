@@ -96,7 +96,7 @@ class LifeCollectionsActivity : ComponentActivity() {
             val scroll = TopAppBarDefaults.pinnedScrollBehavior()
             Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = { ShadowTopAppBar(title = { Text(if (selectExpense) "选择原支出" else ledger?.title ?: domain?.title ?: "浏览生活记录") }, navigationIcon = {
                 IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
-            }, scrollBehavior = scroll) }) { padding ->
+            }, actions = { if (!selectExpense) LifeShellNavigation(this@LifeCollectionsActivity) }, scrollBehavior = scroll) }) { padding ->
                 val active = owner
                 val section = domain
                 Box(Modifier.padding(padding)) {

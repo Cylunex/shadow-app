@@ -35,6 +35,30 @@ class LifeChildNavigationHost : ComponentActivity() {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class LifeChildNavigationTest {
+    @Test fun aShellDestinationReturnsThroughBrowsePagesWithoutAnAssistantGateway() {
+        val app = RuntimeEnvironment.getApplication()
+        val input = Intent(app, LifeChildNavigationHost::class.java).putExtra(LIFE_SHELL_NAVIGATION, true)
+        val controller = Robolectric.buildActivity(LifeChildNavigationHost::class.java, input)
+        val host = controller.get()
+        shadowOf(host).setCallingActivity(ComponentName(app, MainActivity::class.java))
+        controller.setup()
+        try {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(64))
+            fun open(): Int {
+                host.open(Intent(host, LifeDayDetailActivity::class.java))
+                val request = requireNotNull(shadowOf(host).nextStartedActivityForResult)
+                assertTrue(request.intent.getBooleanExtra(LIFE_SHELL_NAVIGATION, false))
+                assertNull(request.intent.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION))
+                return request.requestCode
+            }
+            host.activityResultRegistry.dispatchResult(open(), Activity.RESULT_CANCELED, null)
+            assertFalse(host.isFinishing)
+            host.activityResultRegistry.dispatchResult(open(), LifeShellDestination.Assistant.resultCode, null)
+            assertTrue(host.isFinishing)
+            assertEquals(LifeShellDestination.Assistant.resultCode, shadowOf(host).resultCode)
+        } finally { controller.pause().stop().destroy() }
+    }
+
     @Test fun navigatingBackPreservesTheListAndOnlyAMatchingCardClosesIt() {
         val app = RuntimeEnvironment.getApplication()
         val input = Intent(app, LifeChildNavigationHost::class.java)

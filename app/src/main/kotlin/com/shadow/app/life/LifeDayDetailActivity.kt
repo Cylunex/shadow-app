@@ -182,7 +182,7 @@ class LifeDayDetailActivity : ComponentActivity() {
             Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = {
                 ShadowTopAppBar(title = { Text("记录详情") }, navigationIcon = {
                     IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
-                })
+                }, actions = { LifeShellNavigation(this@LifeDayDetailActivity) })
             }, bottomBar = {
                 val session = owner
                 if (session != null && detail != null && error == null && cachedAt == null)
