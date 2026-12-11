@@ -162,7 +162,7 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
                 }
                 pages[key] = page
                 if (!found) {
-                    if (matches.isNotEmpty() || after == null) rows = matches
+                    if (matches.isNotEmpty() || after == null) rows = matches.distinctBy(DatedTrade::id)
                 } else rows = (rows + matches).distinctBy(DatedTrade::id)
                 cursor?.let(seen::add)
                 // The server sorts by actual trade time, newest first.
@@ -242,7 +242,8 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
         for ((day, batch) in byDay) {
             item(key = "day/$day") {
                 if (daily) {
-                    DailyTradeTotals(day, batch, expanded == day, includeNet = direction == TradeDirection.ALL) {
+                    DailyTradeTotals(day, batch, expanded == day, includeNet = direction == TradeDirection.ALL,
+                        canHaveMore = next != null && day == byDay.keys.lastOrNull()) {
                         expanded = if (expanded == day) null else day
                     }
                     if (expanded == day && !stacked) TradeTableHeader()
@@ -326,7 +327,8 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
     }
 }
 
-@Composable private fun DailyTradeTotals(day: String, rows: List<DatedTrade>, expanded: Boolean, includeNet: Boolean, toggle: () -> Unit) {
+@Composable private fun DailyTradeTotals(day: String, rows: List<DatedTrade>, expanded: Boolean, includeNet: Boolean,
+    canHaveMore: Boolean, toggle: () -> Unit) {
     val sides = remember(rows) { rows.groupBy(DatedTrade::side) }
     val amounts = remember(sides) {
         sides.mapValues { (_, trades) ->
@@ -340,7 +342,7 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
     ShadowCard(Modifier.padding(bottom = 8.dp), onClick = toggle, padding = 12.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(day, style = MaterialTheme.typography.titleLarge)
-            Text("已载入 ${rows.size} 笔", style = MaterialTheme.typography.labelMedium,
+            Text(if (canHaveMore) "已载入 ${rows.size} 笔 · 这一天可能还有成交" else "已载入 ${rows.size} 笔", style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (includeNet && buySell) {
                 val buy = amounts["买入"] ?: BigDecimal.ZERO
@@ -348,7 +350,8 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
                 val difference = buy - sell
                 val netSide = when (difference.signum()) { 1 -> "买入"; -1 -> "卖出"; else -> "" }
                 val label = if (netSide.isEmpty()) "买卖成交额差" else "净${netSide}成交额"
-                Text("$label ${difference.abs().moneyText()} 元", style = MaterialTheme.typography.titleMedium,
+                val scope = if (canHaveMore) "已载入 · " else ""
+                Text("$scope$label ${difference.abs().moneyText()} 元", style = MaterialTheme.typography.titleMedium,
                     color = investmentTradeColor(netSide))
                 Row(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape)) {
                     for ((amount, side) in listOf(buy to "买入", sell to "卖出")) {

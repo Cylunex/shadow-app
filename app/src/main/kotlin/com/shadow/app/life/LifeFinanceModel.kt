@@ -35,8 +35,10 @@ internal class FinanceModel(application:Application,private val saved:SavedState
         saved.get<String>("merchantRank")?:"orders",saved.get<String>("itemRank")?:"purchased_orders",
         saved.get<String>("statsCurrency") ?: "CNY"));private set
     fun stats(value:FinanceStatsOptions){
+        if (stats == value) return
         stats=value;saved["months"]=value.months;saved["scene"]=value.scene;saved["merchantRank"]=value.merchants;saved["itemRank"]=value.items
         saved["statsCurrency"] = value.currency
+        page = null
         more(null)
     }
     var comparableOnly by mutableStateOf(saved.get<Boolean>("comparableOnly") ?: false)
@@ -45,6 +47,7 @@ internal class FinanceModel(application:Application,private val saved:SavedState
         if (comparableOnly == only) return
         comparableOnly = only
         saved["comparableOnly"] = only
+        page = null
         more(null)
     }
     val locked get()=saved.get<String>("envelope")!=null
@@ -77,9 +80,28 @@ internal class FinanceModel(application:Application,private val saved:SavedState
             }
         } catch(c:CancellationException){throw c}catch(e:Exception){fail(e)} }
     }
-    fun month(n:YearMonth){period=n;saved["date"]=n.atDay(1).toString();more(null)}
-    fun search(text:String,newCategory:String?=category){query=text.trim();saved["query"]=query;category=newCategory;saved["category"]=category;more(null)}
-    fun more(cursor:String?,day:String?=null){saved["cursor"]=cursor;saved["before"]=day;reload()}
+    fun month(n:YearMonth) {
+        if (period == n) return
+        period = n
+        saved["date"] = n.atDay(1).toString()
+        page = null
+        more(null)
+    }
+    fun search(text:String,newCategory:String?=category) {
+        val term = text.trim()
+        if (term != query || newCategory != category) page = null
+        query = term
+        saved["query"] = query
+        category = newCategory
+        saved["category"] = category
+        more(null)
+    }
+    fun more(cursor:String?,day:String?=null) {
+        if (cursor != saved.get<String>("cursor") || day != saved.get<String>("before")) page = null
+        saved["cursor"] = cursor
+        saved["before"] = day
+        reload()
+    }
     fun start(mode:FinanceEdit,record:JSONObject?=null,use:JSONObject?=null){
         if(busy||edit!=null||owner==null)return
         if (mode == FinanceEdit.Budget && record != null && !writableBudget(record)) return
@@ -150,6 +172,7 @@ internal class FinanceModel(application:Application,private val saved:SavedState
             if(mode==FinanceEdit.Allocation||mode==FinanceEdit.Settlement) foreignReadback(mode,requireNotNull(draft),result.rows.single(),revision)
             else check(result.rows.single().getInt("revision")>=revision){"已保存，暂未读到对应修订。"}
             id=target;saved["id"]=target;saved.remove<String>("cursor");saved.remove<String>("before")
+            page = result
             discard()
         }catch(c:CancellationException){throw c}catch(e:Exception){fail(e)}}
     }

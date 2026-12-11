@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
@@ -57,7 +58,7 @@ class LifeFinanceActivity:ComponentActivity(){
         setContent{BotTheme{
             WatchLifeBrowseOwner(application as ShadowApp) { model.reload() }
             val launch=rememberLifeChildLauncher(this@LifeFinanceActivity)
-            val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+            val pages = rememberSaveableStateHolder()
             val back = com.shadow.app.rememberDraftBack(model.owner != null && model.draftChanged && model.receipt == null, model.edit != null && model.busy) {
                 if (model.owner != null && model.edit != null) model.discard() else finish()
             }
@@ -71,9 +72,10 @@ class LifeFinanceActivity:ComponentActivity(){
             }) { pad ->
                 val canRefresh = model.owner != null && model.edit == null && model.receipt == null
                 ShadowRefresh(canRefresh && model.busy, model::reload, "刷新账本", Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad), enabled = canRefresh) {
-                    if (model.busy && !canRefresh) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (model.busy && (!canRefresh || model.page == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
                     pages.SaveableStateProvider("${model.section}/${model.period}/${model.id}/${model.edit}") {
                       val scroll = rememberScrollState()
+                      val records = rememberSaveableStateHolder()
                       val ledgerOverview = model.section == LifeFinanceSection.Overview && model.page != null && model.owner != null &&
                           model.edit == null && model.receipt == null
                       val content = Modifier.fillMaxSize().imePadding()
@@ -91,7 +93,7 @@ class LifeFinanceActivity:ComponentActivity(){
                                         OutlinedButton(onClick=model::discard){Text("重新读取并填写")} else OutlinedButton(onClick=model::retry){Text("重试同步")}}
                                 }
                                 model.edit!=null->FinanceEditor(model,remember(current){FinanceStore(application as ShadowApp,current)})
-                                model.page!=null->{
+                                model.page!=null->records.SaveableStateProvider("records"){
                                     FinanceContent(model,requireNotNull(model.page),{ filter ->
                                         launch(LifeCollectionsActivity.ledgerIntent(this@LifeFinanceActivity, current, filter))
                                     },{section,id,parent->

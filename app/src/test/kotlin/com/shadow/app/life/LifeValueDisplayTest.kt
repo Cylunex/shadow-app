@@ -22,6 +22,8 @@ import java.net.ServerSocket
 import java.net.SocketException
 import java.time.Duration
 import java.time.LocalDate
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import org.json.JSONArray
@@ -399,6 +401,34 @@ class LifeValueDisplayTest {
         val east = meal.copy(zone = "America/New_York", occurredAt = "2026-07-01T16:10:00Z", date = LocalDate.of(2026,7,1))
         assertEquals("12:10", east.recordedTime(java.time.ZoneOffset.ofHours(-4)))
         assertEquals("12:10 UTC-04:00", east.recordedTime(java.time.ZoneOffset.ofHours(-5)))
+    }
+
+    @Test fun budgetMonthSwitchDoesNotShowPreviousMonthWhileLoading() {
+        val loadOctober = CountDownLatch(1)
+        withLife({ uri ->
+            if (uri.path != "/api/money/planning") null
+            else {
+                val october = uri.getQueryParameter("period") == "2026-10"
+                if (october) assertTrue(loadOctober.await(5, TimeUnit.SECONDS))
+                val name = if (october) "十月阅读预算" else "十一月阅读预算"
+                val budget = JSONObject().put("id", "budget_reading").put("revision", 1).put("category", name)
+                    .put("currency", "CNY").put("amount", "100.00").put("spent", "30.00")
+                JSONObject().put("budgets", JSONArray().put(budget))
+            }
+        }) { owner ->
+            ActivityScenario.launch<LifeFinanceActivity>(
+                LifeFinanceActivity.intent(app, owner, LifeFinanceSection.Budgets, date = day)
+            ).use {
+                try {
+                    waitForText("十一月阅读预算")
+                    ui.onNodeWithContentDescription("上月").performClick()
+                    ui.onNodeWithText("十一月阅读预算").assertDoesNotExist()
+                } finally {
+                    loadOctober.countDown()
+                }
+                waitForText("十月阅读预算")
+            }
+        }
     }
 
     @Config(qualifiers = "w320dp-h720dp-mdpi")
