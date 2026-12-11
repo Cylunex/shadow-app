@@ -41,10 +41,19 @@ import org.json.JSONObject
 internal const val COMBINED_ASSET_PATH = "portfolio/combined"
 internal const val COMBINED_ASSET_VIEW = "combined-assets"
 
-internal data class CombinedAssetSummary(val total: BigDecimal?, val known: BigDecimal?, val rows: Map<String, JSONObject>) {
-    val label get() = if (total == null) "已知资产合计" else "合并总资产"
+internal data class CombinedAssetSummary(val total: BigDecimal?, val known: BigDecimal?, val rows: Map<String, JSONObject>,
+    val scope: String? = null) {
+    val label get() = when {
+        total == null -> "已知资产合计"
+        scope == "securities_only" -> "股票与基金合计"
+        else -> "合并总资产"
+    }
     val value get() = total ?: known
-    val note get() = if (total == null) "部分资产待核对" else "按各项数据日期汇总"
+    val note get() = when {
+        total == null -> "部分资产待核对"
+        scope == "securities_only" -> "现金余额尚未记录"
+        else -> "按各项数据日期汇总"
+    }
 }
 
 internal fun JSONObject?.combinedDailyPnl(): String? {
@@ -59,7 +68,7 @@ internal fun JSONObject?.combinedDailyPnl(): String? {
 internal fun JSONObject.combinedAssetSummary(): CombinedAssetSummary? {
     if (folioText("currency") != "CNY") return null
     val rows = runCatching { folioRows("components").associateBy { it.getString("kind") } }.getOrNull() ?: return null
-    return CombinedAssetSummary(folioNumber("total"), folioNumber("known_total"), rows)
+    return CombinedAssetSummary(folioNumber("total"), folioNumber("known_total"), rows, folioText("total_scope"))
 }
 
 @Composable internal fun CombinedAssetsCard(data: JSONObject?, error: String?, openStocks: () -> Unit,
@@ -132,8 +141,9 @@ internal fun JSONObject.combinedAssetSummary(): CombinedAssetSummary? {
                 })
             }
         }
-        if (error != null) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("显示上次读取的数据 · $error", style = MaterialTheme.typography.bodySmall)
+        if (error != null || summary.rows.values.any { it.folioText("reason") in setOf("timeout", "busy", "unavailable") })
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (error != null) Text("显示上次读取的数据 · $error", style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = refresh) { Text("重试合并总览") }
         }
     }
@@ -149,6 +159,10 @@ internal fun JSONObject.combinedAssetSummary(): CombinedAssetSummary? {
 
 private fun combinedComponentNote(kind: String, row: JSONObject?): String {
     if (row == null) return "数据待提供"
+    when (row.folioText("reason")) {
+        "timeout" -> return "读取超时"
+        "busy" -> return "数据源繁忙"
+    }
     if (kind == "cash") return when (row.folioText("reason")) {
         "confirmed" -> shortDay(row.folioText("as_of_to"))?.let { "余额日期 $it" } ?: "现金余额待核验"
         "ambiguous" -> "同日有多笔余额待核对"

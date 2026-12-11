@@ -126,16 +126,15 @@ private fun allocationTotal(rows: List<JSONObject>, amount: (JSONObject) -> BigD
     val total = totalMarket ?: totalCost
     val holdings = remember(rows, totalMarket) { (if (totalMarket == null) rows else valued).sortedByDescending(amount) }
     val partialMarket = totalMarket != null && valued.size < rows.size
-    val shortcuts = listOf("snapshots" to "估值走势", "plans" to "定投计划",
-        "intraday" to "盘中观察", "market" to "市场晨报").filter { it.first in available }
+    val shortcuts = listOf(
+        Triple("snapshots", "估值走势", "按日期查看组合市值与变动"),
+        Triple("plans", "定投计划", "查看待确认期次和实际成交回执"),
+        Triple("intraday", "盘中观察", "查看最近的盘中持仓快照"),
+        Triple("market", "市场晨报", "查看板块、候选股与持仓提醒"),
+    ).filter { it.first in available }
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (combined != null) item(key = "combined-assets") { combined() }
         item { InvestmentValuation(data, emphasized = combined == null) }
-        if (shortcuts.isNotEmpty()) item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((path, title) in shortcuts) ShadowFilterChip(false, { go(path) }, label = { Text(title) })
-            }
-        }
         item {
             ShadowCard(padding = 16.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -187,13 +186,9 @@ private fun allocationTotal(rows: List<JSONObject>, amount: (JSONObject) -> BigD
                 }
             }
         }
-        item {
+        if (shortcuts.isNotEmpty()) item(key = "research-links") {
             ShadowCard(padding = 16.dp) {
-                val links = listOf(
-                    Triple("trades", "成交明细", "按代码、名称或方向查找原始成交"),
-                    Triple("funds", "基金持仓", "查看份额、净值披露和持有盈亏"),
-                ).filter { it.first == "trades" || it.first in available }
-                links.forEachIndexed { index, (key, title, note) ->
+                shortcuts.forEachIndexed { index, (key, title, note) ->
                     if (index > 0) ShadowRowDivider()
                     ShadowRow(Mark.Investment, title, note, open = { go(key) })
                 }

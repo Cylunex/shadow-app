@@ -38,6 +38,7 @@ private val investmentPages = linkedMapOf("overview" to "概览", "stocks" to "�
 private val pageFeatures = mapOf("snapshots" to "snapshots", "funds" to "funds", "plans" to "fund-plans",
     "intraday" to "intraday", "market" to "market-briefing")
 private val optionalEndpoints = pageFeatures.values.toSet() + setOf("fund-history", COMBINED_ASSET_VIEW)
+private val observedStockCode = Regex("(?i)^(?:(?:SH|SZ|BJ)[.]?)?([0-9]{6})(?:[.](?:SH|SS|SZ|BJ))?$")
 
 // Earlier servers deny unknown paths with 403. Discover optional views on an authorized existing route.
 internal class FoliantBrowseReader(initialViews: Set<String>? = null, private val direct: FoliantRead) {
@@ -305,9 +306,9 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
     }
     fun navigate(path: String) { if (stack.last() != path) stack = stack + path }
     fun openObservedStock(raw: String) {
-        val code = raw.substringBefore('.')
+        val code = observedStockCode.matchEntire(raw)?.groupValues?.get(1) ?: return
         val holding = data["portfolio"]?.folioRows("holdings")?.firstOrNull {
-            it.folioText("code")?.substringBefore('.') == code
+            it.folioText("code")?.let(observedStockCode::matchEntire)?.groupValues?.get(1) == code
         }?.folioText("code")
         navigate(if (holding != null) "stock/${Uri.encode(holding)}" else "trades/${Uri.encode(code)}")
     }
@@ -357,27 +358,22 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
         else -> null
     }
     Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
-        if (kind !in setOf("trade", "snapshots", "cash")) InvestmentTopBar(goBack, title = title, scrollBehavior = scroll, subtitle = subtitle)
+        if (kind !in setOf("trade", "snapshots", "cash")) InvestmentTopBar(goBack, title = title, scrollBehavior = scroll, subtitle = subtitle) {
+            if (kind == "funds" && "plans" in available) TextButton(onClick = { navigate("plans") }) { Text("定投") }
+        }
         if (primaryPage) {
-            val primary = linkedMapOf("overview" to "组合", "stocks" to "持仓", "trades" to "成交")
-            val selected = if (kind == "funds") "stocks" else kind
-            ShadowTabs(primary, selected, { if (selected != it) selectPage(it) }, Modifier.padding(horizontal = 20.dp))
-            if (kind in setOf("stocks", "funds")) {
-                ShadowChipRow(Modifier.padding(horizontal = 16.dp)) {
-                    if ("funds" in available) {
-                        ShadowFilterChip(kind == "stocks", { selectPage("stocks") }, label = { Text("股票") })
-                        ShadowFilterChip(kind == "funds", { selectPage("funds") }, label = { Text("基金") })
-                    }
-                    if (kind == "funds" && "plans" in available) {
-                        ShadowFilterChip(false, { navigate("plans") }, label = { Text("定投") })
-                    }
-                }
-            }
+            val primary = linkedMapOf("overview" to "组合", "stocks" to "持仓")
+            if ("funds" in available || kind == "funds") primary["funds"] = "基金"
+            primary["trades"] = "成交"
+            ShadowTabs(primary, kind, { if (kind != it) selectPage(it) }, Modifier.padding(horizontal = 20.dp))
         }
         ShadowPageTransition(route, direction, Modifier.weight(1f).fillMaxWidth()) {
             history.SaveableStateProvider(route) {
                 when (kind) {
-                    "trades" -> key(revision) { FoliantTradesBrowser(argument, reader::read, { navigate("trade/$it") }, onDenied, tradePages) }
+                    "trades" -> key(revision) {
+                        FoliantTradesBrowser(argument, reader::read, { navigate("trade/$it") }, onDenied, tradePages,
+                            serverFilters = reader.features?.contains(FOLIANT_TRADE_FILTERS) == true)
+                    }
                     "trade" -> {
                         val id = argument.toLongOrNull()?.takeIf { it > 0 }
                         if (id != null) FoliantTradeDetail(id, reader::read, onAsk, onDenied, goBack)

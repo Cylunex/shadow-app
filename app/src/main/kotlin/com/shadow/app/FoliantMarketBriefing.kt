@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
+import com.shadow.app.life.DataCaption
 import com.shadow.bot.ApiFailure
 import org.json.JSONObject
 import java.math.BigDecimal
@@ -48,17 +49,20 @@ private fun JSONObject.quotePercent(): String {
     var section by rememberSaveable { mutableStateOf("指数") }
     val holder = rememberSaveableStateHolder()
     FoliantReadPage("market-briefing", read, onDenied, pullRefreshLabel = "刷新市场晨报", revision = revision) { data, _, _ ->
+        val hasSignals = data.has("holding_signals_status") || data.has("sell") || data.has("hold_buy")
+        val sections = if (hasSignals) briefingSections + "持仓提醒" else briefingSections
+        val savedSection = section.takeIf { it in sections } ?: sections.first()
         val hasQuotes = remember(data) {
-            listOf("indices", "sectors_up", "sectors_down", "candidates").any { data.quoteRows(it).isNotEmpty() }
+            listOf("indices", "sectors_up", "sectors_down", "candidates", "sell", "hold_buy").any { data.quoteRows(it).isNotEmpty() }
         }
         val stamp = remember(data) {
             val seconds = data.optLong("saved_at")
             if (seconds <= 0) null else runCatching { briefingStamp.format(Instant.ofEpochSecond(seconds)) }.getOrNull()
         }
-        holder.SaveableStateProvider(section) {
+        holder.SaveableStateProvider(savedSection) {
             LazyColumn(state = rememberLazyListState(), modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (hasQuotes) {
+                if (hasQuotes || hasSignals && stamp != null) {
                     if (stamp != null) item {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -68,12 +72,12 @@ private fun JSONObject.quotePercent(): String {
                     }
                     item {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            briefingSections.forEach { label ->
-                                ShadowFilterChip(selected = section == label, onClick = { section = label }, label = { Text(label) })
+                            sections.forEach { label ->
+                                ShadowFilterChip(selected = savedSection == label, onClick = { section = label }, label = { Text(label) })
                             }
                         }
                     }
-                    when (section) {
+                    when (savedSection) {
                         "指数" -> {
                             val rows = data.quoteRows("indices")
                             if (rows.size > 1) item { IndexBreadth(rows) }
@@ -115,9 +119,42 @@ private fun JSONObject.quotePercent(): String {
                                 }
                             }
                         }
+                        "持仓提醒" -> {
+                            val sell = data.quoteRows("sell")
+                            val add = data.quoteRows("hold_buy")
+                            when (data.folioText("holding_signals_status")) {
+                                "partial" -> item { DataCaption("部分持仓未完成扫描。") }
+                                "unavailable" -> item { DataCaption("这份晨报未能核对全部持仓提醒。") }
+                                "complete" -> if (sell.isEmpty() && add.isEmpty()) item {
+                                    ShadowEmptyState(Mark.Investment, "这份晨报没有新增持仓提醒。")
+                                }
+                            }
+                            holdingBriefingRows("持仓卖出预警", sell, openStock)
+                            holdingBriefingRows("持仓买点与企稳", add, openStock)
+                        }
                     }
                 } else item { ShadowEmptyState(Mark.Investment, "暂时没有已保存的晨报。") }
             }
+        }
+    }
+}
+
+private fun LazyListScope.holdingBriefingRows(title: String, rows: List<JSONObject>, openStock: ((String) -> Unit)?) {
+    if (rows.isEmpty()) return
+    item { Text(title, style = MaterialTheme.typography.titleMedium) }
+    items(rows) { row ->
+        val code = row.quoteLabel("code").orEmpty()
+        val details = row.optJSONArray("reasons")?.let { reasons ->
+            (0 until reasons.length()).mapNotNull { reasons.opt(it) as? String }.joinToString(" · ").takeIf(String::isNotBlank)
+        } ?: row.quoteLabel("reason")
+        val score = row.folioNumber("score")?.investmentText()
+        ShadowCard(padding = 14.dp, onClick = code.takeIf(String::isNotBlank)?.let { symbol ->
+            openStock?.let { { it(symbol) } }
+        }, onClickLabel = "查看证券记录") {
+            Text(listOfNotNull(row.quoteLabel("name"), code.takeIf(String::isNotBlank)).joinToString(" · "),
+                style = MaterialTheme.typography.titleSmall)
+            score?.let { Text("风险分 $it", style = MaterialTheme.typography.bodyMedium) }
+            details?.let { DataCaption(it) }
         }
     }
 }

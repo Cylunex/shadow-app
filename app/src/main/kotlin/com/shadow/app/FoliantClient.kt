@@ -17,9 +17,37 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.InputStream
 import java.net.URI
+import java.time.LocalDate
 import java.util.UUID
 
 internal data class FoliantGrant(val generation: String, val ledger: String, val mobileViews: Set<String>? = null)
+
+internal const val FOLIANT_TRADE_FILTERS = "trade-filters"
+internal val foliantTradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
+
+internal fun foliantTradePagePath(cursor: String?, start: LocalDate?, end: LocalDate?, direction: String?): String {
+    val params = listOfNotNull(
+        cursor?.let { "cursor=$it" }, start?.let { "start_on=$it" },
+        end?.let { "end_on=$it" }, direction?.let { "direction=$it" },
+    )
+    return if (params.isEmpty()) "trades" else params.joinToString("&", prefix = "trades?")
+}
+
+internal fun validFoliantTradePagePath(path: String): Boolean {
+    if (path == "trades") return true
+    if (!path.startsWith("trades?")) return false
+    val seen = mutableSetOf<String>()
+    return path.substringAfter('?').split('&').all { parameter ->
+        val name = parameter.substringBefore('=')
+        val value = parameter.substringAfter('=', "")
+        seen.add(name) && when (name) {
+            "cursor" -> foliantTradeCursor.matches(value)
+            "start_on", "end_on" -> value.length == 10 && runCatching { LocalDate.parse(value) }.isSuccess
+            "direction" -> value == "buy" || value == "sell"
+            else -> false
+        }
+    }
+}
 
 internal fun JSONObject.foliantMobileViews(): Set<String> = optJSONArray("mobile_views")?.let { views ->
     (0 until views.length()).mapNotNull { views.opt(it) as? String }.toSet()
@@ -173,8 +201,8 @@ internal object FoliantClient {
         val uri = URI(root)
         require(uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null && uri.query == null && uri.fragment == null)
         if (body == null) {
-            require(path in setOf("config", "me", "portfolio", "portfolio/combined", "trades", "snapshots", "funds", "fund-plans", "intraday", "market-briefing") ||
-                path.matches(Regex("funds/[0-9]{6}/history|trades/[1-9][0-9]{0,18}|trades[?]cursor=v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")))
+            require(path in setOf("config", "me", "portfolio", "portfolio/combined", "snapshots", "funds", "fund-plans", "intraday", "market-briefing") ||
+                validFoliantTradePagePath(path) || path.matches(Regex("funds/[0-9]{6}/history|trades/[1-9][0-9]{0,18}")))
         } else {
             require(path.matches(Regex("fund-occurrences/[a-f0-9]{64}/action")) && bearer != null && ledger != null &&
                 requestKey?.matches(Regex("dca_[a-f0-9]{32}")) == true)

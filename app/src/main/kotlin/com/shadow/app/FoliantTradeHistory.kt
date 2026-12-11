@@ -88,18 +88,22 @@ private enum class TradePeriod(val label: String) {
     }
 }
 
-private enum class TradeDirection(val label: String) {
-    ALL("全部方向"), BUY("买入"), SELL("卖出")
+private enum class TradeDirection(val label: String, val parameter: String? = null) {
+    ALL("全部方向"), BUY("买入", "buy"), SELL("卖出", "sell")
 }
 
-private data class TradeFilters(val query: String, val start: LocalDate?, val direction: TradeDirection)
-
-private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
+private data class TradeFilters(val query: String, val start: LocalDate?, val end: LocalDate?,
+    val direction: TradeDirection, val serverSide: Boolean) {
+    fun path(cursor: String?): String = foliantTradePagePath(
+        cursor, start.takeIf { serverSide }, end.takeIf { serverSide }, direction.parameter.takeIf { serverSide },
+    )
+}
 
 @Composable internal fun FoliantTradesBrowser(
     initialQuery: String, read: suspend (String, String) -> JSONObject,
     onOpen: (Long) -> Unit, onDenied: (ApiFailure) -> Unit,
     pages: MutableMap<Pair<String, String>, JSONObject> = remember { mutableMapOf() },
+    serverFilters: Boolean = false,
 ) {
     var input by rememberSaveable(initialQuery) { mutableStateOf(initialQuery.take(120)) }
     var query by remember(initialQuery) { mutableStateOf(input.trim()) }
@@ -114,7 +118,7 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
     var direction by rememberSaveable { mutableStateOf(TradeDirection.ALL) }
     val today = LocalDate.now(tradingZone)
     val start = period.start(today)
-    val filters = TradeFilters(query, start, direction)
+    val filters = TradeFilters(query, start, today.takeIf { start != null }, direction, serverFilters)
     var expanded by rememberSaveable(filters) { mutableStateOf<String?>(null) }
     val readLatest by rememberUpdatedState(read)
     val deny by rememberUpdatedState(onDenied)
@@ -136,9 +140,10 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
         try {
             var found = loaded > 0
             var scanned = 0
-            while (scanned < 6 && loaded < depth && (loaded == 0 || next != null)) {
+            val pageBudget = if (serverFilters) maxOf(1, depth - loaded) else 6
+            while (scanned < pageBudget && loaded < depth && (loaded == 0 || next != null)) {
                 val cursor = next
-                val path = cursor?.let { "trades?cursor=$it" } ?: "trades"
+                val path = filters.path(cursor)
                 val key = query to path
                 val page = pages[key] ?: readLatest(path, query)
                 scanned++
@@ -150,8 +155,8 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                     DatedTrade(id, TradeTime.parse(row.folioText("trade_time")), row)
                 }
                 val after = if (page.isNull("next_cursor")) null else page.getString("next_cursor")
-                check(after == null || tradeCursor.matches(after) && after != cursor && after !in seen) { "成交分页已变化，请刷新。" }
-                val matches = batch.filter { trade ->
+                check(after == null || foliantTradeCursor.matches(after) && after != cursor && after !in seen) { "成交分页已变化，请刷新。" }
+                val matches = if (serverFilters) batch else batch.filter { trade ->
                     (direction == TradeDirection.ALL || direction.label == trade.side) &&
                         (start == null || trade.date != null && trade.date in start..today)
                 }
@@ -161,15 +166,15 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                 } else rows = (rows + matches).distinctBy(DatedTrade::id)
                 cursor?.let(seen::add)
                 // The server sorts by actual trade time, newest first.
-                val olderThanPeriod = start != null && batch.any { it.date != null && it.date < start }
+                val olderThanPeriod = !serverFilters && start != null && batch.any { it.date != null && it.date < start }
                 next = after.takeUnless { olderThanPeriod }
-                if (matches.isNotEmpty() || next == null) {
+                if (serverFilters || matches.isNotEmpty() || next == null) {
                     if (!found && matches.isEmpty()) rows = emptyList()
                     found = true
                     loaded++
                 }
             }
-            if (scanned == 6 && next != null && loaded < depth) {
+            if (!serverFilters && scanned == pageBudget && next != null && loaded < depth) {
                 if (!found) rows = emptyList()
                 loaded = depth
             }
@@ -223,10 +228,8 @@ private val tradeCursor = Regex("v1[.]-?[0-9]{1,18}[.][1-9][0-9]{0,18}")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TradeFilterMenu(period, TradePeriod.entries, TradePeriod::label) { period = it }
                     TradeFilterMenu(direction, TradeDirection.entries, TradeDirection::label) { direction = it }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ShadowFilterChip(daily, { daily = true }, label = { Text("按日汇总") })
-                    ShadowFilterChip(!daily, { daily = false }, label = { Text("逐笔明细") })
+                    TradeFilterMenu(daily, listOf(initialQuery.isBlank(), initialQuery.isNotBlank()),
+                        { if (it) "按日汇总" else "逐笔明细" }) { daily = it }
                 }
                 if (error != null) {
                     Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)

@@ -157,6 +157,34 @@ class FoliantHistoryTest {
         ui.runOnIdle { appearancePreferences(ui.activity).edit().putString("theme", "Light").apply() }
     }
 
+    @Test fun supportedTradingEndpointReceivesDateDirectionAndCursorTogether() {
+        val day = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+        val period = "start_on=${day.minusDays(6)}&end_on=$day"
+        val cursor = "v1.123.4"
+        val calls = mutableListOf<String>()
+        ui.setContent {
+            BotTheme {
+                FoliantTradesBrowser("000001", { path, _ ->
+                    calls += path
+                    val rows = JSONArray()
+                    if (path == "trades?$period&direction=sell") rows.put(trade(4).put("trade_time", "${day}T09:30:00+08:00").put("trade_type", "卖出"))
+                    if (path == "trades?cursor=$cursor&$period&direction=sell") rows.put(trade(3).put("trade_time", "${day}T09:29:00+08:00").put("trade_type", "卖出"))
+                    JSONObject().put("records", rows).put("next_cursor", if (path == "trades?$period&direction=sell") cursor else JSONObject.NULL)
+                }, {}, { fail(it.message) }, serverFilters = true)
+            }
+        }
+        ui.onNodeWithText("全部日期").performClick()
+        ui.onNodeWithText("近一周").performClick()
+        ui.onNodeWithText("全部方向").performClick()
+        ui.onNodeWithText("卖出").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("示例股票 4").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("更多成交").performScrollTo().performClick()
+        ui.onNodeWithText("示例股票 3").assertExists()
+        assertTrue("trades?cursor=$cursor&$period&direction=sell" in calls)
+        assertTrue(calls.all(::validFoliantTradePagePath))
+        assertFalse(validFoliantTradePagePath("trades?direction=sell&direction=buy"))
+    }
+
     @Test fun aDeniedContinuationRetractsTheListAndMismatchedDetailCannotBeShared() {
         var denied = false
         var detail by mutableStateOf(false)

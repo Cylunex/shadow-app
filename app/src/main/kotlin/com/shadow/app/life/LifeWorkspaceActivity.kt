@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,6 +19,8 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -89,6 +92,12 @@ class LifeWorkspaceActivity : ComponentActivity() {
             val launchChild = rememberLifeChildLauncher(this@LifeWorkspaceActivity)
             val target = intent.getStringExtra(GATEWAY_SESSION)
             var selectingCard by remember(homeOwner, target) { mutableStateOf(false) }
+            val history = rememberSaveableStateHolder()
+            var timelineDate by rememberSaveable { mutableStateOf<String?>(null) }
+            var directoryDate by rememberSaveable { mutableStateOf<String?>(null) }
+            var directoryOwner by rememberSaveable { mutableStateOf<Triple<String?, String?, Long?>?>(null) }
+            val closeEmbedded = { timelineDate = null; directoryDate = null; directoryOwner = null }
+            BackHandler(enabled = timelineDate != null || directoryDate != null, onBack = closeEmbedded)
             val snackbar = remember { SnackbarHostState() }
             LaunchedEffect(notice) {
                 val message = notice ?: return@LaunchedEffect
@@ -96,139 +105,153 @@ class LifeWorkspaceActivity : ComponentActivity() {
                 if (notice == message) notice = null
             }
             Box(Modifier.fillMaxSize()) {
-                if (timeline) key(loginRevision) { LifeTimelineScreen(onExit = ::finish, onLogin = ::login, initialDate = date, open = launchChild) }
-                else LifeWorkspaceScreen(
-                    initialPage = page, onExit = ::finish, onLogin = ::login, onLogout = { logout(homeOwner) }, model = journal,
-                    editHomeLayout = intent.getBooleanExtra(EDIT_LAYOUT, false),
-                    onFeatures = {
-                        val owner=life.sessions.active()
-                        if(owner!=null && homeOwner==Triple(owner.accountId,owner.subjectId,owner.generation))
-                            launchChild(LifeFeatureDirectoryActivity.intent(this@LifeWorkspaceActivity,owner,state.date))
-                    },
-                    onOpenHome = { section,record ->
-                        val owner=life.sessions.active()
-                        if(owner!=null && homeOwner==Triple(owner.accountId,owner.subjectId,owner.generation)){
-                            val host=this@LifeWorkspaceActivity
-                            val route=if(record!=null)LifeDayDetailActivity.intent(host,owner,record) else when(section){
-                                HomeSection.Capture -> LifeCaptureActivity.intent(host,owner,date=state.date)
-                                HomeSection.Agenda -> LifeFinanceActivity.intent(host,owner,LifeFinanceSection.Occurrences,date=state.date)
-                                HomeSection.Training -> LifeTrainingActivity.intent(host,owner,date=state.date)
-                                HomeSection.Travel -> LifeTravelActivity.intent(host,owner)
-                                HomeSection.TravelMap -> LifeTravelActivity.intent(host,owner).putExtra("mapTab",true)
-                                HomeSection.Scale -> return@LifeWorkspaceScreen
-                                HomeSection.Devices -> Intent(host,DeviceSettingsActivity::class.java)
-                                HomeSection.Activity -> LifeHealthInsightsActivity.intent(host,owner,"activity",state.date)
-                                HomeSection.Sleep -> LifeHealthInsightsActivity.intent(host,owner,"sleep",state.date)
-                                HomeSection.Health,HomeSection.Body -> LifeHealthInsightsActivity.intent(host,owner,"body",state.date)
-                                HomeSection.Items,HomeSection.Plans,HomeSection.Library,HomeSection.Money -> {
-                                    val collection=when(section){
-                                        HomeSection.Items->LifeCollection.Items;HomeSection.Plans->LifeCollection.Plans
-                                        HomeSection.Library->LifeCollection.Library;HomeSection.Money->LifeCollection.Money
-                                        else->LifeCollection.Health
+                val selectedTimeline = timelineDate
+                val selectedDirectory = directoryDate
+                val expectedDirectoryOwner = directoryOwner
+                when {
+                    timeline || selectedTimeline != null -> key(loginRevision, selectedTimeline) {
+                        LifeTimelineScreen(onExit = if (timeline) ::finish else closeEmbedded, onLogin = ::login,
+                            initialDate = selectedTimeline?.let(LocalDate::parse) ?: date, open = launchChild)
+                    }
+                    selectedDirectory != null && expectedDirectoryOwner != null ->
+                        LifeFeatureDirectoryScreen(life, expectedDirectoryOwner, LocalDate.parse(selectedDirectory),
+                            closeEmbedded, launchChild)
+                    else -> history.SaveableStateProvider("life-workspace") {
+                        LifeWorkspaceScreen(
+                            initialPage = page, onExit = ::finish, onLogin = ::login, onLogout = { logout(homeOwner) }, model = journal,
+                            editHomeLayout = intent.getBooleanExtra(EDIT_LAYOUT, false),
+                            onFeatures = {
+                                directoryOwner = homeOwner
+                                directoryDate = state.date.toString()
+                            },
+                            onOpenHome = { section,record ->
+                                val owner=life.sessions.active()
+                                if(owner!=null && homeOwner==Triple(owner.accountId,owner.subjectId,owner.generation)){
+                                    val host=this@LifeWorkspaceActivity
+                                    val route=if(record!=null)LifeDayDetailActivity.intent(host,owner,record) else when(section){
+                                        HomeSection.Capture -> LifeCaptureActivity.intent(host,owner,date=state.date)
+                                        HomeSection.Agenda -> LifeFinanceActivity.intent(host,owner,LifeFinanceSection.Occurrences,date=state.date)
+                                        HomeSection.Training -> LifeTrainingActivity.intent(host,owner,date=state.date)
+                                        HomeSection.Travel -> LifeTravelActivity.intent(host,owner)
+                                        HomeSection.TravelMap -> LifeTravelActivity.intent(host,owner).putExtra("mapTab",true)
+                                        HomeSection.Scale -> return@LifeWorkspaceScreen
+                                        HomeSection.Devices -> Intent(host,DeviceSettingsActivity::class.java)
+                                        HomeSection.Activity -> LifeHealthInsightsActivity.intent(host,owner,"activity",state.date)
+                                        HomeSection.Sleep -> LifeHealthInsightsActivity.intent(host,owner,"sleep",state.date)
+                                        HomeSection.Health,HomeSection.Body -> LifeHealthInsightsActivity.intent(host,owner,"body",state.date)
+                                        HomeSection.Items,HomeSection.Plans,HomeSection.Library,HomeSection.Money -> {
+                                            val collection=when(section){
+                                                HomeSection.Items->LifeCollection.Items;HomeSection.Plans->LifeCollection.Plans
+                                                HomeSection.Library->LifeCollection.Library;HomeSection.Money->LifeCollection.Money
+                                                else->LifeCollection.Health
+                                            }
+                                            LifeCollectionsActivity.intent(host,owner.accountId,owner.subjectId,collection,date=state.date)
+                                        }
+                                        else -> {
+                                            timelineDate = state.date.toString()
+                                            return@LifeWorkspaceScreen
+                                        }
                                     }
-                                    LifeCollectionsActivity.intent(host,owner.accountId,owner.subjectId,collection,date=state.date)
+                                    launchChild(route)
                                 }
-                                else -> Intent(host,LifeWorkspaceActivity::class.java).setAction(TIMELINE).putExtra(DATE,state.date.toString())
-                            }
-                            launchChild(route)
-                        }
-                    },
-                    onOpenSubmission = { id ->
-                        val expected = state
-                        jobs.launch {
-                            try {
-                                val owner = withContext(Dispatchers.IO) { life.sessions.active() }
-                                check(owner != null && owner.accountId == expected.accountId && owner.subjectId == expected.subjectId &&
-                                    owner.generation == expected.sessionGeneration)
-                                val targetRecord = AndroidLifeJournalStore(life).committedTarget(owner, id)
-                                if (targetRecord == null) notice = "这次提交的回执没有可打开的记录，可从所属分类查看。"
-                                else launchChild(LifeDayDetailActivity.intent(this@LifeWorkspaceActivity, owner, targetRecord))
-                            } catch (cancel: CancellationException) { throw cancel }
-                            catch (_: Exception) { notice = "暂时无法读取这次提交的回执，请重新核对生活账号。" }
-                        }
-                    },
-                    onWeightSample = { sample ->
-                        val original = state
-                        jobs.launch {
-                            try {
-                                val session = withContext(Dispatchers.IO) { life.sessions.active() }
-                                check(session != null && session.accountId == original.accountId && session.subjectId == original.subjectId &&
-                                    session.generation == original.sessionGeneration)
-                                launchChild(LifeDayDetailActivity.intent(this@LifeWorkspaceActivity, session,
-                                    DayRecordTarget("health", "weight_sample", sample.id, null)))
-                            } catch (cancel: CancellationException) { throw cancel }
-                            catch (_: Exception) { notice = "无法打开这次测量，请重新核对生活账号。" }
-                        }
-                    },
-                    onSearch = { state.accountId?.let { launchChild(LifeCollectionsActivity.intent(this@LifeWorkspaceActivity, it, requireNotNull(state.subjectId), LifeCollection.Search)) } },
-                    onQuick = { action ->
-                        val selected = state
-                        jobs.launch {
-                            try {
-                                val owner = withContext(Dispatchers.IO) { life.sessions.active() }
-                                check(owner != null && owner.accountId == selected.accountId && owner.subjectId == selected.subjectId && owner.generation == selected.sessionGeneration)
-                                val host = this@LifeWorkspaceActivity
-                                val route = when (action) {
-                                    LifeQuickAction.Directory -> LifeProjectDirectoryActivity.intent(host,owner)
-                                    LifeQuickAction.Finance -> LifeFinanceActivity.intent(host,owner,date = selected.date)
-                                    LifeQuickAction.Assistant -> LifeAssistantActivity.intent(host,owner)
-                                    LifeQuickAction.Capture -> LifeCaptureActivity.intent(host,owner)
-                                    LifeQuickAction.Dining -> LifeDiningActivity.intent(host,owner,date = selected.date)
-                                    LifeQuickAction.Personal -> LifePersonalActivity.intent(host, owner, selected.date)
-                                    LifeQuickAction.Import -> LifeImportActivity.intent(host, owner)
-                                    LifeQuickAction.Travel -> LifeTravelActivity.intent(host, owner)
-                                    LifeQuickAction.Review -> LifeReviewActivity.intent(host, owner, date = selected.date)
-                                    LifeQuickAction.Training -> LifeTrainingActivity.intent(host, owner, date = selected.date)
-                                    LifeQuickAction.AfterSale -> LifeAfterSaleActivity.intent(host, owner)
-                                    LifeQuickAction.Kitchen -> LifeKitchenActivity.intent(host, owner, day = selected.date)
-                                    LifeQuickAction.MealTemplates -> LifeMealTemplatesActivity.intent(host, owner, selected.date)
-                                    LifeQuickAction.Money -> LifeMoneyEntryActivity.intent(host, owner, selected.date)
-                                    LifeQuickAction.Purchase -> LifeDailyEntryActivity.intent(host, owner, DailyEntry.Purchase, date = selected.date)
-                                    LifeQuickAction.Library -> LifeDailyEntryActivity.intent(host, owner, DailyEntry.Library)
-                                    LifeQuickAction.Measurement -> LifeDailyEntryActivity.intent(host, owner, DailyEntry.Measurement, date = selected.date)
-                                    LifeQuickAction.Workout -> LifeDailyEntryActivity.intent(host, owner, DailyEntry.Workout, date = selected.date)
-                                    LifeQuickAction.Trip -> LifeDailyEntryActivity.intent(host, owner, DailyEntry.Trip, date = selected.date)
-                                    LifeQuickAction.Item -> LifeManagedActivity.intent(host, owner, LifeCollection.Items)
-                                    LifeQuickAction.Project -> LifeManagedActivity.intent(host, owner, LifeCollection.Plans)
-                                    LifeQuickAction.Refund -> LifeCollectionsActivity.intent(host, owner.accountId, owner.subjectId, LifeCollection.Money, selectExpense = true, date = selected.date)
-                                    LifeQuickAction.Visit -> LifeDailyEntryActivity.intent(host, owner, DailyEntry.Visit, date = selected.date)
+                            },
+                            onOpenSubmission = { id ->
+                                val expected = state
+                                jobs.launch {
+                                    try {
+                                        val owner = withContext(Dispatchers.IO) { life.sessions.active() }
+                                        check(owner != null && owner.accountId == expected.accountId && owner.subjectId == expected.subjectId &&
+                                            owner.generation == expected.sessionGeneration)
+                                        val targetRecord = AndroidLifeJournalStore(life).committedTarget(owner, id)
+                                        if (targetRecord == null) notice = "这次提交的回执没有可打开的记录，可从所属分类查看。"
+                                        else launchChild(LifeDayDetailActivity.intent(this@LifeWorkspaceActivity, owner, targetRecord))
+                                    } catch (cancel: CancellationException) { throw cancel }
+                                    catch (_: Exception) { notice = "暂时无法读取这次提交的回执，请重新核对生活账号。" }
                                 }
-                                launchChild(route)
-                            } catch (cancel: CancellationException) { throw cancel }
-                            catch (_: Exception) { notice = "无法打开该记录入口，请重新核对生活账号。" }
-                        }
-                    },
-                    onCollections = { state.accountId?.let { launchChild(LifeCollectionsActivity.intent(this@LifeWorkspaceActivity, it, requireNotNull(state.subjectId))) } },
-                    onInbox = { launchChild(Intent(this@LifeWorkspaceActivity, LifeInboxActivity::class.java)
-                        .putExtra(LifeInboxActivity.OWNER, state.accountId).putExtra("com.shadow.life.NOTIFICATION_SUBJECT", state.subjectId)) },
-                    onDevices = { startActivity(Intent(this@LifeWorkspaceActivity, DeviceSettingsActivity::class.java)) },
-                    initialDate = date, initialMealId = intent.getStringExtra(MEAL), initialAccountId = intent.getStringExtra(OWNER),
-                    initialSubjectId = intent.getStringExtra(SUBJECT),
-                    onTimeline = { day -> launchChild(Intent(this@LifeWorkspaceActivity, LifeWorkspaceActivity::class.java)
-                        .setAction(TIMELINE).putExtra(DATE, day.toString())) },
-                    datedWeightTrend = intent.getStringArrayListExtra(CARD_FEATURES)?.contains(com.shadow.bot.DATED_WEIGHT_TREND)==true,
-                    onDiscuss = target?.takeIf { callingActivity?.packageName == packageName }?.let { gateway -> { ref, _ ->
-                        if (!selectingCard) {
-                            selectingCard = true
-                            notice = "正在核对生活记录来源…"
-                            jobs.launch {
-                                try {
-                                    val owner = withContext(Dispatchers.IO) { life.sessions.active() }
-                                    check(owner != null && homeOwner == Triple(owner.accountId, owner.subjectId, owner.generation)) {
-                                        "生活账号已切换，请从当前账号重新打开记录。"
+                            },
+                            onWeightSample = { sample ->
+                                val original = state
+                                jobs.launch {
+                                    try {
+                                        val session = withContext(Dispatchers.IO) { life.sessions.active() }
+                                        check(session != null && session.accountId == original.accountId && session.subjectId == original.subjectId &&
+                                            session.generation == original.sessionGeneration)
+                                        launchChild(LifeDayDetailActivity.intent(this@LifeWorkspaceActivity, session,
+                                            DayRecordTarget("health", "weight_sample", sample.id, null)))
+                                    } catch (cancel: CancellationException) { throw cancel }
+                                    catch (_: Exception) { notice = "无法打开这次测量，请重新核对生活账号。" }
+                                }
+                            },
+                            onSearch = { state.accountId?.let { launchChild(LifeCollectionsActivity.intent(this@LifeWorkspaceActivity, it, requireNotNull(state.subjectId), LifeCollection.Search)) } },
+                            onQuick = { action ->
+                                val selected = state
+                                jobs.launch {
+                                    try {
+                                        val owner = withContext(Dispatchers.IO) { life.sessions.active() }
+                                        check(owner != null && owner.accountId == selected.accountId && owner.subjectId == selected.subjectId && owner.generation == selected.sessionGeneration)
+                                        val host = this@LifeWorkspaceActivity
+                                        val route = when (action) {
+                                            LifeQuickAction.Directory -> LifeProjectDirectoryActivity.intent(host,owner)
+                                            LifeQuickAction.Finance -> LifeFinanceActivity.intent(host,owner,date = selected.date)
+                                            LifeQuickAction.Assistant -> LifeAssistantActivity.intent(host,owner)
+                                            LifeQuickAction.Capture -> LifeCaptureActivity.intent(host,owner)
+                                            LifeQuickAction.Dining -> LifeDiningActivity.intent(host,owner,date = selected.date)
+                                            LifeQuickAction.Personal -> LifePersonalActivity.intent(host, owner, selected.date)
+                                            LifeQuickAction.Import -> LifeImportActivity.intent(host, owner)
+                                            LifeQuickAction.Travel -> LifeTravelActivity.intent(host, owner)
+                                            LifeQuickAction.Review -> LifeReviewActivity.intent(host, owner, date = selected.date)
+                                            LifeQuickAction.Training -> LifeTrainingActivity.intent(host, owner, date = selected.date)
+                                            LifeQuickAction.AfterSale -> LifeAfterSaleActivity.intent(host, owner)
+                                            LifeQuickAction.Kitchen -> LifeKitchenActivity.intent(host, owner, day = selected.date)
+                                            LifeQuickAction.MealTemplates -> LifeMealTemplatesActivity.intent(host, owner, selected.date)
+                                            LifeQuickAction.Money -> LifeMoneyEntryActivity.intent(host, owner, selected.date)
+                                            LifeQuickAction.Purchase -> LifeDailyEntryActivity.intent(host, owner, DailyEntry.Purchase, date = selected.date)
+                                            LifeQuickAction.Library -> LifeDailyEntryActivity.intent(host, owner, DailyEntry.Library)
+                                            LifeQuickAction.Measurement -> LifeDailyEntryActivity.intent(host, owner, DailyEntry.Measurement, date = selected.date)
+                                            LifeQuickAction.Workout -> LifeDailyEntryActivity.intent(host, owner, DailyEntry.Workout, date = selected.date)
+                                            LifeQuickAction.Trip -> LifeDailyEntryActivity.intent(host, owner, DailyEntry.Trip, date = selected.date)
+                                            LifeQuickAction.Item -> LifeManagedActivity.intent(host, owner, LifeCollection.Items)
+                                            LifeQuickAction.Project -> LifeManagedActivity.intent(host, owner, LifeCollection.Plans)
+                                            LifeQuickAction.Refund -> LifeCollectionsActivity.intent(host, owner.accountId, owner.subjectId, LifeCollection.Money, selectExpense = true, date = selected.date)
+                                            LifeQuickAction.Visit -> LifeDailyEntryActivity.intent(host, owner, DailyEntry.Visit, date = selected.date)
+                                        }
+                                        launchChild(route)
+                                    } catch (cancel: CancellationException) { throw cancel }
+                                    catch (_: Exception) { notice = "无法打开该记录入口，请重新核对生活账号。" }
+                                }
+                            },
+                            onCollections = { state.accountId?.let { launchChild(LifeCollectionsActivity.intent(this@LifeWorkspaceActivity, it, requireNotNull(state.subjectId))) } },
+                            onInbox = { launchChild(Intent(this@LifeWorkspaceActivity, LifeInboxActivity::class.java)
+                                .putExtra(LifeInboxActivity.OWNER, state.accountId).putExtra("com.shadow.life.NOTIFICATION_SUBJECT", state.subjectId)) },
+                            onDevices = { startActivity(Intent(this@LifeWorkspaceActivity, DeviceSettingsActivity::class.java)) },
+                            initialDate = date, initialMealId = intent.getStringExtra(MEAL), initialAccountId = intent.getStringExtra(OWNER),
+                            initialSubjectId = intent.getStringExtra(SUBJECT),
+                            onTimeline = { day -> timelineDate = day.toString() },
+                            datedWeightTrend = intent.getStringArrayListExtra(CARD_FEATURES)?.contains(com.shadow.bot.DATED_WEIGHT_TREND)==true,
+                            onDiscuss = target?.takeIf { callingActivity?.packageName == packageName }?.let { gateway -> { ref, _ ->
+                                if (!selectingCard) {
+                                    selectingCard = true
+                                    notice = "正在核对生活记录来源…"
+                                    jobs.launch {
+                                        try {
+                                            val owner = withContext(Dispatchers.IO) { life.sessions.active() }
+                                            check(owner != null && homeOwner == Triple(owner.accountId, owner.subjectId, owner.generation)) {
+                                                "生活账号已切换，请从当前账号重新打开记录。"
+                                            }
+                                            returnVerifiedLifeCard(this@LifeWorkspaceActivity, owner, gateway, ref)
+                                        } catch (cancel: CancellationException) {
+                                            throw cancel
+                                        } catch (e: Exception) {
+                                            notice = (e as? IllegalStateException)?.message ?: "暂时无法连接助手，请重试。"
+                                        } finally {
+                                            selectingCard = false
+                                        }
                                     }
-                                    returnVerifiedLifeCard(this@LifeWorkspaceActivity, owner, gateway, ref)
-                                } catch (cancel: CancellationException) {
-                                    throw cancel
-                                } catch (e: Exception) {
-                                    notice = (e as? IllegalStateException)?.message ?: "暂时无法连接助手，请重试。"
-                                } finally {
-                                    selectingCard = false
                                 }
-                            }
-                        }
-                    } },
-                )
+                            } },
+                        )
+                    }
+                }
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter)
                     .navigationBarsPadding().imePadding().padding(12.dp))
             }

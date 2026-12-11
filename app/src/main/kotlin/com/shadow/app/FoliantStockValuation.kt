@@ -18,19 +18,21 @@ internal fun JSONObject.stockValuation(): StockValuation {
     val rows = holdings?.let { array -> List(array.length(), array::optJSONObject) }.orEmpty()
     val valued = rows.mapNotNull { row -> row?.folioNumber("mv")?.let { row to it } }
     val quoted = valued.map { it.first }.filter { it.folioText("valuation_basis") == "quote" }
+    val current = optJSONObject("current_valuation")
     val snapshot = optJSONObject("valuation")
     val snapshotValue = snapshot?.folioNumber("total_mv")
     val snapshotDay = snapshot?.folioText("snap_date")
     val count = maxOf(rows.size, optInt("holdings_count", rows.size))
     val complete = count == valued.size && valued.isNotEmpty()
-    val useRows = complete || quoted.isNotEmpty() || snapshotValue == null
+    val useRows = current != null || complete || quoted.isNotEmpty() || snapshotValue == null
     val empty = holdings != null && count == 0
     val marketValue = when {
         empty -> BigDecimal.ZERO
+        current != null -> current.folioNumber("total_mv") ?: current.folioNumber("known_mv")
         useRows -> valued.takeIf { it.isNotEmpty() }?.sumOf { it.second }
         else -> snapshotValue
     }
-    val partial = useRows && valued.size in 1 until count
+    val partial = current?.folioText("status") == "partial" || useRows && valued.size in 1 until count
     val marketLabel = when {
         partial -> "已估值持仓市值"
         !useRows && !empty -> "组合快照市值"

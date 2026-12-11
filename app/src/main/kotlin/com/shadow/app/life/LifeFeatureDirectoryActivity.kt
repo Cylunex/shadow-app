@@ -42,6 +42,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class LifeFeatureDirectoryActivity:ComponentActivity(){
@@ -49,41 +50,57 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
         internal fun intent(context:Context,owner:ProductSession,date:LocalDate=LocalDate.now())=Intent(context,LifeFeatureDirectoryActivity::class.java)
             .putExtra("date",date.toString()).putExtra("owner",owner.accountId).putExtra("subject",owner.subjectId).putExtra("generation",owner.generation)
     }
-    private var visible by mutableIntStateOf(0)
-    override fun onResume(){super.onResume();visible++}
     override fun onCreate(savedInstanceState:Bundle?){
-        super.onCreate(savedInstanceState);enableEdgeToEdge();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val app=application as ShadowApp
-        val date = intent.getStringExtra("date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now()
-        val services=app.assets.open("life-personal-records.json").bufferedReader().use{lifeFeatures(personalGroups(it.readText()))}
-        setContent{BotTheme{
-            WatchLifeBrowseOwner(app) { if (visible > 0) visible++ }
-            val launch=rememberLifeChildLauncher(this)
-            val retained=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-            var owner by remember{mutableStateOf<ProductSession?>(null)}
-            var authError by remember{mutableStateOf<String?>(null)}
-            LaunchedEffect(visible){
-                if(visible<=0)return@LaunchedEffect
-                try{
-                    authError = null
-                    val active=withContext(Dispatchers.IO){app.sessions.active()}
-                    check(active!=null && active.accountId==intent.getStringExtra("owner") && active.subjectId==intent.getStringExtra("subject")
-                        && active.generation==intent.getLongExtra("generation",-1)){"生活账号已经切换，请从当前账号打开全部功能。"}
-                    owner=active
-                }catch(c:CancellationException){throw c}catch(e:Exception){owner = null; authError=e.message}
-            }
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background){
-                val session=owner
-                if(session==null)Column(Modifier.safeDrawingPadding().padding(16.dp)){
-                    TextButton(onClick=::finish){Text("返回生活")}
-                    if(authError!=null)Text(authError.orEmpty()) else LinearProgressIndicator(Modifier.fillMaxWidth())
-                }else retained.SaveableStateProvider(libraryOwnerKey(session,"features")) { FeatureSearch(services,session,::finish,date,load={term,cursor->
-                    readBrowseCollection(app,session,LifeCollection.Search.path(term,cursor)){LifeCollection.Search.page(it,term)}
-                },open={route->
-                    try{app.checkLifeAccount(session);launch(route)}catch(_:IllegalStateException){authError="生活账号已经切换。";owner=null}
-                }) }
-            }
-        }}
+        val date=intent.getStringExtra("date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now()
+        val expected=Triple(intent.getStringExtra("owner"),intent.getStringExtra("subject"),intent.getLongExtra("generation",-1))
+        setContent { BotTheme {
+            LifeFeatureDirectoryScreen(app,expected,date,::finish,rememberLifeChildLauncher(this))
+        } }
+    }
+}
+
+@Composable internal fun LifeFeatureDirectoryScreen(app:ShadowApp,expected:Triple<String?,String?,Long?>,
+    date:LocalDate,back:()->Unit,launch:(Intent)->Unit) {
+    val services=remember(app) {
+        app.assets.open("life-personal-records.json").bufferedReader().use { lifeFeatures(personalGroups(it.readText())) }
+    }
+    val retained=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    var owner by remember(expected) { mutableStateOf<ProductSession?>(null) }
+    var authError by remember(expected) { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    WatchLifeBrowseOwner(app) { owner=null; attempt++ }
+    val scope=rememberCoroutineScope()
+    androidx.lifecycle.compose.LifecycleResumeEffect(expected,attempt) {
+        val job=scope.launch {
+            try {
+                authError=null
+                val active=withContext(Dispatchers.IO) { app.sessions.active() }
+                check(active!=null && expected==Triple(active.accountId,active.subjectId,active.generation)) {
+                    "生活账号已经切换，请从当前账号打开全部功能。"
+                }
+                owner=active
+            } catch(c:CancellationException){throw c}
+            catch(e:Exception){owner=null;authError=e.message}
+        }
+        onPauseOrDispose { job.cancel() }
+    }
+    Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background) {
+        val session=owner
+        if(session==null)Column(Modifier.safeDrawingPadding().padding(16.dp)) {
+            TextButton(onClick=back){Text("返回生活")}
+            if(authError!=null)Text(authError.orEmpty()) else LinearProgressIndicator(Modifier.fillMaxWidth())
+        } else retained.SaveableStateProvider(libraryOwnerKey(session,"features")) {
+            FeatureSearch(services,session,back,date,load={term,cursor->
+                readBrowseCollection(app,session,LifeCollection.Search.path(term,cursor)){LifeCollection.Search.page(it,term)}
+            },open={route->
+                try{app.checkLifeAccount(session);launch(route)}
+                catch(_:IllegalStateException){authError="生活账号已经切换。";owner=null}
+            })
+        }
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)

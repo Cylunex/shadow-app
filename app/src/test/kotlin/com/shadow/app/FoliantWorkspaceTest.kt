@@ -74,7 +74,7 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("合并总资产").assertDoesNotExist()
         ui.onNodeWithText("¥0.00").assertDoesNotExist()
         scroll("基金")
-        ui.onNode(hasText("基金") and hasClickAction()).performClick()
+        ui.onNode(hasText("基金") and hasText("¥75.00") and hasClickAction()).performClick()
         ui.onNodeWithText("基金持仓").assertIsDisplayed()
     }
 
@@ -437,7 +437,7 @@ class FoliantWorkspaceTest {
         back()
         back()
         ui.onNodeWithText("基金持仓").assertIsDisplayed()
-        ui.onNodeWithText("持仓").assertIsSelected()
+        ui.onNodeWithText("基金").assertIsSelected()
     }
 
     @Test fun stockValuationUsesQuotesAndMatchingSnapshotsAndShowsCoverageForUnknownRows() {
@@ -458,6 +458,34 @@ class FoliantWorkspaceTest {
         assertTrue("报价日期不一" in complete.marketNotes)
         assertEquals(12.toBigDecimal(), complete.dailyPnl)
         assertTrue(complete.marketNotes.any { it.contains("盈亏覆盖 1/3 只") })
+    }
+
+    @Test fun newAssetResponsesDistinguishSecuritiesOnlyAndUseCurrentValuations() {
+        val combined = JSONObject("""{"currency":"CNY","total":"225.00","total_scope":"securities_only","components":[
+            {"kind":"stocks","amount":"150"},{"kind":"funds","amount":"75"},{"kind":"cash","amount":null}]}""")
+        assertEquals("股票与基金合计", combined.combinedAssetSummary()?.label)
+        assertEquals("现金余额尚未记录", combined.combinedAssetSummary()?.note)
+        val stock = JSONObject("""{"holdings_count":2,"holdings":[{},{}],"valuation":{"total_mv":900},
+            "current_valuation":{"total_mv":null,"known_mv":null,"status":"unavailable"}}""")
+        assertNull(stock.stockValuation().marketValue)
+    }
+
+    @Test fun morningBriefingShowsPartialHoldingSignalsAndOpensTheirSymbol() {
+        var opened: String? = null
+        ui.setContent {
+            BotTheme {
+                FoliantMarketBriefingView({ _, _ -> JSONObject("""{"saved_at":1700000000,"holding_signals_status":"partial",
+                    "sell":[{"code":"SZ000001","name":"样例持仓","score":2,"reasons":["破位"]}],
+                    "hold_buy":[{"code":"600001","reason":"回踩企稳"}]}""") }, { fail(it.message) }, openStock = { opened = it })
+            }
+        }
+        scroll("持仓提醒")
+        ui.onNodeWithText("持仓提醒").performClick()
+        scroll("部分持仓未完成扫描。")
+        scroll("破位")
+        ui.onNodeWithText("破位").performClick()
+        assertEquals("SZ000001", opened)
+        scroll("回踩企稳")
     }
 
     @Test fun marketAllocationKeepsKnownValuesWhenOneHoldingIsMissing() {
@@ -569,9 +597,8 @@ class FoliantWorkspaceTest {
                 else -> error("旧版本不支持 $path")
             }
         })
-        scroll("成交明细")
         ui.onNodeWithText("基金").assertDoesNotExist()
-        ui.onNodeWithText("成交明细").performClick()
+        ui.onNodeWithText("成交").performClick()
         ui.waitUntil(5000) { ui.onAllNodesWithText("暂无成交记录").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(listOf("portfolio", "trades"), calls)
     }
