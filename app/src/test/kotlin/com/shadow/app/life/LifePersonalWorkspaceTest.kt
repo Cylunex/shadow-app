@@ -95,9 +95,11 @@ class LifePersonalWorkspaceTest {
     @Test fun homeCustomizationIsScopedAndNewSectionsRemainReachable() {
         val first=LifeHomeLayout(context,"home-user","subject-first")
         val second=LifeHomeLayout(context,"home-user","subject-second")
+        val defaults=second.read()
         val custom=first.read().reversed().map { it.copy(visible=it.section!=HomeSection.Meals) }
         first.save(custom)
         assertEquals(custom,LifeHomeLayout(context,"home-user","subject-first").read())
-        assertTrue(second.read().all(HomeTile::visible))
+        assertEquals(defaults,second.read())
+        assertEquals(HomeSection.entries.toSet(),defaults.map(HomeTile::section).toSet())
     }
 }

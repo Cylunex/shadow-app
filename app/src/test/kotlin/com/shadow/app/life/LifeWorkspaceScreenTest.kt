@@ -39,6 +39,7 @@ class LifeWorkspaceScreenTest {
         state: MutableState<LifeJournalState>,
         page: LifeWorkspacePage = LifeWorkspacePage.Today,
         onLogin: () -> Unit = {},
+        onLogout: () -> Unit = {},
         onRefresh: () -> Unit = {},
         onSaveMeal: (String, List<String>, String, String) -> Unit = { _, _, _, _ -> },
         onSaveWeight: (String, String) -> Unit = { _, _ -> },
@@ -54,7 +55,7 @@ class LifeWorkspaceScreenTest {
         photoPreview: (suspend (String, String, Int) -> Bitmap)? = null,
     ) {
         BotTheme {
-            LifeWorkspaceContent(page, state.value, {}, onLogin, {}, { date ->
+            LifeWorkspaceContent(page, state.value, {}, onLogin, onLogout, { date ->
                 if (date != state.value.date) state.value = state.value.copy(date = date, meals = emptyList(), weights = emptyList())
             }, onRefresh, onSaveMeal, onSaveWeight, onRetry, onDiscuss, initialDate = targetDate, initialMealId = targetId,
                 initialAccountId = targetOwner, onQuick = onQuick, onOpenHome = onOpenHome, onFeatures = onFeatures,
@@ -137,9 +138,31 @@ class LifeWorkspaceScreenTest {
     @Test fun openTrainingReturnsAndKitchenFromTheLivingWorkspaceWithoutAnAssistant() {
         val chosen = mutableListOf<LifeQuickAction>()
         val state = mutableStateOf(signedIn())
+        val layout = LifeHomeLayout(compose.activity, "account-a", "")
+        layout.save(layout.read().map { if (it.section == HomeSection.Tools) it.copy(visible = true) else it })
         compose.setContent { Screen(state, onQuick = { chosen.add(it) }) }
         listOf("训练计划","购买售后","厨房").forEach { scrollTo(it).performClick() }
         assertEquals(listOf(LifeQuickAction.Training,LifeQuickAction.AfterSale,LifeQuickAction.Kitchen),chosen)
+    }
+
+    @Test fun homeMenuOpensLayoutAndRequiresConfirmationBeforeLogout() {
+        val state = mutableStateOf(signedIn())
+        var logoutCount = 0
+        compose.setContent {
+            Screen(state, onOpenHome = { _, _ -> }, onLogout = { logoutCount++ })
+        }
+        compose.onNodeWithContentDescription("生活账号").performClick()
+        compose.onNodeWithText("自定义首页布局").performClick()
+        compose.onNodeWithText("自定义生活首页").assertIsDisplayed()
+        compose.onNodeWithText("完成").performClick()
+        compose.onNodeWithContentDescription("生活账号").performClick()
+        compose.onNodeWithText("退出 Life 账号").performClick()
+        compose.onNodeWithText("取消").performClick()
+        assertEquals(0, logoutCount)
+        compose.onNodeWithContentDescription("生活账号").performClick()
+        compose.onNodeWithText("退出 Life 账号").performClick()
+        compose.onNodeWithText("确认退出").performClick()
+        assertEquals(1, logoutCount)
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi")

@@ -29,6 +29,18 @@ internal enum class HomeSection(val title:String,val legacy:String?,val compacta
     Devices("其他数据源","device_sync"), Tools("生活功能",null)
 }
 internal data class HomeTile(val section:HomeSection,val visible:Boolean,val compact:Boolean=false)
+private val defaultVisibleHomeTiles = listOf(
+    HomeTile(HomeSection.Summary, visible = true),
+    HomeTile(HomeSection.Entries, visible = true),
+    HomeTile(HomeSection.Meals, visible = true),
+    HomeTile(HomeSection.Money, visible = true, compact = true),
+    HomeTile(HomeSection.Health, visible = true, compact = true),
+    HomeTile(HomeSection.Agenda, visible = true),
+)
+private val defaultHomeTiles = defaultVisibleHomeTiles +
+    HomeSection.entries.filter { section -> defaultVisibleHomeTiles.none { it.section == section } }
+        .map { HomeTile(it, visible = false) }
+
 internal class LifeHomeLayout(context:Context,account:String,subject:String) {
     private val prefs=context.getSharedPreferences("life_home_layout",Context.MODE_PRIVATE)
     private val key=MessageDigest.getInstance("SHA-256").digest(JSONArray(listOf(account,subject)).toString().toByteArray())
@@ -38,7 +50,7 @@ internal class LifeHomeLayout(context:Context,account:String,subject:String) {
             val section=HomeSection.entries.find{it.name==token.trimStart('-','~')} ?: return@mapNotNull null
             HomeTile(section,!token.startsWith("-"),section.compactable && '~' in token)
         }.distinctBy(HomeTile::section)
-        return stored+HomeSection.entries.filter{section->stored.none{it.section==section}}.map{HomeTile(it,true)}
+        return stored + defaultHomeTiles.filter { tile -> stored.none { it.section == tile.section } }
     }
     fun save(tiles:List<HomeTile>){
         require(tiles.map{it.section}.toSet()==HomeSection.entries.toSet() && tiles.size==HomeSection.entries.size)

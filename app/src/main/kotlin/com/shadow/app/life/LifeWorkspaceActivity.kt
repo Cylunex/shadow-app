@@ -9,12 +9,16 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -85,11 +89,16 @@ class LifeWorkspaceActivity : ComponentActivity() {
             val launchChild = rememberLifeChildLauncher(this@LifeWorkspaceActivity)
             val target = intent.getStringExtra(GATEWAY_SESSION)
             var selectingCard by remember(homeOwner, target) { mutableStateOf(false) }
-            Column {
-                notice?.let { Text(it, Modifier.statusBarsPadding().padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.primary) }
+            val snackbar = remember { SnackbarHostState() }
+            LaunchedEffect(notice) {
+                val message = notice ?: return@LaunchedEffect
+                snackbar.showSnackbar(message, withDismissAction = true, duration = SnackbarDuration.Indefinite)
+                if (notice == message) notice = null
+            }
+            Box(Modifier.fillMaxSize()) {
                 if (timeline) key(loginRevision) { LifeTimelineScreen(onExit = ::finish, onLogin = ::login, initialDate = date, open = launchChild) }
                 else LifeWorkspaceScreen(
-                    initialPage = page, onExit = ::finish, onLogin = ::login, onLogout = ::logout, model = journal,
+                    initialPage = page, onExit = ::finish, onLogin = ::login, onLogout = { logout(homeOwner) }, model = journal,
                     editHomeLayout = intent.getBooleanExtra(EDIT_LAYOUT, false),
                     onFeatures = {
                         val owner=life.sessions.active()
@@ -220,6 +229,8 @@ class LifeWorkspaceActivity : ComponentActivity() {
                         }
                     } },
                 )
+                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter)
+                    .navigationBarsPadding().imePadding().padding(12.dp))
             }
         } }
     }
@@ -256,9 +267,14 @@ class LifeWorkspaceActivity : ComponentActivity() {
         } catch (_: Exception) { endBrowser(); loginBusy = false; notice = "暂时无法读取生活账号，请重试。" }
     }
 
-    private fun logout() {
+    private fun logout(expectedOwner: Triple<String?, String?, Long?>) {
         try {
             val active = life.sessions.active() ?: return
+            if (expectedOwner != Triple(active.accountId, active.subjectId, active.generation)) {
+                notice = "生活账号已切换，请从当前账号重新操作。"
+                journal.onForeground()
+                return
+            }
             auth().logout(active)
             val work = WorkManager.getInstance(this)
             listOf(SyncScheduler.workName(active.accountId), HealthConnectScheduler.workName(active.accountId),

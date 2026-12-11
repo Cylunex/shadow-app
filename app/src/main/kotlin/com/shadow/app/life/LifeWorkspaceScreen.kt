@@ -145,6 +145,7 @@ internal fun LifeWorkspaceContent(
         val wrongOwner = sourceOwner != null && state.accountId != null && sourceOwner != state.accountId ||
             initialSubjectId != null && state.subjectId != null && initialSubjectId != state.subjectId
         var accountMenu by remember { mutableStateOf(false) }
+        var confirmLogout by rememberSaveable { mutableStateOf(false) }
         var editingHome by rememberSaveable { mutableStateOf(editHomeLayout) }
         val layout = remember(state.accountId,state.subjectId) { LifeHomeLayout(context,state.accountId.orEmpty(),state.subjectId.orEmpty()) }
         var tiles by remember(layout) { mutableStateOf(layout.read()) }
@@ -186,6 +187,20 @@ internal fun LifeWorkspaceContent(
         if (editingHome && onHome && (!hasTarget || targetHandled)) HomeLayoutEditor(tiles, { tiles = it; layout.save(it) }) {
             editingHome = false
             if (editHomeLayout) onExit()
+        }
+        if (confirmLogout && state.accountId != null && !wrongOwner && !state.verifyingOwner) {
+            AlertDialog(
+                onDismissRequest = { confirmLogout = false },
+                title = { Text("退出 Life 账号？") },
+                text = { Text("退出后会暂停此账号在本机的后台采集与同步。") },
+                dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("取消") } },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmLogout = false
+                        onLogout()
+                    }) { Text("确认退出") }
+                },
+            )
         }
 
         LaunchedEffect(state.accountId, state.verifyingOwner) {
@@ -253,8 +268,27 @@ internal fun LifeWorkspaceContent(
                                     accountMenu=false;val current=homeApp.sessions.active()
                                     if(current!=null && state.accountId==current.accountId && state.subjectId==current.subjectId && state.sessionGeneration==current.generation)context.startActivity(LifeHomeHealthSettingsActivity.intent(context,current))
                                 })
-                                if(onFeatures!=null) DropdownMenuItem(text={Text("查找生活功能")},onClick={accountMenu=false;onFeatures()})
-                                if(onSearch!=null) DropdownMenuItem(text={Text("搜索原始记录")},onClick={accountMenu=false;onSearch()})
+                                if (onHome) {
+                                    DropdownMenuItem(text = { Text("自定义首页布局") }, onClick = {
+                                        accountMenu = false
+                                        editingHome = true
+                                    })
+                                    if (HomeSection.Browse !in activeTiles && onTimeline != null) {
+                                        DropdownMenuItem(text = { Text("全天记录") }, onClick = {
+                                            accountMenu = false
+                                            onTimeline(state.date)
+                                        })
+                                    }
+                                } else {
+                                    if (onFeatures != null) DropdownMenuItem(text = { Text("查找生活功能") }, onClick = {
+                                        accountMenu = false
+                                        onFeatures()
+                                    })
+                                    if (onSearch != null) DropdownMenuItem(text = { Text("搜索原始记录") }, onClick = {
+                                        accountMenu = false
+                                        onSearch()
+                                    })
+                                }
                                 if (onInbox != null) DropdownMenuItem(text = { Text("提醒收件箱") }, onClick = {
                                     accountMenu = false
                                     onInbox()
@@ -276,7 +310,7 @@ internal fun LifeWorkspaceContent(
                                 })
                                 DropdownMenuItem(text = { Text("退出 Life 账号") }, onClick = {
                                     accountMenu = false
-                                    onLogout()
+                                    confirmLogout = true
                                 })
                             }
                         }

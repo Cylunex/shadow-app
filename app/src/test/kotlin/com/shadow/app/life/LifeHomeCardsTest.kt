@@ -50,7 +50,13 @@ class LifeHomeCardsTest {
         assertFalse(tiles.single{it.section==HomeSection.Scale}.visible)
         assertFalse(mine.applyLegacy("meals","meals"))
         val other=LifeHomeLayout(ctx,login,"owner-b")
-        assertTrue(other.read().single{it.section==HomeSection.Scale}.visible)
+        val defaults = other.read().filter(HomeTile::visible)
+        assertEquals(
+            listOf(HomeSection.Summary, HomeSection.Entries, HomeSection.Meals,
+                HomeSection.Money, HomeSection.Health, HomeSection.Agenda),
+            defaults.map(HomeTile::section),
+        )
+        assertEquals(listOf(HomeSection.Money, HomeSection.Health), defaults.filter(HomeTile::compact).map(HomeTile::section))
         assertTrue(mine.applyLegacy("meals","meals",replace=true))
         assertEquals(HomeTile(HomeSection.Meals,true,true),mine.read().first())
     }
