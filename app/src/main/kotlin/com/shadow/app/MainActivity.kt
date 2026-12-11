@@ -333,7 +333,7 @@ class MainActivity : ComponentActivity() {
                     is Destination.Resource -> if (nativeResource) ResourceScreen(state, vm, destination.ref, back, projectBrowser::refresh)
                         else FoliantScreen(vm, destination.ref.id)
                     Destination.Library -> PersonalLibraryScreen(vm::discussInAssistant, state.libraryIncomingText, vm::libraryTextHandled,
-                        onBack = back, initialNoteId = state.libraryNoteId)
+                        onBack = back, initialNoteId = state.libraryNoteId, initialQuery = state.libraryQuery)
                     Destination.Conversations -> overviewPages.SaveableStateProvider("contacts-" + vm.overviewSessionKey) { Contacts(state, vm) }
                     Destination.Chat -> key(state.bot.selected) { Chat(state, vm, chatListState) }
                     Destination.Settings -> Settings(state, vm)

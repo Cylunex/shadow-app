@@ -66,6 +66,7 @@ class LifeFinanceActivity:ComponentActivity(){
             Scaffold(Modifier.nestedScroll(topBarScroll.nestedScrollConnection), topBar = {
                 ShadowTopAppBar(title = { Text(model.edit?.title ?: model.section.title) },
                     navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
+                    actions = { if (model.edit == null && model.receipt == null) LifeShellNavigation(this@LifeFinanceActivity) },
                     scrollBehavior = topBarScroll)
             }) { pad ->
                 val canRefresh = model.owner != null && model.edit == null && model.receipt == null

@@ -69,6 +69,9 @@ class LifeTrainingActivity : ComponentActivity() {
             }
             Scaffold(topBar = { ShadowTopAppBar(title = { Text(title) },navigationIcon = {
                 IconButton(onClick = { model.back(::finish) }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
+            }, actions = {
+                if (model.receipt == null && model.screen in setOf(TrainingScreen.Home, TrainingScreen.Plan, TrainingScreen.Fact))
+                    LifeShellNavigation(this@LifeTrainingActivity)
             }) }) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding)) {
                     val owner = model.owner

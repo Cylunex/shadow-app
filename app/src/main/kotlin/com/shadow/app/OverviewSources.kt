@@ -198,7 +198,12 @@ internal data class OverviewRow(
             recentDay = day
             for (offset in 0L..2L) {
                 val date = day.minusDays(offset)
-                val snapshot = readLifeBrowseJson(app, current, dayPath(date, zone, null))
+                val snapshot = try {
+                    readLifeBrowseJson(app, current, dayPath(date, zone, null))
+                } catch (failure: Exception) {
+                    if (offset == 0L || !failure.isTemporaryLifeReadFailure()) throw failure
+                    break
+                }
                 entries = readDaySlice(snapshot.value, date, zone).items.map(DayEvent::collectionRow)
                     .filter { it.library || it.target?.path != null }
                 cachedAt = snapshot.cachedAt
@@ -339,13 +344,20 @@ internal data class OverviewRow(
     val library = remember(context) { PersonalLibraryStore(SecureStateStore(context)) }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    var moreMatches by remember(query, library) { mutableStateOf(false) }
     ShadowCard {
         Text("本机资料库", style = MaterialTheme.typography.titleLarge)
-        SourceRows(query, library, "本机资料", "没有匹配的本地笔记", refresh = false, render = { note: PersonalNote ->
+        SourceRows(query, library, "本机资料", "没有匹配的本地笔记", refresh = false, more = {
+            if (moreMatches) TextButton(onClick = {
+                focus.clearFocus(); keyboard?.hide(); vm.openLocalNotes(query)
+            }) { Text("查看全部本机结果") }
+        }, render = { note: PersonalNote ->
             ShadowRow(Mark.Library, note.title, note.body.lineSequence().firstOrNull(String::isNotBlank)?.take(120).orEmpty(),
                 open = { focus.clearFocus(); keyboard?.hide(); vm.openLocalNote(note.id) })
         }) {
-            withContext(Dispatchers.IO) { library.notes().asSequence().filter { it.matches(query) }.take(5).toList() }
+            val matches = withContext(Dispatchers.IO) { library.notes().asSequence().filter { it.matches(query) }.take(6).toList() }
+            moreMatches = matches.size > 5
+            matches.take(5)
         }
     }
 }

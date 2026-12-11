@@ -171,8 +171,9 @@ private class HomeCardReader(val app: ShadowApp, val owner: ProductSession, val 
         return snapshot.value
     }
 
-    fun publish(cards: Map<HomeSection, HomeCard>) {
-        if (runCatching { app.checkLifeAccount(owner) }.isSuccess) {
+    suspend fun publish(cards: Map<HomeSection, HomeCard>) {
+        val ownerMatches = withContext(Dispatchers.IO) { runCatching { app.checkLifeAccount(owner) }.isSuccess }
+        if (ownerMatches) {
             render(cards.mapValues { (_, card) -> card.copy(cachedAt = oldest) })
         }
     }
@@ -194,7 +195,6 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
     val today=setOf(HomeSection.Summary,HomeSection.Money,HomeSection.Agenda,HomeSection.Travel,HomeSection.TravelMap,HomeSection.Library,HomeSection.Devices,HomeSection.Meals)
     request(today){
         val cards=homeTodayCards(read("/api/today?date="+day+"&time_zone="+Uri.encode(zone.id)),day).toMutableMap()
-        app.checkLifeAccount(owner)
         this.publish(cards.toMap())
         if(expanded.any{it in setOf(HomeSection.Money,HomeSection.Library)}){
             try {
@@ -223,7 +223,6 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
         val current=daily(day)
         val settings=withContext(Dispatchers.IO){HomeHealthPreferences(app,owner).read()}
         val base=current?.let{homeHealthCards(it,day,settings)} ?: health.associateWith{HomeCard("当天尚无健康汇总。")}
-        app.checkLifeAccount(owner)
         this.publish(base)
         val historySections=setOf(HomeSection.Health,HomeSection.Sleep,HomeSection.Activity).intersect(expanded)
         if(historySections.isEmpty())base else {

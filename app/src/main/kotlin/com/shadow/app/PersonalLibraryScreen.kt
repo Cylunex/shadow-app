@@ -40,13 +40,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     onIncomingHandled: (String) -> Unit = {},
     onBack: (() -> Unit)? = null,
     initialNoteId: String? = null,
+    initialQuery: String = "",
 ) {
-    PersonalLibraryContent(viewModel(), onDiscuss, incomingText, onIncomingHandled, onBack, initialNoteId)
+    PersonalLibraryContent(viewModel(), onDiscuss, incomingText, onIncomingHandled, onBack, initialNoteId, initialQuery)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun PersonalLibraryContent(vm: PersonalLibraryViewModel, onDiscuss: (String) -> Unit,
-    incomingText: String?, onIncomingHandled: (String) -> Unit, onBack: (() -> Unit)? = null, initialNoteId: String? = null) {
+    incomingText: String?, onIncomingHandled: (String) -> Unit, onBack: (() -> Unit)? = null,
+    initialNoteId: String? = null, initialQuery: String = "") {
     LaunchedEffect(vm) { vm.load() }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { vm.flushDraft() }
     val handled by rememberUpdatedState(onIncomingHandled)
@@ -56,7 +58,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::importFile) }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> uri?.let(vm::exportFile) }
-    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var query by androidx.compose.runtime.saveable.rememberSaveable(initialQuery) { mutableStateOf(initialQuery) }
     var menu by remember { mutableStateOf(false) }
     var remove by remember { mutableStateOf<PersonalNote?>(null) }
     var excerpt by remember { mutableStateOf<String?>(null) }
@@ -89,7 +91,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
             sites = false
             vm.load()
         })
-        showReader -> ({ readingId = null })
+        showReader -> if (readingId == initialNoteId && onBack != null) onBack else ({ readingId = null })
         else -> onBack
     }
     BackHandler(draft != null || showSites || showReader) { goBack?.invoke() }

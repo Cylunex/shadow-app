@@ -36,6 +36,12 @@ internal class LifeJournalViewModel internal constructor(
     private var loadJob: Job? = null
     private var statusJob: Job? = null
     private val awaitingCommit = mutableSetOf<String>()
+    private val homeDayCards = LinkedHashMap<LocalDate, MutableMap<HomeSection, HomeCard>>(4, 0.75f, true)
+
+    fun homeCards(date: LocalDate): MutableMap<HomeSection, HomeCard> = homeDayCards.getOrPut(date) {
+        if (homeDayCards.size >= 4) homeDayCards.remove(homeDayCards.keys.first())
+        androidx.compose.runtime.mutableStateMapOf()
+    }
 
     fun onForeground() {
         mutable.update { it.copy(verifyingOwner = true) }
@@ -157,7 +163,10 @@ internal class LifeJournalViewModel internal constructor(
 
     private fun bind(active: ProductSession?) {
         if (active != null && sameOwner(active) && statusJob?.isActive == true) return
-        if (active == null || !sameOwner(active)) awaitingCommit.clear()
+        if (active == null || !sameOwner(active)) {
+            awaitingCommit.clear()
+            homeDayCards.clear()
+        }
         session = active
         statusJob?.cancel()
         mutable.value = LifeJournalState(date = mutable.value.date, accountId = active?.accountId,

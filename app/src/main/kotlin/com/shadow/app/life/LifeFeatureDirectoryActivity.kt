@@ -97,8 +97,17 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
             FeatureSearch(services,session,back,date,load={term,cursor->
                 readBrowseCollection(app,session,LifeCollection.Search.path(term,cursor)){LifeCollection.Search.page(it,term)}
             },open={route->
-                try{app.checkLifeAccount(session);launch(route)}
-                catch(_:IllegalStateException){authError="生活账号已经切换。";owner=null}
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { app.checkLifeAccount(session) }
+                        launch(route)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: IllegalStateException) {
+                        authError = "生活账号已经切换。"
+                        owner = null
+                    }
+                }
             })
         }
     }

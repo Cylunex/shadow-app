@@ -88,7 +88,10 @@ class LifeTravelActivity:ComponentActivity(){
             val overview = data?.target?.kind == null && (inline || model.edit == null && model.receipt == null && model.command == null)
             val scroll = TopAppBarDefaults.pinnedScrollBehavior()
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background){Column(Modifier.safeDrawingPadding().fillMaxSize().nestedScroll(scroll.nestedScrollConnection)){
-                LifePageHeading(if (overview) data?.trip?.travelText("title") ?: "我的旅行" else "旅行", back, scroll = scroll)
+                LifePageHeading(if (overview) data?.trip?.travelText("title") ?: "我的旅行" else "旅行", back, scroll = scroll) {
+                    if (!inline && model.edit == null && model.receipt == null && model.command == null)
+                        LifeShellNavigation(this@LifeTravelActivity)
+                }
                 if(owner==null || data==null){
                     if(model.busy && !inline)LinearProgressIndicator(Modifier.fillMaxWidth())
                     model.error?.let { Text(it,Modifier.padding(12.dp));TextButton(onClick=model::resume){Text("重新读取")} }

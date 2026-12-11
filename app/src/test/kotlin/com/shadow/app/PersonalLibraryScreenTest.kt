@@ -33,6 +33,38 @@ class PersonalLibraryScreenTest {
         }
     }
 
+    @Test fun quickCaptureAcknowledgesAnExistingDraftWithoutOpeningAnotherAfterSave() {
+        val model = model()
+        val incoming = mutableStateOf<String?>("原来的草稿")
+        compose.setContent { BotTheme {
+            PersonalLibraryContent(model, {}, incoming.value, onIncomingHandled = { incoming.value = null })
+        } }
+        awaitState { incoming.value == null && model.editor != null && !model.busy }
+        compose.runOnIdle { incoming.value = "" }
+        awaitState { incoming.value == null && model.notice == "已恢复未保存草稿" && !model.busy }
+        compose.runOnIdle {
+            val editor = requireNotNull(model.editor)
+            assertEquals("原来的草稿", editor.note.body)
+            model.save(editor.copy(note = editor.note.copy(title = "原笔记")))
+        }
+        awaitState { model.editor == null && model.notes.size == 1 && !model.busy }
+        assertEquals("原笔记", model.notes.single().title)
+    }
+
+    @Test fun aNoteOpenedFromSearchReturnsToTheCallerImmediately() {
+        val note = PersonalNote(UUID.randomUUID().toString(), "搜索命中的笔记", "正文")
+        PersonalLibraryStore({ disk }, { disk = it }).save(null, note)
+        val model = model()
+        var backs = 0
+        compose.setContent { BotTheme {
+            PersonalLibraryContent(model, {}, null, {}, onBack = { backs++ }, initialNoteId = note.id)
+        } }
+        awaitState { model.notes.singleOrNull()?.id == note.id }
+        compose.onNodeWithText("编辑笔记").assertIsDisplayed()
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.runOnIdle { assertEquals(1, backs) }
+    }
+
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun offlineCaptureRestoresEditorAndOnlyHandsOffTheSelectedNote() {
         var model = model()
         val active = mutableStateOf(model)

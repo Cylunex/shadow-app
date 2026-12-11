@@ -8,6 +8,7 @@ import com.shadow.bot.NativeLoginConfig
 import com.shadow.life.BuildConfig
 import com.shadow.life.ProductSession
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -15,6 +16,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.InputStream
 import java.net.URI
 import java.time.LocalDate
@@ -80,9 +82,7 @@ internal object FoliantClient {
     fun identity(store: SecureStateStore): String? = grant(store)?.getString("sub")
 
     suspend fun activeGrant(context: Context): FoliantGrant? = withContext(Dispatchers.IO) {
-        if (!useSharedAccount) return@withContext grant(SecureStateStore(context))?.let {
-            FoliantGrant(it.getString("generation"), it.getString("ledger"))
-        }
+        if (!useSharedAccount) return@withContext legacyGrant(context)
         val owner = context.shadowAccount() ?: return@withContext null
         val account = Triple(owner.accountId, owner.subjectId, owner.generation)
         mutex.withLock {
@@ -96,6 +96,30 @@ internal object FoliantClient {
                 require(ledger.matches(Regex("[a-f0-9]{64}")))
                 FoliantGrant(UUID.randomUUID().toString(), ledger, me.foliantMobileViews()).also { sharedGrant = account to it }
             }
+        }
+    }
+
+    private suspend fun legacyGrant(context: Context): FoliantGrant? {
+        val store = SecureStateStore(context)
+        val saved = grant(store) ?: return null
+        val generation = saved.getString("generation")
+        val ledger = saved.getString("ledger")
+        if (saved.has("mobile_views")) return FoliantGrant(generation, ledger, saved.foliantMobileViews())
+        val views = try {
+            withGrant(context, generation, clearOnForbidden = false) { token, _, root ->
+                get("me", token, root)
+            }.also { me ->
+                check(me.optString("source_scope") == ledger && me.optString("sub") == saved.getString("sub"))
+            }.foliantMobileViews()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            return grant(store)?.takeIf { it.getString("generation") == generation }?.let { FoliantGrant(generation, ledger) }
+        }
+        return mutex.withLock {
+            val current = grant(store)?.takeIf { it.getString("generation") == generation } ?: return@withLock null
+            store.writePrivate(file, current.put("mobile_views", JSONArray(views.toList())).toString())
+            FoliantGrant(generation, ledger, views)
         }
     }
 
@@ -140,7 +164,8 @@ internal object FoliantClient {
         mutex.withLock {
             check(store.readPrivate("foliant-login")?.let(::JSONObject)?.optString("id") == attempt)
             store.writePrivate(file, JSONObject().put("binding", binding).put("generation", UUID.randomUUID().toString())
-                .put("sub", me.getString("sub")).put("ledger", ledger).put("auth", auth).toString())
+                .put("sub", me.getString("sub")).put("ledger", ledger).put("auth", auth)
+                .put("mobile_views", JSONArray(me.foliantMobileViews().toList())).toString())
             changes.value++
         }
     }

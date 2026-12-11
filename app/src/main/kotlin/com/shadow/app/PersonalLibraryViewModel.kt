@@ -79,6 +79,11 @@ internal class PersonalLibraryViewModel(
         if (!ready) return
         operate(queue = true) {
             val draft = editor
+            if (draft != null && text.isEmpty()) {
+                notice = "已恢复未保存草稿"
+                onHandled()
+                return@operate
+            }
             if (draft != null && (draft.original != null || draft.note.body != text)) return@operate
             if (text.length > PersonalLibraryFile.maxBody) {
                 notice = "正文超过 ${PersonalLibraryFile.maxBody} 字，请从原文选择较短的片段。"

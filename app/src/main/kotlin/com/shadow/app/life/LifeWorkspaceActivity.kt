@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.work.WorkManager
 import com.shadow.app.BotTheme
 import com.shadow.life.ProductSession
@@ -45,6 +46,7 @@ class LifeWorkspaceActivity : ComponentActivity() {
     private var browserId = ""
     private var loginService: OidcSessions? = null
     private var loginBusy by mutableStateOf(false)
+    private var logoutBusy = false
     private var notice by mutableStateOf<String?>(null)
     private var loginRevision by mutableIntStateOf(0)
     private val life get() = application as ShadowApp
@@ -120,39 +122,42 @@ class LifeWorkspaceActivity : ComponentActivity() {
                         LifeWorkspaceScreen(
                             initialPage = page, onExit = ::finish, onLogin = ::login, onLogout = { logout(homeOwner) }, model = journal,
                             editHomeLayout = intent.getBooleanExtra(EDIT_LAYOUT, false),
+                            shellNavigation = { LifeShellNavigation(this@LifeWorkspaceActivity) },
                             onFeatures = {
                                 directoryOwner = homeOwner
                                 directoryDate = state.date.toString()
                             },
                             onOpenHome = { section,record ->
-                                val owner=life.sessions.active()
-                                if(owner!=null && homeOwner==Triple(owner.accountId,owner.subjectId,owner.generation)){
-                                    val host=this@LifeWorkspaceActivity
-                                    val route=if(record!=null)LifeDayDetailActivity.intent(host,owner,record) else when(section){
-                                        HomeSection.Capture -> LifeCaptureActivity.intent(host,owner,date=state.date)
-                                        HomeSection.Agenda -> LifeFinanceActivity.intent(host,owner,LifeFinanceSection.Occurrences,date=state.date)
-                                        HomeSection.Training -> LifeTrainingActivity.intent(host,owner,date=state.date)
-                                        HomeSection.Travel -> LifeTravelActivity.intent(host,owner)
-                                        HomeSection.TravelMap -> LifeTravelActivity.intent(host,owner).putExtra("mapTab",true)
-                                        HomeSection.Scale -> return@LifeWorkspaceScreen
-                                        HomeSection.Devices -> Intent(host,DeviceSettingsActivity::class.java)
-                                        HomeSection.Activity -> LifeHealthInsightsActivity.intent(host,owner,"activity",state.date)
-                                        HomeSection.Sleep -> LifeHealthInsightsActivity.intent(host,owner,"sleep",state.date)
-                                        HomeSection.Health,HomeSection.Body -> LifeHealthInsightsActivity.intent(host,owner,"body",state.date)
-                                        HomeSection.Items,HomeSection.Plans,HomeSection.Library,HomeSection.Money -> {
-                                            val collection=when(section){
-                                                HomeSection.Items->LifeCollection.Items;HomeSection.Plans->LifeCollection.Plans
-                                                HomeSection.Library->LifeCollection.Library;HomeSection.Money->LifeCollection.Money
-                                                else->LifeCollection.Health
+                                jobs.launch {
+                                    val owner = withContext(Dispatchers.IO) { runCatching { life.sessions.active() }.getOrNull() }
+                                    if(owner!=null && homeOwner==Triple(owner.accountId,owner.subjectId,owner.generation)){
+                                        val host=this@LifeWorkspaceActivity
+                                        val route=if(record!=null)LifeDayDetailActivity.intent(host,owner,record) else when(section){
+                                            HomeSection.Capture -> LifeCaptureActivity.intent(host,owner,date=state.date)
+                                            HomeSection.Agenda -> LifeFinanceActivity.intent(host,owner,LifeFinanceSection.Occurrences,date=state.date)
+                                            HomeSection.Training -> LifeTrainingActivity.intent(host,owner,date=state.date)
+                                            HomeSection.Travel -> LifeTravelActivity.intent(host,owner)
+                                            HomeSection.TravelMap -> LifeTravelActivity.intent(host,owner).putExtra("mapTab",true)
+                                            HomeSection.Scale -> return@launch
+                                            HomeSection.Devices -> Intent(host,DeviceSettingsActivity::class.java)
+                                            HomeSection.Activity -> LifeHealthInsightsActivity.intent(host,owner,"activity",state.date)
+                                            HomeSection.Sleep -> LifeHealthInsightsActivity.intent(host,owner,"sleep",state.date)
+                                            HomeSection.Health,HomeSection.Body -> LifeHealthInsightsActivity.intent(host,owner,"body",state.date)
+                                            HomeSection.Items,HomeSection.Plans,HomeSection.Library,HomeSection.Money -> {
+                                                val collection=when(section){
+                                                    HomeSection.Items->LifeCollection.Items;HomeSection.Plans->LifeCollection.Plans
+                                                    HomeSection.Library->LifeCollection.Library;HomeSection.Money->LifeCollection.Money
+                                                    else->LifeCollection.Health
+                                                }
+                                                LifeCollectionsActivity.intent(host,owner.accountId,owner.subjectId,collection,date=state.date)
                                             }
-                                            LifeCollectionsActivity.intent(host,owner.accountId,owner.subjectId,collection,date=state.date)
+                                            else -> {
+                                                timelineDate = state.date.toString()
+                                                return@launch
+                                            }
                                         }
-                                        else -> {
-                                            timelineDate = state.date.toString()
-                                            return@LifeWorkspaceScreen
-                                        }
+                                        launchChild(route)
                                     }
-                                    launchChild(route)
                                 }
                             },
                             onOpenSubmission = { id ->
@@ -291,23 +296,36 @@ class LifeWorkspaceActivity : ComponentActivity() {
     }
 
     private fun logout(expectedOwner: Triple<String?, String?, Long?>) {
-        try {
-            val active = life.sessions.active() ?: return
-            if (expectedOwner != Triple(active.accountId, active.subjectId, active.generation)) {
-                notice = "生活账号已切换，请从当前账号重新操作。"
+        if (logoutBusy) return
+        logoutBusy = true
+        lifecycleScope.launch {
+            try {
+                val sessionAuth = auth()
+                val active = withContext(Dispatchers.IO) {
+                    life.sessions.active()?.takeIf {
+                        expectedOwner == Triple(it.accountId, it.subjectId, it.generation)
+                    }?.also(sessionAuth::logout)
+                }
+                if (active == null) {
+                    notice = "生活账号已切换，请从当前账号重新操作。"
+                    return@launch
+                }
+                val work = WorkManager.getInstance(this@LifeWorkspaceActivity)
+                listOf(SyncScheduler.workName(active.accountId), HealthConnectScheduler.workName(active.accountId),
+                    "shadow-samsung-${active.accountId}", "shadow-samsung-now-${active.accountId}").forEach(work::cancelUniqueWork)
+                NotificationSyncScheduler.cancel(this@LifeWorkspaceActivity, active.accountId)
+                stopService(Intent(this@LifeWorkspaceActivity, ScaleScanService::class.java))
+                notice = null
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                notice = "生活账号退出时遇到问题，请重新检查账号状态。"
+            } finally {
+                logoutBusy = false
+                loginRevision++
                 journal.onForeground()
-                return
             }
-            auth().logout(active)
-            val work = WorkManager.getInstance(this)
-            listOf(SyncScheduler.workName(active.accountId), HealthConnectScheduler.workName(active.accountId),
-                "shadow-samsung-${active.accountId}", "shadow-samsung-now-${active.accountId}").forEach(work::cancelUniqueWork)
-            NotificationSyncScheduler.cancel(this, active.accountId)
-            stopService(Intent(this, ScaleScanService::class.java))
-            notice = null
-        } catch (_: Exception) { notice = "生活账号退出时遇到问题，请重新检查账号状态。" }
-        loginRevision++
-        journal.onForeground()
+        }
     }
 
     private fun endBrowser() = com.shadow.auth.BrowserLogin.finish(this, "life", browserId)

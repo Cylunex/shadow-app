@@ -28,6 +28,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.shadow.bot.ResourceRef
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 internal enum class LifeWorkspacePage(val title: String) {
@@ -82,6 +85,7 @@ internal fun LifeWorkspaceScreen(
     datedWeightTrend: Boolean = false,
     editHomeLayout: Boolean = false,
     model: LifeJournalViewModel = viewModel(),
+    shellNavigation: (@Composable () -> Unit)? = null,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -94,7 +98,7 @@ internal fun LifeWorkspaceScreen(
     }
     LifeWorkspaceContent(initialPage, state, onExit, onLogin, onLogout, model::selectDate,
         model::refresh, model::saveMeal, model::saveWeight, { model.retrySync(it) }, onDiscuss, onDevices, initialDate, initialMealId, initialAccountId, onTimeline, onInbox, onCollections, initialSubjectId, onSearch, onQuick, onOpenSubmission, onWeightSample, onOpenHome, onFeatures, datedWeightTrend, editHomeLayout,
-        photoPreview = model::previewMealPhoto)
+        photoPreview = model::previewMealPhoto, cachedHomeCards = { model.homeCards(state.date) }, shellNavigation = shellNavigation)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -128,6 +132,8 @@ internal fun LifeWorkspaceContent(
     datedWeightTrend: Boolean = false,
     editHomeLayout: Boolean = false,
     photoPreview: (suspend (String, String, Int) -> android.graphics.Bitmap)? = null,
+    cachedHomeCards: (() -> MutableMap<HomeSection, HomeCard>)? = null,
+    shellNavigation: (@Composable () -> Unit)? = null,
 ) {
     // An incoming record belongs to the first account that opens it. Signing in to another
     // account later must never replay that link against the new account's records.
@@ -157,7 +163,10 @@ internal fun LifeWorkspaceContent(
         val expandedTiles=tiles.filter{it.visible && !it.compact}.mapTo(mutableSetOf()){it.section}
         val remoteTiles = activeTiles - setOf(HomeSection.Scale, HomeSection.Meals)
         var homeRevision by remember{mutableIntStateOf(0)}
-        val homeCards=remember(state.date,state.accountId,state.subjectId,state.sessionGeneration){mutableStateMapOf<HomeSection,HomeCard>()}
+        val jobs = rememberCoroutineScope()
+        val homeCards=remember(state.date,state.accountId,state.subjectId,state.sessionGeneration){
+            if (state.accountId != null) cachedHomeCards?.invoke() ?: mutableStateMapOf() else mutableStateMapOf()
+        }
         val homeLifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
         val homeVisible = homeLifecycle.isAtLeast(Lifecycle.State.RESUMED)
         LaunchedEffect(onHome,homeVisible,homeRevision,state.accountId,state.subjectId,state.sessionGeneration,state.date,activeTiles,expandedTiles) {
@@ -252,6 +261,7 @@ internal fun LifeWorkspaceContent(
                 Column(Modifier.fillMaxSize().windowInsetsPadding(insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
                     .nestedScroll(scroll.nestedScrollConnection)) {
                     LifePageHeading(title, back, scroll = scroll, windowInsets = insets.only(WindowInsetsSides.Top)) {
+                        if (onHome && !editingHome) shellNavigation?.invoke()
                         if (onHome && onSearch != null) IconButton(onClick = onSearch) {
                             Icon(Icons.Outlined.Search, "搜索生活记录")
                         }
@@ -265,8 +275,15 @@ internal fun LifeWorkspaceContent(
                                     HorizontalDivider()
                                 }
                                 if(homeApp!=null && onOpenHome!=null)DropdownMenuItem(text={Text("健康指标与参考目标")},onClick={
-                                    accountMenu=false;val current=homeApp.sessions.active()
-                                    if(current!=null && state.accountId==current.accountId && state.subjectId==current.subjectId && state.sessionGeneration==current.generation)context.startActivity(LifeHomeHealthSettingsActivity.intent(context,current))
+                                    accountMenu = false
+                                    jobs.launch {
+                                        val current = withContext(Dispatchers.IO) {
+                                            runCatching { homeApp.sessions.active() }.getOrNull()
+                                        }
+                                        if (current != null && state.accountId == current.accountId &&
+                                            state.subjectId == current.subjectId && state.sessionGeneration == current.generation)
+                                            context.startActivity(LifeHomeHealthSettingsActivity.intent(context,current))
+                                    }
                                 })
                                 if (onHome) {
                                     DropdownMenuItem(text = { Text("自定义首页布局") }, onClick = {

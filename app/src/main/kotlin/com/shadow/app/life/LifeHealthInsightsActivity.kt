@@ -90,6 +90,7 @@ class LifeHealthInsightsActivity:ComponentActivity() {
                 val meal = intent.getStringExtra("meal")
                 ShadowTopAppBar(title = { Text(if (meal == null) "健康与饮食" else "单餐营养复盘") },
                     navigationIcon = { IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
+                    actions = { LifeShellNavigation(this@LifeHealthInsightsActivity) },
                     windowInsets = WindowInsets(0))
                 val s=owner
                 if(s==null){if(failure==null)LinearProgressIndicator(Modifier.fillMaxWidth()) else Text(failure.orEmpty())}

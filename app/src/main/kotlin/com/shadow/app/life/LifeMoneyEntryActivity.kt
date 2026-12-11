@@ -149,13 +149,19 @@ class LifeMoneyEntryActivity : ComponentActivity() {
             .joinToString("") { "%02x".format(it) }
     }
     var recentCategories by remember(categoryKey) { mutableStateOf(emptyList<String>()) }
+    val counterpartyKey = "$categoryKey-counterparty"
+    var recentCounterparties by remember(counterpartyKey) { mutableStateOf(emptyList<String>()) }
+    fun readRecent(key: String): List<String> = runCatching {
+        val stored = JSONArray(vault.readPrivate(key) ?: "[]")
+        (0 until stored.length()).mapNotNull { stored.optString(it).takeIf(String::isNotBlank) }.take(5)
+    }.getOrDefault(emptyList())
+
     LaunchedEffect(categoryKey) {
-        recentCategories = withContext(Dispatchers.IO) {
-            runCatching {
-                val stored = JSONArray(vault.readPrivate(categoryKey) ?: "[]")
-                (0 until stored.length()).mapNotNull { stored.optString(it).takeIf(String::isNotBlank) }.take(5)
-            }.getOrDefault(emptyList())
+        val (categories, counterparties) = withContext(Dispatchers.IO) {
+            readRecent(categoryKey) to readRecent(counterpartyKey)
         }
+        recentCategories = categories
+        recentCounterparties = counterparties
     }
     var editingCurrency by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     if (editingCurrency) {
@@ -248,12 +254,23 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                 item {
                     ShadowTextField(draft.counterparty, { draft.counterparty = it }, Modifier.fillMaxWidth(), enabled = enabled,
                         singleLine = true, label = { Text("交易对方（选填）") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
+                    if (recentCounterparties.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (counterparty in recentCounterparties) {
+                            ShadowFilterChip(selected = draft.counterparty == counterparty,
+                                onClick = { draft.counterparty = counterparty }, enabled = enabled,
+                                label = { Text(counterparty, maxLines = 1) })
+                        }
+                    }
                 }
                 item {
                     ShadowTextField(draft.category, { draft.category = it }, Modifier.fillMaxWidth(), enabled = enabled,
                         singleLine = true, label = { Text("分类（选填）") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
-                    if (recentCategories.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (category in recentCategories) {
+                    val suggestions = recentCategories.ifEmpty {
+                        if (draft.type == "income") listOf("工资", "奖金", "报销")
+                        else listOf("餐饮", "交通", "购物", "居住")
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (category in suggestions) {
                             ShadowFilterChip(selected = draft.category == category, onClick = { draft.category = category },
                                 enabled = enabled, label = { Text(category, maxLines = 1) })
                         }
@@ -274,12 +291,18 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                                 val command = input.command(ZoneId.systemDefault())
                                 store.enqueue(owner, draft.draftId, command)
                                 submitted = true
-                                val category = draft.category.trim()
-                                if (category.isNotEmpty()) {
-                                    val categories = (listOf(category) + recentCategories).distinct().take(5)
-                                    recentCategories = categories
-                                    withContext(Dispatchers.IO) {
+                                val category = input.category.trim()
+                                val counterparty = input.counterparty.trim()
+                                if (category.isNotEmpty()) recentCategories = (listOf(category) + recentCategories).distinct().take(5)
+                                if (counterparty.isNotEmpty()) recentCounterparties = (listOf(counterparty) + recentCounterparties).distinct().take(5)
+                                val categories = recentCategories
+                                val counterparties = recentCounterparties
+                                withContext(Dispatchers.IO) {
+                                    if (category.isNotEmpty()) {
                                         runCatching { vault.writePrivate(categoryKey, JSONArray(categories).toString()) }
+                                    }
+                                    if (counterparty.isNotEmpty()) {
+                                        runCatching { vault.writePrivate(counterpartyKey, JSONArray(counterparties).toString()) }
                                     }
                                 }
                             } catch (cancel: CancellationException) { throw cancel }

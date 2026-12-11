@@ -73,6 +73,7 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
     val investmentOrigin: Destination = Destination.Ecosystem, val chatOrigin: Destination = Destination.Conversations, val settingsOrigin: Destination = Destination.Ecosystem, val libraryIncomingText: String? = null, val systemShare: Boolean = false,
     val confirmingDraftRemoval: Boolean = false, val resourceDrafts: Map<String, ResourceDraft> = emptyMap(),
     val sharedResource: ResourceDraft? = null, val libraryOrigin: Destination = Destination.Profile, val libraryNoteId: String? = null,
+    val libraryQuery: String = "",
     val replyWait: ReplyWait? = null, val messageContextOrigin: Destination = Destination.Search,
     val artifactOrigin: Destination = Destination.WorkDetail)
 
@@ -992,11 +993,15 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     }
     fun newLocalNote() {
         navigate(Destination.Library)
-        mutable.value = mutable.value.copy(libraryIncomingText = "", libraryNoteId = null)
+        mutable.value = mutable.value.copy(libraryIncomingText = "", libraryNoteId = null, libraryQuery = "")
     }
     fun openLocalNote(id: String) {
         navigate(Destination.Library)
-        mutable.value = mutable.value.copy(libraryNoteId = id)
+        mutable.value = mutable.value.copy(libraryNoteId = id, libraryQuery = "")
+    }
+    fun openLocalNotes(query: String) {
+        navigate(Destination.Library)
+        mutable.value = mutable.value.copy(libraryNoteId = null, libraryQuery = query)
     }
     fun collectMessage(messageId: String, own: Boolean) {
         val state = mutable.value
@@ -1113,7 +1118,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             return
         }
         if (current.destination == Destination.Library) {
-            mutable.value = current.copy(libraryIncomingText = null, libraryNoteId = null)
+            mutable.value = current.copy(libraryIncomingText = null, libraryNoteId = null, libraryQuery = "")
             if (destination == current.libraryOrigin) {
                 mutable.value = mutable.value.copy(destination = destination, notice = null)
                 return
