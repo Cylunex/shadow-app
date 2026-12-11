@@ -102,6 +102,12 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
     val money = Shortcut("消费", Mark.Money) { openLife { LifeFinanceActivity.intent(context, it) } }
     val health = Shortcut("健康", Mark.Health) { openLife { LifeHealthInsightsActivity.intent(context, it, "activity", day) } }
     val portfolio = Shortcut("投资", Mark.Investment, ::investments)
+    val quickActions = listOf(
+        Shortcut("记收支", Mark.Money) { openLife { LifeMoneyEntryActivity.intent(context, it, day) } },
+        Shortcut("记一餐", Mark.Meal) { openLife { LifeMealItemsActivity.intent(context, it.accountId, it.subjectId, it.generation, day) } },
+        Shortcut("记体重", Mark.Health) { openLife { LifeDailyEntryActivity.weightIntent(context, it, day) } },
+        Shortcut("记笔记", Mark.Library, vm::newLocalNote),
+    )
     fun openCard(kind: Indicator) = when (kind) {
         Indicator.Steps -> health.open()
         Indicator.Spending -> openLife { LifeCollectionsActivity.ledgerIntent(context, it, LedgerFilter(java.time.YearMonth.from(day), day = day)) }
@@ -112,7 +118,8 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
         Shortcut("饮食", Mark.Meal) { workspace(LifeWorkspacePage.Meals) },
         Shortcut("训练", Mark.Health) { openLife { LifeTrainingActivity.intent(context, it, date = day) } },
         Shortcut("出行", Mark.Travel) { openLife { LifeTravelActivity.intent(context, it) } },
-        Shortcut("快记", Mark.Quick) { workspace(LifeWorkspacePage.QuickRecord) },
+        Shortcut("快记", Mark.Quick) { sheet = "quick" },
+        Shortcut("资料库", Mark.Library) { vm.navigate(Destination.Library) },
         Shortcut("体重趋势", Mark.Health) { workspace(LifeWorkspacePage.Weight) },
         Shortcut("生活功能目录", Mark.More) { openLife { LifeFeatureDirectoryActivity.intent(context, it, day) } })
     val largeType = LocalDensity.current.fontScale > 1.3f
@@ -127,11 +134,8 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                     DataCaption(day.format(DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.CHINA)))
                 }
                 IconButton(onClick = { vm.navigate(Destination.OverviewSearch) }) { Icon(Icons.Outlined.Search, "搜索记录或事项") }
-                IconButton(onClick = {
-                    if (owner == null) workspace(LifeWorkspacePage.QuickRecord)
-                    else launch(LifeMoneyEntryActivity.intent(context, owner, day))
-                }) {
-                    Icon(Icons.Outlined.Add, "记一笔", tint = MaterialTheme.colorScheme.primary)
+                IconButton(onClick = { sheet = "quick" }) {
+                    Icon(Icons.Outlined.Add, "快速新增", tint = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -212,7 +216,10 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
     if (sheet != null) ModalBottomSheet(sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), onDismissRequest = { sheet = null }, containerColor = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (sheet == "services") {
+            if (sheet == "quick") {
+                SectionTitle("快速新增", "关闭") { sheet = null }
+                ShortcutGrid(quickActions.map { action -> action.copy(open = { sheet = null; action.open() }) })
+            } else if (sheet == "services") {
                 Text("全部入口", style = MaterialTheme.typography.headlineMedium)
                 ShortcutGrid(all.map { entry -> entry.copy(open = { sheet = null; entry.open() }) })
                 if (life != null) ShadowRow(Mark.Life, "项目记录与对话", "Life", open = { sheet = null; vm.navigate(Destination.Project(life.id)) })

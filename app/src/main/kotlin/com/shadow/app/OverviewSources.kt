@@ -158,9 +158,13 @@ internal data class OverviewRow(
     val identity = libraryOwnerKey(current, current.apiBase)
     var cachedAt by remember(query, identity) { mutableStateOf<Long?>(null) }
     var hasMore by remember(query, identity) { mutableStateOf(false) }
-    val emptyLabel = if (query.isEmpty()) "今天暂无生活记录" else "没有找到生活记录"
+    var recentDay by remember(day, identity) { mutableStateOf(day) }
+    val emptyLabel = if (query.isEmpty()) "近三天暂无生活记录" else "没有找到生活记录"
     SourceRows(query, identity to day, "生活", emptyLabel,
-        status = { LifeOfflineLabel(cachedAt) }, refresh = refresh, revision = revision, empty = {
+        status = {
+            if (query.isEmpty() && recentDay != day) DataCaption(recentDay.toString())
+            LifeOfflineLabel(cachedAt)
+        }, refresh = refresh, revision = revision, empty = {
             Text(emptyLabel)
             if (query.isEmpty() && cachedAt == null) {
                 val entries = listOf(
@@ -173,7 +177,11 @@ internal data class OverviewRow(
                 }
             }
         }, more = {
-            if (query.isNotEmpty() && hasMore) TextButton(onClick = {
+            if (query.isEmpty()) TextButton(onClick = {
+                open(android.content.Intent(context, LifeWorkspaceActivity::class.java).setAction(LifeWorkspaceActivity.TIMELINE)
+                    .putExtra(LifeWorkspaceActivity.DATE, recentDay.toString()))
+            }) { Text("查看全部生活记录") }
+            else if (hasMore) TextButton(onClick = {
                 open(LifeCollectionsActivity.searchIntent(context, current, query))
             }) { Text("查看全部生活结果") }
         }, render = { row: CollectionRow ->
@@ -186,11 +194,20 @@ internal data class OverviewRow(
         var next: String? = null
         val rows = if (query.isEmpty()) {
             val zone = ZoneId.systemDefault()
-            val today = day
-            val snapshot = readLifeBrowseJson(app, current, dayPath(today, zone, null))
-            val day = readDaySlice(snapshot.value, today, zone)
-            cachedAt = snapshot.cachedAt
-            day.items.map(DayEvent::collectionRow)
+            var entries = emptyList<CollectionRow>()
+            recentDay = day
+            for (offset in 0L..2L) {
+                val date = day.minusDays(offset)
+                val snapshot = readLifeBrowseJson(app, current, dayPath(date, zone, null))
+                entries = readDaySlice(snapshot.value, date, zone).items.map(DayEvent::collectionRow)
+                    .filter { it.library || it.target?.path != null }
+                cachedAt = snapshot.cachedAt
+                if (entries.isNotEmpty()) {
+                    recentDay = date
+                    break
+                }
+            }
+            entries
         } else {
             val search = LifeCollection.Search
             val snapshot = readLifeBrowseJson(app, current, search.path(query, null))
@@ -213,7 +230,7 @@ internal data class OverviewRow(
     val source = identityRevision to ledgerRevision
     SourceRows(query, store to source, "投资", if (query.isEmpty()) "暂无成交记录" else "没有匹配的持仓或成交", retained = if (query.isEmpty()) vm.directTradeSummary(source) else null,
         scope = if (query.isEmpty()) vm.viewModelScope else null, refresh = refresh, revision = revision, inset = query.isEmpty(), render = { row: OverviewRow ->
-        if (query.isEmpty()) ShadowRow(Mark.Investment, row.title, listOf(row.subtitle, row.fields.first().second)
+        if (query.isEmpty() && !row.actionOnly) ShadowRow(Mark.Investment, row.title, listOf(row.subtitle, row.fields.first().second)
             .filter(String::isNotBlank).joinToString(" · "),
             row.fields.last().second, open = row.open)
         else OverviewReading(row)
@@ -222,7 +239,7 @@ internal data class OverviewRow(
             ?: throw OverviewAuthorization("登录 Shadow 后可查看投资账本。")
         val origin = if (query.isEmpty()) Destination.Ecosystem else Destination.OverviewSearch
         fun more(title: String, section: String) = OverviewRow(title, "", actionOnly = true) {
-            vm.navigate(Destination.InvestmentSearch(section, query, scope))
+            vm.navigate(Destination.InvestmentSearch(section, query, scope, origin))
         }
         fun holdings(data: JSONObject, fund: Boolean): List<OverviewRow> {
             val matches = data.folioRows("holdings").mapNotNull { row ->
@@ -262,14 +279,18 @@ internal data class OverviewRow(
                 vm.navigate(target)
             }
         }.take(limit + 1).toList()
-        val moreTrades = if (query.isNotEmpty() && (matches.size > limit || page.folioText("next_cursor") != null))
-            more("查看全部成交结果", "trades") else null
+        val moreTrades = when {
+            query.isEmpty() -> more("查看全部成交", "trades")
+            matches.size > limit || page.folioText("next_cursor") != null -> more("查看全部成交结果", "trades")
+            else -> null
+        }
         summary + matches.take(limit) + listOfNotNull(moreTrades)
     }
 }
 
 @Composable internal fun AssistantOverview(query: String, vm: BotViewModel, roles: List<String>, state: ScreenState) {
-    SourceRows(query, vm.overviewSessionKey to roles, "助手", if (query.isEmpty()) "暂无助手事项" else "没有找到相关事项", render = { row: OverviewRow -> OverviewReading(row) }) {
+    SourceRows(query, vm.overviewSessionKey to roles, "助手", if (query.isEmpty()) "暂无助手事项" else "没有找到相关事项",
+        refresh = query.isEmpty(), render = { row: OverviewRow -> OverviewReading(row) }) {
         vm.overviewWorks(query).map { work ->
             val partner = state.bot.roles.firstOrNull { it.id == work.entryId }?.name.orEmpty()
             OverviewRow(work.goal, partner,
@@ -288,12 +309,13 @@ internal data class OverviewRow(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (query.isEmpty()) item {
-                ShadowEmptyState(Mark.Overview, "用关键词查找生活记录、投资持仓和助手事项。")
+                ShadowEmptyState(Mark.Overview, "搜索本地笔记、生活记录、投资和助手事项。")
             } else {
+                item { LocalLibraryOverview(query, vm) }
                 item { ShadowCard { Text("生活记录", style = MaterialTheme.typography.titleLarge)
-                    LocalLifeOverview(query, vm, state) { DataCaption("连接生活账号后可搜索") } } }
+                    LocalLifeOverview(query, vm, state, refresh = false) { DataCaption("连接生活账号后可搜索") } } }
                 if (FoliantClient.configured) item { ShadowCard { Text("持仓与成交", style = MaterialTheme.typography.titleLarge)
-                    InvestmentOverview(query, vm) } }
+                    InvestmentOverview(query, vm, refresh = false) } }
                 val bot = state.bot
                 val directory = bot.projectDirectory
                 val gateway = directory?.projects?.firstOrNull { it.id == "foliant" && (it.preview != null || directory.projectActivity) }
@@ -308,6 +330,22 @@ internal data class OverviewRow(
                     item { ShadowCard { Text("助手事项", style = MaterialTheme.typography.titleLarge)
                         AssistantOverview(query, vm, bot.roles.filterNot { it.archived }.map { it.id }, state) } }
             }
+        }
+    }
+}
+
+@Composable private fun LocalLibraryOverview(query: String, vm: BotViewModel) {
+    val context = LocalContext.current
+    val library = remember(context) { PersonalLibraryStore(SecureStateStore(context)) }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    ShadowCard {
+        Text("本机资料库", style = MaterialTheme.typography.titleLarge)
+        SourceRows(query, library, "本机资料", "没有匹配的本地笔记", refresh = false, render = { note: PersonalNote ->
+            ShadowRow(Mark.Library, note.title, note.body.lineSequence().firstOrNull(String::isNotBlank)?.take(120).orEmpty(),
+                open = { focus.clearFocus(); keyboard?.hide(); vm.openLocalNote(note.id) })
+        }) {
+            withContext(Dispatchers.IO) { library.notes().asSequence().filter { it.matches(query) }.take(5).toList() }
         }
     }
 }

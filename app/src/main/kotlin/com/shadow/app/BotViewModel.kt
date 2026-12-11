@@ -28,7 +28,7 @@ sealed interface Destination {
     data object Investments : Destination
     data class InvestmentTrade(val id: Long, val ledger: String, val origin: Destination = Ecosystem) : Destination
     data class InvestmentHolding(val code: String, val ledger: String, val origin: Destination = Ecosystem, val fund: Boolean = false) : Destination
-    data class InvestmentSearch(val section: String, val query: String, val ledger: String) : Destination {
+    data class InvestmentSearch(val section: String, val query: String, val ledger: String, val origin: Destination = OverviewSearch) : Destination {
         init { require(section in setOf("stocks", "funds", "trades")) }
     }
     data object Ecosystem : Destination
@@ -71,7 +71,7 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
     val attachmentPreview: AttachmentPreviewData? = null, val attachmentLoading: Boolean = false, val speaking: Boolean = false, val devices: List<BotDevice> = emptyList(), val deviceManaged: Boolean = false, val deviceBusy: Boolean = false, val deviceLoading: Boolean = false,
     val investmentOrigin: Destination = Destination.Ecosystem, val chatOrigin: Destination = Destination.Conversations, val settingsOrigin: Destination = Destination.Ecosystem, val libraryIncomingText: String? = null, val systemShare: Boolean = false,
     val confirmingDraftRemoval: Boolean = false, val resourceDrafts: Map<String, ResourceDraft> = emptyMap(),
-    val sharedResource: ResourceDraft? = null, val libraryOrigin: Destination = Destination.Profile,
+    val sharedResource: ResourceDraft? = null, val libraryOrigin: Destination = Destination.Profile, val libraryNoteId: String? = null,
     val replyWait: ReplyWait? = null, val messageContextOrigin: Destination = Destination.Search,
     val artifactOrigin: Destination = Destination.WorkDetail)
 
@@ -977,6 +977,14 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         navigate(Destination.Library)
         mutable.value = mutable.value.copy(libraryIncomingText = text)
     }
+    fun newLocalNote() {
+        navigate(Destination.Library)
+        mutable.value = mutable.value.copy(libraryIncomingText = "", libraryNoteId = null)
+    }
+    fun openLocalNote(id: String) {
+        navigate(Destination.Library)
+        mutable.value = mutable.value.copy(libraryNoteId = id)
+    }
     fun collectMessage(messageId: String, own: Boolean) {
         val state = mutable.value
         if (state.destination != Destination.Chat || state.connecting || state.bot.needsLogin) return
@@ -1092,7 +1100,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             return
         }
         if (current.destination == Destination.Library) {
-            mutable.value = current.copy(libraryIncomingText = null)
+            mutable.value = current.copy(libraryIncomingText = null, libraryNoteId = null)
             if (destination == current.libraryOrigin) {
                 mutable.value = mutable.value.copy(destination = destination, notice = null)
                 return

@@ -39,13 +39,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     incomingText: String? = null,
     onIncomingHandled: (String) -> Unit = {},
     onBack: (() -> Unit)? = null,
+    initialNoteId: String? = null,
 ) {
-    PersonalLibraryContent(viewModel(), onDiscuss, incomingText, onIncomingHandled, onBack)
+    PersonalLibraryContent(viewModel(), onDiscuss, incomingText, onIncomingHandled, onBack, initialNoteId)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun PersonalLibraryContent(vm: PersonalLibraryViewModel, onDiscuss: (String) -> Unit,
-    incomingText: String?, onIncomingHandled: (String) -> Unit, onBack: (() -> Unit)? = null) {
+    incomingText: String?, onIncomingHandled: (String) -> Unit, onBack: (() -> Unit)? = null, initialNoteId: String? = null) {
     LaunchedEffect(vm) { vm.load() }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { vm.flushDraft() }
     val handled by rememberUpdatedState(onIncomingHandled)
@@ -62,7 +63,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     var editorMenu by remember(draft?.note?.id) { mutableStateOf(false) }
 
     var sites by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    var readingId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var readingId by androidx.compose.runtime.saveable.rememberSaveable(initialNoteId) { mutableStateOf(initialNoteId) }
     val shelfList = rememberLazyListState()
     val reading = vm.notes.find { it.id == readingId }
     val showSites = sites && draft == null && incomingText == null
@@ -176,7 +177,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
                 else TextButton(onClick = vm::load, modifier = Modifier.padding(horizontal = 14.dp)) { Text("重新读取资料") }
             } else if (draft != null) {
                 if (incomingText != null && (draft.original != null || draft.note.body != incomingText)) {
-                    Text("还有一段待收录的文字，完成当前编辑后即可继续。", Modifier.padding(horizontal = 20.dp))
+                    Text(if (incomingText.isEmpty()) "完成当前编辑后可以继续记新笔记。" else "还有一段待收录的文字，完成当前编辑后即可继续。",
+                        Modifier.padding(horizontal = 20.dp))
                 }
                 PersonalNoteEditor(draft, vm.busy, vm::edit)
             } else if (showReader) {

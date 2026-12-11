@@ -171,8 +171,14 @@ class BotScreenTest {
             val device = org.robolectric.Shadows.shadowOf(app)
             device.grantPermissions(android.Manifest.permission.BLUETOOTH_SCAN, android.Manifest.permission.BLUETOOTH_CONNECT)
             val activity = org.robolectric.Shadows.shadowOf(compose.activity)
-            compose.onNodeWithContentDescription("记一笔").performClick()
+            compose.onNodeWithContentDescription("快速新增").performClick()
+            compose.onNodeWithText("记收支").performClick()
             assertEquals(com.shadow.app.life.LifeMoneyEntryActivity::class.java.name, activity.nextStartedActivity.component?.className)
+            compose.onNodeWithContentDescription("快速新增").performClick()
+            compose.onNodeWithText("记体重").performClick()
+            val weight = activity.nextStartedActivity
+            assertEquals(com.shadow.app.life.LifeDailyEntryActivity::class.java.name, weight.component?.className)
+            assertEquals("weight", weight.getStringExtra("metric"))
             compose.onNodeWithText("小米体脂秤").performClick()
             val scaleDetails = activity.nextStartedActivity
             assertEquals(com.shadow.app.life.DeviceSettingsActivity::class.java.name, scaleDetails.component?.className)

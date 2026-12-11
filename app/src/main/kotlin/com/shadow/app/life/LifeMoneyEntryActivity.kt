@@ -27,18 +27,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
+import com.shadow.app.SecureStateStore
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
@@ -127,6 +133,7 @@ class LifeMoneyEntryActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun MoneyEntryEditor(owner: ProductSession, store: AndroidLifeJournalStore, draft: MoneyEntryDraft, onDone: () -> Unit, open: (DayRecordTarget) -> Unit) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -134,6 +141,36 @@ class LifeMoneyEntryActivity : ComponentActivity() {
     var error by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val context = LocalContext.current
+    val vault = remember(context) { SecureStateStore(context) }
+    val categoryKey = remember(owner.accountId, owner.subjectId, owner.apiBase) {
+        val identity = JSONArray(listOf(owner.accountId, owner.subjectId, owner.apiBase)).toString()
+        "money-recent-" + MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+    }
+    var recentCategories by remember(categoryKey) { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(categoryKey) {
+        recentCategories = withContext(Dispatchers.IO) {
+            runCatching {
+                val stored = JSONArray(vault.readPrivate(categoryKey) ?: "[]")
+                (0 until stored.length()).mapNotNull { stored.optString(it).takeIf(String::isNotBlank) }.take(5)
+            }.getOrDefault(emptyList())
+        }
+    }
+    var editingCurrency by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    if (editingCurrency) {
+        var value by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(draft.currency) }
+        AlertDialog(onDismissRequest = { editingCurrency = false }, title = { Text("原币币种") }, text = {
+            ShadowTextField(value, { value = it.uppercase(java.util.Locale.ROOT).take(3) }, Modifier.fillMaxWidth(),
+                label = { Text("三位币种代码") }, singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters))
+        }, dismissButton = { TextButton(onClick = { editingCurrency = false }) { Text("取消") } },
+            confirmButton = {
+                TextButton(enabled = value.length == 3 && value.all { it in 'A'..'Z' }, onClick = {
+                    draft.currency = value
+                    editingCurrency = false
+                }) { Text("应用") }
+            })
+    }
     var focusAmount by androidx.compose.runtime.saveable.rememberSaveable(draft.draftId) {
         mutableStateOf(draft.amount.isBlank())
     }
@@ -196,6 +233,10 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                 item {
                     ShadowTextField(draft.amount, { draft.amount = it }, Modifier.fillMaxWidth().focusRequester(focus), enabled = enabled,
                         singleLine = true, label = { Text("金额") },
+                        trailingIcon = {
+                            TextButton(enabled = enabled, onClick = { editingCurrency = true },
+                                modifier = Modifier.semantics { contentDescription = "切换原币币种" }) { Text(draft.currency) }
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next))
                     LaunchedEffect(draft.draftId) {
                         if (focusAmount) {
@@ -205,16 +246,18 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                     }
                 }
                 item {
-                    ShadowTextField(draft.currency, { draft.currency = it }, Modifier.fillMaxWidth(), enabled = enabled,
-                        singleLine = true, label = { Text("原币币种") }, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Next))
-                }
-                item {
                     ShadowTextField(draft.counterparty, { draft.counterparty = it }, Modifier.fillMaxWidth(), enabled = enabled,
                         singleLine = true, label = { Text("交易对方（选填）") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
                 }
                 item {
                     ShadowTextField(draft.category, { draft.category = it }, Modifier.fillMaxWidth(), enabled = enabled,
                         singleLine = true, label = { Text("分类（选填）") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
+                    if (recentCategories.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (category in recentCategories) {
+                            ShadowFilterChip(selected = draft.category == category, onClick = { draft.category = category },
+                                enabled = enabled, label = { Text(category, maxLines = 1) })
+                        }
+                    }
                 }
                 item {
                     ShadowTextField(draft.note, { draft.note = it }, Modifier.fillMaxWidth(), enabled = enabled, label = { Text("备注（选填）") })
@@ -231,6 +274,14 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                                 val command = input.command(ZoneId.systemDefault())
                                 store.enqueue(owner, draft.draftId, command)
                                 submitted = true
+                                val category = draft.category.trim()
+                                if (category.isNotEmpty()) {
+                                    val categories = (listOf(category) + recentCategories).distinct().take(5)
+                                    recentCategories = categories
+                                    withContext(Dispatchers.IO) {
+                                        runCatching { vault.writePrivate(categoryKey, JSONArray(categories).toString()) }
+                                    }
+                                }
                             } catch (cancel: CancellationException) { throw cancel }
                             catch (invalid: IllegalArgumentException) { error = invalid.message ?: "请核对交易信息。" }
                             catch (_: Exception) { error = "未能保存到本机，请重试。" }

@@ -170,7 +170,7 @@ class MainActivity : ComponentActivity() {
         Destination.ResourcePicker -> Destination.Chat
         is Destination.InvestmentTrade -> destination.origin
         is Destination.InvestmentHolding -> destination.origin
-        is Destination.InvestmentSearch -> Destination.OverviewSearch
+        is Destination.InvestmentSearch -> destination.origin
         Destination.Library -> state.libraryOrigin
         Destination.Chat -> state.chatOrigin
         Destination.Investments -> state.investmentOrigin
@@ -328,7 +328,8 @@ class MainActivity : ComponentActivity() {
                     is Destination.InvestmentSearch -> FoliantScreen(vm, initialSearch = destination)
                     is Destination.Resource -> if (nativeResource) ResourceScreen(state, vm, destination.ref, back, projectBrowser::refresh)
                         else FoliantScreen(vm, destination.ref.id)
-                    Destination.Library -> PersonalLibraryScreen(vm::discussInAssistant, state.libraryIncomingText, vm::libraryTextHandled, onBack = back)
+                    Destination.Library -> PersonalLibraryScreen(vm::discussInAssistant, state.libraryIncomingText, vm::libraryTextHandled,
+                        onBack = back, initialNoteId = state.libraryNoteId)
                     Destination.Conversations -> overviewPages.SaveableStateProvider("contacts-" + vm.overviewSessionKey) { Contacts(state, vm) }
                     Destination.Chat -> key(state.bot.selected) { Chat(state, vm, chatListState) }
                     Destination.Settings -> Settings(state, vm)

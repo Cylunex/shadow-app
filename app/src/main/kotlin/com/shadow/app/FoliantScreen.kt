@@ -99,7 +99,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                 is Destination.Resource -> route.origin
                 is Destination.InvestmentTrade -> route.origin
                 is Destination.InvestmentHolding -> route.origin
-                is Destination.InvestmentSearch -> Destination.OverviewSearch
+                is Destination.InvestmentSearch -> route.origin
                 else -> vm.state.value.investmentOrigin
             })
         }

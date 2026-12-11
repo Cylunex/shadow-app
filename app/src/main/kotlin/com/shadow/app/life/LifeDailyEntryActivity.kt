@@ -76,6 +76,9 @@ class LifeDailyEntryActivity : ComponentActivity() {
                 .putExtra("templatePreview", template.foods.joinToString("、", limit = 12, truncated = "…") { it.optString("name") })
                 .putExtra("templateEnergy", mealEnergy(template.foods.map { it.mealFoodForDisplay() })?.first)
 
+        internal fun weightIntent(context: Context, owner: ProductSession, date: LocalDate): Intent =
+            intent(context, owner, DailyEntry.Measurement, date = date).putExtra("metric", "weight")
+
         internal fun intent(context: Context, owner: ProductSession, form: DailyEntry, parent: String? = null,
                             currency: String? = null, zone: String? = null, date: LocalDate? = null, visitPlaceTitle: String? = null): Intent {
             form.checkOrigin(parent, currency)
@@ -103,6 +106,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
         val currency = intent.getStringExtra("currency")
         if (form == null || runCatching { form.checkOrigin(parent, currency) }.isFailure) { finish(); return }
         val templatePreview = listOfNotNull(intent.getStringExtra("templatePreview"), intent.getStringExtra("templateEnergy"))
+        val initialMetric = intent.getStringExtra("metric")?.takeIf { form == DailyEntry.Measurement && it in healthMeasures } ?: "heart_rate"
         setContent { BotTheme {
             val launchChild = rememberLifeChildLauncher(this@LifeDailyEntryActivity)
             var owner by remember { mutableStateOf<ProductSession?>(null) }
@@ -136,7 +140,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                         else -> draftState.SaveableStateProvider(active.generation) {
                             DailyForm(form, active, parent, currency, intent.getStringExtra("zone"), intent.getStringExtra("date"),
                                 intent.getIntExtra("recipeRevision",0), intent.getStringExtra("recipeTitle").orEmpty(), intent.getStringExtra("visitPlaceTitle").orEmpty(),
-                                draft, store, templatePreview = templatePreview, onBack = back, editing = { dirty, saving ->
+                                draft, store, templatePreview = templatePreview, initialMetric = initialMetric, onBack = back, editing = { dirty, saving ->
                                     formDirty = dirty
                                     formSaving = saving
                                 }, open = { target ->
@@ -153,7 +157,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
 @Composable private fun DailyForm(
     form: DailyEntry, owner: ProductSession, parent: String?, currency: String?, originZone: String?, originDate: String?,
     recipeRevision: Int, recipeTitle: String, visitPlaceTitle: String, draft: JournalCommandDraft, store: AndroidLifeJournalStore,
-    templatePreview: List<String>, onBack: () -> Unit, editing: (Boolean, Boolean) -> Unit, open: (DayRecordTarget) -> Unit,
+    templatePreview: List<String>, initialMetric: String, onBack: () -> Unit, editing: (Boolean, Boolean) -> Unit, open: (DayRecordTarget) -> Unit,
 ) {
     var zone by rememberSaveable { mutableStateOf(originZone ?: ZoneId.systemDefault().id) }
     val initialDate = remember(originZone, originDate) { originDate ?: LocalDate.now(originZone?.let(ZoneId::of) ?: ZoneId.systemDefault()).toString() }
@@ -170,7 +174,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
     var choice by rememberSaveable { mutableStateOf(initialChoice) }
     var minutes by rememberSaveable { mutableStateOf("") }
     var url by rememberSaveable { mutableStateOf("") }
-    var metric by rememberSaveable { mutableStateOf("heart_rate") }
+    var metric by rememberSaveable { mutableStateOf(initialMetric) }
     var unit by rememberSaveable { mutableStateOf("") }
     var distance by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -181,7 +185,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
     val initialAmount = if (form == DailyEntry.RecipeMeal) "100" else ""
     val dirty = receipt == null && (zone != (originZone ?: ZoneId.systemDefault().id) || date != initialDate ||
         end != initialDate || name != initialName || note.isNotEmpty() || lines.isNotEmpty() || amount != initialAmount ||
-        choice != initialChoice || minutes.isNotEmpty() || url.isNotEmpty() || metric != "heart_rate" || unit.isNotEmpty() || distance.isNotEmpty())
+        choice != initialChoice || minutes.isNotEmpty() || url.isNotEmpty() || metric != initialMetric || unit.isNotEmpty() || distance.isNotEmpty())
     androidx.compose.runtime.SideEffect { editing(dirty, busy) }
     var destination by remember(receipt) { mutableStateOf<DayRecordTarget?>(null) }
     LaunchedEffect(receipt, owner) {
