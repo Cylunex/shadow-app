@@ -72,7 +72,7 @@ import java.time.LocalDate
                 ValuePanel(if (p.optBoolean("estimated")) "每份用量 · 估算" else "每份用量", portion.ifBlank { "未记录" }, Mark.Meal) {
                     p.diningText("basis").takeIf(String::isNotBlank)?.let { Text("份量依据 · $it",style=MaterialTheme.typography.bodySmall) }
                     p.optJSONObject("nutrients")?.let { n ->
-                        ValueFacts(diningNutrients.mapNotNull { (key,label) ->
+                        NutrientFacts(diningNutrients.mapNotNull { (key,label) ->
                             n.diningText(key).takeIf(String::isNotEmpty)?.let { value ->
                                 label.substringBefore("（") to "$value ${label.substringAfter("（").substringBefore("）")}"
                             }

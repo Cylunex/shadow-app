@@ -32,6 +32,7 @@ sealed interface Destination {
     data class InvestmentSearch(val section: String, val query: String, val ledger: String, val origin: Destination = OverviewSearch) : Destination {
         init { require(section in setOf("stocks", "funds", "trades")) }
     }
+    data class Module(val module: ShadowModule) : Destination
     data object Ecosystem : Destination
     data object OverviewSearch : Destination
     data object Profile : Destination
@@ -58,7 +59,7 @@ sealed interface Destination {
 internal val Destination.isHomeTab: Boolean
     get() = this == Destination.Ecosystem || this == Destination.Profile || this == Destination.Conversations
 internal val Destination.clearsChatSelection: Boolean
-    get() = isHomeTab || this == Destination.OverviewSearch
+    get() = isHomeTab || this == Destination.OverviewSearch || this is Destination.Module
 typealias AttachmentDraft = com.shadow.bot.AttachmentDraft
 data class ReplyWait(val entryId: String, val lastReplyId: String?)
 
@@ -75,7 +76,10 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
     val sharedResource: ResourceDraft? = null, val libraryOrigin: Destination = Destination.Profile, val libraryNoteId: String? = null,
     val libraryQuery: String = "",
     val replyWait: ReplyWait? = null, val messageContextOrigin: Destination = Destination.Search,
-    val artifactOrigin: Destination = Destination.WorkDetail)
+    val artifactOrigin: Destination = Destination.WorkDetail,
+    val searchOrigin: Destination = Destination.Ecosystem, val toolOrigin: Destination = Destination.Chat,
+    val contactsOrigin: Destination = Destination.Ecosystem, val investmentStart: String = "overview",
+    val librarySites: Boolean = false)
 
 class BotViewModel(application: Application, private val savedNavigation: SavedStateHandle = SavedStateHandle()) : AndroidViewModel(application) {
     private val lifeResultKey = "life.workspace.return"
@@ -326,7 +330,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                     val owner=matchedLifeOwner(directory)
                     check(owner.cardScope()==ticket.projectScope && activeGatewayId==ticket.gateway && state.value.bot.projectDirectory==directory &&
                         navigationEpoch==epoch && ticket.accepts(state.value,ticket.back))
-                    navigate(Destination.Project(id,picking=ticket.entry!=null))
+                    navigate(Destination.Project(id, picking = ticket.entry != null, origin = ticket.back as? Destination.Module ?: Destination.Ecosystem))
                     return@launch
                 }
                 val card = ticket.card ?: return@launch
@@ -528,7 +532,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         val sameOwner = reconnecting && attachedSession?.let {
             runCatching { it.onShadowLosnaBase(session.baseUrl).canKeepData(session) }.getOrDefault(false)
         } == true
-        val keepPage = sameOwner || reconnecting && (previous.destination.isHomeTab ||
+        val keepPage = sameOwner || reconnecting && (previous.destination.clearsChatSelection ||
             previous.destination in setOf(Destination.Library, Destination.Investments, Destination.Settings) ||
             previous.destination is Destination.InvestmentTrade || previous.destination is Destination.InvestmentHolding ||
             previous.destination is Destination.InvestmentSearch)
@@ -568,6 +572,11 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             artifactOrigin = if (sameOwner) previous.artifactOrigin else Destination.WorkDetail,
             messageContextOrigin = if (sameOwner) previous.messageContextOrigin else Destination.Search,
             persona = previous.persona.takeIf { sameOwner }, personaDraft = previous.personaDraft.takeIf { sameOwner },
+            searchOrigin = if (keepPage) previous.searchOrigin else Destination.Ecosystem,
+            contactsOrigin = if (keepPage) previous.contactsOrigin else Destination.Ecosystem,
+            toolOrigin = if (sameOwner) previous.toolOrigin else Destination.Chat,
+            investmentStart = if (keepPage) previous.investmentStart else "overview",
+            librarySites = previous.librarySites && keepPage,
             investmentOrigin = if (keepPage) previous.investmentOrigin else Destination.Ecosystem,
             chatOrigin = if (sameOwner) previous.chatOrigin else Destination.Conversations,
             settingsOrigin = if (keepPage) previous.settingsOrigin else Destination.Ecosystem,
@@ -991,6 +1000,10 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         navigate(Destination.Library)
         mutable.value = mutable.value.copy(libraryIncomingText = text)
     }
+    fun openSites() {
+        navigate(Destination.Library)
+        mutable.value = mutable.value.copy(librarySites = true)
+    }
     fun newLocalNote() {
         navigate(Destination.Library)
         mutable.value = mutable.value.copy(libraryIncomingText = "", libraryNoteId = null, libraryQuery = "")
@@ -1023,6 +1036,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         else if (mutable.value.notice == null) repository?.dismissError(message)
     }
     fun dismissShare() { mutable.value = mutable.value.copy(sharedText = null, sharedUris = emptyList(), sharedResource = null, systemShare = false) }
+    internal val features by lazy { moduleFeatures(getApplication()) }
     internal val overviewSessionKey get() = attachedSession?.id.orEmpty()
     internal suspend fun overviewWorks(query: String) = checkNotNull(repository).overviewWorks(query)
     internal fun openOverviewWork(work: Work) {
@@ -1030,7 +1044,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         val epoch = navigationEpoch
         viewModelScope.launch {
             repo.select(work.entryId)
-            if (repository === repo && epoch == navigationEpoch && mutable.value.destination in setOf(Destination.Ecosystem, Destination.OverviewSearch) &&
+            if (repository === repo && epoch == navigationEpoch && (mutable.value.destination in setOf(Destination.Ecosystem, Destination.OverviewSearch) || mutable.value.destination is Destination.Module) &&
                 repo.state.value.selected == work.entryId && !repo.state.value.needsLogin) openWork(work.id)
         }
     }
@@ -1055,7 +1069,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     fun openWork(id: String) {
         if (mutable.value.connecting) return
         mutable.value = mutable.value.copy(viewedWorkId = id, viewedArtifactId = null, workOrigin = when (val origin = mutable.value.destination) {
-            Destination.Ecosystem, Destination.OverviewSearch, Destination.Commitments, Destination.Browser, is Destination.Project -> origin
+            Destination.Ecosystem, Destination.OverviewSearch, Destination.Commitments, Destination.Browser, is Destination.Project, is Destination.Module -> origin
             else -> Destination.Progress
         })
         navigate(Destination.WorkDetail)
@@ -1102,6 +1116,28 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 mutable.value = mutable.value.copy(workDrafts = mutable.value.workDrafts - id)
         }
     }
+    internal fun openInvestment(start: String) {
+        navigate(Destination.Investments)
+        mutable.value = mutable.value.copy(investmentStart = start)
+    }
+
+    internal fun openAssistantTool(entry: String, key: String) {
+        val repo = repository ?: return
+        val origin = mutable.value.destination
+        val tool = assistantTools.getValue(key)
+        val epoch = ++navigationEpoch
+        viewModelScope.launch {
+            repo.select(entry, stillRequested = { repository === repo && navigationEpoch == epoch && !mutable.value.connecting }) {
+                val bot = repo.state.value
+                if (bot.connected && !bot.needsLogin && !bot.offline && bot.syncIssue == null &&
+                    bot.selected == entry && (tool.second in bot.capabilities || key == "work" && !mutable.value.directGateway)) {
+                    mutable.value = mutable.value.copy(bot = bot, toolOrigin = origin)
+                    navigate(tool.first)
+                } else shareError("助手连接已变化，请重新打开。")
+            }
+        }
+    }
+
     fun navigate(destination: Destination) {
         navigationEpoch++
         stopSpeaking()
@@ -1119,15 +1155,20 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             return
         }
         if (current.destination == Destination.Library) {
-            mutable.value = current.copy(libraryIncomingText = null, libraryNoteId = null, libraryQuery = "")
+            mutable.value = current.copy(libraryIncomingText = null, libraryNoteId = null, libraryQuery = "", librarySites = false)
             if (destination == current.libraryOrigin) {
                 mutable.value = mutable.value.copy(destination = destination, notice = null)
                 return
             }
         }
-        if (destination == Destination.Investments && mutable.value.destination.isHomeTab)
-            mutable.value = mutable.value.copy(investmentOrigin = mutable.value.destination)
-        if (destination == Destination.Settings && mutable.value.destination.isHomeTab)
+        if (destination == Destination.OverviewSearch && (current.destination.isHomeTab || current.destination is Destination.Module))
+            mutable.value = mutable.value.copy(searchOrigin = current.destination as? Destination.Module ?: Destination.Ecosystem)
+        if (destination == Destination.Conversations && current.destination.clearsChatSelection)
+            mutable.value = mutable.value.copy(contactsOrigin = if (current.destination.isHomeTab) Destination.Ecosystem else current.destination)
+        if (destination == Destination.Chat) mutable.value = mutable.value.copy(toolOrigin = Destination.Chat)
+        if (destination == Destination.Investments && current.destination.clearsChatSelection)
+            mutable.value = mutable.value.copy(investmentOrigin = current.destination, investmentStart = "overview")
+        if (destination == Destination.Settings && current.destination.clearsChatSelection)
             mutable.value = mutable.value.copy(settingsOrigin = mutable.value.destination)
         if (!mutable.value.systemShare && destination == Destination.Ecosystem) dismissShare()
         detailLoad?.cancel()

@@ -24,18 +24,19 @@ private val providerMetrics=mapOf("heart_rate_daily_min" to "全天最低心率"
 internal data class InsightPoint(val day:LocalDate,val value:Double,val text:String,val id:String,val source:String,val time:String?=null,val otherId:String?=null)
 internal data class InsightSeries(val key:String,val label:String,val unit:String,val points:List<InsightPoint>)
 internal data class InsightTrend(val series:List<InsightSeries>,val truncated:Boolean)
+internal fun providerMetricKey(key: String, field: String?): String = when {
+    key=="heart_rate" && field=="samsung:daily_min"->"heart_rate_daily_min"
+    key=="heart_rate" && field=="samsung:daily_max"->"heart_rate_daily_max"
+    key=="temperature" && field?.contains("skin_temperature")==true->when { field.contains("min_")->"skin_temperature_min";field.contains("max_")->"skin_temperature_max";else->"skin_temperature" }
+    key=="spo2" && field?.contains("min_oxygen")==true->"spo2_min"
+    key=="spo2" && field?.contains("max_oxygen")==true->"spo2_max"
+    else->key
+}
 internal fun insightTrend(key:String,raw:JSONObject):InsightTrend {
     require(key in bodyMetrics && raw.getString("metric_key")==key)
     val parts=raw.reviewRows("points").groupBy {
         val field=it.reviewText("original_field")
-        val variant=when {
-            key=="heart_rate" && field=="samsung:daily_min"->"heart_rate_daily_min"
-            key=="heart_rate" && field=="samsung:daily_max"->"heart_rate_daily_max"
-            key=="temperature" && field?.contains("skin_temperature")==true->when { field.contains("min_")->"skin_temperature_min";field.contains("max_")->"skin_temperature_max";else->"skin_temperature" }
-            key=="spo2" && field?.contains("min_oxygen")==true->"spo2_min"
-            key=="spo2" && field?.contains("max_oxygen")==true->"spo2_max"
-            else->key
-        }
+        val variant=providerMetricKey(key, field)
         // Lab and fitness values can describe different analytes or tests even with a matching unit.
         Triple(variant,if(key in setOf("lab_value","fitness_value")) field ?: it.getString("id") else null,it.getString("unit"))
     }

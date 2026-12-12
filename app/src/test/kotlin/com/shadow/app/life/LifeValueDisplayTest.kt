@@ -470,7 +470,7 @@ class LifeValueDisplayTest {
                 show(hasContentDescription("2026-11-09 · 净退款 5 CNY")).performClick()
                 show(hasText("已选日期")).assertIsDisplayed()
                 ui.onNodeWithText("有收支记录").assertExists()
-                ui.onNodeWithText("琥珀短线表示净支出，灰色表示净退款。短线越长，金额越大。").assertExists()
+                ui.onNodeWithText("琥珀短线表示净支出，蓝色表示净退款。短线越长，金额越大。").assertExists()
                 show(hasText("净退款 ¥5")).assertIsDisplayed()
                 ui.onNodeWithText("2026-11-09 · 1 笔").assertExists()
                 show(hasText("查看当日收支明细"))

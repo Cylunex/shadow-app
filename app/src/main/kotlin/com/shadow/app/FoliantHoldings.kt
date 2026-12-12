@@ -9,7 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.ui.graphics.StrokeCap
@@ -154,9 +154,8 @@ private fun allocationTotal(rows: List<JSONObject>, amount: (JSONObject) -> BigD
                     val remainder = total?.minus(leaders.sumOf { requireNotNull(amount(it)) })
                     if (partialMarket) Text("覆盖 ${valued.size} / ${rows.size} 只 · 按已估值市值计算占比",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val colors = if (MaterialTheme.colorScheme.surface.luminance() < .4f) {
-                        listOf(Color(0xFFB9C7DE), Color(0xFF94ACD1), Color(0xFF6986B4), Color(0xFF465E84))
-                    } else listOf(Color(0xFF3F5C8C), Color(0xFF7F97BF), Color(0xFF9DB1D2), Color(0xFFB9C7DE))
+                    val colors = listOf(ShadowTone.Blue.accent, ShadowTone.Orange.accent,
+                        ShadowTone.Purple.accent, MaterialTheme.colorScheme.outline)
                     if (total != null) {
                         val values = leaders.map { requireNotNull(amount(it)) } + listOfNotNull(remainder?.takeIf { it.signum() > 0 })
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -216,7 +215,7 @@ private fun allocationTotal(rows: List<JSONObject>, amount: (JSONObject) -> BigD
 }
 
 @Composable private fun CostShareBar(share: BigDecimal) {
-    val ink = Mark.Investment.ink
+    val ink = Mark.Investment.accent
     LinearProgressIndicator(progress = { share.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(),
         color = ink, trackColor = Mark.Investment.wash, strokeCap = StrokeCap.Round, drawStopIndicator = {})
 }
@@ -372,7 +371,7 @@ private fun BigDecimal.unitPrice(): String {
         if (ratio != null) {
             val ink = investmentChangeColor(ratio)
             val text = ratio.signedInvestmentAmount() + "%"
-            if (badge) Surface(shape = CircleShape, color = ink.copy(alpha = .09f)) {
+            if (badge) Surface(shape = CircleShape, border = BorderStroke(1.dp, ink)) {
                 Text(text, Modifier.padding(horizontal = 6.dp), color = ink, style = style)
             } else Text(text, color = ink, style = style)
         }

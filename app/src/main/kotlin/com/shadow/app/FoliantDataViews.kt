@@ -13,7 +13,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,10 +39,9 @@ internal fun BigDecimal.compactInvestmentAmount(signed: Boolean = false): String
 
 @Composable internal fun investmentDirectionColor(sign: Int?): Color {
     val colors = MaterialTheme.colorScheme
-    val dark = colors.surface.luminance() < .4f
     return when (sign) {
-        1 -> Color(if (dark) 0xFFE88276 else 0xFFB84233)
-        -1 -> Color(if (dark) 0xFF6BC29E else 0xFF246B53)
+        1 -> ShadowTone.Red.ink
+        -1 -> ShadowTone.Green.ink
         else -> colors.onSurfaceVariant
     }
 }
@@ -82,8 +80,8 @@ internal fun BigDecimal.compactInvestmentAmount(signed: Boolean = false): String
 @Composable internal fun FolioBadge(label: String, accent: Boolean = false, mark: Mark = Mark.Investment) {
     val colors = MaterialTheme.colorScheme
     Surface(shape = MaterialTheme.shapes.small,
-        color = if (accent) mark.wash else colors.surfaceContainerHigh,
-        contentColor = if (accent) mark.ink else colors.onSurfaceVariant) {
+        color = if (accent) mark.accent else colors.surfaceContainerHigh,
+        contentColor = if (accent) mark.onAccent else colors.onSurfaceVariant) {
         Text(label, Modifier.padding(horizontal = 9.dp, vertical = 3.dp), style = MaterialTheme.typography.labelLarge)
     }
 }

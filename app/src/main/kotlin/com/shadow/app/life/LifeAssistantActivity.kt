@@ -345,8 +345,8 @@ private fun assistantClock(value: String?): String? = value?.let(::assistantInst
         Text(listOfNotNull(if (fromUser) "我" else "生活助手", time).joinToString(" · "),
             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Surface(Modifier.widthIn(max = 560.dp), shape = MaterialTheme.shapes.medium,
-            color = if (fromUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-            contentColor = if (fromUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface) {
+            color = if (fromUser) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surface,
+            contentColor = if (fromUser) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface) {
             SelectionContainer {
                 val padding = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 if (fromUser || streaming) Text(message, padding)

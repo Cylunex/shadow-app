@@ -113,10 +113,10 @@ import com.shadow.bot.BotState
 @Composable private fun workStatusColors(label: String): Pair<androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.Color> {
     val colors = MaterialTheme.colorScheme
     return when (label) {
-        "已完成", "已核对" -> Mark.Health.ink to Mark.Health.wash
-        "等待处理", "等待继续", "等待条件", "已暂停", "待补充" -> Mark.Money.ink to Mark.Money.wash
-        "暂未完成", "执行中断" -> colors.onErrorContainer to colors.errorContainer
-        "正在处理", "跟进中" -> Mark.Assistant.ink to Mark.Assistant.wash
+        "已完成", "已核对" -> ShadowTone.Green.onAccent to ShadowTone.Green.accent
+        "等待处理", "等待继续", "等待条件", "已暂停", "待补充" -> ShadowTone.Gold.onAccent to ShadowTone.Gold.accent
+        "暂未完成", "执行中断" -> ShadowTone.Red.onAccent to ShadowTone.Red.accent
+        "正在处理", "跟进中" -> Mark.Assistant.onAccent to Mark.Assistant.accent
         else -> colors.onSurfaceVariant to colors.surfaceContainerLow
     }
 }
@@ -126,7 +126,7 @@ import com.shadow.bot.BotState
     Surface(color = background, contentColor = foreground, shape = RoundedCornerShape(50)) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            if (label == "正在处理") BusyMark(Mark.Assistant, 16.dp)
+            if (label == "正在处理") CircularProgressIndicator(Modifier.size(15.dp), color = foreground, strokeWidth = 1.5.dp)
             Text(label, style = MaterialTheme.typography.labelMedium)
         }
     }
@@ -207,14 +207,16 @@ import com.shadow.bot.BotState
             val finished = detail.plan.count { it.status == "completed" }
             val label = if (detail.planTruncated) "已展示的计划步骤" else "当前计划"
             SectionTitle("$label · $finished / ${detail.plan.size}")
-            LinearProgressIndicator(progress = { finished.toFloat() / detail.plan.size }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), drawStopIndicator = {})
+            LinearProgressIndicator(progress = { finished.toFloat() / detail.plan.size }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                color = if (finished == detail.plan.size) ShadowTone.Green.accent else Mark.Assistant.accent,
+                trackColor = MaterialTheme.colorScheme.outlineVariant, drawStopIndicator = {})
         }
         items(detail.plan.size) { index ->
             val step = detail.plan[index]
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                 Surface(shape = RoundedCornerShape(8.dp),
-                    color = if (step.status == "completed") Mark.Health.wash else MaterialTheme.colorScheme.surfaceContainer,
-                    contentColor = if (step.status == "completed") Mark.Health.ink else MaterialTheme.colorScheme.onSurface) {
+                    color = if (step.status == "completed") ShadowTone.Green.accent else MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = if (step.status == "completed") ShadowTone.Green.onAccent else MaterialTheme.colorScheme.onSurface) {
                     Box(Modifier.sizeIn(minWidth = 28.dp, minHeight = 28.dp), contentAlignment = Alignment.Center) {
                         if (step.status == "completed") Icon(Icons.Outlined.Check, "已完成", Modifier.size(16.dp))
                         else Text("${index + 1}", style = MaterialTheme.typography.labelMedium)

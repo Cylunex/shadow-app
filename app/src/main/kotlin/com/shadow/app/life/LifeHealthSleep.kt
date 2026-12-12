@@ -49,15 +49,15 @@ internal fun sleepStageLabels(fact:JSONObject):List<Pair<String,String>>{
 }
 @Composable internal fun LifeHealthSleepFacts(fact:JSONObject){
     val phases=remember(fact){sleepStageLabels(fact)}
-    val totals = stages.mapNotNull { (key, label) -> durationLabel(fact.reviewText("${key}_minutes"))?.let { "$label $it" } }
+    val totals = stages.mapNotNull { (key, label) -> durationLabel(fact.reviewText("${key}_minutes"))?.let { label to it } }
     if(totals.isNotEmpty()||phases.isNotEmpty()||!fact.isNull("provider_sleep_score")){
         Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("睡眠阶段",style=MaterialTheme.typography.titleMedium)
-            if(totals.isNotEmpty())Text(totals.joinToString(" · "))
+            if(totals.isNotEmpty())LifeMetricGrid(totals, itemColors = totals.map { sleepBandTone(it.first).ink })
             val recording = remember(fact) { sleepRecording(fact) }
             SleepRecordingChart(recording)
             var n by rememberSaveable(fact.optString("id")){mutableIntStateOf(0)}
-            for((phase,range) in phases.take(n))Text("$phase · $range")
+            for((phase,range) in phases.take(n))Text("$phase · $range", color = sleepBandTone(phase).ink)
             if(phases.size>n)TextButton(onClick={n+=24}){Text(if(n==0)"展开阶段时段（${phases.size} 段）" else "查看更多阶段")}
         }
     }

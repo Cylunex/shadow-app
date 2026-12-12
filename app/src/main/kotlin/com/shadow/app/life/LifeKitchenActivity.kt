@@ -9,7 +9,7 @@ import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowSearchBar
 import com.shadow.app.ShadowTabs
 import com.shadow.app.ShadowSplitRow
-import com.shadow.app.warningInk
+import com.shadow.app.ShadowTone
 
 import android.content.Context
 import android.content.Intent
@@ -251,10 +251,12 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                                 } ?: whenDue.takeUnless { urgent }
                                 if (detail != null) DataCaption(detail)
                             }, trailing = {
-                                Text(row.qty(), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
-                                if (urgent && whenDue != null) Surface(shape = MaterialTheme.shapes.small, color = Mark.Money.wash) {
-                                    Text(whenDue, Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                        style = MaterialTheme.typography.labelMedium, color = warningInk)
+                                Text(row.qty(), color = Mark.Meal.ink, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
+                                if (urgent && whenDue != null) {
+                                    val tone = if (days != null && days < 0) ShadowTone.Red else ShadowTone.Gold
+                                    Surface(shape = MaterialTheme.shapes.small, color = tone.accent, contentColor = tone.onAccent) {
+                                        Text(whenDue, Modifier.padding(horizontal = 7.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium)
+                                    }
                                 }
                             })
                         }

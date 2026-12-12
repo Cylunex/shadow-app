@@ -104,4 +104,17 @@ class LifeInsightAxesTest {
         ui.onAllNodes(hasContentDescription("趋势图", substring=true)).assertCountEquals(0)
         ui.onAllNodes(hasText("0")).assertCountEquals(0)
     }
+
+    @Test fun lowPointUsesMatchingLegendAndAnnouncesItsAssessmentOnSelection() {
+        ui.setContent { MaterialTheme(colorScheme = lightColorScheme(primary = ink)) {
+            Column(Modifier.width(300.dp)) {
+                InsightChart(listOf(day to 390.0), daily = true, metric = "sleep_minutes", valueUnit = "分钟",
+                    settings = HomeHealthSettings(emptySet(), emptyMap()))
+            }
+        } }
+        ui.onNodeWithText("不足").assertIsDisplayed()
+        assertEquals(HealthStatus.Insufficient.tone.inkFor(false).toArgb(), plotPixel(1, .5f))
+        plot(1).performTouchInput { click(center) }
+        ui.onNodeWithText("11月30日 · 390 分钟 · 不足").assertIsDisplayed()
+    }
 }

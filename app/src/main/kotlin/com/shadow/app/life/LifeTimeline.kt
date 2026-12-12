@@ -4,6 +4,7 @@ import com.shadow.app.ShadowTopAppBar
 
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
+import com.shadow.app.ShadowTone
 import com.shadow.app.MarkTile
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowFilterChip
@@ -258,9 +259,18 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
             result == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
             row == null -> JournalError("暂时无法核查当日记录，请确认当前账号有饮食、财务与健康读取权限。") { revision++ }
             else -> {
-                LifeMetricGrid(listOf("餐食" to ("meals" to "count"), "购买" to ("purchases" to "records"),
+                val summary = listOf("餐食" to ("meals" to "count"), "购买" to ("purchases" to "records"),
                     "流水" to ("money" to "entries"), "健康记录" to ("health" to "facts")).mapNotNull { (label, path) ->
                     row.optJSONObject(path.first)?.optInt(path.second, -1)?.takeIf { it >= 0 }?.let { label to it.toString() }
+                }
+                LifeMetricGrid(summary, itemColors = summary.map { (label, _) ->
+                    when (label) {
+                        "餐食" -> Mark.Meal.ink
+                        "购买" -> ShadowTone.Blue.ink
+                        "流水" -> Mark.Money.ink
+                        "健康记录" -> Mark.Health.ink
+                        else -> null
+                    }
                 })
                 if (row.optJSONObject("meals")?.optString("diary_state") == "complete") {
                     DataCaption("当天饮食已确认记全")

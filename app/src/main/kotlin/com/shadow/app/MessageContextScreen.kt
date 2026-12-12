@@ -76,7 +76,7 @@ import kotlinx.coroutines.launch
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val day = dayLabel(message.at)
                     if (index == 0 || dayLabel(page.items[index - 1].at) != day) Text(day, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    ShadowCard(padding = 12.dp, color = if (anchor) Mark.Assistant.wash else MaterialTheme.colorScheme.surface) {
+                    ShadowCard(padding = 12.dp, highlight = Mark.Assistant.takeIf { anchor }) {
                             Text("${if (message.role == "user") "你" else message.personaName.ifBlank { "伙伴" }} · ${time(message.at)}${if (anchor) " · 定位消息" else ""}", style = MaterialTheme.typography.labelSmall)
                             if (message.text.isNotBlank()) SearchMessageText(message.text, query)
                             message.resourceRef?.let { ChatResourceCard(it, message.resourceTitle, onResource) }

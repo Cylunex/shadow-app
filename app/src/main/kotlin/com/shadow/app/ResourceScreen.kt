@@ -3,6 +3,8 @@ package com.shadow.app
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 
 import com.shadow.app.life.decimalText
+import com.shadow.app.life.HealthStatusLegend
+import com.shadow.app.life.HomeHealthSettings
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
@@ -17,9 +19,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -275,25 +274,28 @@ private fun classifyCardField(kind: String, label: String): String = when {
     }
 }
 
-private fun ResourcePoint.weightText(): String = value.toString().healthNumberText()
+private fun ResourcePoint.weightText(settings: HomeHealthSettings? = null): String = value.toString().healthNumberText("weight", settings, "kg")
 
-@Composable internal fun WeightTrendChart(points: List<ResourcePoint>, heading: @Composable ColumnScope.() -> Unit = {}) {
+@Composable internal fun WeightTrendChart(points: List<ResourcePoint>, settings: HomeHealthSettings? = null,
+    heading: @Composable ColumnScope.() -> Unit = {}) {
     val first = points.first()
     val last = points.last()
     val minPoint = points.minBy { it.value }
     val maxPoint = points.maxBy { it.value }
     val days = (last.date.toEpochDay() - first.date.toEpochDay()).toDouble()
-    val measure = Mark.Health.ink
+    val statuses = points.map { settings?.status("weight", it.value, "kg") }
+    val colors = statuses.map { it?.ink ?: ShadowTone.Purple.ink }
+    val transition = MaterialTheme.colorScheme.onSurfaceVariant
     val center = MaterialTheme.colorScheme.surface
     val grid = MaterialTheme.colorScheme.outlineVariant
-    val description = "体重趋势，${points.size} 天有测量，最低 ${minPoint.weightText()} kg，最高 ${maxPoint.weightText()} kg"
+    val description = "体重趋势，${points.size} 天有测量，最低 ${minPoint.weightText(settings)} kg，最高 ${maxPoint.weightText(settings)} kg"
     ShadowCard {
         heading()
         Text("体重（kg）", style = MaterialTheme.typography.labelLarge)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(Modifier.height(144.dp), verticalArrangement = if (minPoint.value != maxPoint.value) Arrangement.SpaceBetween else Arrangement.Center) {
-                Text(maxPoint.weightText(), style = MaterialTheme.typography.labelSmall)
-                if (minPoint.value != maxPoint.value) Text(minPoint.weightText(), style = MaterialTheme.typography.labelSmall)
+                Text(maxPoint.weightText(settings), style = MaterialTheme.typography.labelSmall)
+                if (minPoint.value != maxPoint.value) Text(minPoint.weightText(settings), style = MaterialTheme.typography.labelSmall)
             }
             Canvas(Modifier.weight(1f).height(144.dp).semantics { contentDescription = description }.padding(5.dp)) {
                 if (size.width <= 0f || size.height <= 0f) return@Canvas
@@ -303,20 +305,12 @@ private fun ResourcePoint.weightText(): String = value.toString().healthNumberTe
                     val y = if (maxPoint.value == minPoint.value) 0.5 else (maxPoint.value - point.value) / (maxPoint.value - minPoint.value)
                     Offset(x.toFloat() * size.width, y.toFloat() * size.height)
                 }
-                val line = Path().apply {
-                    moveTo(positions.first().x, positions.first().y)
-                    positions.drop(1).forEach { lineTo(it.x, it.y) }
+                positions.zipWithNext().forEachIndexed { index, (a, b) ->
+                    val line = if (colors[index] == colors[index + 1]) colors[index] else transition
+                    drawLine(line, a, b, 2.dp.toPx(), cap = StrokeCap.Round)
                 }
-                val area = Path().apply {
-                    addPath(line)
-                    lineTo(positions.last().x, size.height)
-                    lineTo(positions.first().x, size.height)
-                    close()
-                }
-                drawPath(area, Brush.verticalGradient(listOf(measure.copy(alpha = .15f), measure.copy(alpha = 0f))))
-                drawPath(line, measure, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
-                positions.forEach { drawCircle(measure, 2.5.dp.toPx(), it) }
-                drawCircle(measure, 4.5.dp.toPx(), positions.last())
+                positions.forEachIndexed { index, point -> drawCircle(colors[index], 3.5.dp.toPx(), point) }
+                drawCircle(colors.last(), 5.dp.toPx(), positions.last())
                 drawCircle(center, 2.5.dp.toPx(), positions.last())
             }
         }
@@ -324,5 +318,6 @@ private fun ResourcePoint.weightText(): String = value.toString().healthNumberTe
             Text(shortDay(first.date.toString()) ?: first.date.toString(), style = MaterialTheme.typography.labelSmall)
             if (first != last) Text(shortDay(last.date.toString()) ?: last.date.toString(), style = MaterialTheme.typography.labelSmall)
         }
+        HealthStatusLegend(statuses)
     }
 }

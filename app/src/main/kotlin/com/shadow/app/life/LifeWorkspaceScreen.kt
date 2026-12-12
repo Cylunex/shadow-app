@@ -169,6 +169,11 @@ internal fun LifeWorkspaceContent(
         }
         val homeLifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
         val homeVisible = homeLifecycle.isAtLeast(Lifecycle.State.RESUMED)
+        val showWeight = page == LifeWorkspacePage.Weight || page == LifeWorkspacePage.Today &&
+            (HomeSection.Summary in activeTiles || HomeSection.Scale in activeTiles)
+        val weightSettings = if (showWeight &&
+            !wrongOwner && !state.verifyingOwner && state.accountId != null && state.subjectId != null && state.sessionGeneration != null)
+            rememberHealthSettings(DeviceOwner(state.accountId, state.sessionGeneration, state.subjectId), homeVisible to homeRevision) else null
         LaunchedEffect(onHome,homeVisible,homeRevision,state.accountId,state.subjectId,state.sessionGeneration,state.date,activeTiles,expandedTiles) {
             if(!onHome || !homeVisible || homeApp==null)return@LaunchedEffect
             try{
@@ -179,12 +184,12 @@ internal fun LifeWorkspaceContent(
             catch(e:Exception){homeCards.putAll(remoteTiles.associateWith{HomeCard("无法读取此账号的首页数据。",error=true)})}
         }
         val showScaleReading = onHome && HomeSection.Scale in activeTiles
-        LaunchedEffect(showScaleReading, homeRevision, state.accountId, state.subjectId, state.sessionGeneration, state.date) {
+        LaunchedEffect(showScaleReading, homeRevision, state.accountId, state.subjectId, state.sessionGeneration, state.date, weightSettings) {
             val account = state.accountId ?: return@LaunchedEffect
             val subject = state.subjectId ?: return@LaunchedEffect
             if (showScaleReading && homeApp != null) {
                 try {
-                    homeApp.deviceSync.observe(account).collect { status -> homeCards[HomeSection.Scale] = homeScaleCard(status, subject) }
+                    homeApp.deviceSync.observe(account).collect { status -> homeCards[HomeSection.Scale] = homeScaleCard(status, subject, weightSettings) }
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
@@ -447,7 +452,7 @@ internal fun LifeWorkspaceContent(
                                                 item("summary") {
                                                     JournalDaySummary(state, onMeals = { page = LifeWorkspacePage.Meals },
                                                         onWeight = { page = LifeWorkspacePage.Weight }, onRefresh = onRefresh,
-                                                        showMeals = onOpenHome == null || HomeSection.Meals !in activeTiles)
+                                                        showMeals = onOpenHome == null || HomeSection.Meals !in activeTiles, settings = weightSettings)
                                                 }
                                                 if (onOpenHome != null) item("summary-domains") {
                                                     HomeDomainCard(tile, homeCards[tile.section],
@@ -507,7 +512,7 @@ internal fun LifeWorkspaceContent(
                                 LifeWorkspacePage.Weight -> {
                                     if (homeApp != null && scaleOwner != null) item(key = "weigh") { InlineScaleCard(homeApp, scaleOwner) }
                                     item { JournalDateSelector(state.date, onDate) }
-                                    weightHistory(state, onRefresh, onRecord = { form = JournalForm.Weight }, onDiscuss.takeIf { state.weightsCachedAt == null }, onWeightSample, datedWeightTrend)
+                                    weightHistory(state, onRefresh, onRecord = { form = JournalForm.Weight }, onDiscuss.takeIf { state.weightsCachedAt == null }, onWeightSample, datedWeightTrend, weightSettings)
                                 }
                                 LifeWorkspacePage.QuickRecord -> {
                                     item { JournalDateSelector(state.date, onDate) }

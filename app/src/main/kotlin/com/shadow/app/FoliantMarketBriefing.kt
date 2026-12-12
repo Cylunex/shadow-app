@@ -1,5 +1,7 @@
 package com.shadow.app
 
+import androidx.compose.foundation.BorderStroke
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
@@ -215,7 +217,7 @@ private fun LazyListScope.sectorQuotes(title: String, rows: List<JSONObject>, ma
     }, trailing = {
         Text(row.folioNumber("value").investmentText(),
             style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
-        Surface(shape = CircleShape, color = ink.copy(alpha = .09f), contentColor = ink) {
+        Surface(shape = CircleShape, border = BorderStroke(1.dp, ink), contentColor = ink) {
             Text(percent, Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                 .clearAndSetSemantics { contentDescription = "涨跌幅 $percent" },
                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))

@@ -9,6 +9,7 @@ import com.shadow.app.ShadowEmptyState
 import com.shadow.app.ShadowFilterChip
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.shadow.app.Mark
+import com.shadow.app.ShadowTone
 import com.shadow.app.ShadowDateField
 import com.shadow.app.shortDay
 
@@ -188,6 +189,7 @@ class LifeAfterSaleActivity : ComponentActivity() {
                                         c.returned.takeIf(String::isNotBlank)?.let { "寄回 $it" }, c.note.takeIf(String::isNotBlank)
                                     ).joinToString(" · "), if (reliable) valueFraction(c.received.toBigDecimal(),c.expected.toBigDecimal()) else null,
                                         warning = !reliable || remaining.signum() < 0, mark = Mark.Money,
+                                        tone = if (c.progress == "已足额到账") ShadowTone.Green else ShadowTone.Gold,
                                         measurements = listOf("预计退款" to lifeMoneyText(c.expected,currency)) + amounts) {
                                         launch(intent(this@LifeAfterSaleActivity,owner,c.product.record,c.product.id,c.id))
                                     }
@@ -211,9 +213,14 @@ class LifeAfterSaleActivity : ComponentActivity() {
     val remaining = c.remaining.toBigDecimal()
     ValuePanel(if (needsReview) "预计退款" else if (remaining.signum() < 0) "多到账" else "待到账",
         lifeMoneyText(if (needsReview) c.expected else remaining.abs().toPlainString(),code)) {
-        ValueFacts(listOf("预计退款" to lifeMoneyText(c.expected,code), (if (needsReview) "原分摊合计" else "已分摊到账") to lifeMoneyText(c.received,code)))
+        ValueFacts(listOf("预计退款" to lifeMoneyText(c.expected,code),
+            (if (needsReview) "原分摊合计" else "已分摊到账") to lifeMoneyText(c.received,code))) { ledgerTone(it)?.ink }
         if (needsReview) Text("请核对这笔退款的分摊金额后再确认差额。")
-        else ValueBar(valueFraction(c.received.toBigDecimal(),c.expected.toBigDecimal()))
+        else ValueBar(valueFraction(c.received.toBigDecimal(), c.expected.toBigDecimal()), color = when {
+            remaining.signum() < 0 -> ShadowTone.Orange.accent
+            remaining.signum() == 0 -> ShadowTone.Green.accent
+            else -> ShadowTone.Gold.accent
+        })
     }
 }
 

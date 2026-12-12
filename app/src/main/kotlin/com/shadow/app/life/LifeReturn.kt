@@ -53,6 +53,7 @@ private fun ResourceRef.encodeRef() = Bundle().apply { putString("kind", kind); 
 private fun Bundle.ref() = ResourceRef(requireNotNull(getString("kind")), requireNotNull(getString("id")), getString("scope"), getString("parent"))
 private fun Destination.encodeRoute(): Bundle = Bundle().also { out ->
     val name = when (this) {
+        is Destination.Module -> { out.putString("module", module.name); "module" }
         Destination.Profile -> "profile"
         Destination.OverviewSearch -> "overview-search"
         Destination.Chat -> "chat"
@@ -73,6 +74,7 @@ private fun Bundle.route(): Destination = when (getString("name")) {
     "picker" -> Destination.ResourcePicker
     "project" -> Destination.Project(requireNotNull(getString("id")), getBoolean("picking"), getBundle("origin")?.route() ?: Destination.Ecosystem)
     "resource" -> Destination.Resource(requireNotNull(getBundle("ref")).ref(), requireNotNull(getBundle("origin")).route())
+    "module" -> Destination.Module(com.shadow.app.ShadowModule.valueOf(requireNotNull(getString("module"))))
     "profile" -> Destination.Profile
     "overview-search" -> Destination.OverviewSearch
     "ecosystem" -> Destination.Ecosystem

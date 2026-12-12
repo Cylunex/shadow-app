@@ -24,7 +24,7 @@ import com.shadow.app.Mark
 import com.shadow.app.MarkTile
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowFilterChip
-import com.shadow.app.warningInk
+import com.shadow.app.ShadowTone
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -45,46 +45,60 @@ internal fun valueFraction(value: BigDecimal?, total: BigDecimal?): Float? {
     return value.min(total).divide(total, 6, RoundingMode.HALF_UP).toFloat()
 }
 
-@Composable internal fun ValueBar(fraction: Float?, mark: Mark = Mark.Money, alert: Color? = null) {
+@Composable internal fun ValueBar(fraction: Float?, mark: Mark = Mark.Money, color: Color = mark.accent) {
     if (fraction == null) return
-    val ink = alert ?: mark.ink
     LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        color = ink, trackColor = alert?.copy(alpha = .13f) ?: mark.wash, strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
+        color = color, trackColor = MaterialTheme.colorScheme.outlineVariant, strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
         drawStopIndicator = {})
 }
 
+internal fun ledgerTone(label: String?): ShadowTone? = when (label) {
+    "支出", "支出原额", "确认摄入", "确认餐食" -> ShadowTone.Orange
+    "退款", "预计退款", "订单", "购买订单" -> ShadowTone.Blue
+    "收入", "已分摊到账" -> ShadowTone.Green
+    "净支出", "商品金额", "待到账" -> ShadowTone.Gold
+    "多到账" -> ShadowTone.Red
+    else -> null
+}
+
 @OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun ValueFacts(facts: List<Pair<String,String>>) {
+@Composable internal fun ValueFacts(
+    facts: List<Pair<String, String>>,
+    valueColor: @Composable (String) -> Color? = { null }
+) {
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((label, value) in facts) Column {
             Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.titleMedium)
+            Text(value, color = valueColor(label) ?: MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
         }
     }
 }
 
 @Composable internal fun ValuePanel(label: String, value: String, mark: Mark = Mark.Money, body: @Composable ColumnScope.() -> Unit) {
     ShadowCard(padding = 16.dp) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = mark.ink)
-        Text(value, style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"))
+        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, color = mark.ink, style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"))
         body()
     }
 }
 
 @Composable internal fun ValueEntry(title: String, value: String, detail: String = "", fraction: Float? = null,
                                      warning: Boolean = false, mark: Mark = Mark.Money, measurements: List<Pair<String, String>> = emptyList(),
-                                     warningLabel: String? = null,
+                                     warningLabel: String? = null, tone: ShadowTone? = null,
                                      open: (() -> Unit)? = null) {
+    val valueTone = if (warning) ShadowTone.Orange else tone
     val content: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(value, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
-                color = if (warning) warningInk else MaterialTheme.colorScheme.onSurface)
-            ValueBar(fraction, mark, warningInk.takeIf { warning })
-            com.shadow.app.MetricGrid(measurements, MaterialTheme.typography.titleMedium)
-            if (warningLabel != null) Surface(shape = MaterialTheme.shapes.small, color = Mark.Money.wash) {
+                color = valueTone?.ink ?: mark.ink)
+            ValueBar(fraction, mark, valueTone?.accent ?: mark.accent)
+            com.shadow.app.MetricGrid(measurements, MaterialTheme.typography.titleMedium,
+                itemColors = measurements.map { ledgerTone(it.first)?.ink })
+            if (warningLabel != null) Surface(shape = MaterialTheme.shapes.small, color = ShadowTone.Gold.accent) {
                 Text(warningLabel, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.labelMedium, color = warningInk)
+                    style = MaterialTheme.typography.labelMedium, color = ShadowTone.Gold.onAccent)
             }
             if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -156,7 +170,7 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
                     val facts = listOf("支出原额" to "gross_expense", "退款" to "refund", "收入" to "income", "净现金流" to "net_cashflow")
                     ValueFacts(facts.mapNotNull { (label, key) ->
                         total.reviewText(key)?.let { label to ledgerAmount(it, currency, symbol = false) }
-                    })
+                    }) { label -> ledgerTone(label)?.ink }
                 }
             }
         }
@@ -233,7 +247,7 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
                             val entry = byDate[day]
                             val amount = entry?.getString("net_spending")?.toBigDecimal()
                             val isSelected = day == date
-                            val ink = if (amount != null && amount.signum() < 0) MaterialTheme.colorScheme.onSurfaceVariant else Mark.Money.ink
+                            val ink = if (amount != null && amount.signum() < 0) ShadowTone.Blue.accent else Mark.Money.accent
                             val shape = MaterialTheme.shapes.small
                             val modifier = if (entry == null) Modifier else Modifier.selectable(isSelected, role = Role.Button) {
                                 if (!isSelected) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -264,7 +278,7 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
                     LedgerLegendKey(MaterialTheme.colorScheme.primaryContainer, "已选日期")
                     LedgerLegendKey(MaterialTheme.colorScheme.surfaceContainerHigh, "有收支记录")
                 }
-                DataCaption("琥珀短线表示净支出，灰色表示净退款。短线越长，金额越大。")
+                DataCaption("琥珀短线表示净支出，蓝色表示净退款。短线越长，金额越大。")
             }
         }
         HorizontalDivider()
@@ -272,6 +286,7 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
         DataCaption(listOfNotNull(date.toString(), row.reviewText("entries")?.let { "$it 笔" }).joinToString(" · "))
         val amount = net.toBigDecimal()
         Text("${ledgerNetLabel(amount)} ${ledgerAmount(amount.abs().toPlainString(), currency)}",
+            color = if (amount.signum() < 0) ShadowTone.Blue.ink else Mark.Money.ink,
             style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"))
         TextButton(onClick = { open(date) }) { Text("查看当日收支明细") }
     }
@@ -298,8 +313,11 @@ private fun ledgerNetLabel(amount: BigDecimal) = if (amount.signum() < 0) "净�
             val remaining = limit - used
             val warning = remaining.signum() < 0
             val fraction = if (warning && limit.signum() == 0) 1f else valueFraction(used, limit)
-            val mark = if (fraction != null && fraction >= .8f) Mark.Money else Mark.Health
-            val alert = if (warning) warningInk else null
+            val tone = when {
+                warning -> ShadowTone.Red
+                fraction != null && fraction >= .8f -> ShadowTone.Gold
+                else -> ShadowTone.Green
+            }
             ShadowCard(onClick = open, padding = 14.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MarkTile(Mark.Money, 34.dp)
@@ -312,8 +330,8 @@ private fun ledgerNetLabel(amount: BigDecimal) = if (amount.signum() < 0) "净�
                 }
                 DataCaption(caption)
                 Text(budgetRemainingLabel(remaining, currency), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
-                    color = alert ?: mark.ink)
-                ValueBar(fraction, mark, alert)
+                    color = tone.ink)
+                ValueBar(fraction, color = tone.accent)
             }
         }
         LifeFinanceSection.Cards -> ValueEntry(title, "剩余 ${row.getInt("remaining_units")} ${row.getString("unit_label")}",

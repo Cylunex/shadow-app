@@ -11,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
@@ -144,13 +145,15 @@ class BotScreenTest {
             app.deviceSync.recordScale(session.accountId, "91.1", "XMTZC05HM", 1000, subjectId = "previous-subject")
             val health = com.shadow.app.life.HomeHealthPreferences(app, session)
             health.update("steps", health.read(), true, com.shadow.app.life.HomeHealthRange(8000.0, null, "步", "自定目标"))
+            health.update("weight", health.read(), true, com.shadow.app.life.HomeHealthRange(60.0, 65.0, "kg", "自定参考"))
             val vm = model()
             compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value.copy(bot = bot), vm) } }
             compose.waitUntil(10_000) { compose.onAllNodesWithText("5,214 步").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("小米体脂秤").assertIsDisplayed()
-            compose.onNodeWithText("上次称重 · 91.1 kg").assertDoesNotExist()
-            app.deviceSync.recordScale(session.accountId, "63.2", "XMTZC05HM", 2000, subjectId = session.subjectId)
-            compose.waitUntil(5000) { compose.onAllNodesWithText("上次称重 · 63.2 kg").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("91.1 kg", substring = true).assertDoesNotExist()
+            app.deviceSync.recordScale(session.accountId, "63.2", "XMTZC05HM", now - 60_000, subjectId = session.subjectId)
+            compose.waitUntil(5000) { compose.onAllNodesWithText("63.2 kg").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("正常").assertIsDisplayed()
             for ((label, name) in listOf("浅色" to "light", "深色" to "dark")) {
                 compose.onNodeWithText("我的").performClick()
                 compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
@@ -158,9 +161,10 @@ class BotScreenTest {
                 compose.onNodeWithText("概览").performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("5,214 步").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("65%").assertIsDisplayed()
-                val shortcuts = compose.onNodeWithText("全部").getUnclippedBoundsInRoot()
-                val scale = compose.onNodeWithText("称重").getUnclippedBoundsInRoot()
-                assertTrue("称重入口应在常用入口下方", scale.top >= shortcuts.bottom)
+                compose.onNodeWithText("未达目标").assertIsDisplayed()
+                val steps = compose.onNodeWithText("今日步数").getUnclippedBoundsInRoot()
+                val scale = compose.onNodeWithText("开始称重").getUnclippedBoundsInRoot()
+                assertTrue("称重入口应优先显示在步数上方", scale.bottom <= steps.top)
                 compose.onNodeWithText("Losna").assertDoesNotExist()
                 val metricCard = compose.onNodeWithText("今日净支出").getUnclippedBoundsInRoot()
                 compose.onNodeWithText("暂无估值 · 打开投资").assertIsDisplayed()
@@ -172,10 +176,12 @@ class BotScreenTest {
             device.grantPermissions(android.Manifest.permission.BLUETOOTH_SCAN, android.Manifest.permission.BLUETOOTH_CONNECT)
             val activity = org.robolectric.Shadows.shadowOf(compose.activity)
             compose.onNodeWithContentDescription("快速新增").performClick()
-            compose.onNodeWithText("记收支").performClick()
+            compose.onAllNodesWithText("记收支").onLast().performClick()
+            compose.waitUntil(5_000) { activity.peekNextStartedActivity() != null }
             assertEquals(com.shadow.app.life.LifeMoneyEntryActivity::class.java.name, activity.nextStartedActivity.component?.className)
             compose.onNodeWithContentDescription("快速新增").performClick()
-            compose.onNodeWithText("记体重").performClick()
+            compose.onAllNodesWithText("记体重").onLast().performClick()
+            compose.waitUntil(5_000) { activity.peekNextStartedActivity() != null }
             val weight = activity.nextStartedActivity
             assertEquals(com.shadow.app.life.LifeDailyEntryActivity::class.java.name, weight.component?.className)
             assertEquals("weight", weight.getStringExtra("metric"))
@@ -184,7 +190,7 @@ class BotScreenTest {
             assertEquals(com.shadow.app.life.DeviceSettingsActivity::class.java.name, scaleDetails.component?.className)
             assertFalse(scaleDetails.getBooleanExtra("start_scan", true))
             assertNull(device.nextStartedService)
-            compose.onNodeWithText("称重").performClick()
+            compose.onNodeWithText("开始称重").performClick()
             val service = requireNotNull(device.nextStartedService)
             assertEquals(com.shadow.life.ScaleScanService::class.java.name, service.component?.className)
             assertEquals(session.subjectId, service.getStringExtra("account_subject"))
@@ -206,26 +212,33 @@ class BotScreenTest {
                 compose.runOnIdle { receiver.get().onStartCommand(cancel, 0, 2) }
                 compose.waitUntil(5_000) { app.deviceSync.current(session.accountId).scaleState == "cancelled" }
                 compose.waitUntil(5_000) { compose.onAllNodesWithText("已取消接收，已保存的读数会继续同步").fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithText("称重").assertIsEnabled()
+                compose.onNodeWithText("开始称重").assertIsEnabled()
             } finally { receiver.destroy() }
             val list = compose.onNode(hasScrollToIndexAction())
-            list.performScrollToNode(hasText("编辑"))
-            compose.onNodeWithText("编辑").performClick()
-            compose.onNodeWithContentDescription("上移今日步数").assertIsNotEnabled()
+            list.performScrollToNode(hasText("编辑首页"))
+            compose.onNodeWithText("编辑首页").performClick()
+            compose.onNodeWithContentDescription("上移称重").assertIsNotEnabled()
             compose.onNodeWithContentDescription("下移投资资产").assertIsNotEnabled()
             compose.onNodeWithContentDescription("下移今日步数").performClick()
+            compose.onNodeWithContentDescription("隐藏投资资产").performClick()
+            compose.onNodeWithContentDescription("添加投资资产").assertExists()
             compose.onNodeWithText("完成").performClick()
             compose.onNodeWithText("我的").performClick()
             compose.onNodeWithText("概览").performClick()
             list.performScrollToIndex(0)
             compose.waitUntil(10_000) { compose.onAllNodesWithText("¥86.5").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("暂无估值 · 打开投资").assertDoesNotExist()
+            val spending = compose.onNodeWithText("今日净支出").getUnclippedBoundsInRoot()
+            assertTrue(spending.left < compose.onNodeWithText("今日步数").getUnclippedBoundsInRoot().left)
             compose.onNodeWithText("¥86.5").assertIsDisplayed().performClick()
             val ledger = org.robolectric.Shadows.shadowOf(compose.activity).nextStartedActivity
             assertEquals(com.shadow.app.life.LifeCollectionsActivity::class.java.name, ledger.component?.className)
             assertEquals(day.toString(), ledger.getStringExtra("ledgerDay"))
-            list.performScrollToNode(hasText("编辑"))
-            compose.onNodeWithText("编辑").performClick()
-            compose.onNodeWithText("生活首页布局").performClick()
+            list.performScrollToNode(hasText("编辑首页"))
+            compose.onNodeWithText("编辑首页").performClick()
+            compose.onNodeWithContentDescription("添加投资资产").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("下移投资资产").assertIsNotEnabled()
+            compose.onNodeWithText("生活首页布局").performScrollTo().performClick()
             val layout = org.robolectric.Shadows.shadowOf(compose.activity).nextStartedActivity
             assertEquals(com.shadow.app.life.LifeWorkspaceActivity::class.java.name, layout.component?.className)
             assertEquals(session.accountId, layout.getStringExtra("com.shadow.app.life.OWNER"))
@@ -249,7 +262,7 @@ class BotScreenTest {
             compose.onNodeWithText("今日概览").assertIsDisplayed()
             compose.onNodeWithText("连接生活账号").assertIsDisplayed()
             compose.onNodeWithText("今日步数").assertDoesNotExist()
-            compose.onNodeWithText("消费").assertIsDisplayed()
+            compose.onNodeWithText("模块").assertIsDisplayed()
             screenshot("overview-" + mode.name.lowercase())
         }
     }
@@ -413,8 +426,8 @@ class BotScreenTest {
         val height = bounds.height.toInt()
         val pixels = IntArray(width * height)
         drawScreen().getPixels(pixels, 0, width, bounds.left.toInt(), bounds.top.toInt(), width, height)
-        assertTrue(pixels.contains(0xFF7EC5B7.toInt()))
-        assertTrue(pixels.contains(0xFF152D29.toInt()))
+        assertTrue(pixels.contains(ShadowTone.Purple.accentFor(dark = true).toArgb()))
+        assertTrue(pixels.contains(ShadowTone.Purple.onAccentFor(dark = true).toArgb()))
         screenshot("chat-dark-320")
         compose.onNodeWithText("好，先从阅读开始。").performTouchInput { longClick() }
         compose.onNodeWithText("复制全文").assertIsDisplayed()

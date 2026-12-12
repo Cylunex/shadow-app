@@ -25,8 +25,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowTone
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
@@ -73,11 +73,12 @@ internal fun sleepRecording(fact:JSONObject):SleepRecording {
 }
 
 private val stageNames=mapOf("awake" to "清醒","rem" to "REM","light" to "浅睡","deep" to "深睡")
-private fun sleepBandColor(label: String, dark: Boolean) = when (label) {
-    "清醒" -> Color(if (dark) 0xFFF5BC7C else 0xFFA85D20)
-    "REM" -> Color(if (dark) 0xFFE0B1EE else 0xFF975DAA)
-    "浅睡" -> Color(if (dark) 0xFFB9BAFF else 0xFF6564B8)
-    else -> Color(if (dark) 0xFF998CE9 else 0xFF5649A4)
+internal fun sleepBandTone(label: String) = when (label) {
+    "清醒" -> ShadowTone.Orange
+    "REM", "快速眼动" -> ShadowTone.Pink
+    "浅睡" -> ShadowTone.Cyan
+    "深睡" -> ShadowTone.Purple
+    else -> ShadowTone.Neutral
 }
 private fun epoch(value:String)=Instant.parse(value).toEpochMilli()
 private fun stamp(value:String,zone:String)=DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.of(zone)).format(Instant.parse(value))
@@ -88,7 +89,7 @@ private fun fraction(value:Long,from:Long,to:Long)=if(to>from)((value-from).toDo
 @Composable internal fun SleepRecordingChart(record:SleepRecording){
   val stages=record.intervals
   if(stages.isEmpty()){
-    record.score?.let{Text("设备睡眠评分  $it / 100",style=MaterialTheme.typography.titleMedium)}
+    record.score?.let{Text("设备睡眠评分  $it / 100",style=MaterialTheme.typography.titleMedium,color=ShadowTone.Purple.ink)}
     return
   }
   val left=minOf(record.start?.let(::epoch)?:Long.MAX_VALUE,epoch(stages.first().start))
@@ -100,14 +101,15 @@ private fun fraction(value:Long,from:Long,to:Long)=if(to>from)((value-from).toDo
   val grid=MaterialTheme.colorScheme.outlineVariant
   val cursor=MaterialTheme.colorScheme.onSurface
   val labels=stageNames.values.toList()
-  val dark = MaterialTheme.colorScheme.surface.luminance() < .4f
+  val colors = labels.associateWith { sleepBandTone(it).ink }
+  val selectedLabel = stageNames.getValue(selectedStage.stage.wireValue)
   RecordingCard{
     Text("整晚睡眠阶段",style=MaterialTheme.typography.titleLarge)
-    record.score?.let{Text("设备睡眠评分  $it / 100",style=MaterialTheme.typography.labelLarge)}
+    record.score?.let{Text("设备睡眠评分  $it / 100",style=MaterialTheme.typography.labelLarge,color=ShadowTone.Purple.ink)}
     Text("${localDateTime(Instant.ofEpochMilli(left).toString(),record.zone)} — ${localDateTime(Instant.ofEpochMilli(right).toString(),record.zone)}",style=MaterialTheme.typography.bodySmall)
     Row(Modifier.fillMaxWidth().height(136.dp),verticalAlignment=Alignment.CenterVertically){
       Column(Modifier.fillMaxHeight().padding(end=8.dp),verticalArrangement=Arrangement.SpaceAround){
-        labels.forEach{Text(it,style=MaterialTheme.typography.labelSmall)}
+        labels.forEach{Text(it,style=MaterialTheme.typography.labelSmall,color=colors.getValue(it))}
       }
       fun selectStage(x: Float, width: Int) {
         val time = left + ((right - left) * (x / width.coerceAtLeast(1)).coerceIn(0f, 1f)).toLong()
@@ -129,7 +131,7 @@ private fun fraction(value:Long,from:Long,to:Long)=if(to>from)((value-from).toDo
         times.forEachIndexed{i,(a,b)->
           val x=fraction(a,left,right)*size.width
           val end=fraction(b,left,right)*size.width
-          val color=sleepBandColor(stageNames.getValue(stages[i].stage.wireValue), dark)
+          val color=colors.getValue(stageNames.getValue(stages[i].stage.wireValue))
           if(i>0&&times[i-1].second==a)drawLine(color,Offset(x,y(i-1)),Offset(x,y(i)),1.5.dp.toPx())
           drawLine(color,Offset(x,y(i)),Offset(end,y(i)),7.dp.toPx())
         }
@@ -138,7 +140,7 @@ private fun fraction(value:Long,from:Long,to:Long)=if(to>from)((value-from).toDo
       }
     }
     SampleSelector(index,stages.size,{selected=it},
-      "${stageNames[selectedStage.stage.wireValue]}  ${stamp(selectedStage.start,record.zone)}–${stamp(selectedStage.end,record.zone)}","时段")
+      "$selectedLabel  ${stamp(selectedStage.start,record.zone)}–${stamp(selectedStage.end,record.zone)}","时段",colors.getValue(selectedLabel))
   }
 }
 
@@ -196,7 +198,11 @@ private fun routePlot(record:WorkoutRecording):List<SessionPoint>{
       if (route) (point - offset).getDistanceSquared() else kotlin.math.abs(point.x - offset.x)
     }
   }
-  val color=MaterialTheme.colorScheme.primary
+  val color=when (view) {
+    WorkoutView.Route -> ShadowTone.Green.ink
+    WorkoutView.Heart -> ShadowTone.Pink.ink
+    WorkoutView.Speed -> ShadowTone.Blue.ink
+  }
   val grid=MaterialTheme.colorScheme.outlineVariant
   val unit=if(view==WorkoutView.Heart)"次/分" else "km/h"
   RecordingCard{
@@ -205,7 +211,7 @@ private fun routePlot(record:WorkoutRecording):List<SessionPoint>{
       views.forEach{option->ShadowFilterChip(view==option,{choice=option.name},{Text(option.title)})}
     }
     val subtitle=if(route)"GPS 轨迹 · 北向上" else "${chartNumber(bounds[2])}–${chartNumber(bounds[3])} $unit"
-    Text(subtitle,style=MaterialTheme.typography.labelMedium)
+    Text(subtitle,style=MaterialTheme.typography.labelMedium,color=color)
     Canvas(Modifier.fillMaxWidth().height(170.dp).semantics { contentDescription = subtitle }
       .pointerInput(points, route) {
         detectTapGestures { select(it, size.width.toFloat(), size.height.toFloat(), 9.dp.toPx()) }
@@ -229,16 +235,17 @@ private fun routePlot(record:WorkoutRecording):List<SessionPoint>{
         drawCircle(color,1.5.dp.toPx(),pos)
       }
       val pos=position(current)
-      if(!route)drawLine(color.copy(alpha=.4f),Offset(pos.x,pad),Offset(pos.x,size.height-pad))
+      if(!route)drawLine(grid,Offset(pos.x,pad),Offset(pos.x,size.height-pad))
       drawCircle(color,5.dp.toPx(),pos)
     }
     val value=if(route)"轨迹点" else "${chartNumber(current.y)} $unit"
-    SampleSelector(index,points.size,{picked=it},"${stamp(Instant.ofEpochMilli(current.at).toString(),record.zone)} · $value","采样点")
+    SampleSelector(index,points.size,{picked=it},"${stamp(Instant.ofEpochMilli(current.at).toString(),record.zone)} · $value","采样点",color)
   }
 }
 
-@Composable private fun SampleSelector(index:Int,count:Int,onSelect:(Int)->Unit,label:String,kind:String){
-  Text(label,style=MaterialTheme.typography.titleMedium)
+@Composable private fun SampleSelector(index:Int,count:Int,onSelect:(Int)->Unit,label:String,kind:String,color:Color){
+  Text(label,style=MaterialTheme.typography.titleMedium,color=color)
   if(count>1)Slider(value=index.toFloat(),onValueChange={onSelect(it.roundToInt().coerceIn(0,count-1))},
+    colors=SliderDefaults.colors(thumbColor=color,activeTrackColor=color),
     valueRange=0f..(count-1).toFloat(),modifier=Modifier.fillMaxWidth().semantics{contentDescription="查看$kind"})
 }

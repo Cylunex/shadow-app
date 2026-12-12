@@ -89,7 +89,7 @@ internal fun travelItinerary(data: TravelData): List<ItineraryEvent> = buildList
         val timeColumn = (64.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale).coerceIn(64.dp, 88.dp)
         Column(Modifier.width(timeColumn), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             time?.let { Text(it, style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum")) }
-            Surface(color = mark.wash, contentColor = mark.ink, shape = MaterialTheme.shapes.small) {
+            Surface(color = mark.accent, contentColor = mark.onAccent, shape = MaterialTheme.shapes.small) {
                 Text(category, Modifier.padding(horizontal = 7.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium)
             }
         }
@@ -110,6 +110,7 @@ internal val itineraryTime: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:
     ShadowCard(padding = 14.dp) {
         Text("已备好 $packed · 待准备 $needed · 跳过 $skipped", style = MaterialTheme.typography.titleSmall)
         if (packed + needed > 0) LinearProgressIndicator(progress = { packed.toFloat() / (packed + needed) }, modifier = Modifier.fillMaxWidth(),
-            color = Mark.Travel.ink, trackColor = Mark.Travel.wash, drawStopIndicator = {})
+            color = if (needed == 0) Mark.Health.accent else Mark.Travel.accent,
+            trackColor = MaterialTheme.colorScheme.outlineVariant, drawStopIndicator = {})
     }
 }

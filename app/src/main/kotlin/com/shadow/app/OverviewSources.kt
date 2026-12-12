@@ -227,13 +227,13 @@ internal data class OverviewRow(
     }
 }
 
-@Composable internal fun InvestmentOverview(query: String, vm: BotViewModel, refresh: Boolean = true, revision: Int = 0) {
+@Composable internal fun InvestmentOverview(query: String, vm: BotViewModel, refresh: Boolean = true, revision: Int = 0, module: ShadowModule? = null) {
     val context = LocalContext.current
     val store = remember(context) { SecureStateStore(context) }
     val identityRevision by FoliantClient.identityChanges.collectAsState()
     val ledgerRevision by FoliantClient.ledgerRevision.collectAsState()
     val source = identityRevision to ledgerRevision
-    SourceRows(query, store to source, "投资", if (query.isEmpty()) "暂无成交记录" else "没有匹配的持仓或成交", retained = if (query.isEmpty()) vm.directTradeSummary(source) else null,
+    SourceRows(query, store to source, "投资", if (query.isEmpty()) "暂无成交记录" else "没有匹配的持仓或成交", retained = if (query.isEmpty() && module == null) vm.directTradeSummary(source) else null,
         scope = if (query.isEmpty()) vm.viewModelScope else null, refresh = refresh, revision = revision, inset = query.isEmpty(), render = { row: OverviewRow ->
         if (query.isEmpty() && !row.actionOnly) ShadowRow(Mark.Investment, row.title, listOf(row.subtitle, row.fields.first().second)
             .filter(String::isNotBlank).joinToString(" · "),
@@ -242,7 +242,7 @@ internal data class OverviewRow(
     }) {
         val (generation, scope) = FoliantClient.activeGrant(context)
             ?: throw OverviewAuthorization("登录 Shadow 后可查看投资账本。")
-        val origin = if (query.isEmpty()) Destination.Ecosystem else Destination.OverviewSearch
+        val origin = if (module != null) Destination.Module(module) else if (query.isEmpty()) Destination.Ecosystem else Destination.OverviewSearch
         fun more(title: String, section: String) = OverviewRow(title, "", actionOnly = true) {
             vm.navigate(Destination.InvestmentSearch(section, query, scope, origin))
         }
@@ -307,6 +307,7 @@ internal data class OverviewRow(
 @Composable internal fun OverviewSearchScreen(state: ScreenState, vm: BotViewModel) {
     var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val query = input.trim()
+    val launcher = moduleLauncher(state, vm) {}
     val stateOfList = key(query) { androidx.compose.foundation.lazy.rememberLazyListState() }
     Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp)) {
         ShadowSearchBar(input, { input = it.take(120) }, "搜索记录或事项", autofocus = input.isEmpty())
@@ -314,8 +315,9 @@ internal data class OverviewRow(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (query.isEmpty()) item {
-                ShadowEmptyState(Mark.Overview, "搜索本地笔记、生活记录、投资和助手事项。")
+                ShadowEmptyState(Mark.Overview, "搜索功能、模块、本地笔记、生活记录、投资和助手事项。")
             } else {
+                item { FunctionResults(query, launcher, vm::navigate) }
                 item { LocalLibraryOverview(query, vm) }
                 item { ShadowCard { Text("生活记录", style = MaterialTheme.typography.titleLarge)
                     LocalLifeOverview(query, vm, state, refresh = false) { DataCaption("连接生活账号后可搜索") } } }

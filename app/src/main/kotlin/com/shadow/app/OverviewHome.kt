@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material3.*
@@ -33,16 +34,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import kotlin.math.roundToInt
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
@@ -60,12 +62,12 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
 
-private data class Shortcut(val title: String, val mark: Mark, val open: () -> Unit)
+internal data class Shortcut(val title: String, val mark: Mark, val open: () -> Unit)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun OverviewHome(
     state: ScreenState, vm: BotViewModel, directory: ProjectDirectory?,
-    life: EcosystemProject?, foliant: EcosystemProject?, unavailable: String, startSearch: () -> Unit,
+    life: EcosystemProject?, foliant: EcosystemProject?, startSearch: () -> Unit, launcher: ModuleLauncher,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as? ShadowApp
@@ -82,16 +84,17 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
     var recentRefresh by remember { mutableIntStateOf(0) }
     var pullPending by remember { mutableStateOf(false) }
     val ownerResult by activeOverviewOwner(app, resumed, retry)
-    val overview = overviewReadings(app, ownerResult, day, resumed, retry)
-    val readings = overview.values
     val owner = ownerResult?.result?.getOrNull()
     val launch = rememberLifeIntentLauncher(vm, state)
     val workspace = rememberLifeLauncher(vm, state)
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
     val prefs = remember(context) { context.getSharedPreferences("shadow_overview_layout", Context.MODE_PRIVATE) }
-    var order by remember(prefs) { mutableStateOf(indicatorOrder(prefs.getString("order", null))) }
+    var order by remember(prefs) {
+        mutableStateOf(indicatorOrder(prefs.getString("visible", null), prefs.getString("order", null)))
+    }
     val availableIndicators = if (owner == null) order.filter { it == Indicator.Portfolio } else order
-    val hero = availableIndicators.first()
+    val overview = overviewReadings(app, ownerResult, day, resumed, retry, availableIndicators.toSet())
+    val readings = overview.values
     fun openLife(route: (ProductSession) -> Intent) {
         if (owner == null) workspace(LifeWorkspacePage.Today) else launch(route(owner))
     }
@@ -99,31 +102,18 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
         if (FoliantClient.configured || foliant == null) vm.navigate(Destination.Investments)
         else vm.navigate(Destination.Project(foliant.id))
     }
-    val money = Shortcut("消费", Mark.Money) { openLife { LifeFinanceActivity.intent(context, it) } }
-    val health = Shortcut("健康", Mark.Health) { openLife { LifeHealthInsightsActivity.intent(context, it, "activity", day) } }
-    val portfolio = Shortcut("投资", Mark.Investment, ::investments)
-    val quickActions = listOf(
-        Shortcut("记收支", Mark.Money) { openLife { LifeMoneyEntryActivity.intent(context, it, day) } },
-        Shortcut("记一餐", Mark.Meal) { openLife { LifeMealItemsActivity.intent(context, it.accountId, it.subjectId, it.generation, day) } },
-        Shortcut("记体重", Mark.Health) { openLife { LifeDailyEntryActivity.weightIntent(context, it, day) } },
-        Shortcut("记笔记", Mark.Library, vm::newLocalNote),
-    )
+    val shortcuts = launcher.shortcuts(launcher.pins)
+    val quickActions = launcher.shortcuts(quickKeys)
     fun openCard(kind: Indicator) = when (kind) {
-        Indicator.Steps -> health.open()
+        Indicator.Scale -> openLife { DeviceSettingsActivity.measurementIntent(context, it, startScan = false) }
+        Indicator.Steps -> openLife { LifeHealthInsightsActivity.intent(context, it, "activity", day) }
         Indicator.Spending -> openLife { LifeCollectionsActivity.ledgerIntent(context, it, LedgerFilter(java.time.YearMonth.from(day), day = day)) }
         Indicator.Portfolio -> investments()
+        Indicator.Meals -> workspace(LifeWorkspacePage.Meals)
+        Indicator.Sleep -> openLife { LifeHealthInsightsActivity.intent(context, it, "sleep", day) }
+        Indicator.Week -> openLife { LifeReviewActivity.intent(context, it, LifeReviewSection.Weekly, date = day) }
     }
-    val all = listOf(money, health, portfolio,
-        Shortcut("生活首页", Mark.Life) { workspace(LifeWorkspacePage.Today) },
-        Shortcut("饮食", Mark.Meal) { workspace(LifeWorkspacePage.Meals) },
-        Shortcut("训练", Mark.Health) { openLife { LifeTrainingActivity.intent(context, it, date = day) } },
-        Shortcut("出行", Mark.Travel) { openLife { LifeTravelActivity.intent(context, it) } },
-        Shortcut("快记", Mark.Quick) { sheet = "quick" },
-        Shortcut("资料库", Mark.Library) { vm.navigate(Destination.Library) },
-        Shortcut("体重趋势", Mark.Health) { workspace(LifeWorkspacePage.Weight) },
-        Shortcut("生活功能目录", Mark.More) { openLife { LifeFeatureDirectoryActivity.intent(context, it, day) } })
     val largeType = LocalDensity.current.fontScale > 1.3f
-    val secondary = availableIndicators.filterNot { it == hero }
     val showLifeRecords = owner != null || life?.preview != null
     val showInvestmentRecords = FoliantClient.configured || foliant?.preview != null
     val overviewItems: LazyListScope.() -> Unit = {
@@ -134,8 +124,13 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                     DataCaption(day.format(DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.CHINA)))
                 }
                 IconButton(onClick = startSearch) { Icon(Icons.Outlined.Search, "搜索记录或事项") }
-                IconButton(onClick = { sheet = "quick" }) {
-                    Icon(Icons.Outlined.Add, "快速新增", tint = MaterialTheme.colorScheme.primary)
+                Button(onClick = launcher.pick, shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.onSurface,
+                        contentColor = MaterialTheme.colorScheme.surface)) {
+                    MarkIcon(Mark.More, Modifier.size(18.dp), LocalContentColor.current)
+                    Spacer(Modifier.width(6.dp))
+                    Text("模块")
                 }
             }
         }
@@ -145,11 +140,24 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                 ShadowRow(Mark.Life, "连接生活账号", "查看饮食、健康和日常收支", open = { workspace(LifeWorkspacePage.Today) })
             }
         }
-        item(key = "lead") { IndicatorCard(hero, readings[hero], true, { retry++ }) { openCard(hero) } }
-        item(key = "services") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("常用", style = MaterialTheme.typography.titleLarge)
-                ShortcutGrid(listOf(money, health, portfolio, Shortcut("全部", Mark.More) { sheet = "services" }))
+        for (row in indicatorRows(availableIndicators)) {
+            item(key = row.joinToString("-") { it.name }) {
+                if (row.singleOrNull() == Indicator.Scale) {
+                    if (app != null && owner != null) InlineScaleCard(app,
+                        DeviceOwner(owner.accountId, owner.generation, owner.subjectId), featured = true)
+                } else BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (row.size == 2 && maxWidth >= 280.dp && !largeType) {
+                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            row.forEach { kind ->
+                                IndicatorTile(kind, readings[kind], Modifier.weight(1f).fillMaxHeight(), { retry++ }) { openCard(kind) }
+                            }
+                        }
+                    } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        row.forEach { kind ->
+                            IndicatorTile(kind, readings[kind], Modifier, { retry++ }, wide = true) { openCard(kind) }
+                        }
+                    }
+                }
             }
         }
         if (!state.connecting && (state.bot.offline || ownerResult != null && owner == null)) item(key = "local-tools") {
@@ -159,23 +167,18 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                     open = { vm.navigate(Destination.Library) })
             }
         }
-        if (app != null && owner != null) item(key = "scale") {
-            InlineScaleCard(app, DeviceOwner(owner.accountId, owner.generation, owner.subjectId))
-        }
-        if (owner != null) item(key = "cards") { SectionTitle("我的卡片", "编辑") { sheet = "cards" } }
-        secondary.chunked(2).forEach { pair ->
-            item(key = pair.joinToString { it.name }) {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    if (pair.size == 2 && maxWidth >= 320.dp && !largeType) {
-                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            pair.forEach { kind ->
-                                IndicatorTile(kind, readings[kind], Modifier.weight(1f).fillMaxHeight(), { retry++ }) { openCard(kind) }
-                            }
-                        }
-                    } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        pair.forEach { kind -> IndicatorCard(kind, readings[kind], false, { retry++ }) { openCard(kind) } }
+        item(key = "services") {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("快捷操作", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    TextButton(onClick = { sheet = "quick" }) {
+                        Icon(Icons.Outlined.Add, "快速新增", Modifier.size(18.dp))
+                        Text("快记")
                     }
+                    TextButton(onClick = { sheet = "cards" }) { Text("编辑首页") }
                 }
+                if (shortcuts.isEmpty()) OutlinedButton(onClick = startSearch) { Text("查找并固定常用功能") }
+                else ShortcutGrid(shortcuts)
             }
         }
         if (showLifeRecords || showInvestmentRecords) item(key = "recent") {
@@ -219,27 +222,40 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
             if (sheet == "quick") {
                 SectionTitle("快速新增", "关闭") { sheet = null }
                 ShortcutGrid(quickActions.map { action -> action.copy(open = { sheet = null; action.open() }) })
-            } else if (sheet == "services") {
-                Text("全部入口", style = MaterialTheme.typography.headlineMedium)
-                ShortcutGrid(all.map { entry -> entry.copy(open = { sheet = null; entry.open() }) })
-                if (life != null) ShadowRow(Mark.Life, "项目记录与对话", "Life", open = { sheet = null; vm.navigate(Destination.Project(life.id)) })
-                if (!FoliantClient.configured && foliant == null) DataCaption(if (directory == null) unavailable else "当前连接未开放投资记录。")
             } else {
-                SectionTitle("卡片顺序", "完成") { sheet = null }
-                DataCaption("排序首项显示在页首。")
+                SectionTitle("首页卡片", "完成") { sheet = null }
+                fun update(next: List<Indicator>) {
+                    order = next
+                    prefs.edit { putString("visible", next.joinToString(",") { it.name }) }
+                }
                 order.forEachIndexed { index, kind ->
                     if (index > 0) ShadowRowDivider()
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { ShadowRow(kind.mark, kind.label) }
-                        fun move(to: Int) {
-                            order = order.toMutableList().apply { add(to, removeAt(index)) }
-                            prefs.edit { putString("order", order.joinToString(",") { it.name }) }
-                        }
+                        MarkIcon(kind.mark, Modifier.size(20.dp))
+                        Text(kind.label, Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.titleMedium)
+                        fun move(to: Int) = update(order.toMutableList().apply { add(to, removeAt(index)) })
                         IconButton(onClick = { move(index - 1) }, enabled = index > 0) {
                             Icon(Icons.Outlined.KeyboardArrowUp, "上移" + kind.label)
                         }
                         IconButton(onClick = { move(index + 1) }, enabled = index < order.lastIndex) {
                             Icon(Icons.Outlined.KeyboardArrowDown, "下移" + kind.label)
+                        }
+                        IconButton(onClick = { update(order - kind) }) {
+                            Icon(Icons.Outlined.Close, "隐藏" + kind.label)
+                        }
+                    }
+                }
+                val hidden = Indicator.entries - order.toSet()
+                if (hidden.isNotEmpty()) {
+                    Text("更多卡片", style = MaterialTheme.typography.titleMedium)
+                    hidden.forEach { kind ->
+                        Row(Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Button,
+                            onClickLabel = "添加" + kind.label, onClick = { update(order + kind) }).heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            MarkIcon(kind.mark, Modifier.size(20.dp))
+                            Text(kind.label, Modifier.weight(1f).padding(start = 10.dp))
+                            Icon(Icons.Outlined.Add, "添加" + kind.label, Modifier.padding(horizontal = 12.dp),
+                                tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
@@ -255,9 +271,13 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
     }
 }
 
-@Composable private fun ShortcutGrid(entries: List<Shortcut>) {
+@Composable internal fun ShortcutGrid(entries: List<Shortcut>) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = if (maxWidth < 295.dp && LocalDensity.current.fontScale > 1.3f) 2 else 4
+        val columns = when {
+            LocalDensity.current.fontScale > 1.5f || maxWidth < 260.dp -> 2
+            LocalDensity.current.fontScale > 1.2f -> 3
+            else -> 4
+        }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             entries.chunked(columns).forEach { row ->
                 Row(Modifier.fillMaxWidth()) {
@@ -265,7 +285,10 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                         Column(Modifier.weight(1f).clip(MaterialTheme.shapes.medium)
                             .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = entry.open).padding(vertical = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            MarkTile(entry.mark, 50.dp)
+                            Box(Modifier.size(46.dp).background(entry.mark.accent, MaterialTheme.shapes.medium),
+                                contentAlignment = Alignment.Center) {
+                                MarkIcon(entry.mark, Modifier.size(24.dp), entry.mark.onAccent)
+                            }
                             Text(entry.title, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
                         }
                     }
@@ -294,84 +317,62 @@ private fun Reading.tileNote(kind: Indicator): String =
         "${note.ifBlank { "暂无估值" }} · 打开投资"
     } else note
 
-@Composable private fun IndicatorTile(kind: Indicator, reading: Reading?, modifier: Modifier, retry: () -> Unit, open: () -> Unit) {
-    ShadowCard(modifier, onClick = open, padding = 0.dp) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+@Composable private fun IndicatorTile(
+    kind: Indicator, reading: Reading?, modifier: Modifier, retry: () -> Unit, wide: Boolean = false, open: () -> Unit,
+) {
+    val ink = reading?.health?.ink ?: kind.mark.ink
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    ShadowCard(modifier, padding = 0.dp, onClick = {
+        if (kind == Indicator.Steps && reading?.goalProgress != null) {
+            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick)
+        }
+        open()
+    }) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                MarkIcon(kind.mark, Modifier.size(17.dp))
-                Text(reading?.label ?: kind.label, style = MaterialTheme.typography.labelLarge)
+                MarkIcon(kind.mark, Modifier.size(18.dp), ink)
+                Text(reading?.label ?: kind.label, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                if (wide) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (reading == null) ReadingSkeleton() else {
-                if (reading.value.isNotBlank()) Text(reading.displayValue(), color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum", letterSpacing = (-.6).sp),
-                    autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(15.sp, 24.sp), maxLines = 1)
+                if (reading.value.isNotBlank()) {
+                    AnimatedContent(reading.displayValue(), transitionSpec = {
+                        (slideInVertically(tween(150)) { it / 4 } + fadeIn(tween(150))) togetherWith
+                            (slideOutVertically(tween(150)) { -it / 4 } + fadeOut(tween(150)))
+                    }, label = "概览读数") { display ->
+                        Text(buildAnnotatedString {
+                            if (reading.unit.isNotBlank() && display.endsWith(" " + reading.unit)) {
+                                append(display.removeSuffix(" " + reading.unit))
+                                withStyle(SpanStyle(fontSize = 14.sp)) { append(" " + reading.unit) }
+                            } else append(display)
+                        }, color = ink, style = MaterialTheme.typography.headlineMedium.copy(
+                            fontFeatureSettings = "tnum", fontWeight = FontWeight.Bold, letterSpacing = (-.6).sp),
+                            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(15.sp, 27.sp),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                reading.goalProgress?.let { progress ->
+                    val animated by androidx.compose.animation.core.animateFloatAsState(progress, tween(240), label = "目标进度")
+                    LinearProgressIndicator(progress = { animated }, modifier = Modifier.fillMaxWidth().height(6.dp),
+                        color = reading.health?.accent ?: kind.mark.accent, trackColor = kind.mark.wash)
+                }
+                if (reading.health != null || reading.goalProgress != null) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        reading.health?.let {
+                            Text(it.label, Modifier.weight(1f), color = ink, style = MaterialTheme.typography.labelMedium)
+                        }
+                        reading.goalProgress?.let {
+                            Text("${(it * 100).roundToInt()}%", color = ink, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
                 val note = reading.tileNote(kind)
                 if (note.isNotBlank()) DataCaption(note)
                 if (reading.failed) TextButton(onClick = retry) { Text("重试") }
                 LifeOfflineLabel(reading.cachedAt)
             }
-        }
-    }
-}
-
-@Composable internal fun IndicatorCard(kind: Indicator, reading: Reading?, lead: Boolean, retry: () -> Unit, open: () -> Unit) {
-    val ink = kind.mark.ink
-    val colors = MaterialTheme.colorScheme
-    if (!lead) {
-        ShadowCard(onClick = open, padding = 14.dp) {
-            ShadowRow(kind.mark, reading?.label ?: kind.label, reading?.tileNote(kind).orEmpty(), reading?.displayValue().orEmpty())
-            if (reading == null) ReadingSkeleton()
-            if (reading?.failed == true) TextButton(onClick = retry) { Text("重试") }
-            LifeOfflineLabel(reading?.cachedAt)
-        }
-        return
-    }
-    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    ShadowCard(onClick = {
-        if (kind == Indicator.Steps && reading?.goalProgress != null) {
-            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick)
-        }
-        open()
-    }, padding = 0.dp, highlight = kind.mark.takeUnless { reading?.value.isNullOrBlank() }) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MarkIcon(kind.mark, Modifier.size(18.dp))
-                    Text(reading?.label ?: kind.label, style = MaterialTheme.typography.labelLarge, color = ink)
-                }
-                if (reading == null) ReadingSkeleton()
-                else if (reading.value.isNotBlank()) {
-                    AnimatedContent(reading.displayValue(), transitionSpec = {
-                        (slideInVertically(tween(150)) { it / 4 } + fadeIn(tween(150))) togetherWith
-                            (slideOutVertically(tween(150)) { -it / 4 } + fadeOut(tween(150)))
-                    }, label = "概览读数") { display ->
-                        val amount = display.substringBefore(' ')
-                        Text(buildAnnotatedString {
-                            append(amountWithFraction(amount))
-                            if (' ' in display) withStyle(SpanStyle(fontSize = 14.sp, color = colors.onSurfaceVariant)) {
-                                append(" " + display.substringAfter(' '))
-                            }
-                        }, color = colors.onSurface, style = MaterialTheme.typography.displaySmall,
-                            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(17.sp, 38.sp),
-                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    }
-                }
-                if (!reading?.note.isNullOrBlank()) DataCaption(reading!!.note)
-                if (reading != null && reading.value.isEmpty() && !reading.failed) Text(when (kind) {
-                    Indicator.Portfolio -> "打开投资"
-                    else -> "打开生活"
-                }, style = MaterialTheme.typography.labelLarge, color = ink)
-                if (reading?.failed == true) TextButton(onClick = retry) { Text("重试") }
-                LifeOfflineLabel(reading?.cachedAt)
-            }
-            val progress = reading?.goalProgress
-            if (progress != null) Box(contentAlignment = Alignment.Center) {
-                val animated by androidx.compose.animation.core.animateFloatAsState(progress, tween(240), label = "目标进度")
-                val progressInk = if (progress >= 1f) colors.tertiary else ink
-                CircularProgressIndicator(progress = { animated }, modifier = Modifier.size(with(LocalDensity.current) { 58.sp.toDp() }.coerceIn(68.dp, 104.dp)),
-                    color = progressInk, trackColor = kind.mark.wash, strokeWidth = 7.dp, strokeCap = StrokeCap.Round)
-                Text("${(progress * 100).roundToInt()}%", color = progressInk, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
-            } else Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ink)
         }
     }
 }

@@ -1,0 +1,195 @@
+package com.shadow.app
+
+import android.content.Context
+import com.shadow.app.life.*
+
+/** Stable names are used for restoring navigation. Tab contents reference the native directory keys. */
+enum class ShadowModule(val title: String, val subtitle: String) {
+    Money("账本", "流水 · 预算"), Health("健康", "睡眠 · 训练"), Food("饮食", "餐食 · 厨房"),
+    Investment("投资", "持仓 · 成交"), Travel("出行", "行程 · 地图"), Library("资料", "笔记 · 站点"),
+    Daily("日常", "计划 · 物品"), Capture("采集", "录音 · 订单"), Assistant("助手", "事项 · 记忆");
+
+    internal val mark get() = when (this) {
+        Money -> Mark.Money
+        Health -> Mark.Health
+        Food -> Mark.Meal
+        Investment -> Mark.Investment
+        Travel -> Mark.Travel
+        Library -> Mark.Library
+        Daily -> Mark.Calendar
+        Capture -> Mark.Microphone
+        Assistant -> Mark.Assistant
+    }
+}
+
+internal data class ModuleTab(val title: String, val mark: Mark, val keys: List<String>)
+internal data class ModuleLayout(val shortcuts: List<String>, val tabs: List<ModuleTab>) {
+    val primary get() = tabs.first().keys.first()
+}
+private fun tab(title: String, mark: Mark, keys: String) = ModuleTab(title, mark, keys.split(" "))
+private fun layout(shortcuts: String, vararg tabs: ModuleTab) = ModuleLayout(shortcuts.split(" "), tabs.toList())
+
+internal val moduleLayouts = mapOf(
+    ShadowModule.Money to layout("import after finance/Prices finance/Foreign",
+        tab("概况", Mark.Overview, "cash import import-rules personal/3/4"),
+        tab("流水", Mark.List, "browse/Money entry/Purchase entry/Refund after finance/Foreign personal/3/0 personal/3/1 personal/3/2"),
+        tab("规划", Mark.Calendar, "finance/Overview finance/Budgets finance/Recurring finance/Occurrences finance/Wishes finance/Cards finance/Consumables"),
+        tab("统计", Mark.Investment, "finance/Stats finance/Prices personal/3/3")),
+    ShadowModule.Health to layout("insights/sleep weight training devices",
+        tab("今日", Mark.Health, "weigh entry/Measurement insights/activity devices scale metric-settings"),
+        tab("趋势", Mark.Investment, "weight insights/body insights/sleep review/Wellness browse/Health"),
+        tab("训练", Mark.Life, "training entry/Workout review/Evening personal/0/0 personal/0/1 personal/0/2 personal/0/3 personal/0/4 personal/0/5"),
+        tab("档案", Mark.Document, "insights/labs review/Labs review/Episodes review/Recovery review/Private personal/5/0 personal/5/1 personal/5/2 personal/5/3 personal/6/0 personal/6/1")),
+    ShadowModule.Food to layout("meal-templates kitchen/plans kitchen/lists dining/menu",
+        tab("餐食", Mark.Meal, "meal meals meal-templates"),
+        tab("营养", Mark.Health, "insights/diet dining/prefs review/Wellness"),
+        tab("厨房", Mark.List, "kitchen/plans kitchen/lists kitchen/lots kitchen/recipes"),
+        tab("菜品", Mark.Life, "dining/menu dining/stats personal/9/0 personal/9/1 personal/9/2")),
+    ShadowModule.Investment to layout("invest/stocks invest/funds invest/plans invest/trades",
+        tab("组合", Mark.Investment, "invest/overview invest/snapshots invest/cash invest/market"),
+        tab("持仓", Mark.List, "invest/stocks invest/intraday invest/market"),
+        tab("基金", Mark.Money, "invest/funds invest/plans"),
+        tab("成交", Mark.Exchange, "invest/trades invest/cash")),
+    ShadowModule.Travel to layout("travel map entry/Visit personal/2/2",
+        tab("行程", Mark.Calendar, "entry/Trip travel browse/Travel personal/2/0"),
+        tab("地图", Mark.Travel, "map entry/Visit"),
+        tab("票据", Mark.Document, "personal/2/3 personal/2/4"),
+        tab("旅记", Mark.Quick, "personal/2/1 personal/2/2")),
+    ShadowModule.Library to layout("notes sites entry/Library personal/1/0",
+        tab("资料库", Mark.Library, "note/new notes browse/Library entry/Library"),
+        tab("筛选", Mark.List, "personal/1/0 personal/1/1 personal/1/2"),
+        tab("站点", Mark.More, "sites")),
+    ShadowModule.Daily to layout("timeline inbox new/Plans new/Items",
+        tab("今天", Mark.Overview, "today timeline inbox browse/Search directory features"),
+        tab("计划", Mark.Calendar, "browse/Plans new/Plans review/Weekly review/Intervals"),
+        tab("物品", Mark.Archive, "browse/Items new/Items personal/4/0 personal/4/1 personal/4/2 personal/4/3"),
+        tab("复盘", Mark.Clock, "review/Reviews review/Weekly review/Wellness")),
+    ShadowModule.Capture to layout("capture/activities capture/orders capture/search capture/sources",
+        tab("记录", Mark.Microphone, "capture/recordings capture/activities capture/search personal/7/0 personal/7/1 personal/7/2"),
+        tab("订单", Mark.List, "capture/orders capture/originals"),
+        tab("回顾", Mark.Clock, "capture/reviews capture/archive personal/8/0 personal/8/1"),
+        tab("来源", Mark.Settings, "capture/sources devices")),
+    ShadowModule.Assistant to layout("work memory commitments roles",
+        tab("对话", Mark.Assistant, "chat roles assistant/threads"),
+        tab("事项", Mark.List, "work commitments browser assistant/tasks"),
+        tab("记忆", Mark.Library, "memory growth assistant/intentions assistant/learning"),
+        tab("伙伴", Mark.Profile, "roles persona settings")),
+)
+
+internal data class ModuleFeature(
+    val key: String, val title: String, val mark: Mark, val words: String = "", val life: LifeFeature? = null,
+) {
+    val module get() = moduleLayouts.entries.first { (_, layout) -> layout.tabs.any { key in it.keys } }.key
+    val shortTitle get() = when (key) {
+        "finance/Foreign" -> "外币分摊"
+        "personal/2/2" -> "写旅记"
+        "personal/1/0" -> "已存筛选"
+        "capture/orders" -> "采集订单"
+        "capture/sources" -> "采集来源"
+        "new/Plans" -> "新建项目"
+        "work" -> "助手事项"
+        "capture/recordings" -> "查看录音"
+        else -> title
+    }
+}
+
+private val featureNames = mapOf(
+    "meal" to "记一餐", "training" to "训练计划", "devices" to "设备同步",
+    "travel" to "旅行行程", "entry/Refund" to "记录退款", "finance/Budgets" to "月度预算",
+    "finance/Recurring" to "订阅续费", "browse/Money" to "收支明细", "scale" to "称重详情",
+    "assistant/threads" to "生活助手会话", "assistant/tasks" to "生活助手任务",
+    "assistant/intentions" to "目标与偏好", "assistant/learning" to "生活助手经验",
+)
+private val aliases = mapOf(
+    "entry/Refund" to "退钱 退费 退款入账", "import" to "导入账单 支付宝 微信", "training" to "健身 锻炼",
+    "insights/sleep" to "睡觉", "devices" to "健康同步", "travel" to "出行", "after" to "换货",
+    "finance/Stats" to "消费分析 商户排行", "finance/Foreign" to "AA", "cash" to "记一笔",
+)
+
+internal val assistantTools = mapOf(
+    "work" to (Destination.Progress to "work"), "browser" to (Destination.Browser to "browserHandoff"),
+    "memory" to (Destination.Memories to "memories"), "commitments" to (Destination.Commitments to "commitments"),
+    "growth" to (Destination.Growth to "growth"), "persona" to (Destination.Persona to "personas"),
+)
+
+internal fun moduleFeatures(context: Context): Map<String, ModuleFeature> {
+    val groups = context.assets.open("life-personal-records.json").bufferedReader().use { personalGroups(it.readText()) }
+    val pages = lifeFeatures(groups).associateBy { it.key }
+    val extra = listOf(
+        ModuleFeature("today", "生活首页", Mark.Life, "今天 生活概览"),
+        ModuleFeature("features", "生活功能目录", Mark.More, "所有功能"),
+        ModuleFeature("timeline", "生活时间线", Mark.Book, "日记 历史"),
+        ModuleFeature("weigh", "记体重", Mark.Scale, "称重 体脂 手动输入"),
+        ModuleFeature("meals", "饮食记录", Mark.Meal, "当天餐食"),
+        ModuleFeature("map", "旅行地图", Mark.Map, "足迹 到访"),
+        ModuleFeature("notes", "本机笔记", Mark.Library, "资料库 本地笔记 收藏"),
+        ModuleFeature("note/new", "记笔记", Mark.Quick, "新建笔记 随手记"),
+        ModuleFeature("sites", "站点收藏", Mark.Travel, "网址 网站 书签"),
+        ModuleFeature("invest/overview", "投资组合", Mark.Investment, "总资产 股票"),
+        ModuleFeature("invest/stocks", "股票持仓", Mark.Investment, "证券"),
+        ModuleFeature("invest/funds", "基金持仓", Mark.Stack, "净值"),
+        ModuleFeature("invest/plans", "基金定投", Mark.Calendar, "定投计划"),
+        ModuleFeature("invest/trades", "成交记录", Mark.Exchange, "交易 买卖"),
+        ModuleFeature("invest/snapshots", "估值历史", Mark.Investment, "收益 曲线"),
+        ModuleFeature("invest/intraday", "盘中观察", Mark.Clock, "股票"),
+        ModuleFeature("invest/market", "市场晨报", Mark.Document, "行情"),
+        ModuleFeature("invest/cash", "现金余额", Mark.Money),
+        ModuleFeature("chat", "打开对话", Mark.Assistant, "聊天"),
+        ModuleFeature("roles", "我的伙伴", Mark.Profile, "助手列表"),
+        ModuleFeature("work", "事项与成果", Mark.CheckList, "任务"),
+        ModuleFeature("memory", "共享记忆", Mark.Library),
+        ModuleFeature("growth", "成长手记", Mark.Document),
+        ModuleFeature("commitments", "持续事项", Mark.Calendar, "提醒"),
+        ModuleFeature("browser", "浏览器接手", Mark.More),
+        ModuleFeature("persona", "角色与人设", Mark.Profile),
+        ModuleFeature("settings", "助手设置", Mark.Settings, "连接"),
+    ).associateBy { it.key }
+    return buildMap {
+        for ((module, layout) in moduleLayouts) for (tab in layout.tabs) for (key in tab.keys) {
+            if (containsKey(key)) continue
+            val native = pages[key]
+            if (native == null) extra[key]?.let { put(key, it) }
+            else {
+                val mark = when (key) {
+                    "weight", "scale" -> Mark.Scale
+                    "import", "entry/Library" -> Mark.Upload
+                    "new/Items", "browse/Items", "after" -> Mark.Parcel
+                    "personal/2/2" -> Mark.Quick
+                    "personal/2/1" -> Mark.Book
+                    "personal/2/0", "browse/Travel" -> Mark.List
+                    "travel", "entry/Trip" -> Mark.Trip
+                    "capture/activities" -> Mark.Health
+                    "capture/search", "browse/Search" -> Mark.Find
+                    "capture/reviews", "review/Reviews" -> Mark.Book
+                    "capture/archive" -> Mark.Archive
+                    "meal-templates" -> Mark.Stack
+                    "kitchen/lists", "capture/orders", "entry/Purchase" -> Mark.Cart
+                    "inbox" -> Mark.Inbox
+                    "new/Plans" -> Mark.CheckList
+                    "finance/Prices" -> Mark.Tag
+                    "devices" -> Mark.Sync
+                    "personal/1/0" -> Mark.Document
+                    "metric-settings", "capture/sources" -> Mark.Settings
+                    "insights/sleep" -> Mark.Sleep
+                    "entry/Refund", "finance/Foreign" -> Mark.Exchange
+                    "insights/diet", "insights/body" -> Mark.Investment
+                    "kitchen/plans" -> Mark.Calendar
+                    "training", "entry/Workout" -> Mark.Workout
+                    "dining/menu" -> Mark.Life
+                    else -> module.mark
+                }
+                put(key, ModuleFeature(key, featureNames[key] ?: native.title, mark, aliases[key].orEmpty(), native))
+            }
+        }
+    }
+}
+
+internal fun Collection<ModuleFeature>.matchingFunctions(query: String): List<ModuleFeature> {
+    if (query.isBlank()) return emptyList()
+    val parts = query.trim().split(Regex("\\s+"))
+    return filter { f ->
+        val source = listOf(f.title, f.shortTitle, f.words, f.module.title, f.life?.title, f.life?.group, f.life?.words)
+            .filterNotNull().joinToString(" ")
+        parts.all { source.contains(it, ignoreCase = true) }
+    }.sortedBy { if (it.title == query) 0 else if (it.title.contains(query, true)) 1 else 2 }
+}

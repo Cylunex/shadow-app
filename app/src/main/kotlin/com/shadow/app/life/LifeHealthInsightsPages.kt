@@ -15,6 +15,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import com.shadow.app.Mark
+import com.shadow.app.ShadowTone
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -31,8 +34,9 @@ private fun sleepDurationReading(record: JSONObject) =
     durationLabel(asleepMinutes(record)?.toString())?.let { "入睡时长" to it }
         ?: durationLabel(record.reviewText("total_minutes"))?.let { "记录时段" to it }
 
-@Composable internal fun InsightDaily(store:LifeInsightStore,day:LocalDate,sleep:Boolean,record:(String,String)->Unit,training:(LocalDate)->Unit,recovery:(LocalDate)->Unit,revision:Int=0){
+@Composable internal fun InsightDaily(store:LifeInsightStore,day:LocalDate,sleep:Boolean,record:(String,String)->Unit,training:(LocalDate)->Unit,recovery:(LocalDate)->Unit,revision:Int=0,settings:HomeHealthSettings?=null){
     var metric by rememberSaveable{mutableStateOf("steps")}
+    var sleepMetric by rememberSaveable { mutableStateOf("total") }
     var days by rememberSaveable{mutableIntStateOf(30)}
     var retry by remember{mutableIntStateOf(0)}
     val stats=linkedMapOf("steps" to "步数","active_minutes" to "活动分钟","calories_kcal" to "活动千卡")
@@ -49,28 +53,46 @@ private fun sleepDurationReading(record: JSONObject) =
                         Triple("deep_percent","深睡占比","%"),Triple("rem_percent","快速眼动占比","%"),Triple("average_bedtime","平均入睡",""),
                         Triple("bedtime_variation_minutes","入睡时间波动","分钟"))
                     DataCaption("${v.getString("from")} 至 ${v.getString("to")} · 共 ${v.getInt("nights")} 晚")
-                    LifeMetricGrid(summary)
+                    LifeMetricGrid(summary, itemColors = summary.map { (label, _) ->
+                        when (label) {
+                            "快速眼动占比" -> sleepBandTone("REM").ink
+                            "深睡占比" -> sleepBandTone("深睡").ink
+                            else -> null
+                        }
+                    })
                 }
             }
         }
         item{InsightRead(day,{store.week(day)},revision + retry){week->
+            val hasTotals = sleep && week.any { it.data?.optJSONObject("sleep")?.reviewText("total_day_minutes") != null }
+            val totalSleep = hasTotals && sleepMetric == "total"
             val points=week.mapNotNull{r->
-                val v=if(sleep)r.data?.optJSONObject("sleep")?.let(::asleepMinutes)?.toString() else r.data?.optJSONObject("activity")?.reviewText(metric)
+                val v=when {
+                    totalSleep -> r.data?.optJSONObject("sleep")?.reviewText("total_day_minutes")
+                    sleep -> r.data?.optJSONObject("sleep")?.let(::asleepMinutes)?.toString()
+                    else -> r.data?.optJSONObject("activity")?.reviewText(metric)
+                }
                 v?.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { r.date to it }
             }
             ShadowCard(Modifier.padding(horizontal = 20.dp), padding = 16.dp) {
-                LifeSectionTitle("近七天 · ${if (sleep) "主睡眠分钟" else stats[metric]}")
+                LifeSectionTitle("近七天 · ${if (totalSleep) "总睡眠分钟" else if (sleep) "主睡眠分钟" else stats[metric]}")
+                if (hasTotals) InsightChoices(mapOf("total" to "含小睡", "main" to "仅主睡眠"), sleepMetric, 0.dp) { sleepMetric = it }
                 val ink = when {
-                    sleep -> Mark.Life.ink
-                    metric == "calories_kcal" -> Mark.Meal.ink
-                    metric == "active_minutes" -> Mark.Scale.ink
-                    else -> Mark.Health.ink
+                    sleep -> ShadowTone.Purple.ink
+                    metric == "calories_kcal" -> ShadowTone.Pink.ink
+                    metric == "active_minutes" -> ShadowTone.Blue.ink
+                    else -> ShadowTone.Cyan.ink
                 }
                 if (points.isEmpty()) DataCaption("近七天暂无该指标的可显示数据。")
                 else {
                     DataCaption("${points.size} 天有记录")
                     val unit = if (sleep || metric == "active_minutes") "分钟" else if (metric == "calories_kcal") "kcal" else "步"
-                    InsightChart(points, daily = true, ink = ink, selected = day, dateRange = day.minusDays(6)..day, valueUnit = unit)
+                    // Daily references do not apply to a single main sleep or nap.
+                    val key = if (totalSleep) "sleep_minutes" else if (metric == "calories_kcal") "active_calories" else metric
+                    val references = settings.takeUnless { sleep && !totalSleep }
+                    InsightChart(points, daily = true, ink = ink, selected = day, dateRange = day.minusDays(6)..day,
+                        valueUnit = unit, settings = references, metric = key)
+                    references?.reference(key)?.takeIf { it.unit.equals(unit, true) }?.let { DataCaption(it.description()) }
                     if (points.size < week.size) DataCaption("未记录的日期留白")
                 }
             }
@@ -92,15 +114,26 @@ private fun sleepDurationReading(record: JSONObject) =
                         ).mapNotNull { (field, label) -> durationLabel(main.reviewText(field))?.let { label to it } }
                         val asleep = sleepDurationReading(main)
                         val interval = listOfNotNull(time("started_at"), time("ended_at")).joinToString(" 至 ")
-                        InsightFactCard("主睡眠", interval, listOfNotNull(asleep) + details) { record("sleep_session", main.getString("id")) }
+                        val totalStatus = settings?.status("sleep_minutes", main.reviewText("total_day_minutes")?.toDoubleOrNull(), "分钟")
+                        val readings = listOfNotNull(asleep) + details
+                        val colors = readings.map { (label, _) -> when (label) {
+                            "当日记录含小睡" -> totalStatus?.ink
+                            "深睡", "浅睡", "清醒" -> sleepBandTone(label).ink
+                            "快速眼动" -> sleepBandTone("REM").ink
+                            else -> null
+                        } }
+                        InsightFactCard("主睡眠", interval, readings.map { (label, value) ->
+                            if (label == "当日记录含小睡" && totalStatus != null) "$label · ${totalStatus.label}" to value else label to value
+                        }, colors) { record("sleep_session", main.getString("id")) }
                         for (nap in main.reviewRows("naps")) {
                             InsightFactCard("小睡", syncLabel(nap.getString("source_type")),
                                 listOfNotNull(sleepDurationReading(nap))) { record("sleep_session", nap.getString("id")) }
                         }
                     }else{
                         val activity=data?.optJSONObject("activity")
-                        val summary=activity?.readings(Triple("steps","步数","步"),Triple("active_minutes","活跃","分钟"),Triple("calories_kcal","活动消耗","kcal")).orEmpty()
-                        if (summary.isEmpty()) Text("没有活动汇总") else LifeMetricGrid(summary)
+                        val summary = activityReadings(activity, settings)
+                        if (summary.isEmpty()) Text("没有活动汇总") else LifeMetricGrid(summary.map(ActivityReading::metric),
+                            itemColors = summary.map { it.status?.ink })
                         activity?.optJSONObject("steps_reconciliation")?.reviewText("selected_origin")?.let {
                             Text("步数来源 · ${syncLabel(it)}")
                         }
@@ -111,8 +144,10 @@ private fun sleepDurationReading(record: JSONObject) =
                         }
                         val weights = data?.reviewRows("facts").orEmpty().filter { it.reviewText("key") == "weight" }
                         for ((index, measure) in weights.withIndex()) {
-                            val reading = measure.healthReadingText().orEmpty()
-                            InsightFactCard("体重", if (weights.size > 1) "当天第 ${index + 1} 条记录" else "", listOf("读数" to reading)) { record(measure.getString("kind"), measure.getString("id")) }
+                            val reading = measure.healthReadingText(settings).orEmpty()
+                            val status = settings?.status("weight", measure.reviewText("value")?.toDoubleOrNull(), measure.reviewText("unit").orEmpty())
+                            InsightFactCard("体重", if (weights.size > 1) "当天第 ${index + 1} 条记录" else "",
+                                listOf((status?.label ?: "读数") to reading), listOf(status?.ink)) { record(measure.getString("kind"), measure.getString("id")) }
                         }
                         for (workout in data?.reviewRows("workouts").orEmpty()) {
                             InsightFactCard(trainingType(workout.getString("session_type")), "",
@@ -133,12 +168,13 @@ private fun sleepDurationReading(record: JSONObject) =
     }
 }
 
-@Composable private fun InsightFactCard(title: String, caption: String, fields: List<Pair<String, String>>, open: () -> Unit) {
+@Composable private fun InsightFactCard(title: String, caption: String, fields: List<Pair<String, String>>,
+    colors: List<Color?> = emptyList(), open: () -> Unit) {
     ShadowCard(Modifier.padding(top = 8.dp), onClick = open, padding = 0.dp) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             if (caption.isNotBlank()) DataCaption(caption)
-            LifeMetricGrid(fields)
+            LifeMetricGrid(fields, itemColors = colors)
         }
     }
 }
@@ -168,11 +204,12 @@ private fun sleepDurationReading(record: JSONObject) =
                 r.reviewText("basis"),r.reviewText("merchant"),r.reviewText("stall")).joinToString(" · ")
             if (evidence.isNotBlank()) DataCaption(evidence)
             val data=r.getJSONObject("nutrients")
-            LifeMetricGrid(dietNutrients.mapNotNull { (k, info) -> data.reviewText(k)?.let { info.first to "${it.decimalText()} ${info.second}" } })
+            val readings = dietNutrients.mapNotNull { (k, info) -> data.reviewText(k)?.let { info.first to "${it.decimalText()} ${info.second}" } }
+            LifeMetricGrid(readings, itemColors = readings.map { nutrientInk(it.first) })
         } }
     }
 }
-@Composable internal fun DietPeriodRead(store:LifeInsightStore,day:LocalDate,zone:ZoneId,diary:@Composable (DietDiaryBase,()->Unit)->Unit,revision:Int=0,meal:(String)->Unit){
+@Composable internal fun DietPeriodRead(store:LifeInsightStore,day:LocalDate,zone:ZoneId,diary:@Composable (DietDiaryBase,()->Unit)->Unit,revision:Int=0,settings:HomeHealthSettings?=null,meal:(String)->Unit){
     var days by rememberSaveable{mutableIntStateOf(7)}
     InsightWindow(days,listOf(1,7,30)){days=it}
     var refresh by remember {mutableIntStateOf(0)}
@@ -229,12 +266,29 @@ private fun sleepDurationReading(record: JSONObject) =
                 LifeMetricGrid(targets.map { it.getString("name") to "${it.getString("target_value").decimalText()} ${it.getString("unit")}" })
             }
             val energy=r.getJSONObject("energy")
-            energy.reviewText("reliable_kcal")?.let{v->item{Text("可比较的摄入 ${v.decimalText()} kcal · "+mapOf("above" to "高于目标","below" to "低于目标","within" to "目标范围内").getOrDefault(energy.getString("status"),"暂无可比目标"))}}
+            energy.reviewText("reliable_kcal")?.let { value -> item {
+                val status = energyStatus(energy.optString("status"))
+                ShadowCard(padding = 14.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("可比较的摄入", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        if (status != null) HealthStatusTag(status) else DataCaption("暂无可比目标")
+                    }
+                    Text("${value.decimalText()} kcal", style = MaterialTheme.typography.headlineSmall,
+                        color = status?.ink ?: MaterialTheme.colorScheme.onSurface)
+                }
+            } }
             r.optJSONObject("weight_followup")?.let{w->item{Text(w.getString("text"))}}
             if(weight!=null) {
                 for((key,title) in mapOf("morning" to "同秤晨重","evening" to "同秤晚重")){
                     val points=weight.reviewRows(key).map{LocalDate.parse(it.getString("date")) to it.getDouble("kg")}
-                    if(points.isNotEmpty())item{Text("$title · kg",style=MaterialTheme.typography.titleMedium);InsightChart(points, valueUnit = "kg");Text("最近 ${points.last().first} · ${points.last().second} kg")}
+                    if (points.isNotEmpty()) item {
+                        val latest = points.last()
+                        val status = settings?.status("weight", latest.second, "kg")
+                        Text("$title · kg", style = MaterialTheme.typography.titleMedium)
+                        InsightChart(points, valueUnit = "kg", settings = settings, metric = "weight")
+                        Text(listOfNotNull("最近 ${latest.first} · ${latest.second} kg", status?.label).joinToString(" · "),
+                            color = status?.ink ?: MaterialTheme.colorScheme.onSurface)
+                    }
                 }
                 items(weight.reviewRows("composition")){v->
                     val metric = v.getString("metric")

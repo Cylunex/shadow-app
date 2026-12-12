@@ -59,6 +59,7 @@ internal fun ScaleMeasurementPanel(
     LaunchedEffect(needsKey) { if (needsKey) showSetup = true }
     val active = starting || progress != null
     val latest = status.takeIf { it.scaleMeasurementSubject == owner.subject }
+    val settings = rememberHealthSettings(owner, Triple(profileConfigured, showSetup, latest?.scaleLastCommandId))
     val needsBluetooth = !active && (status.scaleState == "bluetooth_off" ||
         status.scaleState == "error" && status.scaleMessage == "蓝牙未开启")
     val topBarScroll = TopAppBarDefaults.pinnedScrollBehavior()
@@ -81,11 +82,16 @@ internal fun ScaleMeasurementPanel(
             ShadowCard(color = if (active && weight == null) Mark.Scale.wash else MaterialTheme.colorScheme.surface,
                 highlight = Mark.Scale.takeIf { weight != null }) {
                 if (weight != null) {
-                    Text(if (liveWeight != null) "本次测量" else "最近一次本机读数", style = MaterialTheme.typography.titleMedium)
+                    val assessment = if (liveWeight == null) settings?.status("weight", weight.toDoubleOrNull(), "kg") else null
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(if (liveWeight != null) "本次测量" else "最近一次本机读数", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        if (assessment != null) HealthStatusTag(assessment)
+                    }
                     Text(buildAnnotatedString {
-                        append(weight.healthNumberText())
+                        append(weight.healthNumberText("weight", settings, "kg"))
                         withStyle(SpanStyle(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(" kg") }
-                    }, style = MaterialTheme.typography.displaySmall)
+                    }, style = MaterialTheme.typography.displaySmall, color = assessment?.ink ?: MaterialTheme.colorScheme.onSurface)
+                    if (assessment != null) settings?.reference("weight")?.let { DataCaption(it.description()) }
                     if (liveWeight == null && latest != null) {
                         val device = when (latest.scaleLastModel) {
                             "XMTZC05HM" -> "小米体脂秤 2"
@@ -155,7 +161,12 @@ internal fun ScaleMeasurementPanel(
                     } else {
                         val raw = metrics.filter { !it.estimated && it.key != "weight" }
                         val estimated = metrics.filter { it.estimated }
-                        LifeMetricGrid((raw + estimated).map(::scaleMetricReading))
+                        val measurements = raw + estimated
+                        val statuses = measurements.map { settings?.status(it.key, it.value.toDoubleOrNull(), it.unit) }
+                        LifeMetricGrid(measurements.mapIndexed { index, measurement ->
+                            val (label, value) = scaleMetricReading(measurement, settings)
+                            listOfNotNull(label, statuses[index]?.label).joinToString(" · ") to value
+                        }, itemColors = statuses.map { it?.ink })
                         if (estimated.isEmpty()) DataCaption(if (raw.isEmpty()) "这次只记录了体重。" else "这次记录没有体成分估算。")
                     }
                     TextButton(onClick = healthHistory) { Text("查看健康指标历史") }
@@ -165,7 +176,7 @@ internal fun ScaleMeasurementPanel(
     }
 }
 
-private fun scaleMetricReading(item: ScaleMetric): Pair<String, String> {
+private fun scaleMetricReading(item: ScaleMetric, settings: HomeHealthSettings?): Pair<String, String> {
     val unit = when (item.unit) {
         "ohm" -> "Ω"
         "level" -> "级"
@@ -173,5 +184,5 @@ private fun scaleMetricReading(item: ScaleMetric): Pair<String, String> {
         else -> item.unit
     }
     val label = bodyMetrics[item.key] ?: item.key
-    return (if (item.estimated) "$label · 估算" else label) to "${item.value.healthNumberText(item.key)} $unit"
+    return (if (item.estimated) "$label · 估算" else label) to "${item.value.healthNumberText(item.key, settings, item.unit)} $unit"
 }

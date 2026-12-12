@@ -19,6 +19,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -67,7 +69,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -156,15 +157,16 @@ import androidx.compose.ui.text.input.VisualTransformation
 
 @Composable internal fun BoxScope.ScrollEdges(scroll: ScrollState, width: androidx.compose.ui.unit.Dp = 16.dp,
     edgeColor: Color = MaterialTheme.colorScheme.background) {
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Box(Modifier.matchParentSize()) {
-        val transparent = edgeColor.copy(alpha = 0f)
-        val start = listOf(edgeColor, transparent).let { if (rtl) it.reversed() else it }
-        val end = start.reversed()
-        if (scroll.value > 0 && scroll.canScrollBackward) Spacer(Modifier.align(Alignment.CenterStart).width(width).fillMaxHeight()
-            .background(Brush.horizontalGradient(start)))
-        if (scroll.canScrollForward) Spacer(Modifier.align(Alignment.CenterEnd).width(width).fillMaxHeight()
-            .background(Brush.horizontalGradient(end)))
+        val arrow = Modifier.size(width.coerceAtMost(20.dp)).background(edgeColor, CircleShape)
+        if (scroll.value > 0 && scroll.canScrollBackward) {
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, null, arrow.align(Alignment.CenterStart),
+                tint = MaterialTheme.colorScheme.primary)
+        }
+        if (scroll.canScrollForward) {
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, arrow.align(Alignment.CenterEnd),
+                tint = MaterialTheme.colorScheme.primary)
+        }
     }
 }
 
@@ -187,15 +189,16 @@ import androidx.compose.ui.text.input.VisualTransformation
     modifier: Modifier = Modifier, enabled: Boolean = true, compact: Boolean = false, leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
-    val fill by animateColorAsState(if (selected) colors.primaryContainer else Color.Transparent, tween(150), label = "筛选背景")
-    val ink by animateColorAsState(if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant, tween(150), label = "筛选文字")
     val haptics = LocalHapticFeedback.current
     val choose = {
         haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
         onClick()
     }
     if (compact) {
-        val edge = if (selected) colors.primaryContainer else colors.outlineVariant
+        val active = selected && enabled
+        val edge = if (active) colors.primary else colors.outlineVariant
+        val fill = if (active) colors.primary else Color.Transparent
+        val ink = if (active) colors.onPrimary else colors.onSurface
         Surface(selected, choose, modifier = modifier, enabled = enabled, shape = CircleShape,
             color = fill, contentColor = if (enabled) ink else ink.copy(alpha = .38f), border = BorderStroke(1.dp, edge)) {
             Row(Modifier.heightIn(min = 32.dp).padding(horizontal = 8.dp, vertical = 3.dp),
@@ -209,10 +212,10 @@ import androidx.compose.ui.text.input.VisualTransformation
     FilterChip(selected, choose, label, modifier = modifier, enabled = enabled, leadingIcon = leadingIcon,
         shape = CircleShape,
         border = FilterChipDefaults.filterChipBorder(enabled, selected,
-            borderColor = colors.outlineVariant, selectedBorderColor = colors.primaryContainer),
+            borderColor = colors.outlineVariant, selectedBorderColor = colors.primary),
         colors = FilterChipDefaults.filterChipColors(
-            containerColor = fill, labelColor = ink, selectedContainerColor = fill, selectedLabelColor = ink,
-            selectedLeadingIconColor = colors.onPrimaryContainer,
+            containerColor = Color.Transparent, labelColor = colors.onSurface, selectedContainerColor = colors.primary,
+            selectedLabelColor = colors.onPrimary, selectedLeadingIconColor = colors.onPrimary,
         ))
 }
 
@@ -231,7 +234,7 @@ import androidx.compose.ui.text.input.VisualTransformation
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
     val shape = MaterialTheme.shapes.small
-    val fill = if (isError) colors.errorContainer else colors.surfaceContainer
+    val fill = if (isError) colors.errorContainer else colors.surface
     val edge by animateColorAsState(when {
         isError -> colors.error
         focused -> colors.primary

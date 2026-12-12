@@ -4,6 +4,7 @@ import com.shadow.app.ShadowDateField
 
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
+import com.shadow.app.ShadowTone
 
 import com.shadow.app.ShadowTextField
 import com.shadow.app.ShadowSearchBar
@@ -205,12 +206,13 @@ internal fun goalFields(r:JSONObject?)=if(r==null)JSONObject().put("title","").p
         shown?.let{i->
             Text("${i.getString("from_on")} 至 ${LocalDate.parse(i.getString("to_on_exclusive")).minusDays(1)}，已采集 ${i.getInt("source_count")} 项")
             LifeMetricGrid(listOf("采集覆盖 · 去除重叠" to captureDuration(i.getLong("observed_seconds")),
-                "应用使用" to captureDuration(i.getLong("app_usage_seconds"))))
-            CaptureDurations("行为分布", i.travelRows("groups").map { group ->
+                "应用使用" to captureDuration(i.getLong("app_usage_seconds"))),
+                itemColors = listOf(ShadowTone.Blue.ink, ShadowTone.Purple.ink))
+            CaptureDurations("行为分布", ShadowTone.Blue, i.travelRows("groups").map { group ->
                 listOfNotNull(behaviors[group.getString("behavior")], domains[group.getString("life_domain")]).joinToString(" · ") to group.getLong("seconds")
             })
-            CaptureDurations("应用时长", i.travelRows("apps").map { it.getString("title") to it.getLong("seconds") })
-            CaptureDurations("项目投入", i.travelRows("projects").map { it.getString("title") to it.getLong("seconds") })
+            CaptureDurations("应用时长", ShadowTone.Purple, i.travelRows("apps").map { it.getString("title") to it.getLong("seconds") })
+            CaptureDurations("项目投入", ShadowTone.Cyan, i.travelRows("projects").map { it.getString("title") to it.getLong("seconds") })
             LifeMetricGrid(i.travelRows("daily_facts").map { it.getString("label") to "${it.getString("value")} ${it.getString("unit")}" })
             TravelHeading("时间目标")
             if(CaptureEdit.Goal.cap in model.caps)TravelButton("创建时间目标"){model.begin(CaptureEdit.Goal,goalFields(null))}
@@ -219,7 +221,15 @@ internal fun goalFields(r:JSONObject?)=if(r==null)JSONObject().put("title","").p
                 val minutes = r.getInt("target_minutes")
                 Text(r.getString("title"), style = MaterialTheme.typography.titleMedium)
                 DataCaption("${if (r.optString("direction") == "at_most") "不超过" else "至少"} $minutes 分钟 · 已采集 ${captureDuration(seconds)}")
-                if (minutes > 0) LinearProgressIndicator(progress = { (seconds / (minutes * 60f)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                if (minutes > 0) {
+                    val target = minutes * 60L
+                    val tone = when (r.optString("direction")) {
+                        "at_most" -> if (seconds > target) ShadowTone.Orange else ShadowTone.Green
+                        "at_least" -> if (seconds >= target) ShadowTone.Green else ShadowTone.Blue
+                        else -> ShadowTone.Neutral
+                    }
+                    ValueBar((seconds.toFloat() / target).coerceIn(0f, 1f), color = tone.accent)
+                }
                 if(CaptureEdit.Goal.cap in model.caps)TravelButton("调整目标"){model.begin(CaptureEdit.Goal,goalFields(r))}
             }
         }
@@ -233,13 +243,13 @@ internal fun captureDuration(seconds: Long): String = when {
     else -> "${seconds / 60} 分 ${seconds % 60} 秒"
 }
 
-@Composable private fun CaptureDurations(title: String, spans: List<Pair<String,Long>>) {
+@Composable private fun CaptureDurations(title: String, tone: ShadowTone, spans: List<Pair<String,Long>>) {
     if (spans.isEmpty()) return
     val ranked = remember(spans) { spans.sortedByDescending { it.second } }
     val maximum = ranked.first().second
     TravelHeading(title)
     ranked.forEach { (label, seconds) ->
         LabelValue(label, captureDuration(seconds))
-        if (maximum > 0) ComparisonBar(seconds.toFloat() / maximum)
+        if (maximum > 0) ComparisonBar(seconds.toFloat() / maximum, tone.accent)
     }
 }

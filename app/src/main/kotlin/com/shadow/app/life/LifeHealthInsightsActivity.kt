@@ -8,6 +8,8 @@ import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 import com.shadow.app.MarkTile
 import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowTone
+import com.shadow.app.shadowDark
 
 import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowTabs
@@ -133,6 +135,8 @@ class LifeHealthInsightsActivity:ComponentActivity() {
                         }
                     }
                     val record:(String,String)->Unit={kind,id->open(LifeDayDetailActivity.intent(this@LifeHealthInsightsActivity,s,DayRecordTarget("health",kind,id,null)))}
+                    val settings = if (meal == null && tab in setOf("activity", "sleep", "diet"))
+                        rememberHealthSettings(DeviceOwner(s.accountId, s.generation, s.subjectId), visible) else null
                     val tabs = rememberSaveableStateHolder()
                     tabs.SaveableStateProvider(tab) { when(tab){
                         "body"->InsightRead(libraryOwnerKey(s, "health-preferences"),
@@ -143,9 +147,9 @@ class LifeHealthInsightsActivity:ComponentActivity() {
                         }
                         "activity","sleep"->InsightDaily(store,day,tab=="sleep",record,training={
                             open(LifeTrainingActivity.intent(this@LifeHealthInsightsActivity,s,date=it))
-                        },recovery={open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Recovery,date=it))}, revision=visible)
+                        },recovery={open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Recovery,date=it))}, revision=visible, settings=settings)
                         "diet"->if(meal!=null)Column(Modifier.padding(horizontal = 20.dp)) { InsightRead(meal,{store.meal(meal)},visible){MealNutritionRead(it)} }
-                            else DietPeriodRead(store,day,ZoneId.systemDefault(),{base,refresh->DietDiaryActions(app,s,base,refresh)},revision=visible){id->
+                            else DietPeriodRead(store,day,ZoneId.systemDefault(),{base,refresh->DietDiaryActions(app,s,base,refresh)},revision=visible,settings=settings){id->
                                 open(intent(this@LifeHealthInsightsActivity,s,"diet",day,id))
                             }
                         "labs"->Column(Modifier.padding(horizontal = 20.dp)) { LabArchiveRead(store,{id->open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Labs,id))},
@@ -193,7 +197,8 @@ class LifeHealthInsightsActivity:ComponentActivity() {
 internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value).trimEnd('0').trimEnd('.')
 @Composable internal fun InsightChart(values: List<Pair<LocalDate, Double>>, daily: Boolean = false,
     ink: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary, selected: LocalDate? = null,
-    dateRange: ClosedRange<LocalDate>? = null, valueUnit: String = "") {
+    dateRange: ClosedRange<LocalDate>? = null, valueUnit: String = "",
+    settings: HomeHealthSettings? = null, metric: String = "") {
     if (values.isEmpty()) return
     val first = dateRange?.start ?: values.minOf { it.first }
     val last = dateRange?.endInclusive ?: values.maxOf { it.first }
@@ -204,6 +209,12 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
     val rule = MaterialTheme.colorScheme.outlineVariant
     val haptics = LocalHapticFeedback.current
     val observed = remember(values) { values.sortedBy { it.first } }
+    val statuses = remember(observed, metric, settings, valueUnit) {
+        val scale = settings?.scale(metric)
+        observed.map { scale?.status(it.second, valueUnit) }
+    }
+    val dark = shadowDark
+    val colors = remember(statuses, dark, ink) { statuses.map { it?.tone?.inkFor(dark) ?: ink } }
     val groups = remember(observed) { observed.groupBy { it.first } }
     val hasRepeatedDays = !daily && groups.values.any { it.size > 1 }
     val positions = remember(observed, first, last, hasRepeatedDays) {
@@ -220,9 +231,12 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
     }
     var inspected by remember(observed, selected) { mutableStateOf<Int?>(null) }
     val activeIndex = inspected ?: observed.indexOfLast { it.first == selected }
-    val inspectedPoint = inspected?.let(observed::get)
+    val inspectedPoint = observed.getOrNull(activeIndex)?.takeIf { inspected != null || statuses[activeIndex] != null }
+    fun number(value: Double) = if (metric.isEmpty()) insightNumber(value)
+        else value.toString().healthNumberText(metric, settings, valueUnit)
     val reading = inspectedPoint?.let { (day, value) ->
-        "${day.monthValue}月${day.dayOfMonth}日 · ${insightNumber(value)} $valueUnit".trimEnd()
+        val label = "${day.monthValue}月${day.dayOfMonth}日 · ${number(value)} $valueUnit".trimEnd()
+        listOfNotNull(label, statuses[activeIndex]?.label).joinToString(" · ")
     }
     fun inspect(index: Int): Boolean {
         if (index == inspected) return false
@@ -251,8 +265,8 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
     }
     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         Column(Modifier.height(96.dp), verticalArrangement = if (low == high) Arrangement.Center else Arrangement.SpaceBetween) {
-            Text(insightNumber(high), style = MaterialTheme.typography.labelSmall, color = muted)
-            if (high != low) Text(insightNumber(low), style = MaterialTheme.typography.labelSmall, color = muted)
+            Text(number(high), style = MaterialTheme.typography.labelSmall, color = muted)
+            if (high != low) Text(number(low), style = MaterialTheme.typography.labelSmall, color = muted)
         }
         Column(Modifier.weight(1f)) {
             Canvas(Modifier.fillMaxWidth().height(96.dp).padding(horizontal = 3.dp, vertical = 7.dp).then(input)
@@ -275,11 +289,14 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
                     positions[index] * size.width,
                     if (high == low) size.height / 2 else ((high - value) / (high - low) * size.height).toFloat()) }
                 pts.zipWithNext().forEachIndexed { index, (a, b) ->
-                    if (!daily || observed[index].first.plusDays(1) == observed[index + 1].first) drawLine(ink, a, b, 2.dp.toPx())
+                    if (!daily || observed[index].first.plusDays(1) == observed[index + 1].first) {
+                        val line = if (colors[index] == colors[index + 1]) colors[index] else muted
+                        drawLine(line, a, b, 2.dp.toPx())
+                    }
                 }
                 pts.forEachIndexed { i, point ->
                     val active = i == activeIndex
-                    drawCircle(ink,if (active) 4.5.dp.toPx() else 2.5.dp.toPx(),point)
+                    drawCircle(colors[i],if (active) 4.5.dp.toPx() else if (statuses[i] != null) 3.5.dp.toPx() else 2.5.dp.toPx(),point)
                     if (active) drawCircle(surface,2.dp.toPx(),point)
                 }
             }
@@ -287,9 +304,11 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
                 Text(first.toString(), style = MaterialTheme.typography.labelSmall, color = muted)
                 if (first != last) Text(last.toString(), style = MaterialTheme.typography.labelSmall, color = muted)
             }
-            DataCaption(reading ?: "点按或滑动图表查看读数")
+            if (reading != null) Text(reading, style = MaterialTheme.typography.bodySmall, color = colors[activeIndex])
+            else DataCaption("点按或滑动图表查看读数")
         }
     }
+    HealthStatusLegend(statuses)
 }
 @Composable private fun BodyTrends(store:LifeInsightStore,prefs:HomeHealthSettings,day:LocalDate,revision:Int,record:(String)->Unit,configure:(String?,String?)->Unit){
     val visible=bodyMetrics.filterKeys{it !in prefs.hidden}
@@ -307,19 +326,26 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
             if(trend.truncated)item{Text("本期记录超过 1000 次，仅显示最近 1000 次。")}
             for(series in strips){
                 val p=series.points
+                fun reading(value: Double) = value.toString().healthNumberText(series.key, prefs, series.unit) + " " + series.unit
+                fun measurement(point: InsightPoint) = if (series.key == "lab_value" || series.key == "fitness_value")
+                    "${point.text} ${series.unit}" else reading(point.value)
                 item {
                     val latest = p.last()
+                    val status = prefs.status(series.key, latest.value, series.unit)
                     ShadowCard(padding = 16.dp) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             MarkTile(Mark.Health, 34.dp)
-                            LifeSectionTitle(series.label)
+                            Box(Modifier.weight(1f)) { LifeSectionTitle(series.label) }
+                            if (status != null) HealthStatusTag(status)
                         }
-                        Text("${latest.text} ${series.unit}", style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"))
+                        Text(measurement(latest), style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"),
+                            color = status?.ink ?: MaterialTheme.colorScheme.onSurface)
                         DataCaption("最近一次 · ${latest.day} · 本期 ${p.size} 次测量")
-                        prefs.annotation(series.key, latest.value, series.unit)?.let { DataCaption(it) }
-                        InsightChart(p.map { it.day to it.value }, ink = Mark.Health.ink, valueUnit = series.unit)
-                        LifeMetricGrid(listOf("平均" to "${insightNumber(p.map { it.value }.average())} ${series.unit}",
-                            "最低" to "${insightNumber(p.minOf { it.value })} ${series.unit}", "最高" to "${insightNumber(p.maxOf { it.value })} ${series.unit}"))
+                        if (status != null) prefs.reference(series.key)?.let { DataCaption(it.description()) }
+                        InsightChart(p.map { it.day to it.value }, ink = ShadowTone.Purple.ink, valueUnit = series.unit, settings = prefs, metric = series.key)
+                        val stats = listOf("平均" to p.map { it.value }.average(), "最低" to p.minOf { it.value }, "最高" to p.maxOf { it.value })
+                        LifeMetricGrid(stats.map { (label, value) -> label to reading(value) },
+                            itemColors = stats.map { (_, value) -> prefs.status(series.key, value, series.unit)?.ink })
                         TextButton(onClick = { configure(series.key, series.unit) }) { Text("调整此项参考范围") }
                     }
                 }
@@ -328,7 +354,7 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
                 items(p.asReversed()){point->
                     val caption = listOfNotNull(measurementTime(point.day, point.time, ZoneId.systemDefault()), lifeRecordLabel(point.source),
                         "记录尾号 ${point.id.takeLast(8)}".takeIf { dailyCounts[point.day] != 1 }).joinToString(" · ")
-                    ReviewRow("${point.text} ${series.unit}", caption) { record(point.id) }
+                    HealthReadingRow(measurement(point), caption, prefs.status(series.key, point.value, series.unit)) { record(point.id) }
                     point.otherId?.let{id->TextButton(onClick={record(id)}){Text("查看另一项原测量")}}
                 }
             }

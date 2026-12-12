@@ -192,6 +192,9 @@ class LifeDayDetailActivity : ComponentActivity() {
                         }
                     }
             }) { padding ->
+                val settings = owner?.takeIf { selectedTarget.domain == "health" }?.let {
+                    rememberHealthSettings(DeviceOwner(it.accountId, it.generation, it.subjectId), visibility to attempt)
+                }
                 ShadowRefresh(loading && detail != null, ::refresh, "刷新记录详情",
                     Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), enabled = !loading) {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp),
@@ -203,7 +206,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                                 LifeOfflineLabel(cachedAt)
                                 TextButton(onClick = ::refresh, enabled = !loading) { Text("重新联网读取") }
                             }
-                            dayDetailFacts(selectedTarget, record) { related ->
+                            dayDetailFacts(selectedTarget, record, settings) { related ->
                                 owner?.let { launchChild(intent(this@LifeDayDetailActivity, it, related)) }
                             }
                             sleepFact?.let { fact -> item { LifeHealthSleepFacts(fact) } }

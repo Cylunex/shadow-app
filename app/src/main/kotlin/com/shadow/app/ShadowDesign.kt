@@ -40,13 +40,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalDensity
@@ -66,53 +64,55 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private enum class DomainTone(val lightInk: Long, val lightWash: Long, val darkInk: Long, val darkWash: Long) {
-    Neutral(0xFF504B43, 0xFFEEECE7, 0xFFCFC9BE, 0xFF262523),
-    Money(0xFF92622A, 0xFFF5ECDD, 0xFFD8B07A, 0xFF2E2619),
-    Health(0xFF3A745D, 0xFFE3F0E9, 0xFF8CC3A8, 0xFF1C2B24),
-    Investment(0xFF3F5C8C, 0xFFE5EBF4, 0xFF9DB4DA, 0xFF1D2433),
-    Meal(0xFF9C563A, 0xFFF6E6DE, 0xFFDE9E80, 0xFF2F211B),
-    Assistant(0xFF6A5B9A, 0xFFECE8F4, 0xFFB6A9DE, 0xFF26223A);
+@Composable internal fun shadowCardBorder(): BorderStroke =
+    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
 
-    fun ink(dark: Boolean) = Color(if (dark) darkInk else lightInk)
-    fun wash(dark: Boolean) = Color(if (dark) darkWash else lightWash)
-}
+internal enum class Mark(private val tone: ShadowTone, val path: String) {
+    Overview(ShadowTone.Neutral, "M3 4H10V13H3Z M14 4H21V9H14Z M3 17H10V21H3Z M14 13H21V21H14Z"),
+    Life(ShadowTone.Green, "M4 18Q1 6 19 3Q22 17 11 19Q7 20 4 18 M3 21L15 9"),
+    Health(ShadowTone.Green, "M2 12H7L10 5L14 19L17 12H22"),
+    Sleep(ShadowTone.Purple, "M20.6 14.7A9.2 9.2 0 0 1 9.3 3.4A9.1 9.1 0 1 0 20.6 14.7Z M17 3V9 M14 6H20"),
+    Workout(ShadowTone.Orange, "M3 8V16 M6 5V19 M6 12H18 M18 5V19 M21 8V16"),
+    Sync(ShadowTone.Blue, "M4 10A8 8 0 0 1 18 7L20 9 M20 4V9H15 M20 14A8 8 0 0 1 6 17L4 15 M4 20V15H9"),
+    Upload(ShadowTone.Blue, "M12 3V15 M7 8L12 3L17 8 M4 14V19Q4 21 6 21H18Q20 21 20 19V14"),
+    Tag(ShadowTone.Pink, "M3 4L12 3L21 12L12 21L3 12Z M9 8A1 1 0 1 0 7 8A1 1 0 1 0 9 8"),
+    Pin(ShadowTone.Gold, "M12 2L15 8.5L22 9.5L17 14.5L18 21.5L12 18L6 21.5L7 14.5L2 9.5L9 8.5Z"),
+    Map(ShadowTone.Green, "M3 6L9 3L15 6L21 3V18L15 21L9 18L3 21Z M9 3V18 M15 6V21"),
+    Trip(ShadowTone.Orange, "M4 7H20Q22 7 22 9V18Q22 20 20 20H4Q2 20 2 18V9Q2 7 4 7Z M9 7V4H15V7 M7 7V20 M17 7V20"),
+    Parcel(ShadowTone.Orange, "M3 7L12 2L21 7V17L12 22L3 17Z M3 7L12 12L21 7 M12 12V22 M7.5 4.5L16.5 9.5"),
+    Find(ShadowTone.Blue, "M18 10.5A7.5 7.5 0 1 1 3 10.5A7.5 7.5 0 1 1 18 10.5 M16 16L21 21"),
+    Inbox(ShadowTone.Green, "M2 14L6 4H18L22 14V20H2Z M2 14H8L10 17H14L16 14H22"),
+    Cart(ShadowTone.Gold, "M2 4H5L8 16H19L22 7H6 M10 20A1 1 0 1 0 8 20A1 1 0 1 0 10 20 M19 20A1 1 0 1 0 17 20A1 1 0 1 0 19 20"),
+    CheckList(ShadowTone.Blue, "M4 6L6 8L9 4 M4 16L6 18L9 14 M13 6H21 M13 16H21"),
+    Book(ShadowTone.Purple, "M5 5Q5 3 8 3H20V21H8Q5 21 5 18Z M5 18Q5 15 8 15H20 M10 7H16 M10 10H14"),
+    Stack(ShadowTone.Cyan, "M12 3L22 8L12 13L2 8Z M2 12L12 17L22 12 M2 16L12 21L22 16"),
+    Scale(ShadowTone.Green, "M6 3H18Q21 3 21 6V18Q21 21 18 21H6Q3 21 3 18V6Q3 3 6 3Z M7 8Q12 3 17 8L14 12H10Z M12 10L14 7"),
+    Money(ShadowTone.Gold, "M20 8H4V6L17 3V8 M4 8Q3 8 3 10V18Q3 20 5 20H21V8Z M21 12H16V16H21"),
+    Exchange(ShadowTone.Gold, "M3 7H20L16 3 M20 7L16 11 M21 17H4L8 13 M4 17L8 21"),
+    Investment(ShadowTone.Blue, "M3 4V20H21 M6 14L11 9L15 12L21 5 M17 5H21V9"),
+    Assistant(ShadowTone.Purple, "M10 3Q11 10 17 12Q11 13 10 21Q9 14 3 12Q9 10 10 3Z M19 2L20 5L23 6L20 7L19 10L18 7L15 6L18 5Z"),
+    Microphone(ShadowTone.Pink, "M9 5A3 3 0 0 1 15 5V11A3 3 0 0 1 9 11Z M6 11A6 6 0 0 0 18 11 M12 17V21 M9 21H15"),
+    Profile(ShadowTone.Neutral, "M16 7A4 4 0 1 1 8 7A4 4 0 1 1 16 7Z M4 21V19Q4 14 12 14Q20 14 20 19V21"),
+    Accessibility(ShadowTone.Neutral, "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12Z M12 7H12.1 M7.5 10L12 11L16.5 10 M12 11V13.5L9.5 17 M12 13.5L14.5 17"),
+    Library(ShadowTone.Purple, "M3 4H7V20H3Z M10 4H14V20H10Z M16 6L19 5L23 19L20 20Z"),
+    Document(ShadowTone.Neutral, "M6 3H14L19 8V21H5V4Q5 3 6 3Z M14 3V8H19 M8 12H16 M8 16H16"),
+    Photo(ShadowTone.Pink, "M5 4H19Q21 4 21 6V18Q21 20 19 20H5Q3 20 3 18V6Q3 4 5 4Z M3 17L9 11L13 15L16 12L21 17 M17 8H17.1"),
+    Meal(ShadowTone.Orange, "M5 3V8Q5 12 9 12Q13 12 13 8V3 M9 3V21 M19 21V3Q15 7 16 13H19"),
+    Travel(ShadowTone.Cyan, "M19 10Q19 14 12 21Q5 14 5 10A7 7 0 1 1 19 10Z M14 9A2 2 0 1 1 10 9A2 2 0 1 1 14 9Z"),
+    Quick(ShadowTone.Blue, "M5 16L16 5L20 9L9 20L4 21Z M14 7L18 11"),
+    More(ShadowTone.Neutral, "M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z"),
+    Clock(ShadowTone.Neutral, "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12Z M12 7V12L15 14"),
+    Archive(ShadowTone.Neutral, "M3 4H21V8H3Z M5 8V20H19V8 M10 12H14"),
+    Calendar(ShadowTone.Pink, "M5 4H19Q21 4 21 6V19Q21 21 19 21H5Q3 21 3 19V6Q3 4 5 4Z M7.5 2V6 M16.5 2V6 M3 9H21 M8 14H16"),
+    List(ShadowTone.Neutral, "M8 5H21 M8 12H21 M8 19H21 M3 5H3.4 M3 12H3.4 M3 19H3.4"),
+    Settings(ShadowTone.Neutral, "M10 3H14L14.7 5.6L16.3 6.6L19 5.9L21 9.4L19.1 11.3V12.7L21 14.6L19 18.1L16.3 17.4L14.7 18.4L14 21H10L9.3 18.4L7.7 17.4L5 18.1L3 14.6L4.9 12.7V11.3L3 9.4L5 5.9L7.7 6.6L9.3 5.6Z M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z");
 
-internal val warningInk: Color
-    @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() < .4f) Color(0xFFE3B262) else Color(0xFF875817)
-
-@Composable internal fun shadowCardBorder(): BorderStroke = BorderStroke(.5.dp,
-    if (MaterialTheme.colorScheme.surface.luminance() < .4f) Color.White.copy(alpha = .07f) else Color(0xFFEAE6DD))
-
-internal enum class Mark(private val tone: DomainTone, val path: String) {
-    Overview(DomainTone.Neutral, "M3 4H10V13H3Z M14 4H21V9H14Z M3 17H10V21H3Z M14 13H21V21H14Z"),
-    Life(DomainTone.Neutral, "M4 18Q1 6 19 3Q22 17 11 19Q7 20 4 18 M3 21L15 9"),
-    Health(DomainTone.Health, "M2 12H7L10 5L14 19L17 12H22"),
-    Scale(DomainTone.Health, "M6 3H18Q21 3 21 6V18Q21 21 18 21H6Q3 21 3 18V6Q3 3 6 3Z M7 8Q12 3 17 8L14 12H10Z M12 10L14 7"),
-    Money(DomainTone.Money, "M20 8H4V6L17 3V8 M4 8Q3 8 3 10V18Q3 20 5 20H21V8Z M21 12H16V16H21"),
-    Exchange(DomainTone.Money, "M3 7H20L16 3 M20 7L16 11 M21 17H4L8 13 M4 17L8 21"),
-    Investment(DomainTone.Investment, "M3 4V20H21 M6 14L11 9L15 12L21 5 M17 5H21V9"),
-    Assistant(DomainTone.Assistant, "M10 3Q11 10 17 12Q11 13 10 21Q9 14 3 12Q9 10 10 3Z M19 2L20 5L23 6L20 7L19 10L18 7L15 6L18 5Z"),
-    Microphone(DomainTone.Assistant, "M9 5A3 3 0 0 1 15 5V11A3 3 0 0 1 9 11Z M6 11A6 6 0 0 0 18 11 M12 17V21 M9 21H15"),
-    Profile(DomainTone.Neutral, "M16 7A4 4 0 1 1 8 7A4 4 0 1 1 16 7Z M4 21V19Q4 14 12 14Q20 14 20 19V21"),
-    Accessibility(DomainTone.Neutral, "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12Z M12 7H12.1 M7.5 10L12 11L16.5 10 M12 11V13.5L9.5 17 M12 13.5L14.5 17"),
-    Library(DomainTone.Neutral, "M3 4H7V20H3Z M10 4H14V20H10Z M16 6L19 5L23 19L20 20Z"),
-    Document(DomainTone.Neutral, "M6 3H14L19 8V21H5V4Q5 3 6 3Z M14 3V8H19 M8 12H16 M8 16H16"),
-    Photo(DomainTone.Neutral, "M5 4H19Q21 4 21 6V18Q21 20 19 20H5Q3 20 3 18V6Q3 4 5 4Z M3 17L9 11L13 15L16 12L21 17 M17 8H17.1"),
-    Meal(DomainTone.Meal, "M5 3V8Q5 12 9 12Q13 12 13 8V3 M9 3V21 M19 21V3Q15 7 16 13H19"),
-    Travel(DomainTone.Investment, "M19 10Q19 14 12 21Q5 14 5 10A7 7 0 1 1 19 10Z M14 9A2 2 0 1 1 10 9A2 2 0 1 1 14 9Z"),
-    Quick(DomainTone.Neutral, "M5 16L16 5L20 9L9 20L4 21Z M14 7L18 11"),
-    More(DomainTone.Neutral, "M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z"),
-    Clock(DomainTone.Neutral, "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12Z M12 7V12L15 14"),
-    Archive(DomainTone.Neutral, "M3 4H21V8H3Z M5 8V20H19V8 M10 12H14"),
-    Calendar(DomainTone.Neutral, "M5 4H19Q21 4 21 6V19Q21 21 19 21H5Q3 21 3 19V6Q3 4 5 4Z M7.5 2V6 M16.5 2V6 M3 9H21 M8 14H16"),
-    List(DomainTone.Neutral, "M8 5H21 M8 12H21 M8 19H21 M3 5H3.4 M3 12H3.4 M3 19H3.4"),
-    Settings(DomainTone.Neutral, "M10 3H14L14.7 5.6L16.3 6.6L19 5.9L21 9.4L19.1 11.3V12.7L21 14.6L19 18.1L16.3 17.4L14.7 18.4L14 21H10L9.3 18.4L7.7 17.4L5 18.1L3 14.6L4.9 12.7V11.3L3 9.4L5 5.9L7.7 6.6L9.3 5.6Z M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z");
-
-    fun inkFor(dark: Boolean): Color = tone.ink(dark)
-    fun washFor(dark: Boolean): Color = tone.wash(dark)
-    val ink: Color @Composable get() = inkFor(MaterialTheme.colorScheme.surface.luminance() < .4f)
-    val wash: Color @Composable get() = washFor(MaterialTheme.colorScheme.surface.luminance() < .4f)
+    fun inkFor(dark: Boolean): Color = tone.inkFor(dark)
+    fun washFor(dark: Boolean): Color = Color(if (dark) 0xFF292929 else 0xFFEBEBEB)
+    val ink: Color @Composable get() = tone.ink
+    val accent: Color @Composable get() = tone.accent
+    val onAccent: Color @Composable get() = tone.onAccent
+    val wash: Color @Composable get() = washFor(shadowDark)
 }
 
 @Composable internal fun MarkIcon(mark: Mark, modifier: Modifier = Modifier, tint: Color = mark.ink) {
@@ -125,7 +125,7 @@ internal enum class Mark(private val tone: DomainTone, val path: String) {
 }
 
 @Composable internal fun MarkTile(mark: Mark, size: Dp = 38.dp) {
-    Box(Modifier.size(size).background(mark.wash, RoundedCornerShape(size * .31f)),
+    Box(Modifier.size(size).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
         contentAlignment = Alignment.Center) { MarkIcon(mark, Modifier.size(size * .54f)) }
 }
 
@@ -150,19 +150,12 @@ internal fun Modifier.shadowExpansion() = animateContentSize(
         Modifier.graphicsLayer { scaleX = scale; scaleY = scale }
     } else Modifier
     Surface(modifier.fillMaxWidth().then(feedback), shape = MaterialTheme.shapes.extraLarge, color = color,
-        border = shadowCardBorder()) {
+        border = highlight?.let { BorderStroke(1.dp, it.accent) } ?: shadowCardBorder()) {
         val action = if (onClick != null) Modifier.clickable(interactionSource = source, indication = LocalIndication.current,
             role = Role.Button, onClickLabel = onClickLabel, onClick = onClick) else Modifier
-        val panel = if (highlight != null) Modifier.background(shadowCardHighlight(highlight)) else Modifier
-        Column(Modifier.fillMaxWidth().then(panel).then(action).padding(padding),
+        Column(Modifier.fillMaxWidth().then(action).padding(padding),
             verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
-}
-
-@Composable internal fun shadowCardHighlight(mark: Mark): Brush {
-    val ink = mark.ink
-    val opacity = if (MaterialTheme.colorScheme.surface.luminance() < .4f) .06f else .07f
-    return Brush.verticalGradient(0f to ink.copy(alpha = opacity), .8f to ink.copy(alpha = 0f))
 }
 
 @Composable internal fun amountWithFraction(value: String): AnnotatedString {
@@ -211,12 +204,12 @@ internal fun Modifier.shadowExpansion() = animateContentSize(
             if (note.isNotBlank()) DataCaption(note)
         }
         if (status != null) Surface(shape = CircleShape,
-            color = if (statusActive) mark.wash else MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = if (statusActive) mark.ink else MaterialTheme.colorScheme.onSurfaceVariant) {
+            color = if (statusActive) mark.accent else MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = if (statusActive) mark.onAccent else MaterialTheme.colorScheme.onSurfaceVariant) {
             Text(status, Modifier.padding(horizontal = 9.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         } else if (value.isNotBlank()) {
-            Text(value, Modifier.widthIn(max = 140.dp), color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.End,
+            Text(value, Modifier.widthIn(max = 140.dp), color = mark.ink, textAlign = TextAlign.End,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
         }
@@ -241,7 +234,7 @@ internal fun Modifier.shadowExpansion() = animateContentSize(
     val colors = MaterialTheme.colorScheme
     val requester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
-    val borderColor by androidx.compose.animation.animateColorAsState(if (focused) colors.primary else Color.Transparent, label = "搜索框描边")
+    val borderColor by androidx.compose.animation.animateColorAsState(if (focused) colors.primary else colors.outlineVariant, label = "搜索框描边")
     val keyboard = LocalSoftwareKeyboardController.current
     fun submit() {
         if (!submitEnabled) return
@@ -253,7 +246,7 @@ internal fun Modifier.shadowExpansion() = animateContentSize(
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
         cursorBrush = SolidColor(colors.primary), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { submit() }), decorationBox = { field ->
-            Row(Modifier.fillMaxWidth().background(colors.surfaceContainerHigh, CircleShape)
+            Row(Modifier.fillMaxWidth().background(colors.surface, CircleShape)
                 .border(1.dp, borderColor, CircleShape).heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 if (onSubmit != null) IconButton(onClick = ::submit, enabled = submitEnabled) { Icon(Icons.Outlined.Search, "搜索") }
@@ -295,13 +288,14 @@ internal fun recordAmountText(value: String, currency: String?): String {
 
 @Composable internal fun RecordAmount(label: String, value: String, mark: Mark, currency: String? = null) {
     Text(label, style = MaterialTheme.typography.labelMedium, color = mark.ink)
-    Text(recordAmountText(value, currency), color = MaterialTheme.colorScheme.onSurface,
+    Text(recordAmountText(value, currency), color = mark.ink,
         style = MaterialTheme.typography.displaySmall)
 }
 
 @Composable internal fun AskAssistantButton(modifier: Modifier = Modifier, label: String = "问助手",
     enabled: Boolean = true, onClick: () -> Unit) {
-    Button(onClick, modifier.heightIn(min = 50.dp), shape = RoundedCornerShape(16.dp), enabled = enabled) {
+    Button(onClick, modifier.heightIn(min = 50.dp), shape = RoundedCornerShape(16.dp), enabled = enabled,
+        colors = ButtonDefaults.buttonColors(containerColor = Mark.Assistant.accent, contentColor = Mark.Assistant.onAccent)) {
         MarkIcon(Mark.Assistant, Modifier.size(19.dp), LocalContentColor.current)
         Spacer(Modifier.width(8.dp))
         Text(label)

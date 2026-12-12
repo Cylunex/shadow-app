@@ -108,7 +108,12 @@ class LifeHomeHealthSettingsActivity:ComponentActivity(){
                         LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
                             item{Text(homeMetricLabel(metric),style=MaterialTheme.typography.titleLarge)}
                             item{Row{Checkbox(visible,{visible=it});Text("在健康概览与趋势列表中显示",Modifier.padding(top=12.dp))}}
-                            base?.let{item{Text("当前参考 · "+it.basis+"  "+listOfNotNull(it.low?.let{v->"≥ "+v},it.high?.let{v->(if(it.highExclusive)"< " else "≤ ")+v}).joinToString("，")+" "+it.unit)}}
+                            base?.let { range -> item {
+                                ShadowCard(padding = 14.dp) {
+                                    Text("当前参考 · " + range.description(), style = MaterialTheme.typography.titleMedium)
+                                    data.scale(metric)?.let { HealthStatusLegend(it.labels()) }
+                                }
+                            } }
                             item{ShadowTextField(low,{low=it},Modifier.fillMaxWidth(),label={Text(if(goal)"个人目标" else "下限（可留空）")},singleLine=true, imeAction=ImeAction.Next,
                                 keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))}
                             if(!goal)item{ShadowTextField(high,{high=it},Modifier.fillMaxWidth(),label={Text("上限（可留空）")},singleLine=true, imeAction=ImeAction.Next,

@@ -36,7 +36,8 @@ internal fun highlightedMessage(text: String, query: String, style: SpanStyle): 
 }
 
 @Composable internal fun SearchMessageText(text: String, query: String, selectable: Boolean = true, maxLines: Int = Int.MAX_VALUE) {
-    val style = SpanStyle(background = Mark.Money.wash, color = Mark.Money.ink, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+    val style = SpanStyle(background = ShadowTone.Gold.accent, color = ShadowTone.Gold.onAccent,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
     val annotated = remember(text, query, style) { highlightedMessage(text, query, style) }
     val content: @Composable () -> Unit = {
         Text(annotated, style = MaterialTheme.typography.bodyLarge, maxLines = maxLines, overflow = TextOverflow.Ellipsis)

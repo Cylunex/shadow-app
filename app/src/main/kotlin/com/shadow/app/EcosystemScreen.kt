@@ -133,7 +133,8 @@ internal class ProjectBrowseMemory {
     }
     val life = entries.firstOrNull { it.id == "life" && canEnter(it) }
     val foliant = entries.firstOrNull { it.id == "foliant" && canEnter(it) }
-    OverviewHome(state, vm, directory, life, foliant, unavailable, startSearch)
+    val launcher = moduleLauncher(state, vm, startSearch)
+    OverviewHome(state, vm, directory, life, foliant, startSearch, launcher)
 }
 
 internal class RecentReading<T> {

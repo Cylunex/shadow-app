@@ -5,6 +5,7 @@ import com.shadow.app.localTimestampLabel
 
 import com.shadow.app.ShadowCard
 import com.shadow.app.Mark
+import com.shadow.app.ShadowTone
 
 import android.net.Uri
 import androidx.compose.foundation.layout.*
@@ -13,6 +14,8 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
@@ -30,16 +33,17 @@ import java.time.ZoneId
 internal data class HomeLine(
     val text: String, val target: DayRecordTarget? = null, val preview: CollectionRow? = null,
     val readings: List<Pair<String, String>> = emptyList(), val caption: String? = null,
+    val healthStatus: HealthStatus? = null,
 )
-internal data class HomePoint(val date:LocalDate,val value:Double?,val failed:Boolean=false)
+internal data class HomePoint(val date:LocalDate,val value:Double?,val failed:Boolean=false,val healthStatus:HealthStatus?=null)
 internal data class HomeCard(val summary:String,val lines:List<HomeLine> = emptyList(),val error:Boolean=false,
     val history:List<HomePoint> = emptyList(),val unit:String="",val authorized:Boolean=true, val cachedAt: Long? = null, val metrics: List<Pair<String,String>> = emptyList(), val stepGoal: Double? = null,
-    val dueCount:Int=0, val loadDue:(suspend (Int)->List<HomeLine>)?=null)
+    val healthStatuses:List<HealthStatus?> = emptyList(), val dueCount:Int=0, val loadDue:(suspend (Int)->List<HomeLine>)?=null)
 private val denied=HomeCard("当前账号未获此分类的读取权限。",authorized=false)
 private fun record(text: String, domain: String, kind: String, id: String,
-    readings: List<Pair<String, String>> = emptyList(), caption: String? = null): HomeLine {
+    readings: List<Pair<String, String>> = emptyList(), caption: String? = null, status: HealthStatus? = null): HomeLine {
     val target = DayRecordTarget(domain, kind, id, null)
-    return HomeLine(text, target.takeIf { it.path != null }, readings = readings, caption = caption)
+    return HomeLine(text, target.takeIf { it.path != null }, readings = readings, caption = caption, healthStatus = status)
 }
 
 internal fun mergeDueLines(loaded:List<HomeLine>,more:List<HomeLine>,total:Int):List<HomeLine>{
@@ -109,6 +113,20 @@ internal fun homeTodayCards(data:JSONObject,day:LocalDate):Map<HomeSection,HomeC
         } ?: denied))
 }
 
+internal data class ActivityReading(val label: String, val value: String, val annotation: String?, val status: HealthStatus?) {
+    val metric get() = listOfNotNull(label, annotation).joinToString(" · ") to value
+}
+
+internal fun activityReadings(activity: JSONObject?, settings: HomeHealthSettings?) = listOf(
+    Triple("steps", "步数", "步"), Triple("active_minutes", "活跃", "分钟"), Triple("calories_kcal", "活动消耗", "kcal"),
+).mapNotNull { (field, label, unit) ->
+    val metric = if (field == "calories_kcal") "active_calories" else field
+    val value = activity?.mealText(field) ?: return@mapNotNull null
+    if (settings != null && (metric in settings.hidden || field in settings.hidden)) return@mapNotNull null
+    val number = value.toDoubleOrNull()
+    ActivityReading(label, "${value.healthNumberText(metric, settings, unit)} $unit", settings?.annotation(metric, number, unit), settings?.status(metric, number, unit))
+}
+
 internal fun homeHealthCards(data:JSONObject,day:LocalDate,settings:HomeHealthSettings=HomeHealthSettings(emptySet(),emptyMap())):Map<HomeSection,HomeCard>{
     check(data.getString("occurred_on")==day.toString()){"服务返回的健康日期已变化。"}
     val r=data.getJSONObject("result")
@@ -116,6 +134,7 @@ internal fun homeHealthCards(data:JSONObject,day:LocalDate,settings:HomeHealthSe
     val multipleWeights = facts.count { it.getString("key") == "weight" } > 1
     val lines = facts.map { fact ->
         val key = fact.getString("key")
+        val referenceKey = providerMetricKey(key, fact.mealText("original_field"))
         val value = fact.getString("value")
         val unit = fact.getString("unit")
         val label = bodyMetrics[key] ?: lifeRecordLabel(key).orEmpty()
@@ -124,19 +143,11 @@ internal fun homeHealthCards(data:JSONObject,day:LocalDate,settings:HomeHealthSe
                 ?.let { if (it.startsWith("$day ")) it.substringAfter(' ') else it }
         } else null
         record(label, "health", fact.getString("kind"), fact.getString("id"),
-            listOf("实测读数" to "${value.healthNumberText(key)} $unit"), listOfNotNull(settings.annotation(key, value.toDoubleOrNull(), unit),
-                measuredAt).joinToString(" · ").ifBlank { null })
+            listOf("实测读数" to "${value.healthNumberText(referenceKey, settings, unit)} $unit"), listOfNotNull(settings.annotation(referenceKey, value.toDoubleOrNull(), unit),
+                measuredAt).joinToString(" · ").ifBlank { null }, status = settings.status(referenceKey, value.toDoubleOrNull(), unit))
     }
     val body = facts.zip(lines).filter { (fact, _) -> fact.getString("key") in bodyMetrics || fact.getString("key") == "body_fat_pct" }.map { it.second }
-    val activity = r.optJSONObject("activity")
-    val movement = listOf(
-        Triple("steps", "步数", "步"), Triple("active_minutes", "活跃", "分钟"), Triple("calories_kcal", "活动消耗", "kcal"),
-    ).mapNotNull { (field, label, unit) ->
-        val metric = if (field == "calories_kcal") "active_calories" else field
-        val value = activity?.mealText(field)?.takeUnless { metric in settings.hidden || field in settings.hidden } ?: return@mapNotNull null
-        val annotation = settings.annotation(metric, value.toDoubleOrNull(), unit)
-        Triple(label, "${value.healthNumberText()} $unit", annotation)
-    }
+    val movement = activityReadings(r.optJSONObject("activity"), settings)
     val workouts = r.getJSONArray("workouts").mealRows().map { workout ->
         record(trainingType(workout.getString("session_type")), "health", "workout_session", workout.getString("id"),
             workout.readings(Triple("duration_minutes", "用时", "分钟"), Triple("distance_km", "距离", "km"), Triple("calories_kcal", "消耗", "kcal")))
@@ -159,7 +170,7 @@ internal fun homeHealthCards(data:JSONObject,day:LocalDate,settings:HomeHealthSe
         }.ifBlank {
             if (workouts.isEmpty()) "当天没有运动汇总。" else "当天 ${workouts.size} 次训练"
         }, workouts, stepGoal = settings.reference("steps")?.takeIf { it.unit == "步" && it.high == null }?.low?.takeIf { it > 0 },
-            metrics = movement.map { (label, value, annotation) -> (annotation?.let { "$label · $it" } ?: label) to value }),
+            metrics = movement.map(ActivityReading::metric), healthStatuses = movement.map(ActivityReading::status)),
         HomeSection.Sleep to HomeCard(
             when {
                 "sleep_minutes" in settings.hidden -> "已在健康设置中隐藏睡眠时长。"
@@ -168,6 +179,8 @@ internal fun homeHealthCards(data:JSONObject,day:LocalDate,settings:HomeHealthSe
             }, sleepRows,
             metrics = sleepDuration?.let {
                 listOf(listOfNotNull("总睡眠（含小睡）", sleepAnnotation).joinToString(" · ") to it)
+            }.orEmpty(), healthStatuses = sleepDuration?.let {
+                listOf(settings.status("sleep_minutes", totalSleep?.toDoubleOrNull(), "分钟"))
             }.orEmpty()))
 }
 
@@ -254,7 +267,9 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
                     val sleep=section==HomeSection.Sleep
                     val points=days.map{(date,result,failure)->
                         val v=if(sleep)result?.optJSONObject("sleep")?.mealText("total_day_minutes") else result?.optJSONObject("activity")?.mealText("steps")
-                        HomePoint(date,v?.toDoubleOrNull(),failure!=null)
+                        val value = v?.toDoubleOrNull()?.takeIf(Double::isFinite)
+                        val status = if (sleep) settings.status("sleep_minutes", value, "分钟") else settings.status("steps", value, "步")
+                        HomePoint(date,value,failure!=null,status)
                     }
                     card.copy(history=points,unit=if(sleep)"分钟" else "步")
                 }
@@ -283,10 +298,14 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
 
 }
 
-internal fun homeScaleCard(devices: com.shadow.life.DeviceSyncStatus, subject: String): HomeCard {
-    val weight = devices.scaleLastWeight?.takeIf { devices.scaleMeasurementSubject == subject }?.healthNumberText()
+internal fun homeScaleCard(devices: com.shadow.life.DeviceSyncStatus, subject: String, settings: HomeHealthSettings? = null): HomeCard {
+    if (settings != null && "weight" in settings.hidden) return HomeCard("已在健康设置中隐藏体重。")
+    val raw = devices.scaleLastWeight?.takeIf { devices.scaleMeasurementSubject == subject }
+    val weight = raw?.healthNumberText("weight", settings, "kg")
+    val status = settings?.status("weight", raw?.toDoubleOrNull(), "kg")
     return if (weight == null) HomeCard("还没有此账号在本机接收的读数。")
-    else HomeCard("本机最近一次读数 $weight kg", metrics = listOf("本机最近体重" to "$weight kg"))
+    else HomeCard(listOfNotNull("本机最近一次读数 $weight kg", status?.label).joinToString(" · "),
+        metrics = listOf(listOfNotNull("本机最近体重",status?.label).joinToString(" · ") to "$weight kg"), healthStatuses = listOf(status))
 }
 
 internal fun journalMealsHomeCard(state: LifeJournalState): HomeCard? {
@@ -311,7 +330,9 @@ internal fun journalMealsHomeCard(state: LifeJournalState): HomeCard? {
                 com.shadow.app.MarkTile(when (tile.section) {
                     HomeSection.Meals -> Mark.Meal
                     HomeSection.Money, HomeSection.Agenda -> Mark.Money
-                    HomeSection.Body, HomeSection.Health, HomeSection.Sleep, HomeSection.Activity, HomeSection.Training -> Mark.Health
+                    HomeSection.Sleep -> Mark.Sleep
+                    HomeSection.Training -> Mark.Workout
+                    HomeSection.Body, HomeSection.Health, HomeSection.Activity -> Mark.Health
                     HomeSection.Scale, HomeSection.Devices -> Mark.Scale
                     HomeSection.Travel, HomeSection.TravelMap -> Mark.Travel
                     HomeSection.Library, HomeSection.Capture -> Mark.Library
@@ -319,6 +340,9 @@ internal fun journalMealsHomeCard(state: LifeJournalState): HomeCard? {
                     else -> Mark.Life
                 }, 32.dp)
                 Text(tile.section.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                if (tile.section == HomeSection.Sleep && data != null && data.history.isEmpty()) {
+                    data.healthStatuses.singleOrNull()?.let { HealthStatusTag(it) }
+                }
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = colors.outline)
             }
             when {
@@ -326,8 +350,12 @@ internal fun journalMealsHomeCard(state: LifeJournalState): HomeCard? {
                 data.error -> JournalError(data.summary, retry)
                 else -> {
                     LifeOfflineLabel(data.cachedAt)
-                    if (!tile.compact && data.metrics.isNotEmpty()) LifeMetricGrid(data.metrics)
-                    else Text(data.summary, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    if (!tile.compact && data.metrics.isNotEmpty()) LifeMetricGrid(data.metrics,
+                        itemColors = data.metrics.mapIndexed { index, metric ->
+                            data.healthStatuses.getOrNull(index)?.ink ?: if (tile.section == HomeSection.Meals && metric.second.endsWith(" kcal")) Mark.Meal.ink else null
+                        })
+                    else Text(data.summary, style = MaterialTheme.typography.bodyMedium,
+                        color = data.healthStatuses.singleOrNull()?.ink ?: colors.onSurfaceVariant)
                     if (!tile.compact && data.history.isNotEmpty()) HomeWeek(data.history, data.unit)
                     if (!tile.compact) {
                         var loaded by remember(data){mutableStateOf(data.lines)}
@@ -345,7 +373,8 @@ internal fun journalMealsHomeCard(state: LifeJournalState): HomeCard? {
                                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                         Text(row.text, style = MaterialTheme.typography.titleSmall)
                                         row.caption?.let { DataCaption(it) }
-                                        com.shadow.app.MetricGrid(row.readings, MaterialTheme.typography.titleMedium)
+                                        com.shadow.app.MetricGrid(row.readings, MaterialTheme.typography.titleMedium,
+                                            itemColors = listOf(row.healthStatus?.ink))
                                     }
                                 }
                                 if (target == null) readings() else Surface(onClick = { open(target) },
@@ -383,30 +412,37 @@ internal fun journalMealsHomeCard(state: LifeJournalState): HomeCard? {
 @Composable private fun HomeWeek(days:List<HomePoint>,unit:String){
     val max=days.mapNotNull(HomePoint::value).maxOrNull()?.coerceAtLeast(1.0) ?: 1.0
     Text("近七天 · "+unit,style=MaterialTheme.typography.labelMedium)
+    val fallback = if (unit == "分钟") ShadowTone.Purple.ink else ShadowTone.Cyan.ink
     if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f) {
         days.forEach { point ->
             val number = point.value
-            LabelValue(shortDay(point.date.toString()) ?: point.date.toString(), number?.let { "${it.toLong()} $unit" } ?: if (point.failed) "读取失败" else "未记录")
-            if (number != null) ComparisonBar((number / max).toFloat())
+            val label = listOfNotNull(shortDay(point.date.toString()) ?: point.date.toString(), point.healthStatus?.label).joinToString(" · ")
+            LabelValue(label, number?.let { "${it.toLong()} $unit" } ?: if (point.failed) "读取失败" else "未记录")
+            if (number != null) LinearProgressIndicator(progress = { (number / max).toFloat().coerceIn(0f,1f) },
+                modifier = Modifier.fillMaxWidth(), color = point.healthStatus?.ink ?: fallback)
         }
         return
     }
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(3.dp)){
-        for(point in days)Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
+        for(point in days)Column(Modifier.weight(1f).semantics(mergeDescendants = true) {
+            point.healthStatus?.let { stateDescription = it.label }
+        },horizontalAlignment=Alignment.CenterHorizontally){
             val n=point.value
-            Box(Modifier.height(32.dp),contentAlignment=Alignment.BottomCenter){
+            val ink = point.healthStatus?.ink ?: fallback
+            Box(Modifier.height(76.dp).padding(bottom = 4.dp), contentAlignment = Alignment.BottomCenter) {
                 if (n != null) {
-                    Spacer(Modifier.fillMaxWidth(.50f).fillMaxHeight().background(Mark.Health.wash, MaterialTheme.shapes.extraSmall))
-                    Spacer(Modifier.fillMaxWidth(.50f).height((1 + 30 * n / max).toFloat().dp)
-                        .background(Mark.Health.ink, MaterialTheme.shapes.extraSmall))
+                    val bar = point.healthStatus?.accent ?: fallback
+                    Spacer(Modifier.fillMaxWidth(.5f).height((2 + 70 * n / max).toFloat().dp)
+                        .background(bar, MaterialTheme.shapes.small))
                 } else Text(if(point.failed)"?" else "—",style=MaterialTheme.typography.labelSmall)
             }
             Text(point.date.dayOfMonth.toString()+"日",style=MaterialTheme.typography.labelSmall)
             if (n != null) {
                 val label = if (n >= 10_000) String.format(java.util.Locale.CHINA, "%.1f万", n / 10_000) else n.toLong().toString()
-                Text(label, style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), maxLines = 1)
+                Text(label, style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = ink, maxLines = 1)
             }
         }
     }
+    HealthStatusLegend(days.map { it.healthStatus })
     if(days.any{it.failed})Text("问号表示该日读取失败。",style=MaterialTheme.typography.bodySmall)
 }

@@ -1,0 +1,174 @@
+package com.shadow.app
+
+import android.app.Application
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.TextLayoutResult
+import com.shadow.app.life.HomeHealthPreferences
+import com.shadow.app.life.HomeHealthRange
+import com.shadow.app.life.JournalTestKeys
+import com.shadow.app.life.testLifeSession
+import com.shadow.app.life.withLifeTestServer
+import com.shadow.life.Appearance
+import com.shadow.life.ShadowApp
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.time.LocalDate
+import java.time.ZoneId
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w393dp-h852dp-mdpi", application = Application::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class ModuleNavigationTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private fun tab(name: String) = compose.onNode(hasText(name) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
+
+    @Test fun everyModuleOffersItsOwnTabsAndReturnsToTheOverview() {
+        val vm = BotViewModel(compose.activity.application)
+        appearancePreferences(compose.activity).edit().putString("theme", Appearance.Dark.name).apply()
+        compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
+        for ((module, layout) in moduleLayouts) {
+            compose.runOnIdle { vm.navigate(Destination.Module(module)) }
+            tab(layout.tabs.first().title).assertIsSelected()
+            compose.captureUiPage("module-dark-" + module.name.lowercase())
+            layout.tabs.drop(1).forEach { target ->
+                tab(target.title).performClick().assertIsSelected()
+                compose.onNodeWithContentDescription("固定到首页" + vm.features.getValue(target.keys.first()).title)
+                    .assertExists()
+            }
+            compose.onNodeWithContentDescription("返回概览").performClick()
+            compose.onNodeWithText("今日概览").assertIsDisplayed()
+        }
+    }
+
+    @Test fun switchingModulesAndSearchingKeepsEachTabAndUpdatesTheHomeShortcuts() {
+        val vm = BotViewModel(compose.activity.application)
+        compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
+        compose.onNodeWithText("今日概览").assertIsDisplayed()
+        compose.onNodeWithText("记录退款").assertDoesNotExist()
+        fun select(module: ShadowModule) {
+            compose.onNodeWithText("模块").performClick()
+            compose.onNodeWithText("切换模块").assertIsDisplayed()
+            compose.onNodeWithText(module.subtitle).performScrollTo().performClick()
+            compose.runOnIdle { assertEquals(Destination.Module(module), vm.state.value.destination) }
+        }
+        select(ShadowModule.Health)
+        tab("今日").assertIsSelected()
+        tab("趋势").performClick().assertIsSelected()
+        compose.captureUiPage("module-health-trends")
+        select(ShadowModule.Money)
+        tab("概况").assertIsSelected()
+        compose.captureUiPage("module-ledger")
+        select(ShadowModule.Health)
+        tab("趋势").assertIsSelected()
+        compose.onNodeWithContentDescription("搜索功能和记录").performClick()
+        compose.onNodeWithContentDescription("搜索记录或事项").assertIsFocused().performTextInput("退款")
+        compose.onNodeWithText("功能与模块").assertIsDisplayed()
+        compose.onNodeWithContentDescription("固定到首页记录退款").performClick()
+        compose.onNodeWithContentDescription("从首页移除记录退款").assertIsDisplayed()
+        compose.captureUiPage("module-search-refund")
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.runOnIdle { assertEquals(Destination.Module(ShadowModule.Health), vm.state.value.destination) }
+        tab("趋势").assertIsSelected()
+        compose.onNodeWithContentDescription("返回概览").performClick()
+        compose.runOnIdle { assertEquals(Destination.Ecosystem, vm.state.value.destination) }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("记录退款"))
+        compose.onNodeWithText("快捷操作").assertIsDisplayed()
+        compose.onNodeWithText("记录退款").assertIsDisplayed().assertHasClickAction()
+        compose.captureUiPage("module-pinned-refund")
+    }
+
+    @Test
+    @Config(application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
+        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    fun healthModuleAndHomeRespectTheSameSavedReadingsAndPersonalTargets() = withLifeTestServer(
+        respond = { path ->
+            val day = LocalDate.now()
+            when {
+                path.startsWith("/api/health/daily/$day") -> 200 to """{"occurred_on":"$day","result":{
+                    "facts":[{"kind":"measurement","id":"weight_module","key":"weight","value":"65.3","unit":"kg"}],
+                    "workouts":[],"activity":{"steps":8572,"active_minutes":45,"calories_kcal":340},
+                    "sleep":{"id":"sleep_module","total_minutes":375,"total_day_minutes":375,"naps":[]}}}"""
+                path.startsWith("/api/health?q=workout_plan") -> 200 to """{"items":[]}"""
+                path.startsWith("/api/health/week?to=$day") -> {
+                    val minutes = listOf(355, 460, 496, 556, 398, 484, 375)
+                    val steps = listOf(7112, 9125, 5321, 10750, 8560, 6432, 8572)
+                    val days = minutes.indices.joinToString(",") { index ->
+                        """{"occurred_on":"${day.minusDays(6L - index)}","result":{
+                            "sleep":{"total_day_minutes":${minutes[index]}},"activity":{"steps":${steps[index]}}}}"""
+                    }
+                    200 to """{"to":"$day","days":[$days]}"""
+                }
+                path.startsWith("/api/life/day?") -> 200 to """{"date":"$day","time_zone":"${ZoneId.systemDefault().id}",
+                    "authorized_domains":["health"],"as_of":"fixture","total":1,"items":[{"domain":"health",
+                    "kind":"measurement","id":"weight_module","title":"体脂秤测量记录","related":[]}]}"""
+                path.startsWith("/api/today?") -> 200 to """{"date":"$day","domains":{}}"""
+                else -> 404 to "{}"
+            }
+        },
+    ) { base ->
+        val app = compose.activity.application as ShadowApp
+        val session = testLifeSession(app, "module-health").copy(apiBase = base)
+        app.sessions.save(session)
+        appearancePreferences(app).edit().putString("theme", Appearance.Light.name).apply()
+        app.getSharedPreferences("shadow_overview_layout", 0).edit().putString("visible", "Scale,Steps,Sleep").apply()
+        val health = HomeHealthPreferences(app, session)
+        health.update("steps", health.read(), true, HomeHealthRange(8000.0, null, "步", "自定目标"))
+        health.update("weight", health.read(), true, HomeHealthRange(60.0, 64.0, "kg", "自定范围"))
+        health.update("sleep_minutes", health.read(), true, HomeHealthRange(420.0, 540.0, "分钟", "自定范围"))
+        app.deviceSync.recordScale(session.accountId, "65.3", "XMTZC05HM", System.currentTimeMillis(),
+            subjectId = session.subjectId)
+        val vm = BotViewModel(app)
+        compose.runOnIdle { vm.navigate(Destination.Module(ShadowModule.Health)) }
+        compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
+        tab("今日").assertIsSelected()
+        fun awaitText(value: String) = compose.waitUntil(10_000) {
+            compose.onAllNodesWithText(value, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun checkColor(text: String, tone: ShadowTone, darkBackground: Boolean = false) {
+            val readings = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(text, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(readings) }
+            assertEquals(tone.inkFor(darkBackground), readings.single().layoutInput.style.color)
+        }
+        awaitText("8,572 步")
+        compose.onNodeWithText("今日步数").assertIsDisplayed()
+        compose.onNodeWithText("已达目标").assertIsDisplayed()
+        checkColor("8,572 步", ShadowTone.Green, darkBackground = true)
+        awaitText("6小时15分")
+        checkColor("6小时15分", ShadowTone.Blue)
+        compose.captureUiPage("module-health-today")
+        tab("趋势").performClick().assertIsSelected()
+        awaitText("身体分析")
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToIndex(2)
+        awaitText("近七天 · 分钟")
+        list.performScrollToNode(hasText("过多"))
+        for (status in listOf("不足", "正常", "过多")) compose.onNodeWithText(status).assertIsDisplayed()
+        checkColor("355", ShadowTone.Blue)
+        checkColor("460", ShadowTone.Green)
+        checkColor("556", ShadowTone.Orange)
+        compose.captureUiPage("module-health-week")
+        compose.onNodeWithContentDescription("返回概览").performClick()
+        awaitText("8,572 步")
+        awaitText("65.3 kg")
+        compose.onNodeWithText("偏高").assertIsDisplayed()
+        compose.onNodeWithText("已达目标").assertIsDisplayed()
+        compose.onNodeWithText("不足").assertIsDisplayed()
+        checkColor("8,572 步", ShadowTone.Green)
+        checkColor("6小时15分", ShadowTone.Blue)
+        awaitText("体脂秤测量记录")
+        compose.onNodeWithText("暂时无法读取，点击重试").assertDoesNotExist()
+        compose.captureUiPage("module-health-dashboard")
+    }
+}

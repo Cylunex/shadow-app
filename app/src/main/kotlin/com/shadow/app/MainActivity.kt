@@ -178,12 +178,15 @@ class MainActivity : ComponentActivity() {
         Destination.Library -> state.libraryOrigin
         Destination.Chat -> state.chatOrigin
         Destination.Investments -> state.investmentOrigin
-        Destination.OverviewSearch, Destination.Profile, Destination.Conversations -> Destination.Ecosystem
+        Destination.OverviewSearch -> state.searchOrigin
+        Destination.Conversations -> state.contactsOrigin
+        is Destination.Module, Destination.Profile -> Destination.Ecosystem
         Destination.Settings -> state.settingsOrigin
         Destination.MessageContext -> state.messageContextOrigin
         Destination.WorkDetail -> state.workOrigin
         Destination.ArtifactPreview -> state.artifactOrigin
-        Destination.Search, Destination.Progress, Destination.Persona, Destination.Memories, Destination.Commitments, Destination.Browser, Destination.Growth, Destination.AttachmentPreview -> Destination.Chat
+        Destination.Search, Destination.AttachmentPreview -> Destination.Chat
+        Destination.Progress, Destination.Persona, Destination.Memories, Destination.Commitments, Destination.Browser, Destination.Growth -> state.toolOrigin
         else -> Destination.Conversations
     }
     var memoryDraftDirty by remember(state.bot.memoryBrowser.detail?.item?.id) { mutableStateOf(false) }
@@ -227,7 +230,7 @@ class MainActivity : ComponentActivity() {
         containerColor = MaterialTheme.colorScheme.background, bottomBar = {
         if (state.destination.isHomeTab) ShadowNavigation(state.destination) { if (it == Destination.Conversations) vm.enterAssistant() else vm.navigate(it) }
     }, topBar = {
-        if (!investmentDestination && !nativeResource && state.destination !is Destination.Project &&
+        if (!investmentDestination && !nativeResource && state.destination !is Destination.Project && state.destination !is Destination.Module &&
             state.destination !in setOf(Destination.Ecosystem, Destination.Profile, Destination.Library, Destination.MessageContext)) ShadowTopAppBar(scrollBehavior = scrollBehavior, title = {
             if (state.destination == Destination.Chat) Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -246,6 +249,7 @@ class MainActivity : ComponentActivity() {
             is Destination.InvestmentHolding -> "持仓详情"
             is Destination.InvestmentSearch -> "投资搜索"
             Destination.Investments -> "投资组合"
+            is Destination.Module -> destination.module.title
             Destination.Ecosystem -> "今日概览"
             Destination.OverviewSearch -> "搜索"
             Destination.Profile -> "我的"
@@ -323,20 +327,26 @@ class MainActivity : ComponentActivity() {
                         overviewPages.removeState("search-" + vm.overviewSessionKey)
                         vm.navigate(Destination.OverviewSearch)
                     } }
+                    is Destination.Module -> overviewPages.SaveableStateProvider("module-" + destination.module.name + "-" + vm.overviewSessionKey) {
+                        ShadowModuleScreen(destination.module, state, vm) {
+                            overviewPages.removeState("search-" + vm.overviewSessionKey)
+                            vm.navigate(Destination.OverviewSearch)
+                        }
+                    }
                     Destination.Profile -> overviewPages.SaveableStateProvider("profile") { ProfileScreen(state, vm) }
                     Destination.OverviewSearch -> overviewPages.SaveableStateProvider("search-" + vm.overviewSessionKey) { OverviewSearchScreen(state, vm) }
                     Destination.ResourcePicker -> EcosystemScreen(state, vm, projectBrowser)
                     is Destination.Project -> overviewPages.SaveableStateProvider("project-${vm.overviewSessionKey}-${destination.id}-${destination.picking}") {
                         EcosystemScreen(state, vm, projectBrowser)
                     }
-                    Destination.Investments -> overviewPages.SaveableStateProvider("investments") { FoliantScreen(vm) }
+                    Destination.Investments -> overviewPages.SaveableStateProvider("investments") { FoliantScreen(vm, initialPage = state.investmentStart) }
                     is Destination.InvestmentTrade -> FoliantScreen(vm, "${destination.id}_${destination.ledger}")
                     is Destination.InvestmentHolding -> FoliantScreen(vm, initialHolding = destination)
                     is Destination.InvestmentSearch -> FoliantScreen(vm, initialSearch = destination)
                     is Destination.Resource -> if (nativeResource) ResourceScreen(state, vm, destination.ref, back, projectBrowser::refresh)
                         else FoliantScreen(vm, destination.ref.id)
                     Destination.Library -> PersonalLibraryScreen(vm::discussInAssistant, state.libraryIncomingText, vm::libraryTextHandled,
-                        onBack = back, initialNoteId = state.libraryNoteId, initialQuery = state.libraryQuery)
+                        onBack = back, initialNoteId = state.libraryNoteId, initialQuery = state.libraryQuery, initialSites = state.librarySites)
                     Destination.Conversations -> overviewPages.SaveableStateProvider("contacts-" + vm.overviewSessionKey) { Contacts(state, vm) }
                     Destination.Chat -> key(state.bot.selected) { Chat(state, vm, chatListState) }
                     Destination.Settings -> Settings(state, vm)
@@ -468,7 +478,7 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
         } }
         item { ShadowCard { Text("账号与服务", style = MaterialTheme.typography.titleLarge); AccountSources(state, vm) } }
         item { ShadowCard { ShadowRow(Mark.Library, "资料库", "笔记、收藏与站点", open = { vm.navigate(Destination.Library) }) } }
-        item { ShadowCard { AppearanceSettings() } }
+        item { ShadowCard { AppearanceSettings(); ModuleAccentSettings(9) } }
         item { ProfileNotifications(state) }
         item { com.shadow.app.life.DataCaption("Shadow  ·  " + androidx.compose.ui.platform.LocalContext.current.let { context ->
             context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()

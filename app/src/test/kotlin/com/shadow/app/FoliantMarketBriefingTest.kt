@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -88,10 +89,11 @@ class FoliantMarketBriefingTest {
             val pixels = IntArray(image.width * image.height)
             image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
             image.recycle()
-            val gain = if (mode == com.shadow.life.Appearance.Light) 0xFFB84233 else 0xFFE88276
-            val loss = if (mode == com.shadow.life.Appearance.Light) 0xFF246B53 else 0xFF6BC29E
-            assertTrue("上涨区应显示红色", pixels.contains(gain.toInt()))
-            assertTrue("下跌区应显示绿色", pixels.contains(loss.toInt()))
+            val dark = mode == com.shadow.life.Appearance.Dark
+            val gain = ShadowTone.Red.inkFor(dark).toArgb()
+            val loss = ShadowTone.Green.inkFor(dark).toArgb()
+            assertTrue("上涨区应显示红色", pixels.contains(gain))
+            assertTrue("下跌区应显示绿色", pixels.contains(loss))
             capture("market-" + mode.name.lowercase())
         }
     }

@@ -44,7 +44,7 @@ internal val mealLabels = linkedMapOf(
 )
 
 private val calendarDate = DateTimeFormatter.ofPattern("yyyy年M月d日 E", Locale.SIMPLIFIED_CHINESE)
-private fun Double.weightText() = toString().healthNumberText()
+private fun Double.weightText(settings: HomeHealthSettings?) = toString().healthNumberText("weight", settings, "kg")
 
 @Composable internal fun JournalDateSelector(date: LocalDate, onDate: (LocalDate) -> Unit, step: Boolean = true,
     monthOnly: Boolean = false, compact: Boolean = false) {
@@ -86,7 +86,7 @@ private fun Double.weightText() = toString().healthNumberText()
 }
 
 @Composable internal fun JournalDaySummary(state: LifeJournalState, onMeals: () -> Unit, onWeight: () -> Unit, onRefresh: () -> Unit,
-    showMeals: Boolean = true) {
+    showMeals: Boolean = true, settings: HomeHealthSettings? = null) {
     @Composable fun meals(modifier: Modifier) {
         val value = state.meals.size.takeIf { it > 0 && state.mealError == null }?.let { "$it 餐" }
         val status = when {
@@ -97,14 +97,18 @@ private fun Double.weightText() = toString().healthNumberText()
         SummaryLink(Mark.Meal, "当日饮食", value, status, onMeals, modifier, onRefresh.takeIf { state.mealError != null })
     }
     @Composable fun weight(modifier: Modifier) {
-        val value = state.weights.lastOrNull()?.takeIf { state.weightError == null }?.let { "${it.kilograms.weightText()} kg" }
+        val hidden = settings != null && "weight" in settings.hidden
+        val weight = state.weights.lastOrNull()?.takeIf { !hidden && state.weightError == null }?.kilograms
+        val value = weight?.let { "${it.weightText(settings)} kg" }
         val status = when {
+            hidden -> "已隐藏体重"
             state.weightError != null -> "体重暂未读到"
             state.loading -> "正在读取体重"
             state.weightOtherUnits > 0 -> "有其他单位的测量"
             else -> "暂无体重测量"
         }
-        SummaryLink(Mark.Scale, "近 30 天体重", value, status, onWeight, modifier, onRefresh.takeIf { state.weightError != null })
+        SummaryLink(Mark.Scale, "近 30 天体重", value, status, onWeight, modifier, onRefresh.takeIf { state.weightError != null },
+            settings?.status("weight", weight, "kg"))
     }
     if (!showMeals) weight(Modifier.fillMaxWidth())
     else BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -121,14 +125,16 @@ private fun Double.weightText() = toString().healthNumberText()
 }
 
 @Composable private fun SummaryLink(mark: Mark, label: String, value: String?, status: String, onOpen: () -> Unit,
-    modifier: Modifier, retry: (() -> Unit)?) {
+    modifier: Modifier, retry: (() -> Unit)?, grade: HealthStatus? = null) {
     ShadowCard(modifier, onClick = onOpen, padding = 14.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MarkTile(mark, 28.dp)
             Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (value != null) Text(value, style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Medium)
+        if (value != null) Text(value, style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+            fontWeight = FontWeight.Medium, color = grade?.ink ?: if (mark == Mark.Meal) mark.ink else MaterialTheme.colorScheme.onSurface)
         else Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (grade != null) HealthStatusTag(grade)
         if (retry != null) TextButton(onClick = retry) { Text("重试") }
     }
 }
@@ -143,7 +149,7 @@ private fun Double.weightText() = toString().healthNumberText()
         }
         if (state.mealError == null && !state.loading && state.meals.isNotEmpty()) {
             val metrics = listOfNotNull("已记餐次" to "${state.meals.size} 餐", energy?.let { "已知摄入能量" to it.first })
-            ValueFacts(metrics)
+            ValueFacts(metrics) { if (it == "已知摄入能量") Mark.Meal.ink else null }
             if (energy != null) DataCaption(energy.second)
             else DataCaption("已记录的菜品缺少能量数据。")
         }
@@ -253,6 +259,7 @@ internal fun LazyListScope.weightHistory(
     onDiscuss: ((ResourceRef, String) -> Unit)?,
     onSample: ((JournalWeight) -> Unit)? = null,
     datedWeightTrend: Boolean = false,
+    settings: HomeHealthSettings? = null,
 ) {
     item {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -271,12 +278,16 @@ internal fun LazyListScope.weightHistory(
             else {
                 item {
                     val last = state.weights.last()
-                    WeightTrendChart(state.weights.map { ResourcePoint(it.date, it.kilograms) }) {
+                    val status = settings?.status("weight", last.kilograms, "kg")
+                    WeightTrendChart(state.weights.map { ResourcePoint(it.date, it.kilograms) }, settings) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             MarkTile(Mark.Scale)
-                            Text("${last.kilograms.weightText()} kg", style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"))
+                            Text("${last.kilograms.weightText(settings)} kg", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"),
+                                color = status?.ink ?: MaterialTheme.colorScheme.onSurface)
+                            if (status != null) HealthStatusTag(status)
                         }
                         DataCaption("每日末次测量 · 最近 ${last.date} · ${state.weights.size} 天有记录")
+                        if (status != null) settings?.reference("weight")?.let { DataCaption(it.description()) }
                     }
                 }
             }
@@ -297,11 +308,9 @@ internal fun LazyListScope.weightHistory(
             items(state.measurements.asReversed(), key = { it.id }) { sample ->
                 val caption = listOfNotNull(lifeRecordLabel(sample.source),
                     "记录尾号 ${sample.id.takeLast(8)}".takeIf { sameDay[sample.date] != 1 }).joinToString(" · ")
-                ShadowCard(padding = 12.dp) {
-                    ShadowRow(Mark.Scale, "${sample.kilograms.weightText()} kg",
-                        note = listOf(sample.timeLabel(ZoneId.systemDefault()), caption).filter(String::isNotBlank).joinToString(" · "),
-                        open = onSample?.let { { it(sample) } })
-                }
+                HealthReadingRow("${sample.kilograms.weightText(settings)} kg",
+                    listOf(sample.timeLabel(ZoneId.systemDefault()), caption).filter(String::isNotBlank).joinToString(" · "),
+                    settings?.status("weight", sample.kilograms, "kg"), onSample?.let { { it(sample) } })
             }
         }
     }

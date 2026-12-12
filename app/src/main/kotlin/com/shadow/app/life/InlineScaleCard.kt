@@ -1,9 +1,5 @@
 package com.shadow.app.life
 
-import com.shadow.app.BusyMark
-
-import com.shadow.app.MarkIcon
-
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -12,21 +8,37 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.shadow.app.BusyMark
 import com.shadow.app.Mark
 import com.shadow.app.MarkTile
 import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowPrint
+import com.shadow.app.dayLabel
+import com.shadow.app.localTimestampLabel
+import com.shadow.app.shadowAccent
 import com.shadow.life.DeviceSyncStatus
 import com.shadow.life.ScaleScanService
 import com.shadow.life.ShadowApp
@@ -57,7 +69,65 @@ import kotlinx.coroutines.flow.catch
     }
 }
 
-@Composable internal fun InlineScaleCard(app: ShadowApp, owner: DeviceOwner) = key(owner.id, owner.subject, owner.generation) {
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun FeaturedScaleCard(
+    weight: String?, caption: String, grade: HealthStatus?, measuredAt: Long?, sync: String?,
+    label: String, action: (() -> Unit)?, openDetails: () -> Unit, measuring: Boolean,
+    details: @Composable ColumnScope.() -> Unit,
+) {
+    val accent = shadowAccent(9)
+    val largeText = LocalDensity.current.fontScale > 1.3f
+    ShadowCard(color = Color(0xFF101010), onClick = openDetails, onClickLabel = "读数与设置", padding = 0.dp) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("体重", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = Color.White)
+                    }
+                    Text(buildAnnotatedString {
+                        append(weight ?: "—")
+                        withStyle(SpanStyle(fontSize = 16.sp)) { append(" kg") }
+                    }, color = Color.White, style = MaterialTheme.typography.displayMedium.copy(
+                        fontFeatureSettings = "tnum", fontWeight = FontWeight.Bold, letterSpacing = (-1).sp),
+                        maxLines = 1, autoSize = TextAutoSize.StepBased(19.sp, 48.sp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(caption, color = Color.White, style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(vertical = 3.dp))
+                        if (grade != null) HealthStatusTag(grade)
+                    }
+                }
+                Box(Modifier.fillMaxWidth(if (largeText) .32f else .46f), contentAlignment = Alignment.CenterEnd) {
+                    ShadowPrint(9, Modifier.widthIn(max = 156.dp).fillMaxWidth().aspectRatio(1f))
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { action?.invoke() }, enabled = action != null, shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black,
+                        disabledContainerColor = Color(0xFF363636), disabledContentColor = Color.White)) {
+                    if (measuring) {
+                        CircularProgressIndicator(Modifier.size(16.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(label, fontWeight = FontWeight.Bold)
+                }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                    Text("小米体脂秤", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                    measuredAt?.let { at -> localTimestampLabel(at)?.let { time ->
+                        Text(dayLabel(at) + " " + time.substringAfter(' '), color = Color.White,
+                            style = MaterialTheme.typography.labelMedium)
+                    } }
+                    if (sync != null) Text(sync, color = accent, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            details()
+        }
+    }
+}
+
+@Composable internal fun InlineScaleCard(app: ShadowApp, owner: DeviceOwner, featured: Boolean = false) = key(owner.id, owner.subject, owner.generation) {
     val context = LocalContext.current
     val capture = DeviceCapture.Scale
     val status by remember(app, owner) { app.deviceSync.observe(owner.id).catch { emit(DeviceSyncStatus()) } }
@@ -130,8 +200,6 @@ import kotlinx.coroutines.flow.catch
             .collectAsStateWithLifecycle(initialValue = null)
         scaleUploadLabel(state)
     } else null
-    val caption = live?.weight?.let { "本次读数 · ${it.healthNumberText()} kg" }
-        ?: saved?.let { listOfNotNull("上次称重 · ${it.healthNumberText()} kg", uploadState).joinToString(" · ") } ?: "蓝牙称重"
     val message = when {
         live != null -> live.message
         starting -> "正在启动扫描…"
@@ -144,23 +212,48 @@ import kotlinx.coroutines.flow.catch
         live != null -> if (live.stage == "reading") "保存中" else "取消"
         starting -> "启动中"
         awaitingPermission -> "等待授权"
-        else -> "称重"
+        else -> if (featured) "开始称重" else "称重"
     }
-    ScaleCardRow(caption, button, when {
+    val action: (() -> Unit)? = when {
         live != null && live.stage != "reading" -> ({ control(true) })
         live == null && !starting && !awaitingPermission -> ::start
         else -> null
-    }, openDetails = {
+    }
+    val openDetails: () -> Unit = {
         if (currentOwner()) context.startActivity(DeviceSettingsActivity.scaleDetailsIntent(context, owner))
-    }, measuring = starting || live?.stage in setOf("scanning", "detected", "collecting", "reading")) {
+    }
+    val measuring = starting || live?.stage in setOf("scanning", "detected", "collecting", "reading")
+    val details: @Composable ColumnScope.() -> Unit = {
+        val link = if (featured) shadowAccent(9) else MaterialTheme.colorScheme.primary
         if (message != null) Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.padding(bottom = 6.dp),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            style = MaterialTheme.typography.bodySmall, color = if (featured) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
         if (live?.stage in setOf("needs_config", "key_mismatch")) TextButton(onClick = {
             if (currentOwner()) context.startActivity(Intent(context, DeviceSettingsActivity::class.java))
-        }) { Text("设置设备密钥") }
+        }) { Text("设置设备密钥", color = link) }
         if (thisAttempt && status.scaleState == "bluetooth_off" && live == null) TextButton(onClick = {
             runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
                 .onFailure { notice = "请在系统设置中开启蓝牙。" }
-        }) { Text("打开蓝牙设置") }
+        }) { Text("打开蓝牙设置", color = link) }
+    }
+    if (featured) {
+        val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+        val settings = rememberHealthSettings(owner, lifecycle)
+        val hidden = settings != null && "weight" in settings.hidden
+        val weight = live?.weight ?: saved?.takeIf { settings != null && !hidden }
+        val caption = when {
+            live?.weight != null -> "本次读数"
+            hidden -> "已隐藏读数"
+            weight != null -> "上次称重"
+            saved != null -> "点按查看读数"
+            else -> "等待首次称重"
+        }
+        val stable = weight != null && live?.weight == null
+        val grade = if (stable) settings?.status("weight", weight?.toDoubleOrNull(), "kg") else null
+        FeaturedScaleCard(weight?.healthNumberText("weight", settings, "kg"), caption, grade, status.scaleMeasuredAt.takeIf { stable },
+            uploadState.takeIf { live?.weight == null }, button, action, openDetails, measuring, details)
+    } else {
+        val caption = live?.weight?.let { "本次读数 · ${it.healthNumberText()} kg" }
+            ?: saved?.let { listOfNotNull("上次称重 · ${it.healthNumberText()} kg", uploadState).joinToString(" · ") } ?: "蓝牙称重"
+        ScaleCardRow(caption, button, action, openDetails, measuring, details)
     }
 }

@@ -6,10 +6,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 
 import com.shadow.app.Mark
+import com.shadow.app.ShadowTone
+import androidx.compose.ui.graphics.Color
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowSplitRow
 import com.shadow.app.ShadowTopAppBar
-import com.shadow.app.warningInk
 import java.time.LocalDate
 
 import androidx.compose.foundation.background
@@ -65,8 +66,8 @@ internal fun recordKindTitle(kind: String) = when (kind) {
     else -> null
 }
 
-@Composable internal fun LifeMetricGrid(metrics: List<Pair<String, String>>) =
-    MetricGrid(metrics, MaterialTheme.typography.titleLarge, preferThreeColumns = true)
+@Composable internal fun LifeMetricGrid(metrics: List<Pair<String, String>>, itemColors: List<Color?> = emptyList()) =
+    MetricGrid(metrics, MaterialTheme.typography.titleLarge, preferThreeColumns = true, itemColors = itemColors)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun LifePageHeading(title: String, back: () -> Unit, backLabel: String = "返回") {
@@ -99,7 +100,8 @@ internal fun recordKindTitle(kind: String) = when (kind) {
     val fraction by animateFloatAsState(value.completed.toFloat() / value.total,
         ProgressIndicatorDefaults.ProgressAnimationSpec, label = "完成进度")
     LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.primary, trackColor = MaterialTheme.colorScheme.primaryContainer, drawStopIndicator = {})
+        color = if (value.completed >= value.total) ShadowTone.Green.accent else ShadowTone.Blue.accent,
+        trackColor = MaterialTheme.colorScheme.outlineVariant, drawStopIndicator = {})
 }
 
 @Composable internal fun CollectionRecord(row: CollectionRow, preview: (@Composable () -> Unit)?, open: (() -> Unit)?,
@@ -127,9 +129,9 @@ internal fun recordKindTitle(kind: String) = when (kind) {
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
                         val amount = data.amount
                         if (amount == null || maxWidth < 270.dp || LocalDensity.current.fontScale > 1.3f || amount.length > 16) {
-                            Column { RecordTitle(row.title); amount?.let { MoneyAmount(it) } }
+                            Column { RecordTitle(row.title); amount?.let { MoneyAmount(it, data.type) } }
                         } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f)) { RecordTitle(row.title) }; MoneyAmount(amount)
+                            Box(Modifier.weight(1f)) { RecordTitle(row.title) }; MoneyAmount(amount, data.type)
                         }
                     }
                     row.supporting?.let { DataCaption(it) }
@@ -155,9 +157,9 @@ internal fun recordKindTitle(kind: String) = when (kind) {
                         data.returnBy?.let { DataCaption("可退至 " + itemDeadlineDate(it)) }
                         data.warranty?.let { DataCaption("保修至 " + itemDeadlineDate(it)) }
                     }, trailing = if (due.isEmpty()) null else ({
-                        for (label in due) Surface(shape = MaterialTheme.shapes.small, color = Mark.Money.wash) {
+                        for (label in due) Surface(shape = MaterialTheme.shapes.small, color = ShadowTone.Gold.accent) {
                             Text(label, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                color = warningInk, style = MaterialTheme.typography.labelMedium)
+                                color = ShadowTone.Gold.onAccent, style = MaterialTheme.typography.labelMedium)
                         }
                     }))
                 }
@@ -225,8 +227,9 @@ internal val androidPackage = Regex("""[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z
 }
 
 @Composable private fun RecordTitle(title: String) { Text(title, style = MaterialTheme.typography.titleMedium) }
-@Composable private fun MoneyAmount(amount: String) {
-    Text(amount, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+@Composable private fun MoneyAmount(amount: String, type: String?) {
+    Text(amount, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+        fontWeight = FontWeight.SemiBold, color = ledgerTone(type)?.ink ?: Mark.Money.ink)
 }
 
 
@@ -294,9 +297,9 @@ internal fun collectionBands(rows: List<CollectionRow>, pairImages: Boolean): Li
     }
 }
 
-@Composable internal fun ComparisonBar(fraction: Float) {
+@Composable internal fun ComparisonBar(fraction: Float, color: Color = ShadowTone.Blue.accent) {
     val shape = MaterialTheme.shapes.small
     Box(Modifier.fillMaxWidth().height(5.dp).background(MaterialTheme.colorScheme.surfaceVariant, shape)) {
-        Spacer(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().background(MaterialTheme.colorScheme.primary, shape))
+        Spacer(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().background(color, shape))
     }
 }

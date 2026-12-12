@@ -8,6 +8,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 
 import com.shadow.app.ShadowCard
 import com.shadow.app.Mark
+import com.shadow.app.ShadowTone
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -15,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
@@ -22,6 +24,21 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import org.json.JSONObject
+
+@Composable internal fun nutrientInk(label: String): Color? = when (label.substringBefore('（')) {
+    "能量" -> ShadowTone.Orange.ink
+    "蛋白质" -> ShadowTone.Blue.ink
+    "碳水化合物", "碳水" -> ShadowTone.Purple.ink
+    "脂肪" -> ShadowTone.Gold.ink
+    "膳食纤维" -> ShadowTone.Green.ink
+    "钠" -> ShadowTone.Cyan.ink
+    "钙" -> ShadowTone.Pink.ink
+    else -> null
+}
+
+@Composable internal fun NutrientFacts(facts: List<Pair<String, String>>) {
+    ValueFacts(facts) { nutrientInk(it) }
+}
 
 internal fun JSONObject.mealFoodForDisplay() = JournalFood(
     getString("name"), mealText("quantity"), mealText("unit"),
@@ -93,18 +110,18 @@ internal fun MealSnapshot.recordedTime(viewerZone: ZoneId = ZoneId.systemDefault
                                 Box(Modifier.weight(1f)) {
                                     if (canSwitch) controls() else DataCaption(basisLabel)
                                 }
-                                Text(energy, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+                                Text(energy, color = Mark.Meal.ink, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
                             }
                             if (canSwitch) DataCaption(basisLabel)
                         }
                     } else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         controls()
                         DataCaption(basisLabel)
-                        if (energy != null) Text(energy, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+                        if (energy != null) Text(energy, color = Mark.Meal.ink, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
                     }
                 }
                 val otherFacts = facts.filter { it.first != energyLabel }
-                if (otherFacts.isNotEmpty()) ValueFacts(otherFacts)
+                if (otherFacts.isNotEmpty()) NutrientFacts(otherFacts)
             }
             food.evidence?.let { Text("依据 · $it",style = MaterialTheme.typography.bodySmall) }
             actions?.invoke()

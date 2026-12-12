@@ -151,8 +151,8 @@ class EcosystemScreenTest {
         }
         val list = compose.onAllNodes(hasScrollToIndexAction())[0]
         for ((label, target) in listOf("生活首页" to LifeWorkspacePage.Today, "体重趋势" to LifeWorkspacePage.Weight)) {
-            list.performScrollToNode(hasText("全部"))
-            compose.onNodeWithText("全部").performClick()
+            list.performScrollToNode(hasText("模块"))
+            compose.onNodeWithText("模块").performClick()
             compose.onNodeWithText(label).performScrollTo().performClick()
             val launched = shadowOf(compose.activity).nextStartedActivity
             val expected = LifeWorkspaceActivity.intent(compose.activity, target)
@@ -175,12 +175,12 @@ class EcosystemScreenTest {
         compose.onNodeWithContentDescription("返回项目目录").performClick()
         compose.runOnIdle { state.value = initial.copy(bot = initial.bot.copy(offline = true)) }
         compose.onNodeWithText("查看近期成交").assertDoesNotExist()
-        list.performScrollToNode(hasText("常用"))
+        list.performScrollToNode(hasText("快捷操作"))
         compose.onNodeWithText("我的卡片").assertDoesNotExist()
         compose.onNodeWithText("Losna").assertDoesNotExist()
         compose.onNodeWithText("Media").assertDoesNotExist()
-        list.performScrollToNode(hasText("全部"))
-        compose.onNodeWithText("全部").performClick()
+        list.performScrollToNode(hasText("模块"))
+        compose.onNodeWithText("模块").performClick()
         compose.onNodeWithText("暂时无法读取项目目录。").performScrollTo()
         compose.onNodeWithText("暂时无法读取项目目录。").assertIsDisplayed()
     }
@@ -314,7 +314,7 @@ class EcosystemScreenTest {
         val directory = ProjectDirectory("host", 1, listOf(garden), projectActivity = true)
         compose.setContent { BotTheme { EcosystemScreen(ScreenState(bot = BotState(connected = true, projectDirectory = directory)), vm) } }
         val list = compose.onNode(hasScrollToIndexAction())
-        list.performScrollToNode(hasText("常用"))
+        list.performScrollToNode(hasText("快捷操作"))
         compose.onNodeWithText("我的卡片").assertDoesNotExist()
         compose.onNodeWithText("Losna").assertDoesNotExist()
         compose.onNodeWithText("Garden · 私人创作").assertDoesNotExist()
@@ -329,11 +329,11 @@ class EcosystemScreenTest {
             EcosystemScreen(ScreenState(bot = BotState(connected = true, projectDirectory = directory)), vm)
         } }
         val list = compose.onAllNodes(hasScrollToIndexAction())[0]
-        list.performScrollToNode(hasText("全部"))
-        compose.onNodeWithText("全部").performClick()
+        list.performScrollToNode(hasText("模块"))
+        compose.onNodeWithText("模块").performClick()
         compose.onNodeWithText("生活首页").performScrollTo().performClick()
         assertEquals(LifeWorkspaceActivity.intent(compose.activity, LifeWorkspacePage.Today).component, shadowOf(compose.activity).nextStartedActivity.component)
-        compose.onNodeWithText("全部").performClick()
+        compose.onNodeWithText("模块").performClick()
         compose.onNodeWithText("项目记录与对话").performScrollTo()
         compose.onNodeWithText("项目记录与对话").performClick()
         assertEquals(Destination.Project("life"), vm.state.value.destination)

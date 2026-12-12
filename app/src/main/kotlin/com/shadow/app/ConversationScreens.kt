@@ -396,11 +396,12 @@ import kotlinx.coroutines.launch
                             inner()
                         }
                     })
+                val action = if (hasMessage) Mark.Assistant else Mark.Microphone
                 FilledIconButton(onClick = if (hasMessage) onSend else ::startVoice,
                     enabled = enabled && (!hasResource || canPickResource) && attachments.all { it.uploaded != null },
                     modifier = Modifier.size(48.dp).semantics { if (!hasMessage) contentDescription = "语音输入" },
-                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary, disabledContainerColor = Color.Transparent,
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = action.accent,
+                        contentColor = action.onAccent, disabledContainerColor = Color.Transparent,
                         disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
                     if (hasMessage) Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "发送消息", modifier = Modifier.size(21.dp))
                     else MarkIcon(Mark.Microphone, Modifier.size(21.dp), LocalContentColor.current)
@@ -510,8 +511,8 @@ import kotlinx.coroutines.launch
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp),
-        color = colors.primaryContainer,
-        contentColor = colors.onSurface,
+        color = colors.inverseSurface,
+        contentColor = colors.inverseOnSurface,
     ) {
         Text(text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp))

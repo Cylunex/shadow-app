@@ -40,15 +40,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     onIncomingHandled: (String) -> Unit = {},
     onBack: (() -> Unit)? = null,
     initialNoteId: String? = null,
-    initialQuery: String = "",
+    initialQuery: String = "", initialSites: Boolean = false,
 ) {
-    PersonalLibraryContent(viewModel(), onDiscuss, incomingText, onIncomingHandled, onBack, initialNoteId, initialQuery)
+    PersonalLibraryContent(viewModel(), onDiscuss, incomingText, onIncomingHandled, onBack, initialNoteId, initialQuery, initialSites)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun PersonalLibraryContent(vm: PersonalLibraryViewModel, onDiscuss: (String) -> Unit,
     incomingText: String?, onIncomingHandled: (String) -> Unit, onBack: (() -> Unit)? = null,
-    initialNoteId: String? = null, initialQuery: String = "") {
+    initialNoteId: String? = null, initialQuery: String = "", initialSites: Boolean = false) {
     LaunchedEffect(vm) { vm.load() }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { vm.flushDraft() }
     val handled by rememberUpdatedState(onIncomingHandled)
@@ -64,7 +64,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     var excerpt by remember { mutableStateOf<String?>(null) }
     var editorMenu by remember(draft?.note?.id) { mutableStateOf(false) }
 
-    var sites by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var sites by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialSites) }
     var readingId by androidx.compose.runtime.saveable.rememberSaveable(initialNoteId) { mutableStateOf(initialNoteId) }
     val shelfList = rememberLazyListState()
     val reading = vm.notes.find { it.id == readingId }

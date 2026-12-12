@@ -2,6 +2,7 @@ package com.shadow.app.life
 
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
+import com.shadow.app.ShadowTone
 import com.shadow.app.localTimestampLabel
 
 import com.shadow.app.ShadowFilterChip
@@ -108,7 +109,9 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
     ValuePanel(if (from == m.period) "$from · 消费覆盖" else "$from 至 ${m.period} · 消费覆盖",
         "${coverage.getInt("orders")} 笔订单") {
         ValueFacts(listOf("有商户" to "${coverage.getInt("merchant_known")} 笔") + if (coverage.optBoolean("money_authorized",true))
-            listOf("有金额" to "${coverage.getInt("payment_known")} 笔") else emptyList())
+            listOf("有金额" to "${coverage.getInt("payment_known")} 笔") else emptyList()) {
+            if (it == "有商户") ShadowTone.Purple.ink else Mark.Money.ink
+        }
     }
     val orders=body.optJSONObject("order_page")
     if(orders!=null){
@@ -178,6 +181,11 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
             }
         }
         val open: (() -> Unit)? = when(report) { "merchants" -> ({ m.search(title) }); "items" -> ({ product(title) }); else -> null }
-        ValueEntry(title, value, fraction = valueFraction(values[index], maximum), measurements = measurements, open = open)
+        val tone = when (counts) {
+            null -> ShadowTone.Gold
+            "confirmed_consumptions" -> ShadowTone.Orange
+            else -> ShadowTone.Blue
+        }
+        ValueEntry(title, value, fraction = valueFraction(values[index], maximum), measurements = measurements, tone = tone, open = open)
     }
 }

@@ -256,7 +256,11 @@ class LifeTrainingActivity : ComponentActivity() {
             }
             if (message != null) item { ShadowCard(padding = 14.dp) {
                 Text("下一次训练", style = MaterialTheme.typography.titleMedium)
-                DataCaption(message)
+                Text(message, style = MaterialTheme.typography.bodyMedium, color = when (assessment.status) {
+                    "increase_duration" -> com.shadow.app.ShadowTone.Green.ink
+                    "hold" -> com.shadow.app.ShadowTone.Blue.ink
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                })
             } }
         }
         if (menu != null) {
@@ -292,7 +296,14 @@ class LifeTrainingActivity : ComponentActivity() {
             }
             val readings = fact.readings(Triple("duration_minutes","运动时长","分钟"), Triple("distance_km","距离","公里"),
                 Triple("calories_kcal","运动热量","千卡"), Triple("heart_rate_avg","平均心率","次/分"), Triple("rpe","主观强度",""))
-            LifeMetricGrid(readings)
+            LifeMetricGrid(readings, itemColors = readings.map { (label, _) -> when (label) {
+                "平均心率" -> com.shadow.app.ShadowTone.Pink.ink
+                "距离" -> com.shadow.app.ShadowTone.Green.ink
+                "运动时长" -> com.shadow.app.ShadowTone.Blue.ink
+                "运动热量" -> com.shadow.app.ShadowTone.Orange.ink
+                "主观强度" -> com.shadow.app.ShadowTone.Purple.ink
+                else -> null
+            } })
             general.fields.filterNot { (label, _) -> label in setOf("运动时长（分钟）","距离（公里）","运动热量（千卡）") }
                 .forEach { (label, value) -> Text("$label · $value") }
             fact.mealText("time_zone")?.let { Text("时区 · $it") }

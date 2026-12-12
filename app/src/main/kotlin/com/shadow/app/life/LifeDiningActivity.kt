@@ -215,7 +215,7 @@ class LifeDiningActivity : ComponentActivity() {
                                     "stats" -> {
                                         Text(record.getString("name"),style=MaterialTheme.typography.titleMedium)
                                         Text("吃过 ${record.getInt("meals")} 餐")
-                                        ValueBar(valueFraction(record.getInt("meals").toBigDecimal(), body?.optJSONObject("statistics")?.optInt("meals")?.toBigDecimal()))
+                                        ValueBar(valueFraction(record.getInt("meals").toBigDecimal(), body?.optJSONObject("statistics")?.optInt("meals")?.toBigDecimal()), Mark.Meal)
                                         val meal = record.getString("meal_id")
                                         TextButton(onClick={launch(LifeDayDetailActivity.intent(this@LifeDiningActivity,active,dayRecordForCard("meal",meal,null)))}) { Text("最近一次 · "+record.getString("last_eaten_on")) }
                                         (record.opt("food_id") as? String)?.let { TextButton(onClick={open("dish",food=it)}) { Text("菜品档案") } }
@@ -274,7 +274,7 @@ class LifeDiningActivity : ComponentActivity() {
             if (caption.isNotBlank()) DataCaption(caption)
         }, trailing = if (grams == null && energy == null) null else ({
             grams?.let { Text("每份 $it 克", style = MaterialTheme.typography.titleMedium) }
-            energy?.let { Text("$it 千卡", style = MaterialTheme.typography.labelLarge) }
+            energy?.let { Text("$it 千卡", color = Mark.Meal.ink, style = MaterialTheme.typography.labelLarge) }
         }))
         if ((grams != null || energy != null) && portion?.optBoolean("estimated") == true) {
             DataCaption("份量与营养含估算")

@@ -35,49 +35,49 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 private val light = lightColorScheme(
-    background = Color(0xFFF7F6F2), onBackground = Color(0xFF1C1B18),
-    surface = Color.White, onSurface = Color(0xFF1C1B18),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF9F8F5),
-    surfaceContainer = Color(0xFFF2F0EB), surfaceContainerHigh = Color(0xFFEEECE7),
-    surfaceContainerHighest = Color(0xFFE7E4DE), surfaceVariant = Color(0xFFEEECE7),
-    onSurfaceVariant = Color(0xFF6E6A63), outline = Color(0xFF777269),
-    outlineVariant = Color(0xFFE7E4DE), surfaceDim = Color(0xFFDFDCD5),
+    background = Color.White, onBackground = Color(0xFF101010),
+    surface = Color.White, onSurface = Color(0xFF101010),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFFAFAFA),
+    surfaceContainer = Color(0xFFF5F5F5), surfaceContainerHigh = Color(0xFFEFEFEF),
+    surfaceContainerHighest = Color(0xFFE9E9E9), surfaceVariant = Color(0xFFEFEFEF),
+    onSurfaceVariant = Color(0xFF565656), outline = Color(0xFF737373),
+    outlineVariant = Color(0xFFDEDEDE), surfaceDim = Color(0xFFDEDEDE),
     surfaceBright = Color.White, surfaceTint = Color.Transparent,
-    primary = Color(0xFF24524C), onPrimary = Color.White,
-    primaryContainer = Color(0xFFE7F0EE), onPrimaryContainer = Color(0xFF244F4A),
-    secondary = Color(0xFF555D57), onSecondary = Color.White,
-    secondaryContainer = Color(0xFFEEEBE3), onSecondaryContainer = Color(0xFF46483F),
-    tertiary = Color(0xFF855B30), onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFF5EBDD), onTertiaryContainer = Color(0xFF64431F),
-    error = Color(0xFFB4232F), onError = Color.White,
-    errorContainer = Color(0xFFFFE9E8), onErrorContainer = Color(0xFF8E2029),
-    inverseSurface = Color(0xFF2C2B27), inverseOnSurface = Color(0xFFF7F6F2),
-    inversePrimary = Color(0xFF7EC5B7),
+    primary = ShadowTone.Blue.inkFor(false), onPrimary = Color.White,
+    primaryContainer = Color(0xFFE7EFFF), onPrimaryContainer = Color(0xFF0A36BD),
+    secondary = ShadowTone.Purple.inkFor(false), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFF1E8FF), onSecondaryContainer = Color(0xFF5316B8),
+    tertiary = ShadowTone.Orange.inkFor(false), onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFFFEBDD), onTertiaryContainer = Color(0xFF983600),
+    error = ShadowTone.Red.inkFor(false), onError = Color.White,
+    errorContainer = Color(0xFFFFE6EA), onErrorContainer = Color(0xFFA00027),
+    inverseSurface = Color(0xFF111111), inverseOnSurface = Color.White,
+    inversePrimary = ShadowTone.Blue.inkFor(true),
 )
 
 private val dark = darkColorScheme(
-    background = Color(0xFF111110), onBackground = Color(0xFFECEAE5),
-    surface = Color(0xFF1A1917), onSurface = Color(0xFFECEAE5),
-    surfaceContainerLowest = Color(0xFF111110), surfaceContainerLow = Color(0xFF1E1D1B),
-    surfaceContainer = Color(0xFF21201E), surfaceContainerHigh = Color(0xFF262523),
-    surfaceContainerHighest = Color(0xFF302E2A), surfaceVariant = Color(0xFF262523),
-    onSurfaceVariant = Color(0xFFA39F97), outline = Color(0xFF928D84),
-    outlineVariant = Color(0xFF2F2E2B), surfaceDim = Color(0xFF111110),
-    surfaceBright = Color(0xFF373530), surfaceTint = Color.Transparent,
-    primary = Color(0xFF7EC5B7), onPrimary = Color(0xFF152D29),
-    primaryContainer = Color(0xFF22332F), onPrimaryContainer = Color(0xFFB0D6CE),
-    secondary = Color(0xFFBEBCB0), onSecondary = Color(0xFF2A2B25),
-    secondaryContainer = Color(0xFF302D27), onSecondaryContainer = Color(0xFFDDD9CA),
-    tertiary = Color(0xFFD9B282), onTertiary = Color(0xFF382510),
-    tertiaryContainer = Color(0xFF3B2D20), onTertiaryContainer = Color(0xFFF0D2A9),
-    error = Color(0xFFF28B8F), onError = Color(0xFF4D1118),
-    errorContainer = Color(0xFF482528), onErrorContainer = Color(0xFFFFC5C6),
-    inverseSurface = Color(0xFFECEAE5), inverseOnSurface = Color(0xFF1C1B18),
-    inversePrimary = Color(0xFF24524C),
+    background = Color(0xFF050505), onBackground = Color.White,
+    surface = Color(0xFF111111), onSurface = Color.White,
+    surfaceContainerLowest = Color(0xFF050505), surfaceContainerLow = Color(0xFF171717),
+    surfaceContainer = Color(0xFF1C1C1C), surfaceContainerHigh = Color(0xFF242424),
+    surfaceContainerHighest = Color(0xFF2C2C2C), surfaceVariant = Color(0xFF242424),
+    onSurfaceVariant = Color(0xFFBDBDBD), outline = Color(0xFF949494),
+    outlineVariant = Color(0xFF373737), surfaceDim = Color(0xFF050505),
+    surfaceBright = Color(0xFF373737), surfaceTint = Color.Transparent,
+    primary = ShadowTone.Blue.inkFor(true), onPrimary = Color.Black,
+    primaryContainer = Color(0xFF102651), onPrimaryContainer = Color(0xFFB9D1FF),
+    secondary = ShadowTone.Purple.inkFor(true), onSecondary = Color.Black,
+    secondaryContainer = Color(0xFF331457), onSecondaryContainer = Color(0xFFE5C7FF),
+    tertiary = ShadowTone.Orange.inkFor(true), onTertiary = Color.Black,
+    tertiaryContainer = Color(0xFF492000), onTertiaryContainer = Color(0xFFFFCCA4),
+    error = ShadowTone.Red.inkFor(true), onError = Color.Black,
+    errorContainer = Color(0xFF51091B), onErrorContainer = Color(0xFFFFC7D3),
+    inverseSurface = Color.White, inverseOnSurface = Color(0xFF101010),
+    inversePrimary = ShadowTone.Blue.inkFor(false),
 )
 
 private val typography=Typography(
-  displaySmall=TextStyle(fontSize=38.sp,lineHeight=44.sp,fontWeight=FontWeight.SemiBold,
+  displaySmall=TextStyle(fontSize=38.sp,lineHeight=44.sp,fontWeight=FontWeight.Bold,
       letterSpacing=(-.6).sp,fontFeatureSettings="tnum"),
   headlineLarge=TextStyle(fontSize=30.sp,lineHeight=38.sp,fontWeight=FontWeight.SemiBold),
   headlineMedium=TextStyle(fontSize=24.sp,lineHeight=32.sp,fontWeight=FontWeight.SemiBold),
@@ -182,8 +182,8 @@ private val avatarMarks = listOf(Mark.Health, Mark.Meal, Mark.Assistant, Mark.In
             text.substring(0, breaks.next()).uppercase()
         }
     }
-    Box(Modifier.size(size).background(mark.wash, RoundedCornerShape(size * .34f)), contentAlignment = Alignment.Center) {
-        Text(initial, maxLines = 1, color = mark.ink, fontWeight = FontWeight.SemiBold,
+    Box(Modifier.size(size).background(mark.accent, RoundedCornerShape(size * .34f)), contentAlignment = Alignment.Center) {
+        Text(initial, maxLines = 1, color = mark.onAccent, fontWeight = FontWeight.SemiBold,
             style = if (size > 40.dp) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleSmall)
     }
 }

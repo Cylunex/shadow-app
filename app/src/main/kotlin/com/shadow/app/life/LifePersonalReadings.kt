@@ -18,6 +18,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.shadow.app.Mark
+import com.shadow.app.ShadowTone
 import com.shadow.app.RecordAmount
 import com.shadow.app.ShadowSplitRow
 import com.shadow.app.localTimestampLabel
@@ -137,19 +138,24 @@ internal fun PersonalAction.canOpenWithResults(values: Map<String, String>): Boo
             val received = row.reviewText("received")
             val pending = row.reviewText("remaining")
             pending?.let { RecordAmount("待退款", it, Mark.Money, code) }
-            LifeMetricGrid(listOfNotNull(expected?.let { "预期退款" to listOfNotNull(it, code).joinToString(" ") },
-                received?.let { "已分配到账" to listOfNotNull(it, code).joinToString(" ") }))
+            val refunds = listOfNotNull(expected?.let { "预期退款" to listOfNotNull(it, code).joinToString(" ") },
+                received?.let { "已分配到账" to listOfNotNull(it, code).joinToString(" ") })
+            LifeMetricGrid(refunds, itemColors = refunds.map { if (it.first == "预期退款") ShadowTone.Blue.ink else ShadowTone.Green.ink })
             val goal = expected?.toBigDecimalOrNull()
             val actual = received?.toBigDecimalOrNull()
             if (goal != null && goal > BigDecimal.ZERO && actual != null) {
                 LinearProgressIndicator(progress = { actual.divide(goal, MathContext.DECIMAL64).coerceIn(BigDecimal.ZERO, BigDecimal.ONE).toFloat() },
-                    modifier = Modifier.fillMaxWidth(), color = Mark.Money.ink, trackColor = Mark.Money.wash, drawStopIndicator = {})
+                    modifier = Modifier.fillMaxWidth(), color = when {
+                        actual > goal -> ShadowTone.Orange.accent
+                        actual.compareTo(goal) == 0 -> ShadowTone.Green.accent
+                        else -> ShadowTone.Gold.accent
+                    }, trackColor = MaterialTheme.colorScheme.outlineVariant, drawStopIndicator = {})
             }
             row.reviewText("returned_on")?.let { DataCaption("寄回日期 · $it") }
             setOf("currency", "remaining")
         }
         "health.lab_results" -> {
-            row.reviewText("value")?.let { Text(listOfNotNull(it, row.reviewText("unit")).joinToString(" "), style = MaterialTheme.typography.headlineMedium, color = Mark.Health.ink) }
+            row.reviewText("value")?.let { LabHeadline(row, listOfNotNull(it, row.reviewText("unit")).joinToString(" ")) }
             row.reviewText("reference")?.let { DataCaption("原报告参考范围 · $it") }
             row.reviewText("report_title")?.let {
                 DataCaption(listOfNotNull(it, row.reviewText("page")?.let { page -> "第 ${page} 页" }).joinToString(" · "))

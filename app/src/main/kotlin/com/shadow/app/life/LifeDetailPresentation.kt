@@ -6,6 +6,7 @@ import com.shadow.app.recordAmountText
 
 import com.shadow.app.ShadowCard
 import com.shadow.app.Mark
+import androidx.compose.foundation.BorderStroke
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
@@ -32,7 +33,8 @@ import com.shadow.life.InvestmentScene
 private val healthValues = setOf("测量值", "步数", "总时长（分钟）", "活动分钟数", "运动时长（分钟）", "距离（公里）",
     "活动热量（千卡）", "运动热量（千卡）", "情绪评分", "精力评分", "睡眠质量", "完成次数")
 
-internal fun LazyListScope.dayDetailFacts(target: DayRecordTarget, detail: DayRecordDetail, open: (DayRecordTarget) -> Unit) {
+internal fun LazyListScope.dayDetailFacts(target: DayRecordTarget, detail: DayRecordDetail, settings: HomeHealthSettings? = null,
+    open: (DayRecordTarget) -> Unit) {
     val fields = detail.fields.toMutableList()
     val mark = lifeDomainMark(target.domain)
     fun take(label: String) = fields.firstOrNull { it.first == label }?.also(fields::remove)?.second
@@ -45,6 +47,8 @@ internal fun LazyListScope.dayDetailFacts(target: DayRecordTarget, detail: DayRe
         "service_card_use" -> take("使用量")
         else -> null
     }
+    val headline = detail.healthReadings[if (target.kind == "daily_activity") "步数" else "测量值"]
+    val status = headline?.status(settings)
     val stamp = listOfNotNull(take("类型"), take("交易时间") ?: take("交易日期"),
         take("购买时间") ?: take("购买日期"), take("记录时间") ?: take("记录日期"), take("起床日期")?.let { "起床日 $it" })
     item {
@@ -58,8 +62,12 @@ internal fun LazyListScope.dayDetailFacts(target: DayRecordTarget, detail: DayRe
                 }
             }
             if (money != null) com.shadow.app.RecordAmount(money.first, money.second, mark)
-            if (lead != null) Text(lead, style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurface)
+            if (lead != null) Text(headline?.display(settings, lead) ?: lead, style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"),
+                color = status?.ink ?: MaterialTheme.colorScheme.onSurface)
+            if (lead != null && status != null) {
+                HealthStatusTag(status)
+                settings?.reference(headline.metric)?.let { DataCaption(it.description()) }
+            }
             if (stamp.isNotEmpty()) DataCaption(stamp.joinToString(" · "))
         }
     }
@@ -82,7 +90,10 @@ internal fun LazyListScope.dayDetailFacts(target: DayRecordTarget, detail: DayRe
                     val targetReading = reading.id?.let { DayRecordTarget("health", "observation", it, null) }?.takeIf { it.path != null }
                     ShadowCard(modifier, padding = 12.dp, onClick = targetReading?.let { { open(it) } }) {
                         DataCaption(reading.label)
-                        SelectionContainer { Text(reading.value, style = MaterialTheme.typography.titleLarge) }
+                        val grade = reading.reading?.status(settings)
+                        SelectionContainer { Text(reading.reading?.display(settings, reading.value) ?: reading.value, style = MaterialTheme.typography.titleLarge,
+                            color = grade?.ink ?: MaterialTheme.colorScheme.onSurface) }
+                        if (grade != null) HealthStatusTag(grade)
                         if (reading.automatic) DataCaption("自动填入")
                     }
                 }
@@ -111,7 +122,12 @@ internal fun LazyListScope.dayDetailFacts(target: DayRecordTarget, detail: DayRe
         else -> emptySet()
     }
     val (metrics, other) = fields.partition { it.first in primary }
-    if (metrics.isNotEmpty()) item { LifeMetricGrid(metrics) }
+    if (metrics.isNotEmpty()) item {
+        val grades = metrics.map { detail.healthReadings[it.first]?.status(settings) }
+        LifeMetricGrid(metrics.mapIndexed { index, (label, value) ->
+            listOfNotNull(label, grades[index]?.label).joinToString(" · ") to value
+        }, itemColors = grades.map { it?.ink })
+    }
     val (milestones, remaining) = other.partition { target.kind == "project" && it.first == "里程碑" }
     if (milestones.isNotEmpty()) {
         item { Text("里程碑", style = MaterialTheme.typography.titleMedium) }
@@ -128,7 +144,7 @@ internal fun LazyListScope.dayDetailFacts(target: DayRecordTarget, detail: DayRe
     val amount = line.amount?.let { recordAmountText(it, null) }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val amountWidth = maxWidth * .55f
-        val amountStyle = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum")
+        val amountStyle = MaterialTheme.typography.titleMedium.copy(color = Mark.Money.ink, fontFeatureSettings = "tnum")
         val name: @Composable () -> Unit = {
             SelectionContainer { Text(line.name, style = MaterialTheme.typography.titleSmall) }
             line.quantity?.let { DataCaption(it) }
@@ -173,7 +189,7 @@ private fun String.evidenceHeading() = trim().substringBefore('（').substringBe
                 side?.let { (label, value) ->
                     DataCaption(label)
                     val ink = investmentDirectionColor(when (value) { "买入" -> 1; "卖出" -> -1; else -> null })
-                    Surface(color = ink.copy(alpha = .12f), contentColor = ink, shape = MaterialTheme.shapes.small) {
+                    Surface(border = BorderStroke(1.dp, ink), contentColor = ink, shape = MaterialTheme.shapes.small) {
                         Text(value, Modifier.padding(horizontal = 9.dp, vertical = 3.dp), style = MaterialTheme.typography.labelLarge)
                     }
                 }

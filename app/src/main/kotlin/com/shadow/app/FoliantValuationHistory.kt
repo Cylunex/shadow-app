@@ -238,7 +238,7 @@ internal const val MIN_TREND_POINTS = 4
         hasBlankEdges -> "该指标无数值的首尾记录留白"
         else -> null
     }
-    val color = Mark.Investment.ink
+    val color = Mark.Investment.accent
     val grid = MaterialTheme.colorScheme.outlineVariant
     val surface = MaterialTheme.colorScheme.surface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -344,47 +344,26 @@ internal const val MIN_TREND_POINTS = 4
                 } }
                 for (fraction in listOf(.12f, .5f, .88f)) {
                     val y = top + plotHeight * fraction
-                    drawLine(grid.copy(alpha = .65f), Offset(plotLeft, y), Offset(plotRight, y), .65.dp.toPx())
+                    drawLine(grid, Offset(plotLeft, y), Offset(plotRight, y), .65.dp.toPx())
                 }
-                val area = Path()
                 val line = Path()
-                val baseline = zeroY ?: bottom
                 var lastIndex = -1
-                fun closeArea() {
-                    val end = positions.getOrNull(lastIndex) ?: return
-                    area.lineTo(end.x, baseline)
-                    area.close()
-                }
                 for ((a, b) in segments) {
                     val left = requireNotNull(positions[a])
                     val right = requireNotNull(positions[b])
-                    if (a != lastIndex) {
-                        closeArea()
-                        area.moveTo(left.x, baseline)
-                        area.lineTo(left.x, left.y)
-                        line.moveTo(left.x, left.y)
-                    }
-                    area.lineTo(right.x, right.y)
+                    if (a != lastIndex) line.moveTo(left.x, left.y)
                     line.lineTo(right.x, right.y)
                     lastIndex = b
                 }
-                closeArea()
-                val areaFill = if (zeroY == null) {
-                    Brush.verticalGradient(listOf(color.copy(alpha = .20f), color.copy(alpha = .018f)), top, bottom)
-                } else {
-                    val split = ((zeroY - top) / plotHeight).coerceIn(0f, 1f)
-                    Brush.verticalGradient(0f to positive.copy(alpha = .22f), split to neutral.copy(alpha = 0f),
-                        1f to negative.copy(alpha = .22f), startY = top, endY = bottom)
-                }
-                drawPath(area, areaFill)
-                val stroke = Stroke(width = 2.25.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val stroke = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 val lineInk = if (zeroY == null) SolidColor(color) else {
                     val split = (zeroY / size.height).coerceIn(0f, 1f)
+                    // Duplicate stops create a hard switch at the zero line.
                     Brush.verticalGradient(0f to positive, split to positive, split to negative, 1f to negative)
                 }
                 drawPath(line, lineInk, style = stroke)
                 if (zeroY != null) {
-                    drawLine(zeroLine.copy(alpha = .75f), Offset(plotLeft, zeroY), Offset(plotRight, zeroY), 1.dp.toPx())
+                    drawLine(zeroLine, Offset(plotLeft, zeroY), Offset(plotRight, zeroY), 1.dp.toPx())
                     for ((a, b) in segments) {
                         if (positions[a]?.y == zeroY && positions[b]?.y == zeroY) {
                             drawLine(neutral, requireNotNull(positions[a]), requireNotNull(positions[b]), stroke.width, cap = StrokeCap.Round)
@@ -396,14 +375,14 @@ internal const val MIN_TREND_POINTS = 4
                     val start = requireNotNull(positions[a])
                     val end = requireNotNull(positions[b])
                     val ink = if (start.y == zeroY && end.y == zeroY) SolidColor(neutral) else lineInk
-                    drawLine(ink, start, end, 1.5.dp.toPx(), pathEffect = dash, alpha = .65f)
+                    drawLine(ink, start, end, 1.5.dp.toPx(), pathEffect = dash)
                 }
                 positions.forEachIndexed { index, position ->
                     if (position != null) {
                         val dot = pointInk(requireNotNull(points[index].second))
                         drawCircle(dot, if (points.size <= 30) 2.8.dp.toPx() else 1.3.dp.toPx(), position)
                         if (points[index].first == day) {
-                            drawLine(dot.copy(alpha = .45f), Offset(position.x, top), Offset(position.x, bottom), 1.dp.toPx(),
+                            drawLine(dot, Offset(position.x, top), Offset(position.x, bottom), 1.dp.toPx(),
                                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())))
                             drawCircle(dot, 4.8.dp.toPx(), position)
                             drawCircle(surface, 2.4.dp.toPx(), position)

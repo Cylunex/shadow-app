@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 
 /** A value and its unit occupy a full row when either cell would wrap at the current font scale. */
 @Composable internal fun MetricGrid(values: List<Pair<String, String>>, valueStyle: TextStyle, valueColors: Map<String, Color> = emptyMap(),
-    preferThreeColumns: Boolean = false) {
+    preferThreeColumns: Boolean = false, itemColors: List<Color?> = emptyList()) {
     if (values.isEmpty()) return
     val measure = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -31,13 +31,15 @@ import androidx.compose.ui.unit.dp
         fun fits(text: String, style: TextStyle, width: Int) =
             !measure.measure(text, style, maxLines = 1, constraints = Constraints(maxWidth = width)).hasVisualOverflow
         val thirdWidth = with(density) { (maxWidth / 3 - 24.dp).roundToPx().coerceAtLeast(0) }
-        val groups = if (preferThreeColumns && values.size == 3 && values.all { (label, value) ->
-            fits(label, labelStyle, thirdWidth) && fits(value, valueStyle, thirdWidth)
-        }) listOf(values) else values.chunked(2).flatMap { pair ->
-            val fits = pair.all { (label, value) ->
-                fits(label, labelStyle, halfWidth) && fits(value, valueStyle, halfWidth)
-            }
-            if (fits) listOf(pair) else pair.map(::listOf)
+        fun cellFits(index: Int, width: Int): Boolean {
+            val (label, value) = values[index]
+            return fits(label, labelStyle, width) && fits(value, valueStyle, width)
+        }
+        // Group by index to keep each reading's color when the same label occurs twice or a row wraps.
+        val groups = if (preferThreeColumns && values.size == 3 && values.indices.all { cellFits(it, thirdWidth) }) {
+            listOf(values.indices.toList())
+        } else values.indices.chunked(2).flatMap { pair ->
+            if (pair.all { cellFits(it, halfWidth) }) listOf(pair) else pair.map(::listOf)
         }
         Column {
             groups.forEachIndexed { index, group ->
@@ -48,7 +50,8 @@ import androidx.compose.ui.unit.dp
                         drawLine(edge, Offset(x, 0f), Offset(x, size.height), strokeWidth = .5.dp.toPx())
                     }
                 }) {
-                    for ((label, value) in group) {
+                    group.forEach { item ->
+                        val (label, value) = values[item]
                         Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -59,7 +62,8 @@ import androidx.compose.ui.unit.dp
                                 else valueStyle.copy(fontSize = valueStyle.fontSize * .875f)
                             } else valueStyle
                             SelectionContainer {
-                                Text(value, color = valueColors[label] ?: MaterialTheme.colorScheme.onSurface,
+                                Text(value, color = itemColors.getOrNull(item) ?: valueColors[label]
+                                    ?: MaterialTheme.colorScheme.onSurface,
                                     style = fittedStyle.copy(fontFeatureSettings = "tnum"))
                             }
                         }

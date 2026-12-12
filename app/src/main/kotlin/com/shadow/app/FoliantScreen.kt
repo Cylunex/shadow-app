@@ -66,7 +66,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun FoliantScreen(vm: BotViewModel, initialTrade: String? = null,
-    initialHolding: Destination.InvestmentHolding? = null, initialSearch: Destination.InvestmentSearch? = null) {
+    initialHolding: Destination.InvestmentHolding? = null, initialSearch: Destination.InvestmentSearch? = null, initialPage: String = "overview") {
     val context = LocalContext.current
     val life = rememberLifeLauncher(vm, vm.state.collectAsState().value)
     val store = remember(context) { SecureStateStore(context) }
@@ -126,7 +126,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                         id != null -> "trade/$id"
                         initialHolding != null -> (if (initialHolding.fund) "fund/" else "stock/") + Uri.encode(initialHolding.code)
                         initialSearch != null -> initialSearch.section + "/" + Uri.encode(initialSearch.query)
-                        else -> "overview"
+                        else -> initialPage
                     }
                     history.SaveableStateProvider(current.generation + "/" + start) {
                         FoliantWorkspace(start, read = { path, query -> FoliantClient.read(context, path, current.generation, query) },

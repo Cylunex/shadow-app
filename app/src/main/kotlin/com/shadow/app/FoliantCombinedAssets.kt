@@ -87,7 +87,7 @@ internal fun JSONObject.combinedAssetSummary(): CombinedAssetSummary? {
     }
     val colors = MaterialTheme.colorScheme
     val assets = listOf("stocks" to "股票", "funds" to "基金", "cash" to "现金")
-    val palette = listOf(Mark.Investment.ink, colors.tertiary, colors.secondary)
+    val palette = listOf(ShadowTone.Blue.accent, ShadowTone.Purple.accent, ShadowTone.Gold.accent)
     val segments = assets.map { (kind, _) -> summary.rows[kind]?.folioNumber("amount")?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO }
     val hasNegative = assets.any { (kind, _) -> summary.rows[kind]?.folioNumber("amount")?.signum() == -1 }
     val segmentTotal = segments.sumOf { it }

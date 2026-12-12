@@ -222,7 +222,7 @@ class LifeReviewActivity : ComponentActivity() {
                 }
             }
         } else row?.let {
-            SectionHeading(it.getString("raw_name")); Text(labValue(it),style=MaterialTheme.typography.headlineMedium)
+            SectionHeading(it.getString("raw_name")); LabHeadline(it, labValue(it))
             Text("检验日期 ${it.getString("tested_on")}"); it.reviewText("reference")?.let{ref->Text("原报告参考范围 $ref")}
             ReviewRow(it.getString("report_title"),"录入时为第 ${it.getInt("report_revision")} 版 · 第 ${it.getInt("page")} 页"){report(it.getString("report_id"),it.getInt("report_revision"),it.getInt("page"))}
             OutlinedButton(onClick={similar(it.getString("raw_name"),it.reviewText("unit"))}){Text("查看同指标、同单位的历史")}

@@ -119,11 +119,25 @@ internal fun dayRecordForCard(kind: String, id: String, parent: String?): DayRec
 
 internal data class RefundSource(val id: String, val currency: String)
 internal data class PurchasedLine(val name: String, val quantity: String?, val amount: String?)
-internal data class RelatedReading(val id: String?, val label: String, val value: String, val automatic: Boolean)
+internal data class HealthReading(val metric: String, val value: Double, val unit: String) {
+    fun status(settings: HomeHealthSettings?) = settings?.status(metric, value, unit)
+    fun display(settings: HomeHealthSettings?, fallback: String): String =
+        if (status(settings) == null) fallback else value.toString().healthNumberText(metric, settings, unit) + " " + unit
+}
+
+private fun JSONObject.healthReading(): HealthReading? {
+    val key = field("metric_key") ?: field("metric") ?: field("key") ?: return null
+    val value = field("value")?.toDoubleOrNull() ?: return null
+    return HealthReading(providerMetricKey(key, field("original_field")), value, field("unit") ?: return null)
+}
+
+internal data class RelatedReading(val id: String?, val label: String, val value: String, val automatic: Boolean,
+    val reading: HealthReading? = null)
 internal data class DayRecordDetail(
     val title: String, val fields: List<Pair<String, String>>, val mealDate: LocalDate? = null,
     val links: List<Pair<String, DayRecordTarget>> = emptyList(), val refundable: RefundSource? = null, val timeZone: String? = null,
     val goods: List<PurchasedLine> = emptyList(), val observations: List<RelatedReading> = emptyList(),
+    val healthReadings: Map<String, HealthReading> = emptyMap(),
 )
 
 private fun JSONObject.field(key: String): String? = when (val value = opt(key)) {
@@ -162,6 +176,7 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
     val links = mutableListOf<Pair<String, DayRecordTarget>>()
     val goods = mutableListOf<PurchasedLine>()
     val observations = mutableListOf<RelatedReading>()
+    val healthReadings = mutableMapOf<String, HealthReading>()
     var refundable: RefundSource? = null
     var timeZone: String? = null
     fun link(label: String, next: DayRecordTarget) { if (next.path != null && next != this) links += label to next }
@@ -245,8 +260,14 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
             }
             val label = metricName(fact)
             if (kind == "measurement" || kind == "observation") {
+                fact.healthReading()?.let { healthReadings["测量值"] = it }
                 val source = json.optJSONObject("raw")?.field("source_type") ?: json.optJSONObject("source")?.field("kind")
                 add("数据来源", lifeRecordLabel(source?.let(::syncLabel)))
+            }
+            if (kind == "daily_activity") {
+                fact.field("steps")?.toDoubleOrNull()?.let { healthReadings["步数"] = HealthReading("steps", it, "步") }
+                fact.field("active_minutes")?.toDoubleOrNull()?.let { healthReadings["活动分钟数"] = HealthReading("active_minutes", it, "分钟") }
+                fact.field("effective_calories_kcal")?.toDoubleOrNull()?.let { healthReadings["活动热量（千卡）"] = HealthReading("active_calories", it, "kcal") }
             }
             if (fact.optBoolean("autofilled")) add("数值来源", "自动填入")
             add("测量值", fact.healthReadingText())
@@ -263,7 +284,7 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
             }
             fact.optJSONArray("related_observations")?.objects()?.filter { it.field("id") != fact.field("id") }?.forEach {
                 val value = it.healthReadingText()
-                if (value != null) observations += RelatedReading(it.field("id"), metricName(it) ?: "关联指标", value, it.optBoolean("autofilled"))
+                if (value != null) observations += RelatedReading(it.field("id"), metricName(it) ?: "关联指标", value, it.optBoolean("autofilled"), it.healthReading())
             }
             label ?: when (kind) {
                 "sleep_session" -> "睡眠记录"; "workout_session" -> fact.field("session_type")?.let(::trainingType) ?: "运动记录"
@@ -358,7 +379,8 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
     if (domain == "money") json.optJSONArray("related_records")?.objects()?.forEach {
         link(it.getString("title"), DayRecordTarget(it.getString("domain"), it.getString("kind"), it.getString("id"), null))
     }
-    return DayRecordDetail(title, fields, links = links, refundable = refundable, timeZone = timeZone, goods = goods, observations = observations)
+    return DayRecordDetail(title, fields, links = links, refundable = refundable, timeZone = timeZone, goods = goods,
+        observations = observations, healthReadings = healthReadings)
 }
 
 
