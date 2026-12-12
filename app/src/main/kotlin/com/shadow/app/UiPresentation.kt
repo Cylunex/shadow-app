@@ -1,5 +1,6 @@
 package com.shadow.app
 
+import com.shadow.bot.Attachment
 import com.shadow.bot.Work
 import java.time.Instant
 import java.time.LocalDate
@@ -9,7 +10,15 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 
-internal fun Work.isOngoing() = state !in setOf("completed", "cancelled", "failed", "excluded", "interrupted", "superseded")
+private val endedStates = setOf("completed", "cancelled", "failed", "excluded", "interrupted", "superseded")
+internal fun Work.isOngoing() = state !in endedStates
+
+private val monthDay = DateTimeFormatter.ofPattern("M月d日")
+private val fullDay = DateTimeFormatter.ofPattern("yyyy年M月d日")
+private val hourMinute = DateTimeFormatter.ofPattern("HH:mm")
+
+internal fun messageTime(at: Long, zone: ZoneId = ZoneId.systemDefault()) =
+    if (at <= 0) "" else Instant.ofEpochMilli(at).atZone(zone).format(hourMinute)
 
 internal fun dayLabel(at: Long, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): String {
     if (at <= 0) return ""
@@ -18,13 +27,13 @@ internal fun dayLabel(at: Long, now: Long = System.currentTimeMillis(), zone: Zo
     return when (date) {
         today -> "今天"
         today.minusDays(1) -> "昨天"
-        else -> date.format(DateTimeFormatter.ofPattern(if (date.year == today.year) "M月d日" else "yyyy年M月d日"))
+        else -> date.format(if (date.year == today.year) monthDay else fullDay)
     }
 }
 
 internal fun contactTime(at: Long, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): String {
     val day = dayLabel(at, now, zone)
-    return if (day == "今天") Instant.ofEpochMilli(at).atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm")) else day
+    return if (day == "今天") messageTime(at, zone) else day
 }
 
 private val dateTimeLabel = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm")
@@ -43,8 +52,9 @@ internal fun localTimestampLabel(raw: String?, zone: ZoneId = ZoneId.systemDefau
     }
 }
 
-internal fun visibleAttachment(state: ScreenState, id: String, entry: String?): Boolean = entry != null && (
-    state.attachmentDrafts[entry].orEmpty().any { it.uploaded?.id == id } ||
-    state.bot.pending.any { it.entryId == entry && it.attachments.any { attachment -> attachment.id == id } } ||
-    state.bot.selected == entry && state.bot.messages.any { it.attachments.any { attachment -> attachment.id == id } }
-)
+internal fun visibleAttachment(state: ScreenState, attachment: Attachment, entry: String?): Boolean {
+    if (entry == null || state.bot.selected != entry) return false
+    return state.attachmentDrafts[entry].orEmpty().any { it.uploaded == attachment } ||
+        state.bot.pending.any { it.entryId == entry && attachment in it.attachments } ||
+        state.bot.messages.any { attachment in it.attachments }
+}

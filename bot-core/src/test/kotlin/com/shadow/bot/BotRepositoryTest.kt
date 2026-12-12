@@ -602,6 +602,245 @@ class BotRepositoryTest {
         api.epoch++; api.rows.clear(); api.historyCursor = null; repo.refresh()
         assertTrue(repo.state.value.messages.isEmpty()); assertNull(repo.state.value.historyCursor)
     }
+    @Test fun refreshingExpandedHistoryReplacesTheWholeSnapshotAndKeepsOnlyContiguousHistory() = runBlocking<Unit> {
+        val api = Api()
+        val store = Store()
+        val repo = BotRepository(api, store, initialEntry = "losna")
+        val older = Message("1", "user", "older", 1)
+        val first = Message("2", "user", "first", 2)
+        val withdrawn = Message("3", "assistant", "withdrawn", 3)
+        val last = Message("4", "assistant", "last", 4)
+        api.rows.addAll(listOf(first, withdrawn, last))
+        api.historyCursor = "before-2"
+        repo.refresh()
+        api.pages.add(MessagePage("one", "losna", 0, "", listOf(older), "before-1"))
+        repo.loadHistory()
+        api.rows.remove(withdrawn)
+        repo.refresh()
+        val contiguous = listOf(older, first, last)
+        assertEquals(contiguous, repo.state.value.messages)
+        assertEquals(contiguous, store.cache?.messages)
+        assertEquals("before-1", repo.state.value.historyCursor)
+        api.historyCursor = null
+        repo.refresh()
+        assertEquals(listOf(first, last), repo.state.value.messages)
+        assertNull(repo.state.value.historyCursor)
+        assertEquals(listOf(first, last), store.cache?.messages)
+    }
+
+    @Test fun disjointSnapshotRestartsPagingFromTheNewBoundary() = runBlocking<Unit> {
+        val api = Api()
+        val repo = BotRepository(api, Store(), initialEntry = "losna")
+        fun row(n: Int) = Message(n.toString(), "user", "row $n", n.toLong())
+        api.rows.addAll(listOf(row(2), row(3)))
+        api.historyCursor = "before-2"
+        repo.refresh()
+        api.pages.add(MessagePage("one", "losna", 0, "", listOf(row(1)), null))
+        repo.loadHistory()
+        api.rows = mutableListOf(row(6), row(7))
+        api.historyCursor = "before-6"
+        repo.refresh()
+        assertEquals(listOf(row(6), row(7)), repo.state.value.messages)
+        assertEquals("before-6", repo.state.value.historyCursor)
+        api.pages.add(MessagePage("one", "losna", 0, "", (1..5).map(::row), null))
+        repo.loadHistory()
+        assertEquals((1..7).map(::row), repo.state.value.messages)
+    }
+
+    @Test fun historyAndSearchKeepBothAuthorsAndIgnoreRepeatedBoundaryRows() = runBlocking<Unit> {
+        val api = Api()
+        val repo = BotRepository(api, Store(), initialEntry = "losna")
+        val prompt = Message("same", "user", "text prompt", 1)
+        val reply = Message("same", "assistant", "text reply", 1)
+        val stale = reply.copy(text = "stale text")
+        api.rows.add(reply)
+        api.historyCursor = "before-reply"
+        repo.refresh()
+        val page = MessagePage("one", "losna", 0, "", listOf(prompt, prompt, stale), null)
+        api.pages.add(page)
+        repo.loadHistory()
+        assertEquals(listOf(prompt, reply), repo.state.value.messages)
+        api.pages.add(page.copy(query = "text", items = listOf(reply), next = "before-reply"))
+        api.pages.add(page.copy(query = "text"))
+        repo.searchMessages("text")
+        repo.searchMessages("text", more = true)
+        assertEquals(listOf(reply, prompt), repo.state.value.searchResults)
+    }
+
+    @Test fun leavingSearchWhileWaitingForSyncDiscardsTheQueuedQuery() = runBlocking<Unit> {
+        val api = Api()
+        val repo = BotRepository(api, Store(), initialEntry = "losna")
+        repo.refresh()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        api.beforeContext = { entered.complete(Unit); release.await() }
+        api.contexts.add(context("anchor"))
+        val reading = async { repo.openMessageContext(MessageRef("anchor", "user")) }
+        entered.await()
+        api.pages.add(MessagePage("one", "losna", 0, "old query", emptyList(), null))
+        val queued = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { repo.searchMessages("old query") }
+        repo.clearMessageSearch()
+        release.complete(Unit)
+        reading.await()
+        queued.await()
+        assertEquals(1, api.pages.size)
+        assertEquals("", repo.state.value.searchQuery)
+        assertFalse(repo.state.value.searchDone)
+    }
+
+    @Test fun pagingQueuedBeforeAContactSwitchOrCursorChangeCannotFetchTheNextPage() = runBlocking<Unit> {
+        for (switchContact in listOf(true, false)) {
+            val api = Api().apply { historyCursor = "before" }
+            val repo = BotRepository(api, Store(), initialEntry = "losna")
+            repo.refresh()
+            val release = CompletableDeferred<Unit>()
+            api.beforeContext = { release.await() }
+            api.contexts.add(context("anchor"))
+            val reading = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                repo.openMessageContext(MessageRef("anchor", "user"))
+            }
+            api.pages.add(MessagePage("one", "losna", 0, "", listOf(Message("first", "user", "one", 1)), "next"))
+            api.pages.add(MessagePage("one", "losna", 0, "", emptyList(), null))
+            val first = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                if (switchContact) repo.select("doll") else repo.loadHistory()
+            }
+            val queued = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { repo.loadHistory() }
+            release.complete(Unit)
+            reading.await()
+            first.await()
+            queued.await()
+            assertEquals(if (switchContact) 2 else 1, api.pages.size)
+            assertEquals(if (switchContact) "before" else "next", repo.state.value.historyCursor)
+        }
+    }
+
+    @Test fun leavingSearchDoesNotIgnoreALateAccessWithdrawal() = runBlocking<Unit> {
+        for (status in listOf(401, 403)) {
+            val store = Store()
+            val release = CompletableDeferred<Unit>()
+            val api = object : ProductApi by Api() {
+                override suspend fun history(entryId: String, before: String?, query: String): MessagePage {
+                    release.await()
+                    throw ApiFailure(status, "denied")
+                }
+            }
+            val repo = BotRepository(api, store, initialEntry = "losna")
+            repo.refresh()
+            assertNotNull(store.cache)
+            val search = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { repo.searchMessages("old") }
+            repo.clearMessageSearch()
+            release.complete(Unit)
+            search.await()
+            assertNull(store.cache)
+            assertNull(repo.state.value.selected)
+            assertTrue(repo.state.value.roles.isEmpty())
+            assertEquals(status == 401, repo.state.value.needsLogin)
+        }
+    }
+
+    @Test fun inconsistentEpochCannotRepublishMessagesOrMarkThemRead() = runBlocking<Unit> {
+        val api = Api().apply {
+            rows.add(Message("old", "assistant", "withdrawn", 1))
+            historyCursor = "before"
+        }
+        val saved = Store()
+        var marks = 0
+        val store = object : StateStore by saved {
+            override fun markRead(session: Session, entryId: String, messageId: String, sequence: Long) { marks++ }
+        }
+        val repo = BotRepository(api, store, initialEntry = "losna")
+        repo.refresh()
+        api.beforeSnapshot = { api.epoch = 1 - api.epoch }
+        repeat(2) {
+            repo.refresh()
+            assertEquals(1, marks)
+            assertNull(saved.cache)
+            assertTrue(repo.state.value.messages.isEmpty())
+            assertNull(repo.state.value.historyCursor)
+        }
+        api.beforeSnapshot = {}
+        api.rows.clear()
+        repo.poll()
+        assertEquals(2, marks)
+        assertEquals(api.epoch, saved.cache?.epoch)
+    }
+
+    @Test fun failedReadsAfterAConversationIsRemovedOrReplacedCannotRestoreIt() = runBlocking<Unit> {
+        for (removed in listOf(true, false)) {
+            val source = Api().apply {
+                rows.add(Message("old", "assistant", "withdrawn", 1))
+                historyCursor = "before"
+            }
+            var changed = false
+            val api = object : ProductApi by source {
+                override suspend fun handshake(): Handshake {
+                    val hello = source.handshake()
+                    if (!changed) return hello
+                    return hello.copy(roles = hello.roles.mapNotNull {
+                        if (it.id != "losna") it else if (removed) null else it.copy(conversationId = "replacement")
+                    })
+                }
+            }
+            val store = Store()
+            val repo = BotRepository(api, store, initialEntry = "losna")
+            repo.refresh()
+            assertNotNull(store.cache)
+            changed = true
+            source.beforeSnapshot = { throw IOException("offline") }
+            source.inboxError = IOException("offline")
+            repo.refresh()
+            assertNull(store.cache)
+            assertTrue(repo.state.value.messages.isEmpty())
+            assertNull(repo.state.value.historyCursor)
+            assertEquals(if (removed) null else "losna", repo.state.value.selected)
+            assertEquals(if (removed) null else "replacement", repo.state.value.roles.find { it.id == "losna" }?.conversationId)
+        }
+    }
+
+    @Test fun lateClearOrSummaryUpdateCannotReplaceANewerCache() {
+        val store = Store()
+        val session = requireNotNull(store.saved.session)
+        val old = OfflineCache(session.baseUrl, 1, 1, emptyList(), null, emptyList(), session.id)
+        val current = old.copy(savedAt = 2)
+        store.writeCache(current)
+        store.writeCacheIfUnchanged(old, old.copy(savedAt = 3))
+        assertEquals(current, store.cache)
+        assertFalse(store.clearCacheFor(session.copy(id = "another-session")))
+        assertEquals(current, store.cache)
+        assertTrue(store.clearCacheFor(session))
+        assertNull(store.cache)
+    }
+
+    @Test fun clearingTheCacheDuringInboxRefreshDoesNotResurrectThePreviousChat() = runBlocking<Unit> {
+        val api = Api().apply { rows.add(Message("old", "assistant", "private", 1)) }
+        val store = Store()
+        val repo = BotRepository(api, store, initialEntry = "losna")
+        repo.refresh()
+        assertEquals("old", store.cache?.messages?.single()?.id)
+        api.beforeInbox = { store.clearCache() }
+        repo.select(null)
+        assertNull(store.cache)
+        assertEquals("last exchange", repo.state.value.roles.first().preview)
+    }
+
+    @Test fun creatingAContactClearsPreviousConversationBeforeReloading() = runBlocking<Unit> {
+        val api = Api()
+        val repo = BotRepository(api, Store(), initialEntry = "losna")
+        api.historyCursor = "older"
+        repo.refresh()
+        val hit = Message("anchor", "user", "old", 1)
+        api.pages.add(MessagePage("one", "losna", 0, "old", listOf(hit), null))
+        repo.searchMessages("old")
+        api.contexts.add(context("anchor"))
+        repo.openMessageContext(MessageRef("anchor", "user"))
+        api.handshakeError = IOException("offline")
+        repo.createRole("doll", "Doll")
+        assertEquals("doll", repo.state.value.selected)
+        assertNull(repo.state.value.historyCursor)
+        assertNull(repo.state.value.messageContext)
+        assertTrue(repo.state.value.searchResults.isEmpty())
+        assertEquals("", repo.state.value.searchQuery)
+    }
     @Test fun attachmentDraftRestoreNeverPersistsUriGrantsOrAutomaticallyResumesUpload() {
         val draft = AttachmentDraft("a".repeat(36), "content://private/provider", "原件.pdf", "uploading", mediaType = "application/pdf", localReady = true)
         val original = SavedState(drafts = mapOf("losna" to "草稿"), workDrafts = mapOf("work" to "补充"), attachmentDrafts = mapOf("losna" to listOf(draft)))
@@ -627,6 +866,37 @@ class BotRepositoryTest {
         assertFalse(restart.state.value.offline); assertTrue(restart.state.value.messages.isEmpty())
         assertTrue(store.cache?.messages.orEmpty().isEmpty())
         api.loginExpired = true; restart.refresh(); assertNull(store.cache); assertTrue(restart.state.value.needsLogin)
+    }
+    @Test fun unchangedRefreshReadsSerializedCacheOnceWithoutRewritingPersonaOrArtifactLinks() = runBlocking<Unit> {
+        val api = Api().apply {
+            personaId = "persona-one"
+            rows.add(Message("reply", "assistant", "report", 1, artifactId = "artifact-one"))
+        }
+        val store = object : StateStore by Store() {
+            var raw: String? = null
+            var reads = 0
+            var writes = 0
+            override fun readCache(): OfflineCache? {
+                reads++
+                return raw?.let(OfflineCacheCodec::decode)
+            }
+            override fun writeCache(cache: OfflineCache) {
+                writes++
+                raw = OfflineCacheCodec.encode(cache)
+            }
+        }
+        val repo = BotRepository(api, store, initialEntry = "losna")
+        repo.refresh()
+        val cached = OfflineCacheCodec.decode(requireNotNull(store.raw))
+        assertEquals("persona-one", cached.roles.first().personaId)
+        assertEquals("artifact-one", cached.messages.single().artifactId)
+        repeat(3) { repo.refresh(silent = true) }
+        assertEquals(4, store.reads)
+        assertEquals(1, store.writes)
+        api.rows[0] = api.rows.first().copy(artifactId = null)
+        repo.refresh()
+        assertEquals(2, store.writes)
+        assertNull(OfflineCacheCodec.decode(requireNotNull(store.raw)).messages.single().artifactId)
     }
     private fun context(vararg ids: String, before: String? = "older", after: String? = "newer") =
         MessageContextPage("one", "losna", 0, MessageRef("anchor", "user"), ids.map { Message(it, "user", it, 1) }, before, after)

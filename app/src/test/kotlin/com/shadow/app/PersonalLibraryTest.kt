@@ -17,6 +17,20 @@ class PersonalLibraryTest {
     private fun note(title: String, body: String) = PersonalNote(UUID.randomUUID().toString(), title, body)
     private fun json(vararg notes: PersonalNote) = PersonalLibraryFile.encode(notes.toList())
 
+    @Test fun streamingImportChecksTheUtf8ByteLimitIncludingTrailingWhitespace() {
+        val entry = note("中文", "换行\n🍵")
+        val json = ("\uFEFF" + json(entry)).toByteArray()
+        val exact = json + ByteArray(PersonalLibraryFile.maxBytes - json.size) { 32 }
+        assertEquals(listOf(entry), PersonalLibraryFile.read(exact.inputStream()))
+        val oversized = (exact + " ".repeat(4096).toByteArray()).inputStream()
+        val failure = assertThrows(IllegalArgumentException::class.java) { PersonalLibraryFile.read(oversized) }
+        assertTrue(failure.message.orEmpty().contains("4 MiB"))
+        assertEquals(4095, oversized.available())
+        assertThrows(IllegalArgumentException::class.java) {
+            PersonalLibraryFile.read((json + byteArrayOf(0xE4.toByte())).inputStream())
+        }
+    }
+
     @Test fun bodyOnlyNotesRoundTripWithTheFirstNonBlankLineAsTitle() {
         val prefix = "记".repeat(PersonalLibraryFile.maxTitle - 1)
         val body = "\n  $prefix🍵  \n下一行"

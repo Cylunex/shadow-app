@@ -19,6 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketException
@@ -71,6 +72,28 @@ class LifeLibraryEditTest {
         assertEquals("第二段😀。", reading.substring(requireNotNull(anchored.textRange(article.copy(text = reading)))))
         assertTrue(chunks.all { !Character.isLowSurrogate(it.text.first()) && !Character.isHighSurrogate(it.text.last()) &&
             text.substring(it.offset,it.offset + it.text.length) == it.text })
+    }
+
+    @Test fun originalRemainsSeekableWithoutANameAndRefusesWritesIfUnlinkFails() {
+        val path = File.createTempFile("original-test-", ".part", app.cacheDir)
+        OriginalFile(app) { path }.use { file ->
+            assertFalse(path.exists())
+            file.contents.writeInt(42)
+            file.rewind()
+            assertEquals(42, file.contents.readInt())
+        }
+        val blocked = File.createTempFile("original-test-", ".part", app.cacheDir)
+        try {
+            val denied = object : File(blocked.path) {
+                override fun delete() = false
+            }
+            assertThrows(IllegalStateException::class.java) {
+                OriginalFile(app) { denied }.use { it.contents.writeInt(42) }
+            }
+            assertEquals(0L, blocked.length())
+        } finally {
+            blocked.delete()
+        }
     }
 
     @Test fun pdfNotesAndPositionsRetainTheFixedOriginalRevisionAndOfferOnlyValidSourceAnchors() {

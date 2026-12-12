@@ -20,6 +20,26 @@ class UsageCaptureRecoveryTest {
         assertEquals(today.minusDays(6), usageCaptureStart(today, zone, time(0), backfill = true, hadDailyCheckpoint = false))
     }
 
+    @Test fun packageCategoriesAreLookedUpOncePerPassWithoutChangingIntervalIds() {
+        val intervals = List(201) { i ->
+            AppUsageInterval(if (i % 2 == 0) "reader" else "other", i.toLong(), i + 1L)
+        }
+        val lookups = mutableListOf<String>()
+        val batches = intervals.asSequence().usageRows(zone) {
+            lookups.add(it)
+            if (it == "reader") "news" else "unknown"
+        }.chunked(100).toList()
+        assertEquals(listOf(100, 100, 1), batches.map { it.size })
+        assertEquals(listOf("reader", "other"), lookups)
+        assertEquals("usage_03fb7066a7589d392c69b70b4991ecabadef08dfd2acc2333b549e1d472fd785",
+            batches.first().first().getString("source_id"))
+        assertEquals(201, batches.flatten().map { it.getString("source_id") }.distinct().size)
+        assertEquals("news", batches.last().single().getString("app_category"))
+        val next = intervals.asSequence().usageRows(zone) { "video" }.first()
+        assertEquals("video", next.getString("app_category"))
+        assertEquals(batches.first().first().getString("source_id"), next.getString("source_id"))
+    }
+
     @Test fun legacyCheckpointRevisitsMissingMidnightSegmentsWithoutReplayingCompleteDays() {
         assertEquals(today.minusDays(1), usageCaptureStart(today, zone, null, backfill = false, hadDailyCheckpoint = false))
         assertEquals(today.minusDays(6), usageCaptureStart(today, zone, null, backfill = false, hadDailyCheckpoint = true))

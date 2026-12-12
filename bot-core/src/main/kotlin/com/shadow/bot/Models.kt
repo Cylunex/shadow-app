@@ -118,7 +118,15 @@ interface StateStore {
     fun markRead(session: Session, entryId: String, messageId: String, sequence: Long) {}
     fun readCache(): OfflineCache? = null
     fun writeCache(cache: OfflineCache) {}
+    fun writeCacheIfUnchanged(previous: OfflineCache, cache: OfflineCache) {
+        if (readCache() == previous) writeCache(cache)
+    }
     fun clearCache() {}
+    fun clearCacheFor(owner: Session): Boolean {
+        if (!owner.sameConnection(read().session)) return false
+        clearCache()
+        return true
+    }
 }
 
 val SavedState.hasAssistantDrafts: Boolean

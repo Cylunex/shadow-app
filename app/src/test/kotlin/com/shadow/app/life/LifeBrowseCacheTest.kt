@@ -25,6 +25,29 @@ import org.robolectric.annotation.Config
 class LifeBrowseCacheTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun collectionParsingRunsOffTheCallingThreadForLiveAndCachedResults() {
+        val app = RuntimeEnvironment.getApplication() as ShadowApp
+        val status = AtomicInteger(200)
+        withLifeTestServer({ status.get() to """{"items":[{"id":"money_fixture","kind":"money_entry","title":"车费"}]}""" }) { server ->
+            val owner = testLifeSession(app, "browse-parse").copy(apiBase = server)
+            app.sessions.save(owner)
+            val caller = Thread.currentThread()
+            fun read() = runBlocking {
+                readBrowseCollection(app, owner, LifeCollection.Money.path("", null)) {
+                    assertNotSame(caller, Thread.currentThread())
+                    LifeCollection.Money.page(it, "")
+                }
+            }
+            val live = read()
+            assertNull(live.cachedAt)
+            assertEquals("车费", live.rows.single().title)
+            status.set(503)
+            val cached = read()
+            assertNotNull(cached.cachedAt)
+            assertEquals(live.rows, cached.rows)
+        }
+    }
+
     @Test fun visibleWindowDetectsLogoutAndAccountSwitchWithoutAResumeOrTokenRefreshLoop() {
         val app = RuntimeEnvironment.getApplication() as ShadowApp
         val owner = testLifeSession(app, "one-owner")

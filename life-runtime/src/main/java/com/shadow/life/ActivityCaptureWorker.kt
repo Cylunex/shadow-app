@@ -68,11 +68,11 @@ class ActivityCaptureWorker(context: Context, parameters: WorkerParameters) : Co
                 .flatMap { it.splitByLocalDay(zone) }
                 .filter { backfill || it.start >= since }
                 .filter { !migrate || couldBeMissingFromDailyCapture(it, zone, today, legacyClosedDay, legacyTodayEnd) }
-                .map { it.usageJson(app, zone) }
+                .usageRows(zone, app::usageCategory)
             for (batch in rows.chunked(100)) {
                 if (!canCapture(app, owner) || ZoneId.systemDefault() != zone) return Result.success()
                 val items = JSONArray(batch)
-                val id = "$USAGE_COMMAND_PREFIX${usageHash(scope + items)}"
+                val id = "$USAGE_COMMAND_PREFIX${sha256Hex(scope + items)}"
                 queued = true
                 app.enqueueActivities(app, items, account, expectedOwner = owner, stableCommandId = id, scheduleSync = false)
             }
@@ -161,9 +161,7 @@ object ActivityCaptureScheduler {
 
 internal const val USAGE_COMMAND_PREFIX = "cmd_usage_"
 internal fun usagePreferences(context: Context) = context.getSharedPreferences("activity_capture", Context.MODE_PRIVATE)
-internal fun usageHash(value: String) = java.security.MessageDigest.getInstance("SHA-256")
-    .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-private fun usageOwnerKey(owner: ProductSession) = usageHash(JSONArray(listOf(owner.accountId, owner.subjectId, owner.apiBase)).toString())
+private fun usageOwnerKey(owner: ProductSession) = sha256Hex(JSONArray(listOf(owner.accountId, owner.subjectId, owner.apiBase)).toString())
 internal fun usageReceiptKey(owner: ProductSession) = "usage_receipt:${usageOwnerKey(owner)}"
 
 internal fun usageCaptureStart(today: LocalDate, zone: ZoneId, observedUntil: Instant?, backfill: Boolean,

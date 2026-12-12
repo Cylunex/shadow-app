@@ -1,10 +1,17 @@
 package com.shadow.app.life
 
 import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal val libraryTypes = mapOf("image" to ("图片" to "image,photo,screenshot"),"document" to ("文件" to "document,file"),
     "link" to ("链接" to "link,web,url"),"note" to ("笔记" to "note"),"ticket" to ("票券" to "ticket,receipt"))
+private val libraryTypeLabels = buildMap {
+    for ((label, types) in libraryTypes.values) for (type in types.split(',')) put(type, label)
+}
+private val libraryItemId = Regex("library_[a-zA-Z0-9_-]{1,120}")
+private val thumbnailId = Regex("[a-z][a-z0-9_]{7,127}")
 
 internal data class LedgerFilter(val month: java.time.YearMonth, val currency: String? = null,
     val category: String? = null, val day: java.time.LocalDate? = null, val expensesOnly: Boolean = false) {
@@ -101,9 +108,9 @@ internal suspend fun readBrowseCollection(
     session: com.shadow.life.ProductSession,
     path: String,
     parse: (JSONObject) -> CollectionPage,
-): CollectionPage {
+): CollectionPage = withContext(Dispatchers.IO) {
     val snapshot = readLifeBrowseJson(app, session, path)
-    return parse(snapshot.value).copy(cachedAt = snapshot.cachedAt)
+    parse(snapshot.value).copy(cachedAt = snapshot.cachedAt)
 }
 private fun JSONObject.stringOrNull(key: String) = if (isNull(key)) null else getString(key).trim().takeIf(String::isNotEmpty)
 
@@ -112,7 +119,7 @@ internal fun LifeCollection.page(data: JSONObject, query: String, cursor: String
     val itemAttention = if (this == LifeCollection.Items) {
         data.optJSONObject("attention")?.reviewRows("items").orEmpty().associateBy { it.getString("item_id") }
     } else emptyMap()
-    val rows = (0 until items.length()).mapNotNull { i ->
+    val rows = List(items.length()) { i ->
         val item = items.getJSONObject(i)
         val sourceTitle = item.getString(if (this == LifeCollection.Items) "name" else "title")
         val id = item.getString("id")
@@ -128,32 +135,31 @@ internal fun LifeCollection.page(data: JSONObject, query: String, cursor: String
         } else sourceTitle
         val target = DayRecordTarget(sourceDomain, kind, id, item.stringOrNull("record_id"))
         val preview = item.optJSONObject("library_preview")
+        val happenedOn = item.stringOrNull("happened_on")
+        val amount = item.stringOrNull("amount")?.let { value ->
+            item.stringOrNull("currency")?.let { currency -> lifeMoneyText(value, currency) }
+        }
         val summary = item.stringOrNull("supporting")?.let {
             if (healthReading && this == LifeCollection.Search) healthSearchReading(kind, sourceTitle, it) else it
         }
         val details = when (this) {
             LifeCollection.Items -> listOf(item.stringOrNull("location"), item.stringOrNull("warranty_ends_on")?.let { "保修至 $it" })
             LifeCollection.Plans -> listOf(item.stringOrNull("goal"), item.stringOrNull("ends_on"))
-            else -> listOf(item.stringOrNull("happened_on"), summary,
+            else -> listOf(happenedOn, summary,
                 when (item.stringOrNull("entry_type")) { "expense" -> "支出"; "income" -> "收入"; "refund" -> "退款"; else -> null },
-                item.stringOrNull("amount")?.let { amount ->
-                    item.stringOrNull("currency")?.let { currency -> lifeMoneyText(amount, currency) }
-                },
-                preview?.stringOrNull("source"),preview?.stringOrNull("excerpt"))
+                amount, preview?.stringOrNull("source"),preview?.stringOrNull("excerpt"))
         }.filterNotNull().distinct().joinToString(" · ")
         val hit = if (this == LifeCollection.Plans && query.isNotEmpty()) {
             (item.reviewRows("actions") + item.reviewRows("milestones")).firstOrNull {
                 it.optString("title").contains(query, true)
             }?.reviewText("title")
         } else null
-        val date = item.stringOrNull("happened_on") ?: if (this == LifeCollection.Plans) item.stringOrNull("ends_on") else null
+        val date = happenedOn ?: if (this == LifeCollection.Plans) item.stringOrNull("ends_on") else null
         val rawState = item.stringOrNull("ownership_state") ?: item.stringOrNull("state")
         val supporting = summary?.takeUnless { it == date || it == rawState }
         val kindLabel = recordKindTitle(kind) ?: LifeCollection.entries.find { it.domain == sourceDomain }?.title
         val previewData = when {
-            sourceDomain == "money" -> CollectionPreview.Money(
-                item.stringOrNull("currency")?.let { code -> item.stringOrNull("amount")?.let { lifeMoneyText(it, code) } },
-                lifeRecordLabel(item.stringOrNull("entry_type")))
+            sourceDomain == "money" -> CollectionPreview.Money(amount, lifeRecordLabel(item.stringOrNull("entry_type")))
             this == LifeCollection.Plans -> CollectionPreview.Project(item.stringOrNull("goal"), item.lifeProgress("actions"), item.lifeProgress("milestones"), hit)
             this == LifeCollection.Items -> CollectionPreview.Item(item.optJSONArray("location_path")?.let { path ->
                 (0 until path.length()).map { path.getString(it) }.joinToString(" › ").ifBlank { null }
@@ -162,7 +168,7 @@ internal fun LifeCollection.page(data: JSONObject, query: String, cursor: String
                 itemAttention[id]?.optJSONObject("warranty")?.stringOrNull("state"))
             kind == "library_item" -> {
                 val type = preview?.stringOrNull("item_type")
-                val typeName = libraryTypes.values.find { type in it.second.split(',') }?.first ?: type ?: "资料"
+                val typeName = libraryTypeLabels[type] ?: type ?: "资料"
                 val reading = preview?.optJSONObject("reading_state")
                 CollectionPreview.Library(typeName, preview?.stringOrNull("source"), preview?.stringOrNull("excerpt"),
                     reading?.reviewText("state"), reading?.optDouble("progress")?.takeIf { it in 0.0..1.0 }?.toFloat())
@@ -170,8 +176,8 @@ internal fun LifeCollection.page(data: JSONObject, query: String, cursor: String
             else -> CollectionPreview.Event(sourceDomain)
         }
         CollectionRow(id, title, details, target.takeIf { it.path != null },
-            sourceDomain == "library" && kind == "library_item" && id.matches(Regex("library_[a-zA-Z0-9_-]{1,120}")), item.stringOrNull("batch_id"),
-            preview?.stringOrNull("image_version_id")?.takeIf { it.matches(Regex("[a-z][a-z0-9_]{7,127}")) },
+            sourceDomain == "library" && kind == "library_item" && libraryItemId.matches(id), item.stringOrNull("batch_id"),
+            preview?.stringOrNull("image_version_id")?.takeIf(thumbnailId::matches),
             previewData, date, lifeRecordLabel(rawState), kindLabel, supporting, "$sourceDomain/$kind/$id", rawState)
     }
     val offset = cursor?.toIntOrNull() ?: 0

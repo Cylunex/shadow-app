@@ -126,7 +126,7 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
                 ?: matching.firstOrNull { it.title.startsWith(term, ignoreCase = true) }
         }
     }
-    var rows by remember(session,query){mutableStateOf(emptyList<CollectionRow>())}
+    val records = remember(session, query) { CollectionRows() }
     var after by remember(session,query){mutableStateOf<String?>(null)}
     var next by remember(session,query){mutableStateOf<String?>(null)}
     var cachedAt by remember(session,query){mutableStateOf<Long?>(null)}
@@ -157,7 +157,8 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
                 check(cursor == null || cursor !in cursors) { "记录分页未能继续。" }
                 count++
             } while (cursor != null && count < pages)
-            rows = (if (firstCursor == null) loaded else rows + loaded).distinctBy { it.key }
+            if (firstCursor == null) records.clear()
+            records.append(loaded)
             cachedAt = oldest
             visited.clear()
             visited.addAll(cursors)
@@ -166,8 +167,8 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (problem: Exception) {
-            if (problem !is LifeConnectionUnavailable) {
-                rows = emptyList()
+            if (!problem.isTemporaryLifeReadFailure()) {
+                records.clear()
                 cachedAt = null
                 next = null
                 visited.clear()
@@ -177,6 +178,7 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
             busy = false
         }
     }
+    val rows = records.rows
     val colors = MaterialTheme.colorScheme
     val groups = remember(matching, featured) { matching.filterNot { it.key == featured?.key }.groupBy { it.group } }
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
@@ -210,7 +212,7 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
                     }
                     item {
                         when {
-                            error != null -> JournalError(error.orEmpty()) { if (rows.isEmpty()) after = null; retry++ }
+                            error != null -> JournalError(error.orEmpty()) { if (next == null) after = null; retry++ }
                             busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
                             next != null -> TextButton(onClick = { after = next }) { Text("更多业务记录") }
                             noResults -> ShadowEmptyState(Mark.Life, "没有匹配的功能或记录。")

@@ -72,11 +72,23 @@ import kotlinx.coroutines.launch
     var query by rememberSaveable { mutableStateOf("") }
     var activeOnly by rememberSaveable { mutableStateOf(false) }
     var archived by rememberSaveable { mutableStateOf(false) }
-    val roles = state.bot.roles.filter {
-        it.archived == archived && (query.isBlank() || it.name.contains(query.trim(), true) || it.preview.contains(query.trim(), true)) &&
-            (!activeOnly || it.activeWorks > 0)
-    }.sortedByDescending { it.lastMessageAt }
+    val term = query.trim()
+    val roles = remember(state.bot.roles, archived, activeOnly, term) {
+        state.bot.roles.filter {
+            it.archived == archived && (!activeOnly || it.activeWorks > 0) &&
+                (term.isEmpty() || it.name.contains(term, true) || it.preview.contains(term, true))
+        }.sortedByDescending { it.lastMessageAt }
+    }
     val pendingCounts = remember(state.bot.pending) { state.bot.pending.groupingBy { it.entryId }.eachCount() }
+    val priority = remember(roles, pendingCounts, state.drafts, state.resourceDrafts, state.attachmentDrafts) {
+        roles.groupBy { role ->
+            when {
+                role.id in pendingCounts -> "待确认"
+                !state.drafts[role.id].isNullOrBlank() || state.resourceDrafts[role.id] != null || !state.attachmentDrafts[role.id].isNullOrEmpty() -> "草稿"
+                else -> "最近对话"
+            }
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         if (state.sharedText != null || state.sharedUris.isNotEmpty() || state.sharedResource != null) Surface(color = Mark.Assistant.wash) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
@@ -151,13 +163,6 @@ import kotlinx.coroutines.launch
                     else if ("createRole" in state.bot.capabilities) Button(onClick = { vm.navigate(Destination.CreateRole) }) { Text("添加伙伴") }
                 }
             }
-            val priority = roles.groupBy { role ->
-                when {
-                    role.id in pendingCounts -> "待确认"
-                    !state.drafts[role.id].isNullOrBlank() || state.resourceDrafts[role.id] != null || !state.attachmentDrafts[role.id].isNullOrEmpty() -> "草稿"
-                    else -> "最近对话"
-                }
-            }
             for (label in listOf("待确认", "草稿", "最近对话")) {
                 val group = priority[label] ?: continue
                 if (priority.size > 1) item(key = "section:$label") {
@@ -217,10 +222,10 @@ import kotlinx.coroutines.launch
     val bot = state.bot
     val role = bot.roles.find { it.id == bot.selected }
     val text = state.drafts[bot.selected].orEmpty()
-    val pending = bot.pending.filter { it.entryId == bot.selected }
+    val pending = remember(bot.pending, bot.selected) { bot.pending.filter { it.entryId == bot.selected } }
     val awaiting = state.replyWait?.entryId?.let { it == bot.selected } == true &&
         bot.liveReply == null && pending.isEmpty() && !bot.offline && bot.syncIssue == null
-    val messages = bot.messages.asReversed()
+    val messages = remember(bot.messages) { bot.messages.asReversed() }
     val scope = rememberCoroutineScope()
     val latestThreshold = with(LocalDensity.current) { 120.dp.roundToPx() }
     var followingLatest by remember(scroll, latestThreshold) {
@@ -240,7 +245,7 @@ import kotlinx.coroutines.launch
     }
     Column(Modifier.fillMaxSize()) {
         if (bot.offline) Text("离线副本 · 连接后核对最新内容", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val ongoing = bot.works.count { it.isOngoing() }
+        val ongoing = remember(bot.works) { bot.works.count { it.isOngoing() } }
         if (bot.browserHandoffCount > 0 && !bot.offline && bot.syncIssue == null && !bot.needsLogin && "browserHandoff" in bot.capabilities) {
             TextButton(onClick = { vm.navigate(Destination.Browser) }, modifier = Modifier.padding(horizontal = 16.dp)) {
                 Text("${bot.browserHandoffCount} 个浏览器页面待接手")
@@ -297,12 +302,13 @@ import kotlinx.coroutines.launch
                 itemsIndexed(messages, key = { _, message -> "${message.role}:${message.id}" }) { index, message ->
                     Column {
                         val older = messages.getOrNull(index + 1)
-                        if (older == null || dayLabel(older.at) != dayLabel(message.at)) Text(dayLabel(message.at),
+                        val day = dayLabel(message.at)
+                        if (older == null || dayLabel(older.at) != day) Text(day,
                             Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 20.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                         val sameMinute = older != null && older.at > 0 && message.at > 0 && older.at / 60_000 == message.at / 60_000
                         val author = message.personaName.takeUnless { message.role == "user" || sameMinute && older?.role == message.role && older?.personaName == it }
-                        val caption = listOfNotNull(author, messageTime(message.at).takeUnless { sameMinute }).filter(String::isNotBlank).joinToString(" · ")
+                        val caption = listOfNotNull(author?.takeIf(String::isNotBlank), if (sameMinute) null else messageTime(message.at).ifBlank { null }).joinToString(" · ")
                         MessageBubble(message.text, message.role == "user", caption, message.attachments, vm, message.id, state.deviceManaged && "companionVoice" in state.bot.capabilities,
                             message.resourceRef, message.resourceTitle, canQuote = !state.directGateway || "chat" in bot.capabilities)
                         if (message.role == "assistant" && message.artifactId != null && "artifactText" in bot.capabilities &&
@@ -519,5 +525,3 @@ import kotlinx.coroutines.launch
             style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp))
     }
 }
-
-private fun messageTime(at: Long) = if (at <= 0) "" else java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(at))

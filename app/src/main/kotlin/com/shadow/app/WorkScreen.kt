@@ -30,8 +30,13 @@ import com.shadow.bot.BotState
     var query by remember(browser.query) { mutableStateOf(browser.query) }
     val keyboard = LocalSoftwareKeyboardController.current
     var collapsed by remember(bot.selected, browser.query, browser.status, filter) { mutableStateOf(emptySet<String>()) }
-    val ongoing = bot.works.count { it.isOngoing() }
-    val works = if (browsing) browser.items else bot.works.filter { when (filter) { 1 -> it.isOngoing(); 2 -> !it.isOngoing(); else -> true } }
+    val works = if (browsing) browser.items else remember(bot.works, filter) {
+        when (filter) {
+            1 -> bot.works.filter { it.isOngoing() }
+            2 -> bot.works.filterNot { it.isOngoing() }
+            else -> bot.works
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         if (browsing) Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp)) {
             ShadowSearchBar(query, { query = it.take(200) }, "搜索全部事项",
@@ -39,7 +44,10 @@ import com.shadow.bot.BotState
                 onClear = { query = ""; vm.searchWorks("", browser.status) })
         }
         ShadowChipRow(Modifier.padding(horizontal = 20.dp)) {
-            val labels = if (browsing) listOf("全部", "进行中", "已结束") else listOf("全部 ${bot.works.size}", "进行中 $ongoing", "已结束 ${bot.works.size - ongoing}")
+            val labels = if (browsing) listOf("全部", "进行中", "已结束") else remember(bot.works) {
+                val ongoing = bot.works.count { it.isOngoing() }
+                listOf("全部 ${bot.works.size}", "进行中 $ongoing", "已结束 ${bot.works.size - ongoing}")
+            }
             labels.forEachIndexed { index, label ->
                 val status = listOf("", "ongoing", "ended")[index]
                 ShadowFilterChip(if (browsing) browser.status == status else filter == index,

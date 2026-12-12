@@ -7,7 +7,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 import java.util.UUID
+
+internal fun sha256Hex(value: String): String =
+    MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).toHexString()
 
 /** Each Android host supplies the destination for its own device notifications. */
 internal fun lifeWorkspaceIntent(context: Context, metadata: String = "com.shadow.life.DEVICE_ACTIVITY"): Intent {

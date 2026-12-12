@@ -13,7 +13,7 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
-import java.io.RandomAccessFile
+import com.shadow.app.openAnonymousPreview
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
@@ -38,17 +38,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** Keep the seekable PDF descriptor private. An interrupted process leaves no named original on disk. */
-internal class OriginalFile(context: android.content.Context) : Closeable {
-    val contents: RandomAccessFile
-    init {
-        val path = File.createTempFile("original-", ".part", context.cacheDir)
-        try {
-            contents = RandomAccessFile(path, "rw")
-        } finally {
-            path.delete()
-        }
-    }
+/** Do not write original bytes until the empty temporary file has no directory entry. */
+internal class OriginalFile(context: android.content.Context,
+    createTemp: (File) -> File = { File.createTempFile("original-", ".part", it) },
+) : Closeable {
+    val contents = openAnonymousPreview(createTemp(context.cacheDir))
     fun rewind() = contents.seek(0)
     override fun close() = contents.close()
 }
@@ -69,7 +63,7 @@ private suspend fun loadOriginal(app: ShadowApp, owner: ProductSession, asset: L
             sha.update(buffer, 0, size)
             file.contents.write(buffer, 0, size)
         }
-        val digest = sha.digest().joinToString("") { "%02x".format(it) }
+        val digest = sha.digest().toHexString()
         check(total == asset.bytes && digest.equals(asset.digest, ignoreCase = true)) { "原件校验失败，请重新读取。" }
         file.rewind()
     }

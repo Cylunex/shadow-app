@@ -11,8 +11,10 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.work.*
-import com.shadow.bot.sameAccount
+import com.shadow.bot.InboxItem
+import com.shadow.bot.sameConnection
 import com.shadow.bot.Session
 import com.shadow.bot.canKeepData
 import org.json.JSONObject
@@ -37,13 +39,22 @@ internal object BackgroundChecks {
         val sameOwner = previous != null && owner == previous.id && previous.canKeepData(current)
         val legacyOwner = owner == null && coldStart && current.gateway == null &&
             SecureStateStore(context).readPrivate("notifications")?.let { matchesNotificationSession(JSONObject(it), current) } == true
-        if (sameOwner || legacyOwner) prefs.edit().putString("session", current.id).apply()
-        else prefs.edit().putBoolean("enabled", false).remove("session").apply()
+        prefs.edit {
+            if (sameOwner || legacyOwner) putString("session", current.id)
+            else putBoolean("enabled", false).remove("session")
+        }
     }
-    fun anyEnabled(context: Context) = enabled(context) || RealtimePush.enabled(context)
+    fun anyEnabled(context: Context, session: Session): Boolean {
+        val prefs = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+        return prefs.getBoolean("enabled", false) && prefs.getString("session", null) == session.id ||
+            RealtimePush.enabled(context, session.id)
+    }
     fun configure(context: Context, enabled: Boolean) {
         val owner = if (enabled) SecureStateStore(context).read().session?.id ?: return else null
-        context.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit().putBoolean("enabled", enabled).putString("session", owner).apply()
+        context.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit {
+            putBoolean("enabled", enabled)
+            putString("session", owner)
+        }
         val work = WorkManager.getInstance(context)
         if (enabled) work.enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.UPDATE,
             PeriodicWorkRequestBuilder<BotNotificationWorker>(15, TimeUnit.MINUTES)
@@ -59,10 +70,11 @@ class BotNotificationWorker(context: Context, parameters: WorkerParameters) : Co
     override suspend fun doWork(): Result = BackgroundChecks.ledgerLock.withLock { checkInbox() }
     private suspend fun checkInbox(): Result {
         val context = applicationContext
-        if (!BackgroundChecks.anyEnabled(context)) return Result.success()
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return Result.success()
         val store = SecureStateStore(context)
         val session = try { store.read().session } catch (_: Exception) { return Result.failure() } ?: return Result.success()
+        if (!BackgroundChecks.anyEnabled(context, session)) return Result.success()
+        fun stillEnabled() = session.sameConnection(store.read().session) && BackgroundChecks.anyEnabled(context, session)
         return try {
             val api = authenticatedApi(context, store, session)
             val hello = api.handshake()
@@ -71,21 +83,25 @@ class BotNotificationWorker(context: Context, parameters: WorkerParameters) : Co
             if (hello.generation != inbox.generation) return Result.retry()
             val ledger = store.readPrivate("notifications")?.let(::JSONObject) ?: JSONObject()
             val sameServer = matchesNotificationSession(ledger, session) && ledger.optLong("epoch", -1) == hello.memoryEpoch
-            val previous = if (sameServer) ledger.optJSONObject("entries") ?: JSONObject() else JSONObject()
-            val readMarks = store.readPrivate("read-marks")?.let(::JSONObject)?.takeIf { matchesNotificationSession(it, session) }?.optJSONObject("entries") ?: JSONObject()
-            val next = JSONObject()
+            val previous = ledger.optJSONObject("entries")?.takeIf { sameServer }
+            val next = changedNotificationEntries(previous, inbox.items) ?: return Result.success()
+            if (!stillEnabled()) return Result.success()
             val manager = context.getSystemService(NotificationManager::class.java)
             if (!sameServer) manager.clearAssistantNotifications()
+            if (!sameServer || BackgroundChecks.foreground) {
+                store.writeNotificationLedger(session, hello.memoryEpoch, next)
+                return Result.success()
+            }
+            val readMarks = store.readPrivate("read-marks")?.let(::JSONObject)?.takeIf { matchesNotificationSession(it, session) }?.optJSONObject("entries") ?: JSONObject()
+            val activeRoles = hello.roles.filterNot { it.archived }.mapTo(mutableSetOf()) { it.id }
             manager.createNotificationChannel(NotificationChannel(ASSISTANT_NOTIFICATION_CHANNEL, "伙伴消息与事项", NotificationManager.IMPORTANCE_DEFAULT))
             for (item in inbox.items) {
-                val old = previous.optJSONObject(item.entryId)
-                next.put(item.entryId, JSONObject().put("message", item.messageId).put("workSequence", item.workSequence))
-                val role = hello.roles.find { it.id == item.entryId } ?: continue
-                if (old == null && !sameServer || role.archived || BackgroundChecks.foreground) continue
+                if (item.entryId !in activeRoles || BackgroundChecks.foreground) continue
+                val old = previous?.optJSONObject(item.entryId)
                 val read = readMarks.optJSONObject(item.entryId)
                 val kind = notificationKind(item, old?.optString("message").orEmpty(), old?.optLong("workSequence") ?: 0, read?.optString("message"), read?.optLong("sequence") ?: 0) ?: continue
                 // Recheck session and opt-in immediately before posting; never include private message text.
-                if (store.read().session?.let { it.id == session.id && it.sameAccount(session) } != true || !BackgroundChecks.anyEnabled(context)) return Result.success()
+                if (!stillEnabled()) return Result.success()
                 val intent = Intent(context, MainActivity::class.java).putExtra("bot-entry", item.entryId).putExtra("bot-session", session.id)
                     .setAction("com.shadow.app.OPEN.${session.id}.${item.entryId}").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 val content = PendingIntent.getActivity(context, item.entryId.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -94,12 +110,12 @@ class BotNotificationWorker(context: Context, parameters: WorkerParameters) : Co
                     .setContentText(if (kind == "message") "伙伴有新回复，打开聊天查看。" else "事项有新进展，打开聊天查看。")
                     .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setAutoCancel(true).setOnlyAlertOnce(true).setContentIntent(content).build())
             }
-            if (BackgroundChecks.anyEnabled(context)) store.writeNotificationLedger(session, hello.memoryEpoch, next)
+            if (BackgroundChecks.anyEnabled(context, session)) store.writeNotificationLedger(session, hello.memoryEpoch, next)
             Result.success()
         } catch (error: kotlinx.coroutines.CancellationException) { throw error }
         catch (error: com.shadow.bot.ApiFailure) {
-            if (error.status in listOf(401, 403)) {
-                if (store.read().session?.id == session.id) { store.clearCache(); context.getSystemService(NotificationManager::class.java).clearAssistantNotifications() }
+            if (error.status == 401 || error.status == 403) {
+                if (store.clearCacheFor(session)) context.getSystemService(NotificationManager::class.java).clearAssistantNotifications()
                 Result.success()
             } else Result.retry()
         }
@@ -108,6 +124,17 @@ class BotNotificationWorker(context: Context, parameters: WorkerParameters) : Co
 }
 
 internal const val ASSISTANT_NOTIFICATION_CHANNEL = "bot-updates"
+
+// An unchanged poll needs neither notification work nor an encrypted ledger rewrite.
+internal fun changedNotificationEntries(previous: JSONObject?, items: List<InboxItem>): JSONObject? {
+    if (previous != null && previous.length() == items.size && items.all { item ->
+        val old = previous.optJSONObject(item.entryId)
+        old != null && old.optString("message") == item.messageId && old.optLong("workSequence") == item.workSequence
+    }) return null
+    return JSONObject().apply {
+        for (item in items) put(item.entryId, JSONObject().put("message", item.messageId).put("workSequence", item.workSequence))
+    }
+}
 
 internal fun NotificationManager.clearAssistantNotifications() {
     activeNotifications.filter { it.notification.channelId == ASSISTANT_NOTIFICATION_CHANNEL }
@@ -126,7 +153,7 @@ internal fun NotificationManager.postAssistantUpdate(entryId: String, notificati
 internal fun matchesNotificationSession(row: JSONObject, session: Session): Boolean =
     row.has("session") && row.optString("session") == session.id && row.optString("server") == session.baseUrl
 
-internal fun notificationKind(item: com.shadow.bot.InboxItem, previousMessage: String, previousWork: Long, readMessage: String?, readWork: Long): String? = when {
+internal fun notificationKind(item: InboxItem, previousMessage: String, previousWork: Long, readMessage: String?, readWork: Long): String? = when {
     item.messageRole == "assistant" && item.messageId.isNotEmpty() && item.messageId != previousMessage && item.messageId != readMessage -> "message"
     item.workSequence > previousWork && item.workSequence > readWork -> "work"
     else -> null

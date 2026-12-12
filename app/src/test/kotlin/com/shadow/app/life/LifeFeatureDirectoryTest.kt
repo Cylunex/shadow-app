@@ -112,6 +112,41 @@ class LifeFeatureDirectoryTest {
         ui.onNodeWithText("没有匹配的功能或记录。").assertDoesNotExist()
     }
 
+    @Test fun temporaryPageFailureKeepsResultsAndRetriesOnlyThatCursorWhileDenialRestarts() {
+        val session = owner("features_retry")
+        val reads = mutableListOf<String?>()
+        val first = CollectionRow("record_1", "首条记录", "", null, false)
+        val second = CollectionRow("record_2", "次条记录", "", null, false)
+        ui.setContent { MaterialTheme {
+            FeatureSearch(emptyList(), session, {}, load = { _, cursor ->
+                reads.add(cursor)
+                when {
+                    cursor == null -> CollectionPage(listOf(first), "next", false)
+                    reads.size == 2 -> throw LifeHttpFailure(503, "暂时不可用")
+                    cursor == "next" -> CollectionPage(listOf(first.copy(title = "重复记录"), second), "last", false)
+                    else -> throw LifeHttpFailure(403, "无权读取")
+                }
+            }, open = {})
+        } }
+        ui.onNodeWithContentDescription("搜索功能或记录").performTextInput("记录")
+        fun awaitText(value: String) = ui.waitUntil(6_000) { ui.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty() }
+        awaitText("更多业务记录")
+        ui.onNodeWithText("更多业务记录").performClick()
+        awaitText("暂时不可用")
+        ui.onNodeWithText("首条记录").assertExists()
+        ui.onNodeWithText("重新读取").performClick()
+        awaitText("次条记录")
+        ui.onNodeWithText("重复记录").assertDoesNotExist()
+        ui.onNodeWithText("首条记录").assertExists()
+        ui.onNodeWithText("更多业务记录").performScrollTo().performClick()
+        awaitText("无权读取")
+        ui.onNodeWithText("首条记录").assertDoesNotExist()
+        ui.onNodeWithText("次条记录").assertDoesNotExist()
+        ui.onNodeWithText("重新读取").performClick()
+        awaitText("次条记录")
+        assertEquals(listOf(null, "next", "next", "last", null, "next"), reads)
+    }
+
     @Test fun restoringASecondPageRereadsRecordsForTheActiveAccount() {
         val session = owner("features_paging")
         val restoration = StateRestorationTester(ui)

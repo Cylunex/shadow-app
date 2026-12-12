@@ -30,7 +30,7 @@ class SecureStateStore(context: Context) : StateStore {
     private val app = context.applicationContext
     private val root = context.noBackupFilesDir
     private val file = AtomicFile(File(root, "bot-session.enc"))
-    private val draftsDirectory = File(context.noBackupFilesDir, "bot-drafts")
+    private val drafts = AttachmentDraftFiles(root)
     private val alias = "shadow-bot-session-v1"
     private fun key(keyAlias: String = alias): SecretKey = synchronized(keyLock) {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -122,11 +122,12 @@ class SecureStateStore(context: Context) : StateStore {
         val current = read().session ?: return@synchronized
         if (current.baseUrl == cache.server && current.id == cache.sessionId) writePrivate("chat-cache", OfflineCacheCodec.encode(cache))
     }
+    // A notification worker can revoke the copy while the inbox is being fetched.
+    @Synchronized override fun writeCacheIfUnchanged(previous: OfflineCache, cache: OfflineCache) =
+        synchronized(sessionLock) { super<StateStore>.writeCacheIfUnchanged(previous, cache) }
+    override fun clearCacheFor(owner: Session): Boolean =
+        synchronized(sessionLock) { super<StateStore>.clearCacheFor(owner) }
     override fun clearCache() = synchronized(sessionLock) { AtomicFile(File(root, "chat-cache.enc")).delete() }
-    private fun draftFile(id: String): AtomicFile {
-        require(Regex("[a-f0-9-]{36}").matches(id))
-        return AtomicFile(File(draftsDirectory, id))
-    }
     @Suppress("DEPRECATION")
     private fun encryptedStream(file: File): androidx.security.crypto.EncryptedFile {
         val master = androidx.security.crypto.MasterKey.Builder(app)
@@ -134,45 +135,19 @@ class SecureStateStore(context: Context) : StateStore {
         return androidx.security.crypto.EncryptedFile.Builder(app, file, master,
             androidx.security.crypto.EncryptedFile.FileEncryptionScheme.AES256_GCM_HKDF_4KB).build()
     }
-    private fun streamFile(id: String) = File(draftFile(id).baseFile.path + ".stream")
-
-    fun saveDraftStream(id: String, input: java.io.InputStream) {
-        val target = streamFile(id)
-        draftsDirectory.mkdirs()
-        // EncryptedFile binds the basename as associated data. Keep it unchanged on publication.
-        val dir = java.nio.file.Files.createTempDirectory(root.toPath(), "bot-import-").toFile()
-        val staged = File(dir, target.name)
-        try {
-            encryptedStream(staged).openFileOutput().use { output ->
-                val buffer = ByteArray(65536)
-                var size = 0L
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    size += count
-                    require(size <= com.shadow.bot.AttachmentSource.MAX_BYTES) { "单个附件不能超过 20 MiB。" }
-                    output.write(buffer, 0, count)
-                }
-                require(size > 0) { "附件为空。" }
-            }
-            java.nio.file.Files.move(staged.toPath(), target.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
-        } finally { staged.delete(); dir.delete() }
-    }
+    suspend fun saveDraftStream(id: String, input: java.io.InputStream) =
+        drafts.save(id, input) { encryptedStream(it).openFileOutput() }
 
     fun draftSource(id: String) = com.shadow.bot.AttachmentSource {
-        val file = streamFile(id)
+        val file = drafts.stream(id)
         if (file.exists()) encryptedStream(file).openFileInput() else readDraftFile(id).inputStream()
     }
 
     @Synchronized private fun readDraftFile(id: String): ByteArray {
-        val bytes = draftFile(id).readFully()
+        val bytes = drafts.legacy(id).readFully()
         require(bytes.size in 29..20 * 1024 * 1024 + 28)
         return decryptStoredBytes(bytes, key())
     }
-    @Synchronized fun removeDraftFile(id: String) { draftFile(id).delete(); streamFile(id).delete() }
-    @Synchronized fun pruneDraftFiles() {
-        val state = read()
-        val retained = (listOf(state) + state.parked.values.map(StateCodec::decode)).flatMap { it.attachmentDrafts.values.flatten() }.map { it.id }.toSet()
-        draftsDirectory.listFiles()?.filter { it.name.removeSuffix(".bak").removeSuffix(".new").removeSuffix(".stream") !in retained }?.forEach { it.delete() }
-    }
+    fun removeDraftFile(id: String) = drafts.remove(id)
+    fun pruneDraftFiles() = drafts.prune(::read)
 }

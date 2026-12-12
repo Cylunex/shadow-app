@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
@@ -30,17 +29,16 @@ internal val browseDomains=mapOf("" to "全部分类","meals" to "饮食","money
 internal data class LifeBrowseFilter(val facts: Boolean, val domain: String, val period: BrowsePeriod,
     val today: LocalDate = LocalDate.now(), val zone: ZoneId = ZoneId.systemDefault()) {
     init { require(domain in browseDomains) }
-    private val start get() = when(period) {
-        BrowsePeriod.Today -> today
-        BrowsePeriod.Week -> today.minusDays(6)
-        BrowsePeriod.Month -> today.withDayOfMonth(1)
+    private val dates: ClosedRange<LocalDate>? = when (period) {
+        BrowsePeriod.Today -> today..today
+        BrowsePeriod.Week -> today.minusDays(6)..today
+        BrowsePeriod.Month -> today.withDayOfMonth(1)..today.withDayOfMonth(today.lengthOfMonth())
         BrowsePeriod.All -> null
     }
-    private val end get() = if(period == BrowsePeriod.Month) today.withDayOfMonth(1).plusMonths(1) else today.plusDays(1)
 
     fun path(term:String,cursor:String?):String {
         require(term.length <= 200)
-        val timeline = term.isBlank() && start == null
+        val timeline = term.isBlank() && dates == null
         val builder=(if(timeline) "/api/timeline" else "/api/search").toUri().buildUpon()
             .appendQueryParameter("view",if(facts) "facts" else "events")
             .appendQueryParameter("limit","50")
@@ -48,7 +46,10 @@ internal data class LifeBrowseFilter(val facts: Boolean, val domain: String, val
         if(timeline) builder.appendQueryParameter("time_zone",zone.id)
         else {
             if (term.isNotBlank()) builder.appendQueryParameter("q",term)
-            start?.let { builder.appendQueryParameter("from_on",it.toString()).appendQueryParameter("to_on_exclusive",end.toString()) }
+            dates?.let {
+                builder.appendQueryParameter("from_on", it.start.toString())
+                    .appendQueryParameter("to_on_exclusive", it.endInclusive.plusDays(1).toString())
+            }
         }
         cursor?.let { builder.appendQueryParameter("cursor",it) }
         return builder.build().toString()
@@ -57,13 +58,14 @@ internal data class LifeBrowseFilter(val facts: Boolean, val domain: String, val
     fun page(json: JSONObject,term:String):CollectionPage {
         val selected=JSONArray()
         val rows=json.getJSONArray("items")
+        val blankTerm = term.isBlank()
         for(i in 0 until rows.length()) {
             val row=rows.getJSONObject(i)
             if(domain.isNotBlank() && row.getString("domain")!=domain) continue
             val suppliedDate=row.opt("happened_on") as? String
             // Servers predating time_zone return UTC days for captured instants. Diary and document
             // dates can be recorded without a clock time and must retain their original calendar day.
-            val timed=term.isBlank() && !row.isNull("happened_at") && when(row.getString("kind")) {
+            val timed=blankTerm && !row.isNull("happened_at") && when(row.getString("kind")) {
                 "activity_capture","action_completion" -> true
                 "reservation","trip_segment" -> suppliedDate != null  // chronological fallback may be the creation time
                 else -> row.optBoolean("has_exact_time")
@@ -74,12 +76,17 @@ internal data class LifeBrowseFilter(val facts: Boolean, val domain: String, val
                 !row.isNull("happened_at") -> Instant.parse(row.getString("happened_at")).atZone(zone).toLocalDate()
                 else -> null
             }
-            val from=start
-            if(from!=null && (date==null || date<from || date>=end)) continue
-            if (date!=null && date.toString()!=suppliedDate) selected.put(JSONObject(row.toString()).put("happened_on",date.toString()))
-            else selected.put(row)
+            if (dates != null && (date == null || date !in dates)) continue
+            val localDate = date?.toString()
+            if (localDate != null && localDate != suppliedDate) {
+                selected.put(JSONObject().apply {
+                    for (key in row.keys()) put(key, row.get(key))
+                    put("happened_on", localDate)
+                })
+            } else selected.put(row)
         }
-        return LifeCollection.Search.page(JSONObject().put("items",selected).put("next_cursor",json.opt("next_cursor")),term)
+        return LifeCollection.Search.page(JSONObject().put("items", selected)
+            .put("next_cursor", json.opt("next_cursor")).put("truncated", json.optBoolean("truncated")), term)
     }
 }
 

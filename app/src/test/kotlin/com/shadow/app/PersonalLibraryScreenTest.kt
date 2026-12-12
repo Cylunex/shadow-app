@@ -93,7 +93,7 @@ class PersonalLibraryScreenTest {
         compose.onNodeWithText("笔记已保存到本机。").assertExists()
         compose.captureUiPage("personal-library-320")
         compose.onNodeWithContentDescription("搜索标题或正文").performTextInput("不匹配")
-        compose.onNodeWithText("没有找到匹配的笔记。").assertExists()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("没有找到匹配的笔记。").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("搜索标题或正文").performTextClearance()
         assertNull(handoff)
         compose.onNodeWithText("摘录").performClick()

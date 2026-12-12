@@ -22,9 +22,12 @@ import kotlinx.coroutines.withContext
 import java.net.URI
 import java.util.UUID
 
-internal fun personalSiteAddress(body: String): URI? = runCatching { URI(body.trim()) }.getOrNull()?.takeIf {
-    (it.scheme.equals("https", true) || it.scheme.equals("http", true)) &&
+internal fun personalSiteAddress(body: String): URI? {
+    val text = body.trim()
+    if (!text.startsWith("https://", true) && !text.startsWith("http://", true)) return null
+    return runCatching { URI(text) }.getOrNull()?.takeIf {
         !it.host.isNullOrBlank() && it.rawUserInfo == null && (it.port == -1 || it.port in 1..65535)
+    }
 }
 
 internal fun openPersonalSite(context: Context, address: URI, onError: (String) -> Unit) {
@@ -48,7 +51,10 @@ internal fun openPersonalSite(context: Context, address: URI, onError: (String) 
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { notes = null; failed = true }
     }
-    val sites = remember(notes) { notes.orEmpty().mapNotNull { note -> personalSiteAddress(note.body)?.let { note to it } } }
+    val sites = remember(notes) {
+        notes.orEmpty().mapNotNull { note -> personalSiteAddress(note.body)?.let { note to it } }
+            .groupBy { it.second.rawAuthority.lowercase(java.util.Locale.ROOT) }
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (sites.isNotEmpty()) item {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
@@ -63,7 +69,7 @@ internal fun openPersonalSite(context: Context, address: URI, onError: (String) 
                     Button(onClick = { editing = true }) { Text("添加站点") }
                 }
             }
-            else -> for ((host, bookmarks) in sites.groupBy { it.second.rawAuthority.lowercase(java.util.Locale.ROOT) }) {
+            else -> for ((host, bookmarks) in sites) {
                 item(key = "host:$host") {
                     ShadowCard(padding = 14.dp) {
                         Text(host, style = MaterialTheme.typography.titleMedium, color = Mark.Library.ink)

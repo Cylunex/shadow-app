@@ -532,11 +532,20 @@ class LifeValueDisplayTest {
     @Config(qualifiers = "w320dp-h720dp-mdpi")
     @Test fun diningDirectoryCanOpenATakeoutOnlyMerchantAndReturnToAllStores() {
         RuntimeEnvironment.setFontScale(1.4f)
+        val returning = java.util.concurrent.atomic.AtomicBoolean(false)
+        val requested = CountDownLatch(1)
+        val release = CountDownLatch(1)
         val directory = JSONObject("""{"merchants":[],"dishes":[],"takeout":[{"id":"takeout_fixture","record_id":"purchase_fixture","merchant":"山野面馆","date":"2026-11-16","items":["番茄面"],"linked_meal":false}]}""")
         val dish = JSONObject("""{"id":"food_handmade","dish":"手工面","profile":{"cooking":"水煮","groups":["grains"],"portion":{"grams":"160"}}}""")
         withLife({ uri -> if (uri.path != "/api/life/merchant-menu") null else if (uri.getQueryParameter("merchant") == "山野面馆")
             JSONObject().put("merchant","山野面馆").put("items",JSONArray().put(dish)).put("directory",directory)
-            else JSONObject().put("merchant","").put("items",JSONArray()).put("directory",directory)
+            else {
+                if (returning.get()) {
+                    requested.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                }
+                JSONObject().put("merchant","").put("items",JSONArray()).put("directory",directory)
+            }
         }) { owner ->
             ActivityScenario.launch<LifeDiningActivity>(LifeDiningActivity.intent(app,owner,date=day)).use { scene ->
                 waitForText("我的门店")
@@ -549,11 +558,26 @@ class LifeValueDisplayTest {
                 screenshot(scene,"life-dining-menu-320.png")
                 list.performScrollToNode(hasContentDescription("筛选门店"))
                 ui.onNodeWithContentDescription("筛选门店").performClick()
-                ui.onNodeWithText("全部门店").performClick()
+                returning.set(true)
+                try {
+                    ui.onNodeWithText("全部门店").performClick()
+                    ui.waitUntil(5000) {
+                        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+                        requested.count == 0L
+                    }
+                    ui.onNodeWithText("手工面").assertDoesNotExist()
+                    ui.onNodeWithText("我的门店").assertDoesNotExist()
+                } finally { release.countDown() }
                 waitForText("我的门店")
                 list.performScrollToNode(hasText("外卖购买"))
                 list.performScrollToNode(hasText("2026-11-16 · 番茄面"))
-                ui.onNodeWithText("2026-11-16 · 番茄面").performClick()
+                ui.onNodeWithText("2026-11-16 · 番茄面").assertIsDisplayed().performClick()
+                ui.waitUntil(5000) {
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+                    var started = false
+                    scene.onActivity { started = shadowOf(it).peekNextStartedActivity() != null }
+                    started
+                }
                 scene.onActivity { assertEquals("purchase_fixture", shadowOf(it).nextStartedActivity.getStringExtra("id")) }
             }
         }

@@ -185,6 +185,22 @@ class LifeCollectionsActivity : ComponentActivity() {
     LifeActionPanel(actions.first(), actions.drop(1), Modifier.padding(vertical = 8.dp))
 }
 
+/** Keep the first appearance of each record without re-indexing earlier pages. */
+internal class CollectionRows {
+    private val keys = mutableSetOf<String>()
+    private val entries = mutableStateListOf<CollectionRow>()
+    val rows: List<CollectionRow> get() = entries.toList()
+
+    fun append(page: List<CollectionRow>) {
+        entries.addAll(page.filter { keys.add(it.key) })
+    }
+
+    fun clear() {
+        keys.clear()
+        entries.clear()
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CollectionList(section: LifeCollection, actions: (@Composable () -> Unit)? = null, browse: (suspend (LifeBrowseFilter,String,String?) -> CollectionPage)? = null, load: suspend (String, String?) -> CollectionPage,
@@ -197,7 +213,7 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
     var period by rememberSaveable { mutableStateOf(initialFilter?.period ?: BrowsePeriod.All) }
     var facts by rememberSaveable { mutableStateOf(initialFilter?.facts ?: (section == LifeCollection.Search && initialQuery.isNotBlank())) }
     var attention by rememberSaveable(section) { mutableStateOf(CollectionFocus.All) }
-    val filter = (initialFilter ?: LifeBrowseFilter(facts,domain,period)).copy(facts = facts, domain = domain, period = period)
+    val filter = initialFilter?.copy(facts = facts, domain = domain, period = period) ?: LifeBrowseFilter(facts,domain,period)
     var libraryType by rememberSaveable { mutableStateOf<String?>(null) }
     var due by rememberSaveable { mutableStateOf(ActionDue.All) }
     var reading by rememberSaveable { mutableStateOf(ReadingStatus.All) }
@@ -214,7 +230,7 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
         var requestedDepth by rememberSaveable { mutableIntStateOf(1) }
         var loadedDepth by remember { mutableIntStateOf(0) }
         var retry by remember { mutableIntStateOf(0) }
-        var rows by remember { mutableStateOf(emptyList<CollectionRow>()) }
+        val records = remember { CollectionRows() }
         var next by remember { mutableStateOf<String?>(null) }
         val visited = remember { mutableSetOf<String>() }
         var busy by remember { mutableStateOf(!needsQuery) }
@@ -242,7 +258,7 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
                         ?: load(query, after)
                     check(page.next == null || page.next != after && page.next !in visited) { "分页未能继续，请重新查找。" }
                     after?.let(visited::add)
-                    rows = (rows + page.rows).distinctBy { it.key }
+                    records.append(page.rows)
                     page.cachedAt?.let { cachedAt = minOf(cachedAt ?: it, it) }
                     loadedDepth++
                     limited = page.limited
@@ -254,7 +270,7 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
             } catch (problem: Exception) {
                 if (!problem.isTemporaryLifeReadFailure()) {
                     cachedAt = null
-                    rows = emptyList()
+                    records.clear()
                     next = null
                     loadedDepth = 0
                     visited.clear()
@@ -270,7 +286,10 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
         val galleryColumns = if (with(density) { width.toDp() } >= 320.dp && density.fontScale <= 1.4f) 2 else 1
         val imageOnly = section == LifeCollection.Library && libraryType == "image"
         val columns = if (imageOnly) galleryColumns else 1
-        val visibleRows = if (filtered != null) rows else rows.filter(attention::includes)
+        val rows = records.rows
+        val visibleRows = remember(rows, attention, filtered != null) {
+            if (filtered != null || attention == CollectionFocus.All) rows else rows.filter(attention::includes)
+        }
         val content = remember(visibleRows, section, columns) { collectionLayout(section, visibleRows, columns == 2) }
         val filters = when (section) {
             LifeCollection.Items -> listOf(CollectionFocus.All, CollectionFocus.Owned, CollectionFocus.Return,

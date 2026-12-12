@@ -71,13 +71,14 @@ class LifeDiningActivity : ComponentActivity() {
             var merchants by rememberSaveable { mutableStateOf(emptyList<String>()) }
             var applied by rememberSaveable { mutableStateOf("") }
             var refresh by rememberSaveable { mutableIntStateOf(0) }
-            var data by remember { mutableStateOf<JSONObject?>(null) }
-            var rows by remember { mutableStateOf(emptyList<JSONObject>()) }
-            var next by remember { mutableStateOf(emptyMap<String,String>()) }
+            // A previous menu may include a directory. Never show it under new filters while loading.
+            var data by remember(day, merchant, applied) { mutableStateOf<JSONObject?>(null) }
+            var rows by remember(day, merchant, applied) { mutableStateOf(emptyList<JSONObject>()) }
+            var next by remember(day, merchant, applied) { mutableStateOf(emptyMap<String,String>()) }
             var epoch by remember { mutableIntStateOf(0) }
-            var loading by remember { mutableStateOf(true) }
+            var loading by remember(day, merchant, applied) { mutableStateOf(true) }
             var requestedRefresh by remember { mutableStateOf(false) }
-            var failure by remember { mutableStateOf<String?>(null) }
+            var failure by remember(day, merchant, applied) { mutableStateOf<String?>(null) }
             val scope = rememberCoroutineScope()
             val date = LocalDate.parse(day)
             suspend fun read(active:ProductSession,more:Boolean) {

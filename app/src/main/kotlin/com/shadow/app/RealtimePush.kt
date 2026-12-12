@@ -22,8 +22,9 @@ internal object RealtimePush {
     val revision = updates.asStateFlow()
     fun accepts(row: JSONObject, sessionId: String?, instance: String) = row.optBoolean("enabled") && !sessionId.isNullOrBlank() && row.optString("session") == sessionId && row.optString("instance") == instance
     fun state(context: Context): JSONObject = SecureStateStore(context).readPrivate("push")?.let(::JSONObject) ?: JSONObject()
-    fun enabled(context: Context): Boolean = runCatching {
-        val row = state(context); row.optBoolean("enabled") && row.optString("session") == SecureStateStore(context).read().session?.id
+    fun enabled(context: Context, sessionId: String): Boolean = runCatching {
+        val row = state(context)
+        row.optBoolean("enabled") && row.optString("session") == sessionId
     }.getOrDefault(false)
     private fun save(context: Context, row: JSONObject) {
         SecureStateStore(context).writePrivate("push", row.put("revision", state(context).optLong("revision") + 1).toString())
@@ -64,7 +65,7 @@ internal object RealtimePush {
             if (row.optBoolean("enabled")) disable(context)
             return
         }
-        if (!enabled(context)) return
+        if (!row.optBoolean("enabled")) return
         if (UnifiedPush.getAckDistributor(context) == null) { status(context, row.optString("instance"), "unavailable"); return }
         UnifiedPush.register(context, instance = row.getString("instance"), messageForDistributor = "Shadow 伙伴通知", vapid = row.optString("vapid").takeIf { it.isNotBlank() && it != "null" })
         sync(context)

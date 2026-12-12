@@ -1,15 +1,13 @@
 package com.shadow.bot
 
-import kotlinx.coroutines.Dispatchers
-
-import kotlinx.coroutines.withContext
-
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 data class BotState(
@@ -45,8 +43,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
     private var generation: String? = null
     private var cursor = 0L
     private var memoryEpoch = -1L
-    private var olderMessages = emptyList<Message>()
-    private var olderCursor: String? = null
+    private var historyExpanded = false
     private var openWorkId: String? = initialWork
     private var openArtifactId: String? = initialArtifact
     private var contextRequest = 0L
@@ -467,10 +464,9 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         generation = null
         memoryEpoch = -1L
         cursor = 0
-        olderMessages = emptyList()
-        olderCursor = null
+        historyExpanded = false
         mutable.value = BotState(pending = mutable.value.pending, needsLogin = error.status == 401 || error.accountDenied, error = error.message)
-        store.clearCache()
+        boundSession?.let(store::clearCacheFor)
     }
     private suspend fun operation(silent: Boolean = false, block: suspend () -> Unit) = mutex.withLock {
         if (!currentSession()) return@withLock
@@ -490,7 +486,8 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
             }
             mutable.value = mutable.value.copy(liveReply = null)
             if (!mutable.value.needsLogin && error !is ApiFailure && error !is IllegalArgumentException) {
-                val cache = runCatching { cacheForSession() }.getOrNull()
+                val cache = withContext(Dispatchers.IO) { runCatching { cacheForSession() }.getOrNull() }
+                if (!currentSession()) return@withLock
                 if (cache != null) mutable.value = mutable.value.copy(connected = true, offline = true, cachedAt = cache.savedAt,
                     roles = if (mutable.value.roles.isEmpty()) cache.roles else mutable.value.roles,
                     messages = if (mutable.value.messages.isEmpty() && mutable.value.selected == cache.entryId) cache.messages else mutable.value.messages)
@@ -523,7 +520,8 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
                 clearAgenda(entry)
         }
         val currentRole = mutable.value.roles.find { it.id == mutable.value.selected }
-        val nextRole = hello.roles.find { it.id == mutable.value.selected }
+        val contacts = hello.roles.associateBy { it.id }
+        val nextRole = mutable.value.selected?.let(contacts::get)
         if (generation != hello.generation || memoryEpoch != hello.memoryEpoch || "growth" !in hello.capabilities ||
             currentRole?.personaId != nextRole?.personaId || currentRole?.name != nextRole?.name ||
             ("growthSnapshots" in mutable.value.capabilities) != ("growthSnapshots" in hello.capabilities)) clearGrowth()
@@ -539,40 +537,66 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
             clearMessageContext()
             mutable.value = mutable.value.copy(searchResults = emptyList(), searchCursor = null, searchDone = false)
         }
-        val cache = cacheForSession()
-        if (cache != null && cache.epoch != hello.memoryEpoch || memoryEpoch >= 0 && memoryEpoch != hello.memoryEpoch) {
+        val cache = withContext(Dispatchers.IO) { cacheForSession() }
+        val epochChanged = cache != null && cache.epoch != hello.memoryEpoch || memoryEpoch >= 0 && memoryEpoch != hello.memoryEpoch
+        fun replaced(role: BotRole) = contacts[role.id]?.conversationId != role.conversationId
+        val invalidated = epochChanged || cache?.roles?.any(::replaced) == true
+        // A retired conversation must disappear even if the following inbox or snapshot fails.
+        if (mutable.value.selected != null && (nextRole == null || currentRole != null && replaced(currentRole))) {
+            changeEntry(nextRole?.id)
+            generation = null
+        }
+        if (epochChanged) {
             clearMessageContext()
-            store.clearCache(); olderMessages = emptyList(); olderCursor = null
-            mutable.value = mutable.value.copy(messages = emptyList(), roles = mutable.value.roles.map { it.copy(preview = "") }, works = emptyList(), searchResults = emptyList(), searchCursor = null, searchDone = false, workDetail = null, artifactText = null, liveReply = null)
+            clearMessageSearch()
+            historyExpanded = false
+            generation = null
+            mutable.value = mutable.value.copy(messages = emptyList(), historyCursor = null, roles = hello.roles,
+                works = emptyList(), workDetail = null, artifactText = null, liveReply = null, browserHandoffCount = 0)
+        } else if (mutable.value.roles.any(::replaced)) {
+            mutable.value = mutable.value.copy(roles = mutable.value.roles.mapNotNull { role ->
+                if (replaced(role)) contacts[role.id] else role
+            })
         }
+        if (invalidated) clearSessionCache()
         val previous = mutable.value
-        val selected = previous.selected?.takeIf { id -> hello.roles.any { it.id == id } }
-        // Handshake has identities only. Do not publish its empty summaries while inbox loads.
-        var roles = hello.roles.map { role ->
-            previous.roles.find { it.id == role.id }?.let { old ->
-                role.copy(preview = old.preview, lastMessageAt = old.lastMessageAt, activeWorks = old.activeWorks)
-            } ?: role
-        }
-        var messages = if (selected == null) emptyList() else previous.messages
-        var works = if (selected == null) emptyList() else previous.works
+        val selected = nextRole?.id
+        var messages = emptyList<Message>()
+        var historyCursor: String? = null
+        var works = emptyList<Work>()
         var browserHandoffCount = 0
         var nextCursor = cursor
-        if (selected == null && "inbox" in hello.capabilities) {
+        // Handshake has identities only. Do not publish its empty summaries while inbox loads.
+        val roles = if (selected == null && "inbox" in hello.capabilities) {
             val inbox = api.inbox()
             if (inbox.generation != hello.generation) { generation = null; throw ApiFailure(409, "服务正在重启，请刷新。") }
-            roles = hello.roles.map { role ->
-                val summary = inbox.items.find { it.entryId == role.id }
+            val summaries = inbox.items.associateBy { it.entryId }
+            hello.roles.map { role ->
+                val summary = summaries[role.id]
                 role.copy(preview = summary?.text.orEmpty(), lastMessageAt = summary?.at ?: 0, activeWorks = summary?.activeWorks ?: 0)
             }.sortedByDescending { it.lastMessageAt }
+        } else {
+            val prior = previous.roles.associateBy { it.id }
+            hello.roles.map { role ->
+                prior[role.id]?.takeIf { it.conversationId == role.conversationId }?.let { old ->
+                    role.copy(preview = old.preview, lastMessageAt = old.lastMessageAt, activeWorks = old.activeWorks)
+                } ?: role
+            }
         }
         if (selected != null) {
             val snapshot = api.snapshot(selected)
             if (!currentSession()) return
+            if (snapshot.memoryEpoch != hello.memoryEpoch || snapshot.conversationId != nextRole.conversationId) {
+                generation = null
+                changeEntry(selected)
+                mutable.value = mutable.value.copy(roles = hello.roles, projectDirectory = null)
+                if (!invalidated) clearSessionCache()
+                throw ApiFailure(409, "对话已更新，请刷新后继续。")
+            }
             if (snapshot.generation != hello.generation) { generation = null; throw ApiFailure(409, "服务正在重启，请刷新后继续。") }
-            check(snapshot.conversationId == hello.roles.first { it.id == selected }.conversationId)
             nextCursor = snapshot.cursor
             // Replace authoritative content, including withdrawals, in one publication.
-            if (memoryEpoch != snapshot.memoryEpoch || generation != hello.generation) {
+            if (memoryEpoch != snapshot.memoryEpoch || generation != hello.generation || currentRole?.conversationId != snapshot.conversationId) {
                 clearBrowser()
                 clearCommitments()
                 clearGrowth()
@@ -580,24 +604,27 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
                 clearWorks()
                 clearMemories()
                 clearMessageContext()
-                olderMessages = emptyList(); olderCursor = snapshot.historyCursor
+                historyExpanded = false
                 mutable.value = mutable.value.copy(liveReply = null)
                 mutable.value = mutable.value.copy(searchResults = emptyList(), searchCursor = null, searchDone = false)
-            } else if (olderMessages.isEmpty()) olderCursor = snapshot.historyCursor
+            }
             memoryEpoch = snapshot.memoryEpoch
-            val currentIds = snapshot.messages.map { it.role to it.id }.toSet()
-            if (olderMessages.isNotEmpty()) olderMessages = previous.messages.filter { (it.role to it.id) !in currentIds }
-            messages = olderMessages.filter { (it.role to it.id) !in currentIds } + snapshot.messages
+            messages = if (historyExpanded) mergeHistory(previous.messages, snapshot) else snapshot.messages
+            historyExpanded = messages.size > snapshot.messages.size
+            historyCursor = if (historyExpanded) previous.historyCursor else snapshot.historyCursor
             works = if (boundSession?.gateway == null || "work" in hello.capabilities) snapshot.works.filter { it.entryId == selected } else emptyList()
             if ("browserHandoff" in hello.capabilities) browserHandoffCount = snapshot.browserHandoffCount
             boundSession?.let { session -> withContext(Dispatchers.IO) { runCatching { store.markRead(session, selected, snapshot.messages.lastOrNull()?.id.orEmpty(), snapshot.cursor) } } }
         }
         if (!currentSession()) return
         generation = hello.generation
-        if (selected == null) memoryEpoch = hello.memoryEpoch
+        if (selected == null) {
+            memoryEpoch = hello.memoryEpoch
+            historyExpanded = false
+        }
         cursor = nextCursor
         mutable.value = mutable.value.copy(connected = true, needsLogin = false, roles = roles,
-            capabilities = hello.capabilities, selected = selected, messages = messages, works = works, historyCursor = olderCursor, syncIssue = null, offline = false, cachedAt = 0,
+            capabilities = hello.capabilities, selected = selected, messages = messages, works = works, historyCursor = historyCursor, syncIssue = null, offline = false, cachedAt = 0,
             browserHandoffCount = browserHandoffCount)
         if (selected == null || "messageContext" !in hello.capabilities) clearMessageContext()
         if (selected == null) clearWorks(close = true)
@@ -607,22 +634,36 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         withContext(Dispatchers.IO) { runCatching {
             val server = boundSession?.baseUrl
             if (server != null) {
-                val old = cacheForSession()?.takeIf { it.epoch == hello.memoryEpoch }
-                val saved = OfflineCache(server, hello.memoryEpoch, System.currentTimeMillis(), roles, selected ?: old?.entryId, if (selected != null) messages.takeLast(200) else old?.messages.orEmpty(), boundSession.id)
-                if (old?.copy(savedAt = saved.savedAt) != saved) store.writeCache(saved)
+                val old = cache?.takeUnless { invalidated }
+                val retained = old?.takeIf { selected == null && it.entryId != null }?.let { saved ->
+                    val conversation = saved.roles.find { it.id == saved.entryId }?.conversationId
+                    saved.takeIf { roles.any { it.id == saved.entryId && it.conversationId == conversation } }
+                }
+                val saved = OfflineCache(server, hello.memoryEpoch, System.currentTimeMillis(), roles, selected ?: retained?.entryId,
+                    if (selected != null) messages.takeLast(200) else retained?.messages.orEmpty(), boundSession.id)
+                if (old?.copy(savedAt = saved.savedAt) != saved) {
+                    if (retained != null) store.writeCacheIfUnchanged(retained, saved)
+                    else store.writeCache(saved)
+                }
             }
         } }
         if (selected == null || "workDetails" !in hello.capabilities) clearWorkLocked()
         else if (refreshDetails) refreshWorkLocked()
     }
+    private suspend fun clearSessionCache() = withContext(Dispatchers.IO) {
+        boundSession?.let(store::clearCacheFor)
+    }
     suspend fun refresh(silent: Boolean = false) = operation(silent = silent && mutable.value.connected) { refreshLocked() }
     suspend fun select(entryId: String?, stillRequested: () -> Boolean = { true }, onSelected: () -> Unit = {}) = operation {
         if (!stillRequested()) return@operation
-        if (entryId == mutable.value.selected) {
-            onSelected()
-            refreshLocked()
-            return@operation
+        if (entryId != mutable.value.selected) {
+            require(entryId == null || mutable.value.roles.any { it.id == entryId })
+            changeEntry(entryId)
         }
+        onSelected()
+        refreshLocked()
+    }
+    private fun changeEntry(entryId: String?) {
         clearBrowser(close = true)
         clearCommitments(close = true)
         clearGrowth(close = true)
@@ -630,13 +671,11 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         clearWorks(close = true)
         clearMemories(close = true)
         clearMessageContext()
-        require(entryId == null || mutable.value.roles.any { it.id == entryId })
-        mutable.value = mutable.value.copy(commitments = CommitmentState(), selected = entryId, messages = emptyList(), works = emptyList(), liveReply = null, workBrowser = WorkBrowserState(), browserHandoffCount = 0)
-        cursor = 0; memoryEpoch = -1; olderMessages = emptyList(); olderCursor = null
-        mutable.value = mutable.value.copy(historyCursor = null, searchResults = emptyList(), searchCursor = null, searchQuery = "", searchDone = false)
+        clearMessageSearch()
+        cursor = 0; memoryEpoch = -1; historyExpanded = false
+        mutable.value = mutable.value.copy(commitments = CommitmentState(), selected = entryId, messages = emptyList(), works = emptyList(),
+            liveReply = null, workBrowser = WorkBrowserState(), browserHandoffCount = 0, historyCursor = null)
         clearWorkLocked()
-        onSelected()
-        refreshLocked()
     }
     suspend fun poll() = operation(silent = true) {
         if (mutable.value.needsLogin) return@operation
@@ -654,19 +693,58 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         if (events.generation != generation || events.resetRequired || events.changed || events.hasMore) refreshLocked()
         else { cursor = events.cursor; mutable.value = mutable.value.copy(syncIssue = null) }
     }
-    suspend fun loadHistory() = operation(silent = true) {
-        if (boundSession?.gateway != null && "messageHistory" !in mutable.value.capabilities) return@operation
-        val entry = mutable.value.selected ?: return@operation
-        val before = olderCursor ?: return@operation
+    // Allocate keys only for the incoming page, even after hundreds of earlier pages.
+    private fun List<Message>.idsByRole(): Map<String, MutableSet<String>> {
+        val ids = mutableMapOf<String, MutableSet<String>>()
+        for (message in this) ids.getOrPut(message.role) { mutableSetOf() }.add(message.id)
+        return ids
+    }
+
+    private fun newMessages(loaded: List<Message>, page: List<Message>): List<Message> {
+        if (page.isEmpty()) return emptyList()
+        val ids = page.idsByRole()
+        for (message in loaded) ids[message.role]?.remove(message.id)
+        return page.filter { ids.getValue(it.role).remove(it.id) }
+    }
+
+    // A snapshot replaces the whole recent window. Keep only a contiguous prefix:
+    // without overlap the fresh cursor is the only way to load the missing interval.
+    private fun mergeHistory(loaded: List<Message>, snapshot: Snapshot): List<Message> {
+        val recent = snapshot.messages
+        if (snapshot.historyCursor == null || recent.isEmpty()) return recent
+        val start = loaded.size - recent.size
+        if (start > 0 && loaded.subList(start, loaded.size) == recent) return loaded
+        val ids = recent.idsByRole()
+        val boundary = loaded.indexOfFirst { ids[it.role]?.contains(it.id) == true }
+        if (boundary <= 0) return recent
+        val anchor = loaded[boundary]
+        if (anchor.role != recent.first().role || anchor.id != recent.first().id) return recent
+        return loaded.subList(0, boundary) + recent
+    }
+
+    suspend fun loadHistory() {
+        val requested = mutable.value
+        val entry = requested.selected ?: return
+        val before = requested.historyCursor ?: return
+        if (requested.historyBusy) return
+        operation(silent = true) {
+            if (entry != mutable.value.selected || before != mutable.value.historyCursor) return@operation
+            if (boundSession?.gateway != null && "messageHistory" !in mutable.value.capabilities) return@operation
+            loadHistoryPage(entry, before)
+        }
+    }
+
+    private suspend fun loadHistoryPage(entry: String, before: String) {
         mutable.value = mutable.value.copy(historyBusy = true)
         try {
             val page = api.history(entry, before)
-            if (page.generation != generation || page.epoch != memoryEpoch) { refreshLocked(); return@operation }
+            if (page.generation != generation || page.epoch != memoryEpoch) { refreshLocked(); return }
             check(page.entryId == entry && page.query.isEmpty())
-            olderMessages = (page.items + olderMessages).distinctBy { it.role to it.id }
-            olderCursor = page.next
-            val messages = (page.items + mutable.value.messages).distinctBy { it.role to it.id }
-            mutable.value = mutable.value.copy(messages = messages, historyCursor = olderCursor)
+            val loaded = mutable.value.messages
+            val additions = newMessages(loaded, page.items)
+            if (additions.isNotEmpty()) historyExpanded = true
+            mutable.value = mutable.value.copy(messages = if (additions.isEmpty()) loaded else additions + loaded,
+                historyCursor = page.next)
         } catch (error: ApiFailure) {
             if (error.status == 409) { memoryEpoch = -1; refreshLocked() } else throw error
         } finally { mutable.value = mutable.value.copy(historyBusy = false) }
@@ -678,21 +756,27 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         mutable.value = mutable.value.copy(searchQuery = "", searchResults = emptyList(), searchCursor = null, searchDone = false)
     }
 
-    suspend fun searchMessages(query: String, more: Boolean = false) = operation {
+    suspend fun searchMessages(query: String, more: Boolean = false) {
         val request = messageSearchRequest
-        val entry = mutable.value.selected ?: return@operation
+        val entry = mutable.value.selected ?: return
+        operation { searchPage(entry, request, query, more) }
+    }
+
+    private suspend fun searchPage(entry: String, request: Long, query: String, more: Boolean) {
+        if (request != messageSearchRequest || entry != mutable.value.selected) return
         require(query.isNotBlank() && query.length <= 200) { "请输入 1–200 字的搜索词。" }
-        val before = if (more && mutable.value.searchQuery == query) mutable.value.searchCursor ?: return@operation else null
+        val before = if (more && mutable.value.searchQuery == query) mutable.value.searchCursor ?: return else null
         if (before == null) mutable.value = mutable.value.copy(searchQuery = query, searchResults = emptyList(), searchCursor = null, searchDone = false)
         try {
             val page = api.history(entry, before, query)
-            if (request != messageSearchRequest) return@operation
+            if (request != messageSearchRequest) return
             check(page.entryId == entry && page.query == query.trim())
             if (page.generation != generation || page.epoch != memoryEpoch) throw ApiFailure(409, "历史已更新，请重新搜索。")
-            mutable.value = mutable.value.copy(searchResults = (mutable.value.searchResults + page.items.asReversed()).distinctBy { it.role to it.id },
+            val loaded = mutable.value.searchResults
+            mutable.value = mutable.value.copy(searchResults = loaded + newMessages(loaded, page.items.asReversed()),
                 searchCursor = page.next, searchDone = true)
         } catch (error: ApiFailure) {
-            if (request != messageSearchRequest) return@operation
+            if (request != messageSearchRequest && error.status !in setOf(401, 403)) return
             if (error.status == 409) {
                 clearMessageContext()
                 mutable.value = mutable.value.copy(searchResults = emptyList(), searchCursor = null, searchDone = false)
@@ -966,12 +1050,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
     suspend fun removePending(id: String) = operation { persist(mutable.value.pending.filterNot { it.id == id }) }
     suspend fun createRole(id: String, name: String) = operation {
         val entryId = api.createRole(id, name)
-        clearBrowser(close = true)
-        clearCommitments(close = true)
-        clearGrowth(close = true)
-        clearAgenda()
-        clearWorks(close = true)
-        mutable.value = mutable.value.copy(commitments = CommitmentState(), selected = entryId, messages = emptyList(), works = emptyList(), liveReply = null, workBrowser = WorkBrowserState())
+        changeEntry(entryId)
         refreshLocked()
     }
     suspend fun persona(entryId: String): PersonaSettings = guardedRead { api.personas(entryId) }

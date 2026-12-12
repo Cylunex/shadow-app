@@ -21,8 +21,11 @@ internal fun readUsage(context: Context, date: LocalDate): List<JSONObject> {
   val until = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
   val observedUntil = minOf(System.currentTimeMillis(), until + USAGE_DAY_MILLIS)
   return observedUsage(context, from, observedUntil)
+    .asSequence()
     .filter { it.start < until }
-    .map { it.copy(end = minOf(it.end, until)).usageJson(context, zone) }
+    .map { it.copy(end = minOf(it.end, until)) }
+    .usageRows(zone, context::usageCategory)
+    .toList()
 }
 
 internal fun observedUsage(context: Context, from: Long, observedUntil: Long, closedSince: Long = from): List<AppUsageInterval> {
@@ -39,10 +42,8 @@ internal fun observedUsage(context: Context, from: Long, observedUntil: Long, cl
   return appUsageIntervals(events,from,observedUntil,closedSince)
 }
 
-internal fun AppUsageInterval.usageJson(context: Context, zone: ZoneId): JSONObject {
-  val hash = usageHash("$packageName:$start:$end")
-  val category = runCatching {
-    when (context.packageManager.getApplicationInfo(packageName, 0).category) {
+internal fun Context.usageCategory(packageName: String): String = runCatching {
+    when (packageManager.getApplicationInfo(packageName, 0).category) {
       android.content.pm.ApplicationInfo.CATEGORY_PRODUCTIVITY -> "productivity"
       android.content.pm.ApplicationInfo.CATEGORY_NEWS -> "news"
       android.content.pm.ApplicationInfo.CATEGORY_SOCIAL -> "social"
@@ -52,7 +53,19 @@ internal fun AppUsageInterval.usageJson(context: Context, zone: ZoneId): JSONObj
       android.content.pm.ApplicationInfo.CATEGORY_MAPS -> "maps"
       else -> "unknown"
     }
-  }.getOrDefault("unknown")
+}.getOrDefault("unknown")
+
+// A capture can span many batches. Reuse package lookups only for this pass.
+internal fun Sequence<AppUsageInterval>.usageRows(zone: ZoneId, lookup: (String) -> String): Sequence<JSONObject> {
+  val categories = mutableMapOf<String, String>()
+  return map { interval ->
+    val category = categories.getOrPut(interval.packageName) { lookup(interval.packageName) }
+    interval.usageJson(zone, category)
+  }
+}
+
+private fun AppUsageInterval.usageJson(zone: ZoneId, category: String): JSONObject {
+  val hash = sha256Hex("$packageName:$start:$end")
   return JSONObject().put("app_category", category).put("source_id", "usage_$hash").put("kind", "app_usage")
     .put("title", packageName.take(200)).put("app_package", packageName)
     .put("started_at", Instant.ofEpochMilli(start).toString()).put("ended_at", Instant.ofEpochMilli(end).toString())

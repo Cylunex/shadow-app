@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -57,6 +58,9 @@ internal fun fileTypeTitle(mediaType: String): String {
 
 internal fun attachmentMark(mediaType: String) = if (mediaType.startsWith("image/", ignoreCase = true)) Mark.Photo else Mark.Document
 
+internal val AttachmentDraft.canRetryUpload: Boolean
+    get() = status == "failed" && uploaded == null && (localReady || uri.isNotBlank())
+
 @Composable internal fun AttachmentCard(attachment: Attachment, onClick: () -> Unit) {
     Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp),
         border = shadowCardBorder(), modifier = Modifier.fillMaxWidth()) {
@@ -94,7 +98,7 @@ internal fun attachmentMark(mediaType: String) = if (mediaType.startsWith("image
                             }, style = MaterialTheme.typography.labelSmall, color = if (draft.status == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    if (draft.status == "failed") IconButton(onClick = { vm.retryAttachment(draft.id) }) { Icon(Icons.Outlined.Refresh, "重试上传 ${draft.name}", Modifier.size(20.dp)) }
+                    if (draft.canRetryUpload) IconButton(onClick = { vm.retryAttachment(draft.id) }) { Icon(Icons.Outlined.Refresh, "重试上传 ${draft.name}", Modifier.size(20.dp)) }
                     if (draft.status == "uploading") CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     IconButton(onClick = { vm.removeAttachment(draft.id) }) { Icon(Icons.Outlined.Close, "移除附件 ${draft.name}", Modifier.size(20.dp)) }
                 }
@@ -105,9 +109,9 @@ internal fun attachmentMark(mediaType: String) = if (mediaType.startsWith("image
 
 @Composable internal fun AttachmentPreviewScreen(state: ScreenState, vm: BotViewModel) {
     val preview = state.attachmentPreview
-    var saving by remember { mutableStateOf<AttachmentPreviewData?>(null) }
+    var saving by rememberSaveable { mutableStateOf<String?>(null) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        if (uri != null) saving?.let { vm.saveAttachment(uri, it) }
+        if (uri != null && preview != null && saving == preview.saveKey) vm.saveAttachment(uri, preview)
         saving = null
     }
     if (preview == null) {
@@ -119,7 +123,7 @@ internal fun attachmentMark(mediaType: String) = if (mediaType.startsWith("image
     }
     val attachment = preview.attachment
     val isImage = attachmentMark(attachment.mediaType) == Mark.Photo
-    val saveOriginal: () -> Unit = { saving = preview; save.launch(attachment.name) }
+    val saveOriginal: () -> Unit = { saving = preview.saveKey; save.launch(attachment.name) }
     val decoded by key(preview) {
         produceState<Result<ImageBitmap>?>(null) {
             if (!isImage) return@produceState

@@ -2,11 +2,13 @@ package com.shadow.app
 
 import android.util.JsonReader
 import android.util.JsonToken
+import okio.utf8Size
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
+import java.io.FilterInputStream
 import java.io.InputStream
-import java.nio.ByteBuffer
+import java.io.InputStreamReader
+import java.io.Reader
 import java.util.UUID
 
 internal data class PersonalNote(val id: String, val title: String, val body: String) {
@@ -18,7 +20,10 @@ internal data class PersonalNote(val id: String, val title: String, val body: St
         return copy(title = savedTitle)
     }
 
-    fun matches(query: String) = title.contains(query.trim(), ignoreCase = true) || body.contains(query.trim(), ignoreCase = true)
+    fun matches(query: String): Boolean {
+        val term = query.trim()
+        return term.isEmpty() || title.contains(term, ignoreCase = true) || body.contains(term, ignoreCase = true)
+    }
     fun asText() = "$title\n\n$body"
 }
 
@@ -34,9 +39,10 @@ internal object PersonalLibraryFile {
 
     private fun validate(notes: List<PersonalNote>) {
         require(notes.size <= maxNotes) { "资料库最多保存 ${maxNotes} 条笔记。" }
-        require(notes.distinctBy { it.id }.size == notes.size) { "文件中的笔记编号重复。" }
+        val seen = mutableSetOf<String>()
         val utf8 = Charsets.UTF_8.newEncoder()
         for (note in notes) {
+            require(seen.add(note.id)) { "文件中的笔记编号重复。" }
             require(utf8.canEncode(note.title) && utf8.canEncode(note.body)) { "笔记含有无效的文字编码。" }
             require(id.matches(note.id)) { "笔记编号无效。" }
             require(note.title.isNotBlank() && note.title.length <= maxTitle && note.body.isNotBlank() && note.body.length <= maxBody) {
@@ -50,32 +56,44 @@ internal object PersonalLibraryFile {
         val rows = JSONArray()
         notes.forEach { rows.put(JSONObject().put("id", it.id).put("title", it.title).put("body", it.body)) }
         val encoded = JSONObject().put("format", format).put("notes", rows).toString()
-        checkSize(encoded.toByteArray().size)
+        checkSize(encoded.utf8Size())
         return encoded
     }
 
-    private fun checkSize(size: Int) = require(size <= maxBytes) { "资料文件大小上限为 4 MiB。" }
+    private fun checkSize(size: Long) = require(size <= maxBytes) { "资料文件大小上限为 4 MiB。" }
 
     fun read(input: InputStream): List<PersonalNote> {
-        val output = ByteArrayOutputStream()
-        val buffer = ByteArray(8192)
-        while (true) {
-            val count = input.read(buffer)
-            if (count == -1) break
-            checkSize(output.size() + count)
-            output.write(buffer, 0, count)
+        // Bound bytes before UTF-8 decoding, including the BOM and any trailing whitespace.
+        val bounded = object : FilterInputStream(input) {
+            private var consumed = 0L
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                val count = super.read(buffer, offset, minOf(length, maxBytes - consumed.toInt() + 1))
+                if (count > 0) {
+                    consumed += count
+                    checkSize(consumed)
+                }
+                return count
+            }
+            override fun read(): Int {
+                val byte = super.read()
+                if (byte >= 0) checkSize(++consumed)
+                return byte
+            }
+            override fun close() = Unit // The caller owns the source.
         }
-        val text = try { Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(output.toByteArray())).toString() }
-        catch (_: java.nio.charset.CharacterCodingException) { throw IllegalArgumentException("请选择 UTF-8 编码的 JSON 文件。") }
-        return decode(text.removePrefix("\uFEFF"))
+        return parse(InputStreamReader(bounded, Charsets.UTF_8.newDecoder()))
     }
 
     fun decode(text: String): List<PersonalNote> {
-        checkSize(text.toByteArray().size)
+        checkSize(text.utf8Size())
+        return parse(text.reader())
+    }
+
+    private fun parse(source: Reader): List<PersonalNote> {
         val notes = mutableListOf<PersonalNote>()
         val fields = mutableSetOf<String>()
         try {
-            JsonReader(text.reader()).use { reader ->
+            JsonReader(source).use { reader ->
                 reader.beginObject()
                 while (reader.hasNext()) {
                     val name = reader.nextName()
@@ -97,6 +115,7 @@ internal object PersonalLibraryFile {
                 require(fields.size == 2 && reader.peek() == JsonToken.END_DOCUMENT) { "资料文件不完整。" }
             }
         } catch (failure: IllegalArgumentException) { throw failure }
+        catch (_: java.nio.charset.CharacterCodingException) { throw IllegalArgumentException("请选择 UTF-8 编码的 JSON 文件。") }
         catch (_: Exception) { throw IllegalArgumentException("资料文件格式有误。") }
         validate(notes)
         return notes
@@ -107,7 +126,7 @@ internal object PersonalLibraryFile {
         reader.beginObject()
         while (reader.hasNext()) {
             val name = reader.nextName()
-            require(name in setOf("id", "title", "body") && name !in fields && reader.peek() == JsonToken.STRING) { "笔记字段无效或重复。" }
+            require((name == "id" || name == "title" || name == "body") && name !in fields && reader.peek() == JsonToken.STRING) { "笔记字段无效或重复。" }
             fields[name] = reader.nextString()
         }
         reader.endObject()

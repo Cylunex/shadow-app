@@ -6,7 +6,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import androidx.work.Configuration
 import androidx.work.WorkManager
+import com.shadow.bot.InboxItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,6 +35,19 @@ class AssistantNotificationIsolationTest {
     private fun visibleTitles() = manager.activeNotifications.map {
         it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
     }.sorted()
+
+    @Test fun unchangedPollSkipsLedgerWritesRegardlessOfOrderAndRefreshesOnChanges() {
+        val first = InboxItem("one", "text", 4, 0, "reply", "assistant", 12)
+        val second = first.copy(entryId = "two", messageId = "other")
+        val original = requireNotNull(changedNotificationEntries(null, listOf(first, second)))
+        assertNull(changedNotificationEntries(original, listOf(second, first)))
+        val changed = requireNotNull(changedNotificationEntries(original, listOf(first.copy(workSequence = 13), second)))
+        assertEquals(13L, changed.getJSONObject("one").getLong("workSequence"))
+        val reply = requireNotNull(changedNotificationEntries(original, listOf(first, second.copy(messageId = "new"))))
+        assertEquals("new", reply.getJSONObject("two").getString("message"))
+        assertEquals(1, changedNotificationEntries(original, listOf(first))?.length())
+        assertEquals(0, changedNotificationEntries(null, emptyList())?.length())
+    }
 
     @Test fun postingAnAssistantUpdateLeavesLifeWithTheSameOldIdIntact() {
         val entry = "test-entry"

@@ -117,9 +117,10 @@ class UiPresentationTest {
     @Test fun withdrawnAttachmentPreviewDoesNotSurviveAReplacementSnapshot() {
         val attachment = com.shadow.bot.Attachment("upload-original", "note.txt", "text/plain", 1, "a".repeat(64), "assetv_original")
         val state = ScreenState(bot = com.shadow.bot.BotState(selected = "one", messages = listOf(com.shadow.bot.Message("m", "user", "", 1, attachments = listOf(attachment)))))
-        assertTrue(visibleAttachment(state, attachment.id, "one"))
-        assertFalse(visibleAttachment(state, attachment.id, "two"))
-        assertFalse(visibleAttachment(state.copy(bot = state.bot.copy(messages = emptyList())), attachment.id, "one"))
+        assertTrue(visibleAttachment(state, attachment, "one"))
+        assertFalse(visibleAttachment(state, attachment, "two"))
+        assertFalse(visibleAttachment(state, attachment.copy(sha256 = "b".repeat(64)), "one"))
+        assertFalse(visibleAttachment(state.copy(bot = state.bot.copy(messages = emptyList())), attachment, "one"))
     }
 
     @Test fun speechChunkingKeepsOriginalTextAndUnicodeBoundaries() {

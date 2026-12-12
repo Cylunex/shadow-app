@@ -636,6 +636,18 @@ class BotScreenTest {
         compose.onNodeWithText("周末阅读清单.txt").assertIsDisplayed()
         screenshot("work-393")
     }
+    @Test fun restoredAttachmentCanOnlyRetryWithALocalCopy() {
+        val vm = model()
+        val interrupted = AttachmentDraft("unread", "content://synthetic/unread", "未读完.pdf")
+        val saved = AttachmentDraft("saved", "content://synthetic/saved", "已保存.pdf", localReady = true)
+        val disk = StateCodec.encode(SavedState(attachmentDrafts = mapOf("assistant" to listOf(interrupted, saved))))
+        val restored = StateCodec.decode(disk).attachmentDrafts.getValue("assistant")
+        compose.setContent { BotTheme { AttachmentDrafts(restored, vm) } }
+        compose.onNodeWithContentDescription("重试上传 未读完.pdf").assertDoesNotExist()
+        compose.onNodeWithContentDescription("移除附件 未读完.pdf").assertIsDisplayed()
+        compose.onNodeWithContentDescription("重试上传 已保存.pdf").assertIsDisplayed()
+    }
+
     @Test fun attachmentDraftsBlockIncompleteSendsAndOfferBothPickers() {
         val vm = model()
         val original = Attachment("upload-file-001", "阅读材料.pdf", "application/pdf", 18400, "a".repeat(64), "assetv_original")

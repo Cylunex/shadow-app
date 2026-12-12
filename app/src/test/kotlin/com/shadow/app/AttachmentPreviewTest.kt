@@ -18,6 +18,14 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
+import com.shadow.bot.Attachment
+import com.shadow.bot.BotState
+import com.shadow.bot.Message
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -29,6 +37,28 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], application = Application::class, qualifiers = "w320dp-h640dp-mdpi")
 class AttachmentPreviewTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun saveCanFinishOnReturnToChatButNotAfterWithdrawalOrSwitchingContacts() = runBlocking<Unit> {
+        val data = ByteArray(150_000) { it.toByte() }
+        val attachment = Attachment("saved-doc", "附件.txt", "text/plain", data.size.toLong(), "a".repeat(64), "assetv_doc")
+        val preview = AttachmentPreviewData.receive(compose.activity, attachment) { it.write(data) }
+        val message = Message("m", "user", "", 1, attachments = listOf(attachment))
+        val chat = ScreenState(destination = Destination.Chat, bot = BotState(selected = "one", messages = listOf(message)))
+        preview.input().use { saving ->
+            val prefix = ByteArray(65536)
+            assertEquals(prefix.size, saving.read(prefix))
+            preview.input().use { assertEquals(0, it.read()) }
+            preview.close()
+            assertThrows(IllegalStateException::class.java) { preview.input() }
+            assertTrue(preview.canExport(chat, "one"))
+            val changed = message.copy(attachments = listOf(attachment.copy(assetVersionId = "assetv_other")))
+            assertFalse(preview.canExport(chat.copy(bot = chat.bot.copy(messages = listOf(changed))), "one"))
+            assertFalse(preview.canExport(chat.copy(bot = chat.bot.copy(messages = emptyList())), "one"))
+            assertFalse(preview.canExport(chat.copy(bot = chat.bot.copy(selected = "two")), "one"))
+            assertFalse(preview.canExport(chat.copy(bot = chat.bot.copy(needsLogin = true)), "one"))
+            assertArrayEquals(data, prefix + saving.readBytes())
+        }
+    }
 
     @Test fun sameSizedSecondPageCanPanAfterZooming() {
         val page = mutableIntStateOf(1)

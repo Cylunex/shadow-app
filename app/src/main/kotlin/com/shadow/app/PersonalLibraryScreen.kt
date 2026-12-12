@@ -33,6 +33,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 @Composable internal fun PersonalLibraryScreen(
     onDiscuss: (String) -> Unit,
@@ -67,7 +70,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
     var sites by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialSites) }
     var readingId by androidx.compose.runtime.saveable.rememberSaveable(initialNoteId) { mutableStateOf(initialNoteId) }
     val shelfList = rememberLazyListState()
-    val reading = vm.notes.find { it.id == readingId }
+    val reading = remember(vm.notes, readingId) { readingId?.let { id -> vm.notes.find { it.id == id } } }
     val showSites = sites && draft == null && incomingText == null
     val showReader = reading != null && draft == null && incomingText == null
     val snackbars = remember { SnackbarHostState() }
@@ -190,7 +193,18 @@ import androidx.lifecycle.viewmodel.compose.viewModel
                 if (incomingText != null && vm.notice != null && !vm.busy) {
                     TextButton(onClick = { vm.receive(incomingText) { handled(incomingText) } }) { Text("重新接收文字") }
                 }
-                val results = remember(vm.notes, query) { vm.notes.filter { it.matches(query) } }
+                val notes = vm.notes
+                val term = query.trim()
+                val results = if (term.isEmpty()) notes else key(notes, term) {
+                    produceState<List<PersonalNote>?>(null) {
+                        value = withContext(Dispatchers.Default) {
+                            notes.filter { note ->
+                                ensureActive()
+                                note.matches(term)
+                            }
+                        }
+                    }.value
+                }
                 LazyColumn(state = shelfList, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -202,11 +216,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
                             if (vm.notes.isNotEmpty()) ShadowSearchBar(query, { query = it }, "搜索标题或正文")
                         }
                     }
-                    if (results.isEmpty()) item {
+                    if (results == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    else if (results.isEmpty()) item {
                         ShadowEmptyState(Mark.Library, if (vm.notes.isEmpty())
                             "在这里记下想法、收藏片段，或导入已有笔记。资料会加密保存在本机。" else "没有找到匹配的笔记。")
                     }
-                    items(results, key = { it.id }) { note ->
+                    items(results.orEmpty(), key = { it.id }) { note ->
                         PersonalNoteCard(note, vm.busy, onRead = { readingId = note.id }, onEdit = { vm.edit(LibraryEditor(note, note)) }, onDiscuss = { discuss(note) }, onRemove = { remove = note }, onNotice = vm::showNotice)
                     }
                 }

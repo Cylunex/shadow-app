@@ -9,6 +9,7 @@ import com.shadow.app.life.LifeShellDestination
 import com.shadow.app.life.LifeWorkspaceActivity
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.shadow.bot.*
@@ -521,7 +522,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 mutable.value = ScreenState()
             } else attach(saved, coldStart, reconnecting)
             if (cleanupIncomplete) mutable.value = mutable.value.copy(notice = "当前连接已保存，部分旧缓存未能清理。")
-            if (coldStart) runCatching { store.pruneDraftFiles() }
+            if (coldStart) pruneAttachments()
         } catch (_: Exception) {
             clearAttachedConnection()
             mutable.value = ScreenState(destination = Destination.Settings, storageError = true, notice = "无法读取已保存的连接。请点刷新重新读取本机资料。")
@@ -591,7 +592,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             sharedResource = mutable.value.sharedResource.takeIf { keepShare }, resourceDrafts = saved.resourceDrafts,
             systemShare = keepShare && mutable.value.systemShare,
             drafts = saved.drafts, workDrafts = saved.workDrafts, commitmentDrafts = saved.commitmentDrafts,
-            attachmentDrafts = saved.attachmentDrafts.mapValues { (_, drafts) -> drafts.map { if (it.uploaded != null) it else it.copy(status = "failed", error = "连接已恢复，请重试上传。") } },
+            attachmentDrafts = saved.attachmentDrafts,
             attachmentPreview = null)
         collector = viewModelScope.launch { repo.state.collect { bot ->
             if (!bot.needsLogin && !mutable.value.destination.clearsChatSelection) lastSelectedEntry = bot.selected
@@ -599,13 +600,13 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             if (bot.needsLogin || spokenText != null && bot.messages.none { it.text == spokenText } || spokenMessage != null && bot.messages.none { it.id == spokenMessage && it.role == "assistant" }) stopSpeaking()
             val current = if (bot.needsLogin) mutable.value.copy(bot = bot, devices = emptyList(), persona = null, personaDraft = null)
                 else mutable.value.copy(bot = bot)
-            current.attachmentPreview?.takeIf { bot.needsLogin || !visibleAttachment(current, it.attachment.id, bot.selected) }?.close()
+            val preview = current.attachmentPreview?.takeIf { !bot.needsLogin && visibleAttachment(current, it.attachment, bot.selected) }
+            if (preview == null) current.attachmentPreview?.close()
             val waiting = current.replyWait?.takeUnless { request ->
                 bot.needsLogin || bot.selected == request.entryId &&
                     (bot.liveReply != null || bot.latestAssistantReplyId()?.let { it != request.lastReplyId } == true)
             }
-            mutable.value = current.copy(replyWait = waiting,
-                attachmentPreview = current.attachmentPreview?.takeIf { !bot.needsLogin && visibleAttachment(current, it.attachment.id, bot.selected) })
+            mutable.value = current.copy(replyWait = waiting, attachmentPreview = preview)
         } }
         val epoch = navigationEpoch
         attachRead = viewModelScope.launch {
@@ -1448,8 +1449,11 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 }
                 if (foreground) startPolling()
             }
-            if (queued && repository === repo) store.pruneDraftFiles()
+            if (queued && drafts.isNotEmpty() && repository === repo) pruneAttachments()
         }
+    }
+    private fun pruneAttachments() {
+        viewModelScope.launch(Dispatchers.IO) { runCatching { store.pruneDraftFiles() } }
     }
     fun addAttachments(uris: List<Uri>, entryId: String? = mutable.value.bot.selected) {
         val entry = entryId ?: return
@@ -1472,11 +1476,11 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                     val attachment = withContext(Dispatchers.IO) {
                         if (draft.localReady) return@withContext repo.uploadAttachmentSource(draft.id, entry, draft.name, draft.mediaType, store.draftSource(draft.id))
                         val resolver = getApplication<Application>().contentResolver
-                        val uri = Uri.parse(draft.uri)
+                        val uri = draft.uri.toUri()
                         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
                             if (!cursor.moveToFirst()) null else {
                                 val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) require(cursor.getLong(sizeIndex) <= 20L * 1024 * 1024) { "单个附件不能超过 20 MiB。" }
+                                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) require(cursor.getLong(sizeIndex) <= AttachmentSource.MAX_BYTES) { "单个附件不能超过 20 MiB。" }
                                 val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                                 if (nameIndex >= 0) cursor.getString(nameIndex) else null
                             }
@@ -1498,17 +1502,22 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     fun retryAttachment(id: String) {
         val entry = mutable.value.bot.selected ?: return
         if (uploads[id]?.isActive == true) return
-        mutable.value.attachmentDrafts[entry]?.find { it.id == id && it.uploaded == null }?.let { uploadAttachment(entry, it) }
+        mutable.value.attachmentDrafts[entry]?.find { it.id == id && it.canRetryUpload }?.let { uploadAttachment(entry, it) }
     }
     fun removeAttachment(id: String) {
         val entry = mutable.value.bot.selected ?: return
+        val drafts = mutable.value.attachmentDrafts
+        val current = drafts[entry] ?: return
+        if (current.none { it.id == id }) return
+        if (!saveDrafts(mutable.value.copy(attachmentDrafts = drafts + (entry to current.filterNot { it.id == id })))) return
         uploads.remove(id)?.cancel()
-        if (saveDrafts(mutable.value.copy(attachmentDrafts = mutable.value.attachmentDrafts + (entry to mutable.value.attachmentDrafts[entry].orEmpty().filter { it.id != id })))) store.removeDraftFile(id)
+        store.removeDraftFile(id)
     }
     fun previewAttachment(attachment: Attachment) {
         val entry = mutable.value.bot.selected ?: return
         val repo = repository ?: return
         navigate(Destination.AttachmentPreview)
+        val epoch = navigationEpoch
         mutable.value = mutable.value.copy(attachmentLoading = true)
         load {
             try {
@@ -1517,33 +1526,46 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                     withContext(Dispatchers.IO) {
                         pending = AttachmentPreviewData.receive(getApplication(), attachment) { repo.copyAttachment(attachment, entry, it) }
                     }
-                    if (repository === repo && mutable.value.destination == Destination.AttachmentPreview && visibleAttachment(mutable.value, attachment.id, entry))
-                    {
+                    if (repository === repo && navigationEpoch == epoch && mutable.value.destination == Destination.AttachmentPreview &&
+                        visibleAttachment(mutable.value, attachment, entry)) {
                         mutable.value = mutable.value.copy(attachmentPreview = pending)
                         pending = null
                     }
                 } finally { pending?.close() }
-            } finally { mutable.value = mutable.value.copy(attachmentLoading = false) }
+            } finally {
+                if (navigationEpoch == epoch) mutable.value = mutable.value.copy(attachmentLoading = false)
+            }
         }
     }
     fun saveAttachment(uri: Uri, preview: AttachmentPreviewData) {
+        val repo = repository ?: return
+        val entry = mutable.value.bot.selected ?: return
+        if (mutable.value.attachmentPreview !== preview) return
         viewModelScope.launch {
-            try { withContext(Dispatchers.IO) {
-                    check(mutable.value.attachmentPreview === preview)
-                    preview.input().use { input ->
+            try {
+                preview.input().use { input ->
+                    withContext(Dispatchers.IO) {
+                        fun checkSource() {
+                            ensureActive()
+                            check(repository === repo && preview.canExport(mutable.value, entry))
+                        }
+                        checkSource()
                         getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.use { out ->
                             val buffer = ByteArray(65536)
                             while (true) {
                                 val n = input.read(buffer)
                                 if (n < 0) break
-                                check(mutable.value.attachmentPreview === preview)
+                                checkSource()
                                 out.write(buffer, 0, n)
                             }
                         } ?: error("无法保存文件。")
                     }
                 }
                 android.widget.Toast.makeText(getApplication(), "附件已保存", android.widget.Toast.LENGTH_SHORT).show()
-            } catch (_: Exception) { mutable.value = mutable.value.copy(notice = "附件保存失败，请重新选择位置。") }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) {
+                if (repository === repo) shareError("附件未完整保存，请重新选择位置后重试。")
+            }
         }
     }
     fun exportArtifact(artifact: Artifact, uri: Uri? = null) {

@@ -7,7 +7,7 @@ import android.util.LruCache
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import java.io.File
-import java.io.RandomAccessFile
+import com.shadow.app.openAnonymousPreview
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -46,30 +46,27 @@ internal suspend fun readLifeImagePreview(
         onNotModified = cached?.let { thumbnail -> { thumbnail.bitmap } },
     ) { stream ->
         val path = File.createTempFile("image-preview-", ".part", app.cacheDir)
-        try {
-            RandomAccessFile(path, "rw").use { file ->
-                check(path.delete()) { "无法打开图片预览。" }
-                val buffer = ByteArray(64 * 1024)
-                var copied = 0L
-                while (true) {
-                    job.ensureActive()
-                    val size = stream.read(buffer)
-                    if (size < 0) break
-                    copied += size
-                    check(copied <= byteLimit) { "此图片超过本机预览大小。" }
-                    file.write(buffer, 0, size)
-                }
-                file.seek(0)
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFileDescriptor(file.fd, null, bounds)
-                check(bounds.outWidth > 0 && bounds.outHeight > 0) { "此原件无法作为图片预览。" }
-                var sampleSize = 1
-                while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > maxEdge) sampleSize *= 2
-                file.seek(0)
-                checkNotNull(BitmapFactory.decodeFileDescriptor(file.fd, null, BitmapFactory.Options().apply {
-                    inSampleSize = sampleSize
-                })) { "无法显示此图片。" }
+        openAnonymousPreview(path).use { file ->
+            val buffer = ByteArray(64 * 1024)
+            var copied = 0L
+            while (true) {
+                job.ensureActive()
+                val size = stream.read(buffer)
+                if (size < 0) break
+                copied += size
+                check(copied <= byteLimit) { "此图片超过本机预览大小。" }
+                file.write(buffer, 0, size)
             }
-        } finally { path.delete() }
+            file.seek(0)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFileDescriptor(file.fd, null, bounds)
+            check(bounds.outWidth > 0 && bounds.outHeight > 0) { "此原件无法作为图片预览。" }
+            var sampleSize = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > maxEdge) sampleSize *= 2
+            file.seek(0)
+            checkNotNull(BitmapFactory.decodeFileDescriptor(file.fd, null, BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+            })) { "无法显示此图片。" }
+        }
     }.also { if (maxEdge <= 512) lifeThumbnails.put(key, LifeThumbnail(it, etag)) }
 }
