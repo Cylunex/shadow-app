@@ -423,7 +423,11 @@ internal fun LifeWorkspaceContent(
                                             context.startActivity(LifeMealTemplatesActivity.intent(context, state.accountId, state.subjectId,
                                                 state.sessionGeneration, state.date, meal.id))
                                         }) else null
-                                        mealDetail(meal, state.date, onDiscuss, edit, manage, void, diet, state.sessionGeneration, preview, template)
+                                        val repeat = if (state.subjectId != null && state.sessionGeneration != null && meal.foods.isNotEmpty()) ({
+                                            context.startActivity(LifeMealItemsActivity.intent(context, state.accountId, state.subjectId,
+                                                state.sessionGeneration, LocalDate.now()).putExtra("repeatMeal", meal.id))
+                                        }) else null
+                                        mealDetail(meal, state.date, onDiscuss, edit, manage, void, diet, state.sessionGeneration, preview, template, repeat)
                                     }
                                     else mealDetail(meal, state.date, null)
                                 }

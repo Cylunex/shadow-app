@@ -78,6 +78,11 @@ internal fun financeDraft(mode:FinanceEdit,period:YearMonth,date:LocalDate,zone:
     return d
 }
 
+internal fun fillRecurringSuggestion(draft: JSONObject, suggestion: JSONObject) {
+    for (key in listOf("title","amount","anchor_on","next_due_on")) draft.put(key,suggestion.getString(key))
+    draft.put("cadence","monthly").put("missing_date_policy","last_day")
+}
+
 internal fun financeCommand(mode:FinanceEdit,d:JSONObject):JournalCommand {
     if(mode in setOf(FinanceEdit.Foreign,FinanceEdit.Settlement,FinanceEdit.Allocation)) return foreignCommand(mode,d)
     val input=JSONObject()

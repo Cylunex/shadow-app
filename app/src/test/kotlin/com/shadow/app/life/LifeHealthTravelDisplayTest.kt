@@ -199,6 +199,61 @@ class LifeHealthTravelDisplayTest {
         }
     }
 
+    @Test fun bagsShortcutFiltersProgressAndReusesOnlySelectedTripTitlesInAnEditableDraft() {
+        val trip = "trip_fixture_coast"
+        val other = "trip_fixture_prev"
+        val detail = JSONObject().put("trip", JSONObject().put("id", trip).put("title", "海岸周末")
+            .put("starts_on", day.toString()).put("ends_on", day.plusDays(1).toString()).put("time_zone", "Asia/Shanghai"))
+        val workspace = JSONObject().put("selected_trip_id", trip).put("trips", JSONArray().put(detail.getJSONObject("trip"))
+            .put(JSONObject().put("id", other).put("title", "山间露营").put("starts_on", "2026-09-15")))
+        for (key in listOf("places","maps","visits","tracks","day_plans","segments")) workspace.put(key, JSONArray())
+        for (key in listOf("visits","reservations","segments","day_plans","plan_versions","my_runs","members")) detail.put(key, JSONArray())
+        detail.getJSONArray("members").put(JSONObject().put("member_id", "fixture-display").put("role", "editor"))
+        workspace.put("checklist", JSONObject().put("trip_id", trip).put("id", "checklist_fixture").put("revision", 3)
+            .put("items", JSONArray("""[
+                {"id":"item_camera","title":"相机","state":"packed","note":"充好电，带上备用电池"},
+                {"id":"item_sunscreen","title":"防晒霜","state":"needed"},
+                {"id":"item_umbrella","title":"雨伞","state":"skipped"}
+            ]""")))
+        val source = JSONObject().put("selected_trip_id", other).put("checklist", JSONObject().put("trip_id", other)
+            .put("items", JSONArray("""[
+                {"id":"item_sleeping","title":"睡袋","state":"skipped"},
+                {"id":"item_camera_old","title":"相机","state":"packed","note":"原备注"},
+                {"id":"item_bottle","title":"水杯","state":"needed"}
+            ]""")))
+        serve({ uri -> when (uri.path) {
+            "/api/capabilities" -> JSONObject().put("subject_id","fixture-display").put("capabilities",
+                JSONArray().put(JSONObject().put("name","travel.workspace")).put(JSONObject().put("name","travel.set_checklist")))
+            "/api/travel/workspace" -> if (uri.getQueryParameter("trip_id") == other) source else workspace
+            else -> detail
+        } }) { owner ->
+            val intent = LifeTravelActivity.intent(app, owner, trip).putExtra("bagsTab", true)
+            ActivityScenario.launch<LifeTravelActivity>(intent).use { scenario ->
+                await("已备好 1 / 2 项")
+                ui.onNodeWithText("行李").assertIsSelected()
+                ui.onNodeWithText("待准备 1 · 无需准备 1").assertIsDisplayed()
+                ui.onNodeWithContentDescription("备好相机").assertIsOn()
+                shot(scenario, "life-travel-bags-dark.png")
+                ui.onNode(hasText("无需准备") and SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Selected)).performClick()
+                ui.onNodeWithText("相机").assertDoesNotExist()
+                ui.onNodeWithContentDescription("备好雨伞").assertIsNotEnabled()
+                ui.onNodeWithContentDescription("雨伞 的操作").performClick()
+                ui.onNodeWithText("恢复待准备").assertHasClickAction()
+                ui.onNodeWithText("编辑事项").performClick()
+                ui.onNodeWithText("清单备注（选填）").assertExists()
+                ui.onNodeWithContentDescription("返回").performClick()
+                ui.onNodeWithText("添加行李").performClick()
+                ui.onNode(hasSetTextAction()).performTextInput("证件")
+                ui.onNodeWithText("复用旅程清单").performClick()
+                ui.onNodeWithText("山间露营 · 2026-09-15").performClick()
+                await("将加入 2 项，略过 1 项重复名称。")
+                ui.onNode(hasSetTextAction()).assertTextContains("证件\n相机\n水杯")
+                ui.onNodeWithText("加入清单").assertIsEnabled()
+                shot(scenario, "life-travel-reuse-dark.png")
+            }
+        }
+    }
+
     @Test fun tripCombinesDifferentRecordTypesByTripLocalDateAndNavigatesToOriginalBooking() {
         val trip = "trip_fixture_coast"
         val plan = JSONObject().put("id","trip_day_fixture").put("trip_id",trip).put("plan_date",day.toString())

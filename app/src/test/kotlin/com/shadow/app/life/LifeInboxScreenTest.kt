@@ -29,11 +29,12 @@ class LifeInboxScreenTest {
         val receipt = MutableStateFlow<String?>("pending")
         val store = object : LifeNoticeStore {
             override fun active() = owner
-            override suspend fun page(owner: ProductSession, cursor: String?) = LifeNoticePage(listOf(
+            override suspend fun page(owner: ProductSession, cursor: String?, filter: NoticeFilter) =
+                if (filter.read == NoticeRead.Unread) LifeNoticePage(emptyList(), null) else LifeNoticePage(listOf(
                 LifeNotice("notice_one", "重试资料处理", "原始正文", "11-28 10:00", false, NoticeDestination("library_item","library_original",null))),
                 null, InboxPreferences(true, "22:00", "07:00", "Asia/Shanghai"))
             override suspend fun preferences(owner: ProductSession, value: InboxPreferences) = "cmd_preferences"
-            override suspend fun update(owner: ProductSession, item: String, action: NoticeAction) = "cmd_one"
+            override suspend fun update(owner: ProductSession, item: String, action: NoticeAction, until: java.time.Instant?) = "cmd_one"
             override fun observe(owner: ProductSession, commandId: String) = receipt
         }
         val inbox = LifeInboxController(store, CoroutineScope(Dispatchers.Unconfined))
@@ -54,8 +55,8 @@ class LifeInboxScreenTest {
         compose.runOnIdle { receipt.value = "committed" }
         compose.onNodeWithText("11-28 10:00 · 已读").assertIsDisplayed()
         compose.onNodeWithText("标为已读").assertDoesNotExist()
-        compose.onNodeWithText("未读 · 0").performClick()
-        compose.onNodeWithText("已载入的提醒都已读。").assertIsDisplayed()
+        compose.onNodeWithText("未读").performClick()
+        compose.onNodeWithText("没有符合筛选条件的提醒。").assertIsDisplayed()
     }
 
     @Test fun swipesQueueReadAndSnoozeWithoutRemovingTheNoticeBeforeSync() {
@@ -65,12 +66,12 @@ class LifeInboxScreenTest {
         val snooze = MutableStateFlow<String?>("pending")
         val store = object : LifeNoticeStore {
             override fun active() = owner
-            override suspend fun page(owner: ProductSession, cursor: String?) = LifeNoticePage(listOf(
+            override suspend fun page(owner: ProductSession, cursor: String?, filter: NoticeFilter) = LifeNoticePage(listOf(
                 LifeNotice("notice_one", "核对明细", "", "11-28 10:00", false,
                     NoticeDestination("library_item", "library_original", null))),
                 null, InboxPreferences(true, "22:00", "07:00", "Asia/Shanghai"))
             override suspend fun preferences(owner: ProductSession, value: InboxPreferences) = "cmd_preferences"
-            override suspend fun update(owner: ProductSession, item: String, action: NoticeAction): String {
+            override suspend fun update(owner: ProductSession, item: String, action: NoticeAction, until: java.time.Instant?): String {
                 actions += action
                 return action.wire
             }
@@ -88,7 +89,8 @@ class LifeInboxScreenTest {
         card.performTouchInput { swipeLeft() }
         compose.onNodeWithText("已保存在本机，等待同步", substring = true).assertIsDisplayed()
         compose.runOnIdle { snooze.value = "committed" }
-        compose.onNodeWithText("11-28 10:00 · 已推迟").assertIsDisplayed()
+        val local = requireNotNull(inbox.state.items.single().snoozeUntil).atZone(java.time.ZoneId.systemDefault())
+        compose.onNodeWithText(local.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")) + " · 已推迟").assertIsDisplayed()
         assertEquals(listOf(NoticeAction.Read, NoticeAction.Snooze), actions)
     }
 }

@@ -24,6 +24,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,10 +40,11 @@ internal fun JSONObject.lifeProgress(key: String): LifeProgress? {
 
 internal sealed interface CollectionPreview {
     data class Money(val amount: String?, val type: String?) : CollectionPreview
-    data class Project(val goal: String?, val actions: LifeProgress?, val milestones: LifeProgress?) : CollectionPreview
+    data class Project(val goal: String?, val actions: LifeProgress?, val milestones: LifeProgress?, val match: String? = null) : CollectionPreview
     data class Item(val location: String?, val returnBy: String?, val warranty: String?,
         val returnStatus: String? = null, val warrantyStatus: String? = null) : CollectionPreview
-    data class Library(val type: String, val source: String?, val excerpt: String?) : CollectionPreview
+    data class Library(val type: String, val source: String?, val excerpt: String?,
+        val reading: String? = null, val progress: Float? = null) : CollectionPreview
     data class Event(val domain: String) : CollectionPreview
 }
 
@@ -104,6 +107,16 @@ internal fun recordKindTitle(kind: String) = when (kind) {
         trackColor = MaterialTheme.colorScheme.outlineVariant, drawStopIndicator = {})
 }
 
+internal fun highlightedMatch(text: String, query: String, color: Color) = buildAnnotatedString {
+    append(text)
+    if (query.isBlank()) return@buildAnnotatedString
+    var index = text.indexOf(query, ignoreCase = true)
+    while (index >= 0) {
+        addStyle(SpanStyle(color = color, fontWeight = FontWeight.Bold), index, index + query.length)
+        index = text.indexOf(query, index + query.length, ignoreCase = true)
+    }
+}
+
 @Composable internal fun CollectionRecord(row: CollectionRow, preview: (@Composable () -> Unit)?, open: (() -> Unit)?,
     showProjectState: Boolean = true, searchQuery: String = "") {
     ShadowCard(Modifier.padding(vertical = 3.dp), onClick = open, padding = 0.dp) {
@@ -113,13 +126,13 @@ internal fun recordKindTitle(kind: String) = when (kind) {
                 val title = if (row.target?.kind == "activity_capture" && androidPackage.matches(row.title)) lifeApplicationName(row.title) else row.title
                 val meta = listOfNotNull(row.kindLabel, row.date, (data as? CollectionPreview.Money)?.amount).joinToString(" · ")
                 if (meta.isNotEmpty()) DataCaption(meta)
-                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(highlightedMatch(title, searchQuery, ShadowTone.Orange.ink), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val excerpt = remember(row, searchQuery) {
                     val sources = listOfNotNull(row.supporting, (data as? CollectionPreview.Library)?.excerpt)
                     val source = sources.firstOrNull { it.contains(searchQuery, ignoreCase = true) } ?: sources.firstOrNull()
                     source?.let { searchExcerpt(it, searchQuery) }
                 }
-                if (!excerpt.isNullOrBlank()) Text(excerpt, style = MaterialTheme.typography.bodyMedium,
+                if (!excerpt.isNullOrBlank()) Text(highlightedMatch(excerpt, searchQuery, ShadowTone.Orange.ink), style = MaterialTheme.typography.bodyMedium,
                     maxLines = 3, overflow = TextOverflow.Ellipsis)
                 return@Column
             }
@@ -140,6 +153,7 @@ internal fun recordKindTitle(kind: String) = when (kind) {
                     if (showProjectState) row.state?.let { DataCaption(it) }
                     RecordTitle(row.title)
                     data.goal?.let { Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                    data.match?.let { Text("匹配 · $it", color = ShadowTone.Cyan.ink, style = MaterialTheme.typography.bodyMedium) }
                     data.actions?.let { LifeProgressMeter("已完成行动", it) }
                     data.milestones?.let { LifeProgressMeter("已达成里程碑", it) }
                     row.date?.let { DataCaption("截止 $it") }
@@ -168,6 +182,7 @@ internal fun recordKindTitle(kind: String) = when (kind) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         DataCaption(listOfNotNull(data.type, row.date, data.source).joinToString(" · "))
                         RecordTitle(row.title)
+                        ReadingProgress(data)
                         data.excerpt?.let { Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium) }
                         row.supporting?.takeIf { it != data.excerpt }?.let { DataCaption(it) }
                     }
@@ -290,11 +305,21 @@ internal fun collectionBands(rows: List<CollectionRow>, pairImages: Boolean): Li
                 RecordTitle(row.title)
                 row.date?.let { DataCaption(it) }
                 val data = row.previewData as? CollectionPreview.Library
+                data?.let { ReadingProgress(it) }
                 data?.source?.let { DataCaption(it) }
                 data?.excerpt?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall) }
             }
         }
     }
+}
+
+@Composable private fun ReadingProgress(data: CollectionPreview.Library) {
+    val done = data.reading == "completed"
+    val progress = data.progress ?: return
+    if (!done && data.reading != "active") return
+    val tone = if (done) ShadowTone.Green else ShadowTone.Blue
+    Text(if (done) "已读完" else "在读 · ${(progress * 100).toInt()}%", color = tone.ink, style = MaterialTheme.typography.labelMedium)
+    if (!done) ComparisonBar(progress, tone.accent)
 }
 
 @Composable internal fun ComparisonBar(fraction: Float, color: Color = ShadowTone.Blue.accent) {

@@ -12,7 +12,7 @@ internal data class FinancePage(val rows:List<JSONObject> = emptyList(),val body
 internal class FinanceStore(private val app:ShadowApp,private val owner:ProductSession){
     private suspend fun get(path:String)=readLifeApi(app,owner,path){it.readLifeJson()}
     suspend fun read(section:LifeFinanceSection,period:YearMonth,zone:ZoneId,id:String?,query:String="",cursor:String?=null,before:String?=null,
-                     parent:String?=null,category:String?=null,stats:FinanceStatsOptions=FinanceStatsOptions(), comparableOnly:Boolean=false):FinancePage {
+                     parent:String?=null,category:String?=null,stats:FinanceStatsOptions=FinanceStatsOptions(), comparableOnly:Boolean=false, exactProduct:Boolean=false):FinancePage {
         id?.let(::reviewId)
         val limit=50
         if(section==LifeFinanceSection.Foreign){
@@ -33,9 +33,8 @@ internal class FinanceStore(private val app:ShadowApp,private val owner:ProductS
             return FinancePage(rows,data,if(id==null)data.reviewText("next_after_id") else rows.single().reviewText("next_uses_before_id"))
         }
         if(section==LifeFinanceSection.Prices){
-            val params=if(id!=null)"item_id=$id" else "query=${Uri.encode(query)}".takeIf {query.isNotBlank()}.orEmpty()
             val batchSize = if (comparableOnly && id == null) 100 else limit
-            val path = "/api/life/purchase-prices?limit=$batchSize" + (if (params.isBlank()) "" else "&$params")
+            val path = purchasePricePath(id, query, exactProduct, batchSize)
             var next = cursor
             var nextDay = before
             val visited = mutableSetOf<Pair<String?,String?>>()
@@ -85,6 +84,8 @@ internal class FinanceStore(private val app:ShadowApp,private val owner:ProductS
         if(parent!=null && section==LifeFinanceSection.Occurrences)rows=rows.filter{it.getString("plan_id")==parent}
         return FinancePage(rows,data,truncated=data.optJSONObject("truncated")?.optBoolean(table)==true,period=period)
     }
+    suspend fun recurringSuggestions(period: YearMonth) = get("/api/money/recurring-suggestions?period=$period")
+
     suspend fun actualRecords(query:String,cursor:String?):FinancePage {
         val body=get(LifeCollection.Money.path(query,cursor,expensesOnly=true))
         return FinancePage(body.reviewRows("items").filter{it.reviewText("kind")=="money_entry"&&it.reviewText("entry_type")=="expense"},

@@ -151,3 +151,44 @@ internal fun travelPlaceMatches(row:JSONObject,query:String,favorites:Boolean):B
     val searchable=(listOfNotNull(row.travelText("name"),row.travelText("address"))+travelPlaceTags(row)).joinToString(" ")
     return terms.all { searchable.contains(it,ignoreCase=true) }
 }
+
+internal val TravelData.bagList: JSONObject?
+    get() = if (target.kind == "checklist") exact("checklist", requireNotNull(target.id)) else workspace.optJSONObject("checklist")
+
+internal val bagStates = linkedMapOf("needed" to "待准备", "packed" to "已备好", "skipped" to "无需准备")
+internal data class BagAdditions(val titles: List<String>, val duplicates: Int, val error: String?)
+private val bagSpaces = Regex("""[\s\p{Z}\uFEFF]+""")
+
+internal fun bagAdditions(items: List<JSONObject>, draft: String): BagAdditions {
+    fun key(title: String) = java.text.Normalizer.normalize(title, java.text.Normalizer.Form.NFKC)
+        .replace(bagSpaces, " ").trim().lowercase(java.util.Locale.ROOT)
+    val seen = items.mapTo(mutableSetOf()) { key(it.getString("title")) }
+    val additions = mutableListOf<String>()
+    var duplicates = 0
+    for (line in draft.lineSequence()) {
+        val title = line.trim { it.isWhitespace() || it == '\uFEFF' }
+        if (title.isEmpty()) continue
+        if (seen.add(key(title))) additions += title else duplicates++
+    }
+    val error = when {
+        items.size + additions.size > 200 -> "每趟旅程最多 200 项，请精简后再加入。"
+        additions.any { it.length > 200 } -> "每项最多 200 个字符。"
+        else -> null
+    }
+    return BagAdditions(additions, duplicates, error)
+}
+
+internal suspend fun reusableBagTitles(data: TravelData, source: String, fetch: TravelRead): List<String> {
+    check("travel.workspace" in data.caps && data.target.tripId != null && source != data.target.tripId &&
+        data.rows("trips").any { it.getString("id") == source }) { "请选择可见的另一趟旅程。" }
+    val workspace = fetch("/api/travel/workspace?trip_id=${travelId(source)}")
+    val original = workspace.optJSONObject("checklist") ?: error("所选旅程没有行李清单。")
+    check(workspace.travelText("selected_trip_id") == source && original.travelText("trip_id") == source) {
+        "清单与所选旅程不一致，请重新读取。"
+    }
+    val rows = original.travelRows("items")
+    check(rows.size <= 200 && rows.all { it.getString("state") in bagStates }) { "原清单格式有误。" }
+    return rows.filterNot { it.getString("state") == "skipped" }.map {
+        it.getString("title").replace(Regex("[\\r\\n]+"), " ")
+    }.also { check(it.isNotEmpty()) { "原清单没有可复用的准备事项。" } }
+}

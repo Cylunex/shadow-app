@@ -44,7 +44,24 @@ internal class LifeReviewModel(app: Application, private val saved: SavedStateHa
     private var work: Job? = null
     private var observation: Job? = null
     private val command get() = requireNotNull(saved.get<String>("command"))
-    private var cursor by mutableStateOf(saved.get<String>("cursor"))
+    var cursor by mutableStateOf(saved.get<String>("cursor"))
+        private set
+    var domain by mutableStateOf(saved.get<String>("domain"))
+        private set
+    var on by mutableStateOf(saved.get<String>("on"))
+        private set
+    var reused by mutableStateOf(false)
+        private set
+
+    fun filterReviews(key: String?, day: String?) {
+        if (key == domain && day == on) return
+        domain = key
+        on = day
+        saved["domain"] = key
+        saved["on"] = day
+        page = null
+        paginate(null)
+    }
 
     val draftChanged get() = draft?.let { it.toString() != saved.get<String>("initialDraft") } == true
 
@@ -71,16 +88,20 @@ internal class LifeReviewModel(app: Application, private val saved: SavedStateHa
             catch (e: Exception) { fail(e) }
         }
     }
-    private suspend fun archivePage(session: ProductSession) = LifeReviewStore(life,session).page(section,date,zone,cursor,id,days,metric,saved.get<String>("unit"))
+    private suspend fun archivePage(session: ProductSession) = LifeReviewStore(life,session).page(section,date,zone,cursor,id,days,metric,saved.get<String>("unit"),domain,on)
     private fun fail(e: Exception) { error = e.localizedMessage ?: "操作未完成，请重试。"; busy = false }
     fun selectDay(day: LocalDate) { date=day; saved["date"]=day.toString(); paginate(null) }
     fun window(n: Int) { days=n; saved["days"]=n; paginate(null) }
     fun filter(name: String?, unit: String?) { saved["metric"]=name; saved["unit"]=unit; paginate(null) }
-    fun paginate(next: String?) { cursor=next; saved["cursor"]=next; reload() }
+    fun paginate(next: String?) {
+        if (section == LifeReviewSection.Reviews && next != cursor) page = null
+        cursor=next; saved["cursor"]=next; reload()
+    }
     val paginated get() = cursor != null
 
     fun begin(mode: ReviewEdit, base: JSONObject? = null) {
         if (busy || edit != null || owner == null) return
+        reused = false
         edit = mode; saved["edit"]=mode.name
         val value = reviewDraft(mode,base,date,zone)
         draft = value; saved["draft"]=value.toString(); saved["initialDraft"] = draft.toString()
@@ -109,11 +130,33 @@ internal class LifeReviewModel(app: Application, private val saved: SavedStateHa
         val payload=try {
             val original=saved.get<String>("envelope")?.let(::JSONObject)
             if (original != null) JournalCommand(mode.capability,original.getJSONObject("input")) else
-                reviewCommand(mode,requireNotNull(draft)).also { saved["envelope"]=it.envelope(command).toString() }
+                reviewCommand(mode,requireNotNull(draft))
         } catch (e: Exception) { fail(e); return }
         busy=true; error=null
         work=viewModelScope.launch {
-            try { queue.enqueue(current,command,payload); observe(current) }
+            try {
+                if (!frozen && mode == ReviewEdit.Review && !payload.input.has("review_id")) {
+                    val existing = try {
+                        LifeReviewStore(life,current).match(payload.input, ReviewPeriod(payload.input))
+                    } catch (e: Exception) {
+                        if (!e.isTemporaryLifeReadFailure()) throw e
+                        null // Keep the existing offline queue path when the lookup is unavailable.
+                    }
+                    if (existing != null) {
+                        id = reviewId(existing.getString("id"))
+                        saved["record"] = id
+                        cursor = null
+                        saved.remove<String>("cursor")
+                        reused = true
+                        page = ReviewPage(listOf(existing))
+                        discard()
+                        return@launch
+                    }
+                }
+                if (!frozen) saved["envelope"] = payload.envelope(command).toString()
+                queue.enqueue(current,command,payload)
+                observe(current)
+            }
             catch (cancel: CancellationException) { throw cancel } catch (e: Exception) { fail(e) }
         }
     }
@@ -171,6 +214,7 @@ internal class LifeReviewModel(app: Application, private val saved: SavedStateHa
                     check(mode==ReviewEdit.Occurrence && position!=null && visited.add(position)) { "记录已保存，暂未读到对应修订，可重试回读。" }
                 }
                 life.checkLifeAccount(session)
+                if (newId != id) page = null
                 id=newId; saved["record"]=newId
                 date=newDate; saved["date"]=newDate.toString()
                 cursor=position; saved["cursor"]=position

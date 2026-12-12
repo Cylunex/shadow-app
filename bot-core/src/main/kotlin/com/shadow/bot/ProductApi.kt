@@ -57,6 +57,7 @@ interface ProductApi {
     suspend fun commitmentPage(entryId: String, query: String = "", status: String = "", before: String? = null, ifRevision: String? = null, limit: Int = 50): CommitmentPage =
         throw ApiFailure(503, "当前服务尚未开放持续事项检索。")
     suspend fun commitments(entryId: String, ifRevision: String? = null): CommitmentPage = throw ApiFailure(503, "当前服务尚未开放持续事项管理。")
+    suspend fun agenda(entryId: String): AgendaPage = throw ApiFailure(503, "当前服务尚未开放今日安排。")
     suspend fun growth(entryId: String, ifRevision: String? = null): GrowthPage = throw ApiFailure(503, "当前服务尚未开放成长手记。")
     suspend fun workPage(entryId: String, query: String = "", status: String = "", before: String? = null, ifRevision: String? = null, limit: Int = 50): WorkPage =
         throw ApiFailure(503, "当前服务尚未开放事项检索。")
@@ -216,6 +217,22 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
                     item.string("waitKind"), item.string("waitReason"), if (item.has("nextCheckAt") && !item.isNull("nextCheckAt")) item.getLong("nextCheckAt") else null,
                     item.string("workId").takeIf(String::isNotEmpty), (0 until actions.length()).map(actions::getString).toSet(), item.string("match"))
             }, row.getBoolean("hasMore"), row.optBoolean("unchanged"), row.string("query"), row.string("status"), row.string("next").takeIf(String::isNotEmpty), row.optInt("total", row.getJSONArray("items").length()))
+    }
+    override suspend fun agenda(entryId: String): AgendaPage {
+        val row = request("agenda?entryId=${encode(entryId)}")
+        require(row.getString("entryId") == entryId && row.getString("timeZone") == AgendaPage.zone.id)
+        val rows = row.getJSONArray("items")
+        require(rows.length() <= 20)
+        val items = List(rows.length()) { index ->
+            val item = rows.getJSONObject(index)
+            val kind = when (item.getString("kind")) {
+                "reminder" -> AgendaKind.Reminder
+                "commitment" -> AgendaKind.Commitment
+                else -> throw IllegalArgumentException("无法识别这条安排。")
+            }
+            AgendaItem(item.getString("id"), kind, item.getString("title"), item.getLong("nextAt"))
+        }
+        return AgendaPage(entryId, java.time.LocalDate.parse(row.getString("date")), items, row.getBoolean("hasMore"))
     }
     override suspend fun growth(entryId: String, ifRevision: String?): GrowthPage {
         val row = request("growth?entryId=${encode(entryId)}" + (ifRevision?.let { "&ifRevision=${encode(it)}" } ?: ""))

@@ -704,4 +704,113 @@ class LifeValueDisplayTest {
         }
     }
 
+    @Test
+    @Config(instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
+        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    fun repeatMealUsesActiveSourceAndKeepsTheEditedServingAfterRecreation() {
+        val original = JSONObject("""{"state":"active","meal_id":"meal_example","revision":2,
+            "meal_type":"lunch","occurred_on":"2026-10-31","time_zone":"Asia/Shanghai","occurred_at":null,"note":"旧备注",
+            "items":[{"meal_id":"meal_example","id":"food_existing","revision":1,"name":"南瓜饭","amount_g":"200",
+            "consumed_fraction":"0.5","energy_kcal":"160","protein_g":"0","estimate":false}]}""")
+        withLife({ uri -> if (uri.path == "/api/life/records/meal_example") original else null }) { owner ->
+            val intent = LifeMealItemsActivity.intent(app,owner.accountId,owner.subjectId,owner.generation,day)
+                .putExtra("repeatMeal","meal_example")
+            ActivityScenario.launch<LifeMealItemsActivity>(intent).use { scene ->
+                waitForText("估算摄入 80 千卡")
+                ui.onNodeWithText("晚餐").performClick()
+                ui.onNodeWithText("75%").performClick()
+                waitForText("估算摄入 120 千卡")
+                scene.recreate()
+                waitForText("估算摄入 120 千卡")
+                screenshot(scene,"life-repeat-meal-dark.png")
+                ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("记录本次餐食"))
+                ui.onNodeWithText("记录本次餐食").performClick()
+                waitForText("完成")
+                val row = runBlocking {
+                    val id = AndroidLifeJournalStore(app).submissions(owner).first().single().commandId
+                    requireNotNull(app.database.commands().command(id))
+                }
+                val input = JSONObject(app.queue.commandBody(row)).getJSONObject("input")
+                assertEquals("dinner",input.getString("meal_type"))
+                assertEquals(day.toString(),input.getString("occurred_on"))
+                assertFalse(input.has("note"))
+                assertEquals("0.75",input.getJSONArray("items").getJSONObject(0).getString("consumed_fraction"))
+            }
+        }
+    }
+
+    @Test fun kitchenLoadsMoreBatchesWithoutReplacingTheFirstAndShowsServerShortfall() {
+        val subject = AtomicReference("")
+        withLife({ uri ->
+            when (uri.path) {
+                "/api/capabilities" -> JSONObject().put("subject_id",subject.get())
+                    .put("capabilities",JSONArray("""[{"name":"life.meal_planning"},{"name":"life.kitchen_record"}]"""))
+                "/api/life/meal-planning" -> {
+                    val next = uri.getQueryParameter("stock_offset") == "1"
+                    val lot = if (next) "土豆" else "番茄"
+                    val id = if (next) "lot_potato" else "lot_tomato"
+                    JSONObject("""{"meal_plans":[],"shopping_lists":[],"stock_truncated":${!next},
+                        "stock_lots":[{"name":"$lot","id":"$id","revision":1,"unit":"个","quantity":"2","expires_on":"2026-11-18"}]}""")
+                }
+                "/api/life/kitchen-records/shopping_list/list_week" -> JSONObject("""{"kind":"shopping_list","record":{
+                    "id":"list_week","title":"周末采购","state":"open","revision":2,"meal_plan_id":"meal_plan","meal_plan_revision":1,
+                    "required_on":"2026-11-18","items":[
+                    {"id":"item_tomato","name":"番茄","quantity":"3","unit":"个","state":"needed","revision":1,"stock_check":{"available":"2","missing":"1"}},
+                    {"id":"item_potato","name":"土豆","quantity":"2","unit":"个","state":"needed","revision":1,"stock_check":{"available":"2","missing":"0"}}]}}""")
+                else -> null
+            }
+        }) { owner ->
+            subject.set(owner.subjectId)
+            ActivityScenario.launch<LifeKitchenActivity>(LifeKitchenActivity.intent(app,owner,day=day).putExtra("tab","lots")).use {
+                waitForText("番茄")
+                ui.onNodeWithText("加载更多库存").performClick()
+                waitForText("土豆")
+                ui.onNodeWithText("番茄").assertExists()
+                ui.onNodeWithText("加载更多库存").assertDoesNotExist()
+            }
+            ActivityScenario.launch<LifeKitchenActivity>(LifeKitchenActivity.intent(app,owner,"shopping_list","list_week",day=day)).use { scene ->
+                waitForText("可用 2 个 · 缺口 1 个")
+                ui.onNodeWithText("可用 2 个 · 库存足够").assertExists()
+                screenshot(scene,"life-shopping-stock-dark.png")
+            }
+        }
+    }
+
+    @Test fun reviewListKeepsItsScopeWhenPagingAndComparesAnExactHistoricalRevision() {
+        val response = JSONObject("""{"id":"review_main","revision":2,"from_on":"2026-10-01","to_on":"2026-10-31",
+            "time_zone":"Asia/Shanghai","domains":["library"],"algorithm_version":"v1","evidence":[],
+            "coverage":{"library":{"days_recorded":7,"period_days":31,"records":14}},
+            "metrics":{"library":{"captured":3,"reading_activity":11}}}""")
+        withLife({ uri ->
+            if (uri.path != "/api/life/reviews") null else {
+                val data = JSONObject()
+                val row = JSONObject(response.toString())
+                when {
+                    uri.getQueryParameter("id") == "review_main" && uri.getQueryParameter("revision") == "1" -> {
+                        row.put("revision",1).getJSONObject("metrics").getJSONObject("library").put("reading_activity",5)
+                    }
+                    uri.getQueryParameter("domain") == "library" && uri.getQueryParameter("offset") == "20" ->
+                        row.put("id","review_previous").put("from_on","2026-09-01").put("to_on","2026-09-30")
+                    uri.getQueryParameter("domain") == "library" -> data.put("next_offset",20)
+                }
+                data.put("items",JSONArray().put(row))
+            }
+        }) { owner ->
+            ActivityScenario.launch<LifeReviewActivity>(LifeReviewActivity.intent(app,owner)).use {
+                waitForText("2026-10-01 至 2026-10-31")
+                ui.onNodeWithText("资料").performScrollTo().performClick()
+                waitForText("查看下一页")
+                ui.onNodeWithText("查看下一页").performScrollTo().performClick()
+                waitForText("2026-09-01 至 2026-09-30")
+                ui.onNodeWithText("回到第一页").performScrollTo().performClick()
+                waitForText("2026-10-01 至 2026-10-31")
+            }
+            ActivityScenario.launch<LifeReviewActivity>(LifeReviewActivity.intent(app,owner,LifeReviewSection.Reviews,"review_main")).use {
+                waitForText("历史修订")
+                ui.onNodeWithText("历史修订").performClick()
+                waitForText("11  ·  对照 5")
+            }
+        }
+    }
+
 }

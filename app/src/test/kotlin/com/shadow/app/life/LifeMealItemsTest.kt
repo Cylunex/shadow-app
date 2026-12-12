@@ -31,6 +31,35 @@ class LifeMealItemsTest {
     private val app get() = RuntimeEnvironment.getApplication() as ShadowApp
     private val day = LocalDate.parse("2026-11-21")
 
+    @Test fun repeatedMealKeepsOriginalNutrientsAndOnlyAppliesTheNewPercentageOnce() {
+        val original = JSONObject("""{"state":"active","meal_id":"meal_example","revision":2,
+            "meal_type":"dinner","occurred_on":"2026-10-31","time_zone":"Asia/Shanghai","occurred_at":"2026-10-31T12:30:00Z","note":"旧备注",
+            "items":[{"meal_id":"meal_example","id":"food_existing","revision":1,"name":"南瓜饭","amount_g":"200",
+            "weight_basis":"measured","grouping_origin":"old","consumed_fraction":"0.5","energy_kcal":"160","protein_g":"0","estimate":false}],
+            "payments":[{"record_id":"record_payment","currency":"CNY","amount":"20"}],
+            "sources":[{"kind":"image","asset_version_id":"asset_image","role":"meal_photo"}]}""")
+        val source = MealDetails.read("meal_example",original)
+        val draft = repeatMealDraft(source,day,java.time.ZoneId.of("Asia/Tokyo")).put("type","lunch")
+        val food = draft.getJSONArray("foods").getJSONObject(0)
+        assertEquals("50",mealConsumptionPercent(food))
+        food.put("consumed_percent","75")
+        val value = mealItemsCommand(MealAction.Create,draft).input
+        assertEquals(setOf("occurred_on","time_zone","meal_type","items"),value.keys().asSequence().toSet())
+        assertEquals(day.toString(),value.getString("occurred_on"))
+        assertEquals("Asia/Tokyo",value.getString("time_zone"))
+        assertEquals("lunch",value.getString("meal_type"))
+        val copy = value.getJSONArray("items").getJSONObject(0)
+        assertEquals("160",copy.getString("energy_kcal"))
+        assertEquals("0",copy.getString("protein_g"))
+        assertEquals("0.75",copy.getString("consumed_fraction"))
+        assertEquals("120 千卡",mealEnergy(listOf(copy.mealFoodForDisplay()))?.first)
+        assertTrue(copy.getBoolean("estimate"))
+        assertEquals("estimated",copy.getString("provenance"))
+        for (key in listOf("id","meal_id","revision","weight_basis","grouping_origin")) assertFalse(copy.has(key))
+        food.put("consumed_percent","0")
+        assertThrows(MealFoodError::class.java) { mealItemsCommand(MealAction.Create,draft) }
+    }
+
     @Test fun multiDishValidationIdentifiesTheFirstInvalidRowAndField() {
         val foods = JSONArray().put(JSONObject().put("name", "米饭"))
             .put(JSONObject()).put(JSONObject().put("name", "面条"))

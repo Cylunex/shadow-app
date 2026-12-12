@@ -108,6 +108,9 @@ internal fun ledgerTone(label: String?): ShadowTone? = when (label) {
 }
 
 private fun JSONObject.decimal(key: String) = reviewText(key)?.toBigDecimalOrNull()
+internal fun budgetUsagePercent(used: BigDecimal, limit: BigDecimal) =
+    used.movePointRight(2).divide(limit, 0, RoundingMode.HALF_UP).toPlainString() + "%"
+
 private fun BigDecimal.shortValue() = stripTrailingZeros().toPlainString()
 
 private fun ledgerCurrency(code: String): Currency? =
@@ -325,6 +328,8 @@ private fun ledgerNetLabel(amount: BigDecimal) = if (amount.signum() < 0) "净�
                         Text(title, style = MaterialTheme.typography.titleMedium)
                         DataCaption(currency)
                     }
+                    if (limit.signum() > 0) Text(budgetUsagePercent(used, limit), color = tone.ink,
+                        style = MaterialTheme.typography.titleMedium)
                     if (open != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.outline)
                 }
@@ -345,7 +350,8 @@ private fun ledgerNetLabel(amount: BigDecimal) = if (amount.signum() < 0) "净�
                 .filter(String::isNotBlank).joinToString(" · "), valueFraction(row.decimal("remaining_quantity"),row.decimal("initial_quantity")), open = open)
         LifeFinanceSection.Prices -> ValueEntry(title, row.reviewText("unit_price")?.let {
             "${it.decimalText()} ${row.getString("currency")}/${row.getString("base_unit")}"
-        } ?: "尚不可比", listOfNotNull(row.reviewText("merchant"),row.getString("occurred_on")).joinToString(" · "), open = open)
+        } ?: priceUnavailable(row), listOfNotNull(row.reviewText("merchant"),row.getString("occurred_on"),
+            row.reviewText("raw_name")?.takeIf { it != title }, moneyLine(row, "line_amount")?.let { "行金额 $it" }).joinToString(" · "), open = open)
         LifeFinanceSection.Recurring -> ValueEntry(title, row.reviewText("amount")?.let {
             val code = row.reviewText("currency")
             listOfNotNull(ledgerAmount(it, code.orEmpty(), symbol = false), code).joinToString(" ")
@@ -362,7 +368,7 @@ private fun ledgerNetLabel(amount: BigDecimal) = if (amount.signum() < 0) "净�
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun FinanceRecordList(section: LifeFinanceSection, page: FinancePage, open: (String) -> Unit) {
+@Composable internal fun FinanceRecordList(section: LifeFinanceSection, page: FinancePage, compare: ((String) -> Unit)? = null, open: (String) -> Unit) {
     var overOnly by rememberSaveable(section, page.period?.toString()) { mutableStateOf(false) }
     val budgetsOver = if (section == LifeFinanceSection.Budgets) page.rows.filter {
         it.getString("spent").toBigDecimal() > it.getString("amount").toBigDecimal()
@@ -379,12 +385,16 @@ private fun ledgerNetLabel(amount: BigDecimal) = if (amount.signum() < 0) "净�
         LifeFinanceSection.Recurring -> financeLabel(row.reviewText("cadence"))
         LifeFinanceSection.Occurrences -> row.getString("effective_due_on")
         LifeFinanceSection.Wishes -> financeLabel(row.reviewText("state"))
-        LifeFinanceSection.Prices -> listOfNotNull(row.getString("product"),row.reviewText("currency"),row.reviewText("base_unit")).joinToString(" · ")
+        LifeFinanceSection.Prices -> priceGroupLabel(row)
         else -> ""
     } }
     for ((group, rows) in grouped) {
-        if (group.isNotEmpty() && (section != LifeFinanceSection.Prices || rows.size > 1)) Text(group, style = MaterialTheme.typography.titleMedium)
+        if (group.isNotEmpty() && section != LifeFinanceSection.Prices) Text(group, style = MaterialTheme.typography.titleMedium)
         if (section == LifeFinanceSection.Prices) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(group, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                if (compare != null) TextButton(onClick = { compare(rows.first().getString("product")) }) { Text("比较同款") }
+            }
             val values = rows.mapNotNull { it.decimal("unit_price") }
             if (values.size > 1) Text("本页可比单价 ${values.min().shortValue()} – ${values.max().shortValue()} ${rows.first().getString("currency")}/${rows.first().getString("base_unit")}",
                 style = MaterialTheme.typography.bodySmall)

@@ -118,7 +118,7 @@ internal fun dayRecordForCard(kind: String, id: String, parent: String?): DayRec
 }
 
 internal data class RefundSource(val id: String, val currency: String)
-internal data class PurchasedLine(val name: String, val quantity: String?, val amount: String?)
+internal data class PurchasedLine(val name: String, val quantity: String?, val amount: String?, val id: String? = null)
 internal data class HealthReading(val metric: String, val value: Double, val unit: String) {
     fun status(settings: HomeHealthSettings?) = settings?.status(metric, value, unit)
     fun display(settings: HomeHealthSettings?, fallback: String): String =
@@ -234,7 +234,7 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
             for (line in json.getJSONArray("purchase_items").objects()) {
                 val quantity = line.numberWithUnit("quantity", "unit")
                 val amount = line.field("line_amount")?.let { lifeMoneyText(it, purchase.getString("currency")) }
-                goods += PurchasedLine(line.getString("raw_name"), quantity, amount)
+                goods += PurchasedLine(line.getString("raw_name"), quantity, amount, line.field("id"))
             }
             purchase.field("merchant") ?: "购买详情"
         } else {

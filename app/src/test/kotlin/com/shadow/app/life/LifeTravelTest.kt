@@ -81,6 +81,68 @@ class LifeTravelTest {
         stay.put("state", "cancelled")
         assertFalse(travelItinerary(data).any { it.category == "退房" })
     }
+    @Test fun reusedPackingNamesStayScopedAndCreateFreshRowsWithoutCopyingPrivateFields() = runBlocking {
+        val source = "trip_prior_coast"
+        val data = fixture().let { it.copy(caps = it.caps + TravelEdit.Check.cap) }
+        data.workspace.getJSONArray("trips").put(JSONObject().put("id", source))
+        val old = JSONObject().put("selected_trip_id", source).put("checklist", JSONObject().put("trip_id", source)
+            .put("items", JSONArray("""[
+                {"id":"item_very_old","title":"USB  线","note":"私人","state":"packed"},
+                {"id":"item_skipped","title":"无需物品","state":"skipped"},
+                {"id":"item_needed","title":"雨衣\n备用","note":"尺码","state":"needed"}
+            ]""")))
+        val titles = reusableBagTitles(data, source) { path ->
+            assertEquals("/api/travel/workspace?trip_id=$source", path)
+            old
+        }
+        assertEquals(listOf("USB  线", "雨衣 备用"), titles)
+        val draft = "ＵＳＢ 线\r\n证件\n 证件 \n" + titles.joinToString("\n")
+        val changes = bagAdditions(emptyList(), draft)
+        assertEquals(2, changes.duplicates)
+        val form = travelForm(data, TravelEdit.Check).put("title", draft)
+        val command = travelBuild(data, TravelEdit.Check, form, "subject_traveller").input
+        assertFalse(command.has("expected_revision"))
+        assertEquals(trip, command.getString("trip_id"))
+        val added = command.travelRows("items")
+        assertEquals(listOf("ＵＳＢ 线", "证件", "雨衣 备用"), added.map { it.getString("title") })
+        assertTrue(added.all { it.getString("state") == "needed" && !it.has("note") && !it.has("id") })
+        for (blocked in listOf(trip, "trip_unknown")) {
+            assertTrue(runCatching { reusableBagTitles(data, blocked) { fail("unlisted source"); old } }.exceptionOrNull() is IllegalStateException)
+        }
+        old.getJSONObject("checklist").put("trip_id", trip)
+        assertTrue(runCatching { reusableBagTitles(data, source) { old } }.isFailure)
+    }
+
+    @Test fun packingEditsPreserveSiblingDataRevisionAndRejectOversizeOrStaleBatches() {
+        val data = fixture().let { it.copy(caps = it.caps + TravelEdit.Check.cap) }
+        val items = JSONArray("""[
+            {"id":"bag_phone","state":"packed","title":"手机","note":"原备注"},
+            {"id":"bag_water","state":"skipped","title":"水杯"}
+        ]""")
+        val list = JSONObject().put("id", "check_test_trip").put("trip_id", trip).put("revision", 3).put("items", items)
+        data.workspace.put("checklist", list)
+        fun build(form: JSONObject) = travelBuild(data, TravelEdit.Check, form, "subject_traveller").input
+        val change = travelForm(data, TravelEdit.Check).put("item", "bag_phone").put("title", "备用手机").put("note", " 关机 ")
+        val result = build(change)
+        assertEquals(3, result.getInt("expected_revision"))
+        val rows = result.travelRows("items")
+        assertEquals("packed", rows.first().getString("state"))
+        assertEquals("备用手机", rows.first().getString("title"))
+        assertEquals("关机", rows.first().getString("note"))
+        assertEquals("skipped", rows.last().getString("state"))
+        val reset = travelForm(data, TravelEdit.Check).put("item", "bag_water").put("state", "needed")
+        assertEquals("needed", build(reset).travelRows("items").last().getString("state"))
+        assertEquals("skipped", build(reset.put("state", "skipped")).travelRows("items").last().getString("state"))
+        val draft = travelForm(data, TravelEdit.Check).put("title", "手机\n水杯\n雨伞")
+        assertEquals(3, build(draft).travelRows("items").size)
+        assertEquals("原备注", build(draft).travelRows("items").first().getString("note"))
+        for (bad in listOf("手机\n水杯", "a".repeat(201), (1..199).joinToString("\n"))) {
+            assertThrows(IllegalArgumentException::class.java) { build(draft.put("title", bad)) }
+        }
+        list.put("revision", 4)
+        assertThrows(IllegalStateException::class.java) { build(change) }
+    }
+
     @Test fun modifyExactStopPackItemAndConfirmedBookingWithoutChangingSiblings(){
         val initial=fixture()
         val data=initial.copy(caps=initial.caps+setOf(TravelEdit.Check.cap,TravelEdit.Connection.cap,TravelEdit.Place.cap))

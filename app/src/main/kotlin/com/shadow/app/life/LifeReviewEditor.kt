@@ -36,11 +36,11 @@ import java.time.format.DateTimeFormatter
         val value = if (d.isNull(key)) "" else d.optString(key)
         val change: (String) -> Unit = { model.change { form -> form.put(key, it.take(max)) } }
         when (key) {
-            "from_on", "to_on", "occurred_on", "tested_on", "started_on", "ended_on" ->
+            "occurred_on", "tested_on", "started_on", "ended_on" ->
                 ShadowDateField(value, label, editable, change = change)
             else -> ShadowTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) },
                 singleLine = single, enabled = editable, imeAction = if (next) ImeAction.Next else ImeAction.Unspecified,
-                keyboardOptions = KeyboardOptions(keyboardType = if (key == "page") KeyboardType.Number else KeyboardType.Text))
+                keyboardOptions = KeyboardOptions(keyboardType = if (key == "page" || key == "remind_after_days") KeyboardType.Number else KeyboardType.Text))
         }
     }
     @Composable fun datedTime(dayKey: String, timeKey: String, dayLabel: String, timeLabel: String) {
@@ -68,7 +68,18 @@ import java.time.format.DateTimeFormatter
         ReviewEdit.Review -> {
             if (d.has("id")) Text("${d.getString("from_on")} 至 ${d.getString("to_on")} · ${domainLabels(d)}")
             else {
-                field("from_on","开始日期",10); field("to_on","结束日期",10)
+                val presets = reviewPresets(LocalDate.now(model.zone))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((label, period) in presets) ShadowFilterChip(
+                        d.reviewText("from_on") == period.start.toString() && d.reviewText("to_on") == period.end.toString(),
+                        { model.change { period.fill(it) } }, { Text(label) }, enabled = editable)
+                }
+                ShadowDateField(d.getString("from_on"), "开始日期", editable, clearable = false) { date ->
+                    model.change { it.put("from_on",date) }
+                }
+                ShadowDateField(d.getString("to_on"), "结束日期", editable, clearable = false) { date ->
+                    model.change { it.put("to_on",date) }
+                }
                 val checked=d.getJSONArray("domains").let{a->List(a.length(),a::getString)}
                 FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     for ((k,v) in reviewDomains) ShadowFilterChip(selected=k in checked,onClick={model.change {
@@ -89,6 +100,8 @@ import java.time.format.DateTimeFormatter
         }
         ReviewEdit.Event -> {
             field("name","事项名称",160)
+            field("remind_after_days","上次完成后隔几天提醒",4)
+            DataCaption("首次记录后开始计算，间隔 1 至 3650 天。留空关闭应用内提醒。")
             if (d.has("id")) ShadowCheckRow("归档事项", d.optBoolean("archived"),
                 { value -> model.change { it.put("archived", value) } }, enabled = editable)
         }
@@ -149,7 +162,7 @@ import java.time.format.DateTimeFormatter
             field("notes","醒来时的感受",2000,false)
         }
     }
-    Button(onClick=model::save,enabled=!model.busy) {Text(if(model.frozen)"继续提交" else if(mode==ReviewEdit.Review)"生成复盘" else "保存")}
+    Button(onClick=model::save,enabled=!model.busy) {Text(if(model.frozen)"继续提交" else if(mode==ReviewEdit.Review) (if (d.has("id")) "按最新记录重算" else "生成或打开复盘") else "保存")}
 }
 
 @Composable private fun ReviewScore(label: String, value: String, enabled: Boolean, change: (String) -> Unit) {

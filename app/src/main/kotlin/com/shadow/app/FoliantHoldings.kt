@@ -131,7 +131,8 @@ private fun allocationTotal(rows: List<JSONObject>, amount: (JSONObject) -> BigD
         Triple("plans", "定投计划", "查看待确认期次和实际成交回执"),
         Triple("intraday", "盘中观察", "查看最近的盘中持仓快照"),
         Triple("market", "市场晨报", "查看板块、候选股与持仓提醒"),
-    ).filter { it.first in available }
+    ).plus(foliantResearchPages.map { (key, page) -> Triple(key, page.title, page.note) })
+        .filter { it.first in available }
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (combined != null) item(key = "combined-assets") { combined() }
         item { InvestmentValuation(data, emphasized = combined == null) }

@@ -27,12 +27,22 @@ internal fun lifeFeatures(groups:List<PersonalGroup>):List<LifeFeature> = buildL
     addPage("财务","账单导入","账单 月账单 CSV PDF 候选 去重 文件","import"){c,s,d->LifeImportActivity.intent(c,s).putExtra("month",java.time.YearMonth.from(d).toString())}
     addPage("财务","账单导入规则","商户 分类 支付方式 别名 匹配","import-rules"){c,s,_->LifeImportRulesActivity.intent(c,s)}
     addPage("财务","购买售后","退换货 退款 退货 保价 售后单","after"){c,s,_->LifeAfterSaleActivity.intent(c,s)}
+    addPage("旅行","行李清单","行前准备 复用 批量 打包","bags"){c,s,_->LifeTravelActivity.intent(c,s).putExtra("bagsTab",true)}
     addPage("旅行","旅行地图与行程","地点 交通 预订 行李 日程 旅记 GPX 住宿 机票 离线 地图","travel"){c,s,_->LifeTravelActivity.intent(c,s)}
     addPage("项目","关联项目","股票 Foliant 博客 Garden 生态 项目目录","directory"){c,s,_->LifeProjectDirectoryActivity.intent(c,s)}
     addPage("设备","小米体脂秤测量详情","称重 测量 蓝牙 体重 体脂 S400 体脂秤 2","scale"){c,s,_->DeviceSettingsActivity.measurementIntent(c,s,startScan=false)}
     addPage("设备","设备与同步","体脂秤 健康连接 Health Connect 三星 权限 同步 重试","devices"){c,_,_->Intent(c,DeviceSettingsActivity::class.java)}
+    addPage("日常","记录月历","生活日历 时间线 往年今日 往日回忆","calendar"){c,_,d->
+        LifeWorkspaceActivity.intent(c,LifeWorkspacePage.Today).setAction(LifeWorkspaceActivity.TIMELINE)
+            .putExtra(LifeWorkspaceActivity.DATE,d.toString()).putExtra(LifeWorkspaceActivity.CALENDAR,true)
+    }
+    addPage("日常","七天安排","七日安排 未来7天 过去7天 未完成 项目行动 习惯 周期事项","upcoming"){c,_,d->
+        LifeWorkspaceActivity.intent(c,LifeWorkspacePage.Today).setAction(LifeWorkspaceActivity.UPCOMING)
+            .putExtra(LifeWorkspaceActivity.DATE,d.toString())
+    }
     addPage("通知","生活收件箱","提醒 未读 待办 推送","inbox"){c,s,_->Intent(c,LifeInboxActivity::class.java).putExtra(LifeInboxActivity.OWNER,s.accountId).putExtra("com.shadow.life.NOTIFICATION_SUBJECT",s.subjectId)}
     for (section in LifeReviewSection.entries) addPage("健康与复盘",section.title,when(section){
+        LifeReviewSection.Reviews->"复盘对照 上一期 历史修订"
         LifeReviewSection.Labs->"检验 化验 报告 PDF 指标"
         LifeReviewSection.Episodes->"发作 症状 不舒服"
         LifeReviewSection.Weekly->"目标 日程 计划 周报"
@@ -43,7 +53,7 @@ internal fun lifeFeatures(groups:List<PersonalGroup>):List<LifeFeature> = buildL
     for(section in LifeFinanceSection.entries) addPage("财务",section.title,when(section){
         LifeFinanceSection.Cards->"会员 卡券 兑付 核销";LifeFinanceSection.Foreign->"原币 汇率 外币 分摊 结算"
         LifeFinanceSection.Stats->"消费统计 排名 商户 分类 订单";LifeFinanceSection.Recurring,LifeFinanceSection.Occurrences->"订阅 续费 周期 到期 待办"
-        LifeFinanceSection.Prices->"历史 单价 规格 同款 价格";else->"账本 消费 规划"
+        LifeFinanceSection.Prices->"历史 单价 规格 同款 价格 原单 中位价 常购价";else->"账本 消费 规划"
     },"finance/${section.name}"){c,s,d->LifeFinanceActivity.intent(c,s,section,date=d)}
     for((tab,label) in kitchenFeatureTabs)
         addPage("厨房",label,"食品 做饭 菜谱 人份 库存 食材","kitchen/$tab"){c,s,d->LifeKitchenActivity.intent(c,s,day=d).putExtra("tab",tab)}

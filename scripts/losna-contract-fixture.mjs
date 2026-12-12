@@ -168,6 +168,15 @@ const runtime = new Runtime({ store, memory: new Memory(store), config,
   broker: { life: life ?? { connect: async () => [] }, close: async () => life?.close() }, qq: { close: async () => {} },
 });
 store.put('sources', { id: 'fixture-evidence', person: 'owner', text: 'synthetic work request', state: 'processed' });
+if (process.argv[4] === 'agenda') {
+  const now = Date.parse('2026-12-12T23:30:00+08:00');
+  runtime.now = runtime.reminders.services.now = () => now;
+  for (const [minutes, title] of [[5, '合成出行提醒'], [30, '次日提醒']]) {
+    runtime.reminders.manage('owner', { action: 'create', title, text: '仅供日程协议测试',
+      schedule: { kind: 'once', at: new Date(now + minutes * 60000).toISOString() } },
+      { entryId: 'losna', sourceIds: ['fixture-evidence'] });
+  }
+}
 if (life) {
   const garden = { person: 'owner', ...runtime.origin([], { entryId: 'losna' }), projectId: 'garden' };
   store.put('sources', { ...garden, id: 'garden-note', text: '把今天的旅行笔记整理成草稿', state: 'processed', receivedAt: 1 });

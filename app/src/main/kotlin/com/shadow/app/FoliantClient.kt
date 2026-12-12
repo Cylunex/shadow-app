@@ -227,7 +227,7 @@ internal object FoliantClient {
         require(uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null && uri.query == null && uri.fragment == null)
         if (body == null) {
             require(path in setOf("config", "me", "portfolio", "portfolio/combined", "snapshots", "funds", "fund-plans", "intraday", "market-briefing") ||
-                validFoliantTradePagePath(path) || path.matches(Regex("funds/[0-9]{6}/history|trades/[1-9][0-9]{0,18}")))
+                validFoliantTradePagePath(path) || validFoliantResearchPath(path) || path.matches(Regex("funds/[0-9]{6}/history|trades/[1-9][0-9]{0,18}")))
         } else {
             require(path.matches(Regex("fund-occurrences/[a-f0-9]{64}/action")) && bearer != null && ledger != null &&
                 requestKey?.matches(Regex("dca_[a-f0-9]{32}")) == true)
@@ -262,7 +262,8 @@ internal object FoliantClient {
                     403 -> if (body != null) "当前投资授权不允许处理定投期次。" else "此身份未获本人账本读取权限。"
                     404 -> if (path.startsWith("trades/")) "找不到这笔投资记录。" else "当前投资服务尚未提供这一页。"
                     409 -> "这期定投已变化，请刷新后核对。"
-                    422 -> "请核对成交金额、净值、份额和日期。"
+                    422 -> if (validFoliantResearchPath(path)) "请核对复盘范围或选择本周及更早的日期。"
+                        else "请核对成交金额、净值、份额和日期。"
                     else -> if (body == null) "暂时无法读取投资服务。" else "暂时无法确认处理结果，请刷新后核对这期定投。"
                 })
             }

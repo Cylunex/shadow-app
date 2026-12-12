@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
@@ -41,6 +43,86 @@ class LifeReviewReadingTest {
         ui.captureUiPage("life-import-differences")
         ui.onNodeWithText("相同字段 · 2 项").performClick()
         ui.onNodeWithText("26.40").assertIsDisplayed()
+    }
+
+    @Test fun orderPriceComparisonRetainsOrderOriginsAndCoverageEvenForAnEmptyPage() {
+        val data = JSONObject("""{"items":[],"comparisons":[{"product":"冷泡茶","currency":"CNY","base_unit":"L",
+            "price_basis":"paid","purchases":3,"prior_purchases":2,"prior_median":"10.000000",
+            "latest":{"unit_price":"14","merchant":"西街便利店","occurred_on":"2026-12-01","record_id":"record_recent"},
+            "lowest":{"unit_price":"8","merchant":"河畔超市","occurred_on":"2026-11-01","record_id":"record_lowest"}}],
+            "coverage":{"total":126,"comparable":76,"convertible":96,"identified":102,"qualified":8}}""")
+        var opened: DayRecordTarget? = null
+        present { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            PurchaseComparisons(data,"冷泡茶") { opened = it }
+            PriceCoverage(data.getJSONObject("coverage"))
+        } }
+        ui.onNodeWithText("最近价较中位价 +4 CNY/L").assertIsDisplayed()
+        ui.onNodeWithText("历史最低").performClick()
+        assertEquals("/api/life/records/record_lowest?sections=purchase",opened?.path)
+        ui.onNodeWithText("最近价").performClick()
+        assertEquals("/api/life/records/record_recent?sections=purchase",opened?.path)
+        ui.onNodeWithText("全部购买记录").performClick()
+        ui.onNodeWithText("8 种").assertExists()
+        ui.captureUiPage("life-purchase-comparisons")
+    }
+
+    @Test fun reviewShowsEvidenceForTheSelectedRevisionAndOnlySubtractsLikeCurrencies() {
+        val current = JSONObject("""{"id":"review_main","revision":3,"from_on":"2026-11-01","to_on":"2026-11-30",
+            "time_zone":"Asia/Shanghai","domains":["money"],"algorithm_version":"v1",
+            "coverage":{"money":{"days_recorded":17,"period_days":30,"records":29}},
+            "metrics":{"money":{"totals":[{"currency":"CNY","net_spending":"1357.9","gross_expense":"1367.9","refund":"10"},
+            {"currency":"JPY","net_spending":"560"}]}},"evidence":[]}""")
+        val other = JSONObject("""{"id":"review_prior","revision":1,"from_on":"2026-10-01","to_on":"2026-10-31",
+            "time_zone":"Asia/Shanghai","domains":["money"],"algorithm_version":"v1",
+            "coverage":{"money":{"days_recorded":22,"period_days":31,"records":41}},
+            "metrics":{"money":{"totals":[{"currency":"CNY","net_spending":"1620","gross_expense":"1620","refund":"0"}]}},
+            "evidence":[{"type":"money_entry","id":"entry_previous","revision":2}]}""")
+        var opened: DayRecordTarget? = null
+        var requested: Int? = null
+        present { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ReviewComparison(current, "Asia/Shanghai", { period, version ->
+                requested = version
+                if (period == ReviewPeriod(other)) other else null
+            }, {}, { opened = it })
+        } }
+        ui.onNodeWithText("对照上一期").performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("对照 1620 · 差额 -262.1").assertIsDisplayed()
+        ui.onNodeWithText("对照 无记录").assertExists()
+        ui.captureUiPage("life-review-comparison")
+        ui.onNodeWithText("对照来源").performScrollTo().performClick()
+        ui.onNodeWithText("收支 · 1").performScrollTo().performClick()
+        assertEquals("entry_previous",opened?.id)
+        ui.onNodeWithText("历史修订").performScrollTo().performClick()
+        ui.onNodeWithText("未找到第 2 版。").assertExists()
+        assertEquals(2,requested)
+    }
+
+    @Test fun recurringPaymentOffersEvidenceAndOnlyFillsAnEditableDraft() {
+        val data = JSONObject("""{"items":[{"title":"云端相册","amount":"18.00","previous_amount":"15.00",
+            "anchor_on":"2026-10-31","next_due_on":"2027-02-28","evidence":[
+            {"record_id":"entry_receipt1","occurred_on":"2026-10-31","amount":"15.00"},
+            {"record_id":"entry_receipt2","occurred_on":"2026-11-30","amount":"15.00"},
+            {"record_id":"entry_receipt3","occurred_on":"2026-12-31","amount":"18.00"},
+            {"record_id":"entry_receipt4","occurred_on":"2027-01-31","amount":"18.00"}]}],"truncated":false}""")
+        val month = java.time.YearMonth.of(2027,1)
+        var opened: DayRecordTarget? = null
+        val draft = financeDraft(FinanceEdit.Recurring,month,month.atDay(1),java.time.ZoneId.of("Asia/Shanghai"),null)
+        present { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            RecurringSuggestions(month, { data }, { opened = it }) { fillRecurringSuggestion(draft,it) }
+        } }
+        ui.onNodeWithText("从账单找周期费用").performClick()
+        ui.onNodeWithText("核对 4 笔原账").performClick()
+        ui.onNodeWithText("2026-12-31").performScrollTo().performClick()
+        assertEquals("entry_receipt3",opened?.id)
+        ui.captureUiPage("life-monthly-suggestions")
+        ui.onNodeWithText("填入周期事项").performScrollTo().performClick()
+        val input = financeCommand(FinanceEdit.Recurring,draft).input
+        assertEquals("2026-10-31",input.getString("anchor_on"))
+        assertEquals("2027-02-28",input.getString("next_due_on"))
+        assertEquals("last_day",input.getString("missing_date_policy"))
+        assertEquals("18.00",input.getString("amount"))
+        assertEquals(false,input.has("evidence"))
     }
 
     @Test fun domainSwitchUsesTheObservedCoverageAndSelectedMetrics() {

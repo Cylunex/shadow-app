@@ -154,6 +154,19 @@ internal class LifeTravelModel(application: Application,private val saved: Saved
         check(active==owner && command==null && edit==TravelEdit.Diary && form.travelText("date")==day){"旅记日期或账号已变化。"}
         return result
     }
+    fun reuseBags(source: String) {
+        val session = owner ?: return
+        val current = data ?: return
+        if (offline || edit != TravelEdit.Check || command != null || form.has("item") ||
+            TravelEdit.Check.cap !in current.caps || current.role(session.subjectId) !in setOf("owner", "editor")) return
+        launch {
+            val titles = reusableBagTitles(current, source) { fetch(session, it) }
+            if (data !== current || edit != TravelEdit.Check || owner != session || command != null) return@launch
+            val draft = listOfNotNull(form.travelText("title")?.trimEnd(), titles.joinToString("\n")).joinToString("\n")
+            check(draft.length <= 60_000) { "请先精简草稿再复用其他清单。" }
+            field("title", draft)
+        }
+    }
     fun searchTickets(query:String,cursor:String?=null) {
         val account=owner ?: return
         val old=if(cursor!=null)library?.rows.orEmpty() else emptyList()

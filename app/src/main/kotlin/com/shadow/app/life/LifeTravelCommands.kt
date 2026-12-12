@@ -116,16 +116,29 @@ internal fun travelBuild(data: TravelData,edit: TravelEdit,form: JSONObject,subj
             out.put("plan_date",date).put("items",JSONArray(entries))
         }
         TravelEdit.Check -> {
-            val old = data.workspace.optJSONObject("checklist")
+            val old = data.bagList
             check(old?.getString("id") == form.travelText("base") && old?.getInt("revision") == form.travelText("revision")?.toInt()) { "行李清单已变化。" }
             val items = old?.travelRows("items").orEmpty().map { it.travelCopy(listOf("id","title","state","note")) }.toMutableList()
             if (old != null) out.put("expected_revision",old.getInt("revision"))
             val item = form.travelText("item")
-            if (item == null) { require(items.size < 200);items += JSONObject().put("title",field("title")).put("state","needed") }
-            else {
-                val row=items.single { it.getString("id")==item }
-                if(form.optBoolean("remove"))items.remove(row) else {
-                    val state=field("state");require(state in setOf("needed","packed","skipped"));row.put("state",state)
+            if (item == null) {
+                val additions = bagAdditions(items, form.optString("title"))
+                require(additions.error == null) { additions.error.orEmpty() }
+                require(additions.titles.isNotEmpty()) { "请填写还没有加入清单的物品。" }
+                additions.titles.forEach { title -> items += JSONObject().put("title", title).put("state", "needed") }
+            } else {
+                val row = items.single { it.getString("id") == item }
+                when {
+                    form.optBoolean("remove") -> items.remove(row)
+                    form.has("state") -> {
+                        val state = field("state")
+                        require(state in bagStates)
+                        row.put("state", state)
+                    }
+                    else -> {
+                        row.put("title", field("title"))
+                        row.put("note", form.travelText("note")?.let { field("note", 1000) })
+                    }
                 }
             }
             out.put("items",JSONArray(items)).put("reason","整理旅程行李")

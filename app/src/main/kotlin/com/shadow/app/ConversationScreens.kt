@@ -304,7 +304,7 @@ import kotlinx.coroutines.launch
                         val author = message.personaName.takeUnless { message.role == "user" || sameMinute && older?.role == message.role && older?.personaName == it }
                         val caption = listOfNotNull(author, messageTime(message.at).takeUnless { sameMinute }).filter(String::isNotBlank).joinToString(" · ")
                         MessageBubble(message.text, message.role == "user", caption, message.attachments, vm, message.id, state.deviceManaged && "companionVoice" in state.bot.capabilities,
-                            message.resourceRef, message.resourceTitle)
+                            message.resourceRef, message.resourceTitle, canQuote = !state.directGateway || "chat" in bot.capabilities)
                         if (message.role == "assistant" && message.artifactId != null && "artifactText" in bot.capabilities &&
                             "workDetails" in bot.capabilities && !bot.offline && !bot.needsLogin) {
                             TextButton(onClick = { vm.openMessageArtifact(message) }, enabled = !bot.busy && !state.connecting) { Text("查看回复成果") }
@@ -432,7 +432,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun MessageBubble(text: String, own: Boolean, caption: String, attachments: List<Attachment>, vm: BotViewModel, messageId: String? = null, companionVoice: Boolean = false,
-    resourceRef: ResourceRef? = null, resourceTitle: String = "") {
+    resourceRef: ResourceRef? = null, resourceTitle: String = "", canQuote: Boolean = false) {
     val clipboard = LocalClipboard.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -470,6 +470,8 @@ import kotlinx.coroutines.launch
                         Icon(Icons.Outlined.MoreVert, "消息操作", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     DropdownMenu(actions, { actions = false }) {
+                        if (canQuote && messageId != null && text.isNotBlank()) DropdownMenuItem(text = { Text("引用到草稿") },
+                            onClick = { actions = false; vm.quoteMessage(messageId, own) })
                         if (!own && messageId != null && companionVoice) DropdownMenuItem(text = { Text("伙伴音色 · 播放或接续") }, onClick = { actions = false; vm.companionVoice(messageId) })
                         if (!own && companionVoice) DropdownMenuItem(text = { Text("停止各设备伙伴语音") }, onClick = { actions = false; vm.interruptCompanionVoice() })
                         if (!own && text.isNotBlank()) DropdownMenuItem(text = { Text("手机朗读") }, onClick = { actions = false; vm.speak(text) })

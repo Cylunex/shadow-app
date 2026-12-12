@@ -67,9 +67,10 @@ internal fun DayEvent.collectionRow() = CollectionRow(
 internal data class DaySlice(
     val date: LocalDate, val asOf: String, val domains: Set<String>, val total: Int,
     val items: List<DayEvent>, val next: String?, val cachedAt: Long? = null,
+    val counts: Map<LocalDate, Int>? = null,
 )
 
-private val domainNames = mapOf("meals" to "饮食", "money" to "收支", "health" to "健康", "travel" to "旅行",
+internal val domainNames = mapOf("meals" to "饮食", "money" to "收支", "health" to "健康", "travel" to "旅行",
     "library" to "资料", "items" to "物品", "plans" to "计划")
 private val stableId = Regex("[a-z][a-z0-9_]{7,127}")
 private val mealNames = mapOf("breakfast" to "早餐", "lunch" to "午餐", "dinner" to "晚餐", "snack" to "加餐", "other" to "其他餐食")
@@ -80,8 +81,11 @@ private fun dayEventTitle(domain: String, kind: String, title: String): String =
     else -> title
 }
 
-internal fun dayPath(date: LocalDate, zone: ZoneId, cursor: String?, facts: Boolean = false): String =
+internal fun dayPath(date: LocalDate, zone: ZoneId, cursor: String?, facts: Boolean = false,
+    domain: String = "", month: Boolean = false): String =
     "/api/life/day?view=${if (facts) "facts" else "events"}&date=$date&time_zone=${Uri.encode(zone.id)}&limit=30" +
+        (if (domain in domainNames) "&domain=$domain" else "") +
+        (if (month && cursor == null) "&include_month=true" else "") +
         (cursor?.let { "&cursor=${Uri.encode(it)}" } ?: "")
 
 internal fun readDaySlice(json: JSONObject, date: LocalDate, zone: ZoneId): DaySlice {
@@ -125,16 +129,22 @@ internal fun readDaySlice(json: JSONObject, date: LocalDate, zone: ZoneId): DayS
     val next = if (json.isNull("next_cursor")) null else json.getString("next_cursor").also {
         require(it.isNotBlank() && it.length <= 1000)
     }
-    return DaySlice(date, json.getString("as_of"), domains, json.getInt("total"), entries.distinctBy { it.key }, next)
+    val counts = if (json.isNull("month_days")) null else json.reviewRows("month_days").associate { item ->
+        val day = LocalDate.parse(item.getString("date"))
+        check(day.withDayOfMonth(1) == date.withDayOfMonth(1))
+        day to item.getInt("total").also { check(it > 0) }
+    }
+    return DaySlice(date, json.getString("as_of"), domains, json.getInt("total"), entries.distinctBy { it.key }, next, counts = counts)
 }
 
 internal fun DaySlice.append(page: DaySlice): DaySlice {
     check(next != null && date == page.date && asOf == page.asOf && domains == page.domains) { "记录或授权已变化，请刷新。" }
-    return page.copy(cachedAt = listOfNotNull(cachedAt, page.cachedAt).minOrNull(), items = (items + page.items).distinctBy { it.key })
+    return page.copy(counts = counts, cachedAt = listOfNotNull(cachedAt, page.cachedAt).minOrNull(), items = (items + page.items).distinctBy { it.key })
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable internal fun LifeTimelineScreen(onExit: () -> Unit, onLogin: () -> Unit, initialDate: LocalDate? = null, open: ((android.content.Intent) -> Unit)? = null) {
+@Composable internal fun LifeTimelineScreen(onExit: () -> Unit, onLogin: () -> Unit, initialDate: LocalDate? = null,
+    calendar: Boolean = false, upcoming: Boolean = false, open: ((android.content.Intent) -> Unit)? = null) {
     val context = LocalContext.current
     val app = context.applicationContext as ShadowApp
     var owner by remember { mutableStateOf<ProductSession?>(null) }
@@ -147,6 +157,8 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     val date = LocalDate.parse(dateText)
     var facts by rememberSaveable { mutableStateOf(false) }
     var showMemories by rememberSaveable { mutableStateOf(false) }
+    var showMonth by rememberSaveable { mutableStateOf(calendar) }
+    var domain by rememberSaveable { mutableStateOf("") }
     val zone = ZoneId.systemDefault()
     val history = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
@@ -169,7 +181,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     }
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = {
-        ShadowTopAppBar(title = { Text("生活时间线") }, scrollBehavior = scroll, navigationIcon = {
+        ShadowTopAppBar(title = { Text(when { upcoming -> "七天安排"; showMonth -> "记录月历"; else -> "生活时间线" }) }, scrollBehavior = scroll, navigationIcon = {
             IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
         }, actions = {
             val current = owner
@@ -185,7 +197,10 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                 !ready -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 identityError -> JournalError("无法读取 Life 的本机账号。") { attempt++ }
                 session == null -> Button(onClick = onLogin, modifier = Modifier.padding(20.dp)) { Text("登录 Life") }
-                else -> history.SaveableStateProvider(libraryOwnerKey(session, "day/$date/$zone/$facts")) {
+                upcoming -> key(epoch) {
+                    LifeUpcoming(app, session, date, open ?: { context.startActivity(it) })
+                }
+                else -> history.SaveableStateProvider(libraryOwnerKey(session, "day/$date/$zone/$facts/$domain/$showMonth")) {
                     val openingScope = rememberCoroutineScope()
                     var openingMeal by remember { mutableStateOf(false) }
                     var openError by remember { mutableStateOf<String?>(null) }
@@ -220,16 +235,28 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                     }
                     if (openingMeal) LinearProgressIndicator(Modifier.fillMaxWidth())
                     openError?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.error) }
-                    DayEventList(date,{ dateText=it.toString() },openEvent,refreshEpoch = epoch,extras={
+                    DayEventList(date,{ dateText=it.toString() },openEvent,refreshEpoch = epoch,extras={ page ->
                         FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            ShadowFilterChip(selected=!facts,onClick={facts=false},label={Text("生活事件")})
-                            ShadowFilterChip(selected=facts,onClick={facts=true},label={Text("全部数据")})
+                            ShadowFilterChip(showMonth, { showMonth = !showMonth }, { Text(if (showMonth) "收起月历" else "记录月历") })
+                            val domains = listOf("") + domainNames.keys
+                            BrowseMenu(domainNames[domain] ?: "全部领域", domains.map { domainNames[it] ?: "全部领域" },
+                                domain.isNotEmpty()) { domain = domains[it] }
+                            BrowseMenu(if (facts) "全部数据" else "生活事件", listOf("生活事件", "全部数据"), facts) { facts = it == 1 }
                             ShadowFilterChip(showMemories, { showMemories = !showMemories }, { Text(if (showMemories) "收起往年今日" else "往年今日") })
                         }
-                        if (showMemories) key(epoch) { LifeMemories(date,zone,openEvent) { path -> readLifeBrowseJson(app,session,path) } }
-                        DailyRecordCheck(app, session, date, zone)
+                        if (showMonth && page != null) {
+                            if (page.counts == null) DataCaption("当前生活服务未提供月历统计。")
+                            else RecordMonth(date, page.counts) { dateText = it.toString() }
+                        }
+                        if (showMemories) key(epoch) {
+                            LifeMemories(date, zone, domain, facts, openEvent, { day ->
+                                dateText = day.toString()
+                                showMemories = false
+                            }) { path -> readLifeBrowseJson(app, session, path) }
+                        }
+                        if (!showMonth && domain.isEmpty()) DailyRecordCheck(app, session, date, zone)
                     }) { cursor ->
-                        val result = readLifeBrowseJson(app, session, dayPath(date, zone, cursor, facts))
+                        val result = readLifeBrowseJson(app, session, dayPath(date, zone, cursor, facts, domain, showMonth))
                         readDaySlice(result.value, date, zone).copy(cachedAt = result.cachedAt)
                     }
                 }
@@ -286,7 +313,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun DayEventList(date: LocalDate, selectDate: (LocalDate) -> Unit, onOpen: (DayEvent) -> Unit,
-    extras: (@Composable () -> Unit)? = null, refreshEpoch: Int = 0, load: suspend (String?) -> DaySlice) {
+    extras: (@Composable (DaySlice?) -> Unit)? = null, refreshEpoch: Int = 0, load: suspend (String?) -> DaySlice) {
     var content by remember { mutableStateOf<DaySlice?>(null) }
     var targetDepth by rememberSaveable { mutableIntStateOf(1) }
     var loadedDepth by remember { mutableIntStateOf(0) }
@@ -358,7 +385,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     LazyColumn(state = list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             JournalDateSelector(date, selectDate)
-            extras?.invoke()
+            extras?.invoke(dayPage)
         }
         item("day-heading") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -437,20 +464,25 @@ internal fun readLifeMemories(json:JSONObject,date:LocalDate,zone:ZoneId):List<P
             val target=DayRecordTarget(domain,kind,id,row.opt("record_id") as? String)
             val title=row.getString("title")
             add(row.getInt("years_ago") to DayEvent("$domain/$kind/$id",domainNames[domain] ?: domain,
-                dayEventTitle(domain, kind, title),null,null,emptyList(),target.takeIf { it.path!=null }))
+                dayEventTitle(domain, kind, title),null,null,emptyList(),target.takeIf { it.path!=null },
+                id.takeIf { domain == "library" && kind == "library_item" && stableId.matches(it) && it.startsWith("library_") }))
         }
     }
 }
 
-@Composable private fun LifeMemories(date:LocalDate,zone:ZoneId,open:(DayEvent)->Unit,load:suspend(String)->LifeBrowseSnapshot<JSONObject>) {
+@Composable private fun LifeMemories(date:LocalDate,zone:ZoneId,domain:String,facts:Boolean,open:(DayEvent)->Unit,
+    select:(LocalDate)->Unit,load:suspend(String)->LifeBrowseSnapshot<JSONObject>) {
     var attempt by remember { mutableIntStateOf(0) }
     var cachedAt by remember(date,zone) { mutableStateOf<Long?>(null) }
+    var counts by remember { mutableStateOf(emptyMap<LocalDate,Int>()) }
     var memories by remember { mutableStateOf<List<Pair<Int,DayEvent>>?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(attempt,date,zone) {
         failure=null
         try {
-            val result = load("/api/life/memories?date=$date&time_zone=${Uri.encode(zone.id)}")
+            val result = load("/api/life/memories?date=$date&time_zone=${Uri.encode(zone.id)}&view=" +
+                (if (facts) "facts" else "events") + (if (domain in domainNames) "&domain=$domain" else ""))
+            counts = result.value.reviewRows("days").associate { LocalDate.parse(it.getString("date")) to it.getInt("total") }
             memories = readLifeMemories(result.value,date,zone)
             cachedAt = result.cachedAt
         }
@@ -464,10 +496,14 @@ internal fun readLifeMemories(json:JSONObject,date:LocalDate,zone:ZoneId):List<P
             LifeOfflineLabel(cachedAt)
             val rows = memories.orEmpty()
             if (rows.isEmpty()) DataCaption("往年同日没有可查看的记录。")
-            rows.forEachIndexed { index, (years, row) ->
-                if (index > 0) ShadowRowDivider()
-                ShadowRow(lifeDomainMark(row.key.substringBefore('/')), row.title, note = "${years}年前 · ${row.domain}",
-                    titleMaxLines = 2, open = if (row.detail == null) null else ({ open(row) }))
+            for ((years, entries) in rows.groupBy { it.first }) {
+                val day = date.minusYears(years.toLong())
+                if (years !in 1..5 || day.dayOfMonth != date.dayOfMonth) continue
+                TextButton(onClick = { select(day) }) { Text("$day · 查看当天全部" + (counts[day]?.let { " $it 条" } ?: "")) }
+                for ((_, row) in entries.take(3)) {
+                    ShadowRow(lifeDomainMark(row.key.substringBefore('/')), row.title, note = "${years}年前 · ${row.domain}",
+                        titleMaxLines = 2, open = if (row.detail == null && row.libraryId == null) null else ({ open(row) }))
+                }
             }
         }
     }

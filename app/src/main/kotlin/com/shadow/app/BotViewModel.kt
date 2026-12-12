@@ -51,6 +51,7 @@ sealed interface Destination {
     data object Progress : Destination
     data object Memories : Destination
     data object Browser : Destination
+    data object Agenda : Destination
     data object Commitments : Destination
     data object Growth : Destination
     data object Persona : Destination
@@ -79,7 +80,7 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
     val artifactOrigin: Destination = Destination.WorkDetail,
     val searchOrigin: Destination = Destination.Ecosystem, val toolOrigin: Destination = Destination.Chat,
     val contactsOrigin: Destination = Destination.Ecosystem, val investmentStart: String = "overview",
-    val librarySites: Boolean = false)
+    val agendaCommitmentId: String? = null, val librarySites: Boolean = false)
 
 class BotViewModel(application: Application, private val savedNavigation: SavedStateHandle = SavedStateHandle()) : AndroidViewModel(application) {
     private val lifeResultKey = "life.workspace.return"
@@ -574,6 +575,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             persona = previous.persona.takeIf { sameOwner }, personaDraft = previous.personaDraft.takeIf { sameOwner },
             searchOrigin = if (keepPage) previous.searchOrigin else Destination.Ecosystem,
             contactsOrigin = if (keepPage) previous.contactsOrigin else Destination.Ecosystem,
+            agendaCommitmentId = previous.agendaCommitmentId.takeIf { sameOwner },
             toolOrigin = if (sameOwner) previous.toolOrigin else Destination.Chat,
             investmentStart = if (keepPage) previous.investmentStart else "overview",
             librarySites = previous.librarySites && keepPage,
@@ -1016,6 +1018,15 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         navigate(Destination.Library)
         mutable.value = mutable.value.copy(libraryNoteId = null, libraryQuery = query)
     }
+    internal fun quoteMessage(messageId: String, own: Boolean) {
+        val state = mutable.value
+        val entry = state.bot.selected ?: return
+        if (state.destination != Destination.Chat || state.connecting || state.bot.needsLogin || !canDiscuss()) return
+        val message = state.bot.messages.find { it.id == messageId && (it.role == "user") == own } ?: return
+        try { draft(SharedText.quote(state.drafts[entry].orEmpty(), message.text)) }
+        catch (error: IllegalArgumentException) { shareError(error.message ?: "暂时无法引用这条消息。") }
+    }
+
     fun collectMessage(messageId: String, own: Boolean) {
         val state = mutable.value
         if (state.destination != Destination.Chat || state.connecting || state.bot.needsLogin) return
@@ -1069,7 +1080,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     fun openWork(id: String) {
         if (mutable.value.connecting) return
         mutable.value = mutable.value.copy(viewedWorkId = id, viewedArtifactId = null, workOrigin = when (val origin = mutable.value.destination) {
-            Destination.Ecosystem, Destination.OverviewSearch, Destination.Commitments, Destination.Browser, is Destination.Project, is Destination.Module -> origin
+            Destination.Ecosystem, Destination.OverviewSearch, Destination.Agenda, Destination.Commitments, Destination.Browser, is Destination.Project, is Destination.Module -> origin
             else -> Destination.Progress
         })
         navigate(Destination.WorkDetail)
@@ -1174,7 +1185,9 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         detailLoad?.cancel()
         personaEditorEpoch++
         mutable.value.attachmentPreview?.close()
-        mutable.value = mutable.value.copy(destination = destination, confirmingDraftRemoval = false, notice = null, persona = null, personaDraft = null, attachmentPreview = null, attachmentLoading = false)
+        mutable.value = mutable.value.copy(destination = destination,
+            agendaCommitmentId = current.agendaCommitmentId.takeIf { destination in setOf(Destination.Commitments, Destination.WorkDetail, Destination.ArtifactPreview) },
+            confirmingDraftRemoval = false, notice = null, persona = null, personaDraft = null, attachmentPreview = null, attachmentLoading = false)
         if (destination.clearsChatSelection) lastSelectedEntry = null
         if (current.connecting) return
         val activeRepo = repository
@@ -1220,6 +1233,63 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     fun actBrowser(view: BrowserView, action: String, ref: String? = null, text: String? = null) {
         viewModelScope.launch { repository?.actBrowser(view, action, ref, text); repository?.loadBrowser() }
     }
+    // The module preview and the dedicated page share one live, non-persistent read.
+    private var agendaWatch = 0L
+
+    internal suspend fun watchAgenda(entry: String) {
+        val repo = repository ?: return
+        val watch = ++agendaWatch
+        fun current() = watch == agendaWatch && repository === repo && repo.state.value.canReadAgenda(entry)
+        if (!current()) return
+        repo.clearAgenda(entry)
+        try {
+            while (current() && repo.state.value.agenda.entryId == entry) {
+                repo.loadAgenda(entry, silent = repo.state.value.agenda.page != null)
+                if (!current()) break
+                if (repo.state.value.agenda == AgendaState(entry)) {
+                    // Selection or session replacement may have invalidated an in-flight read.
+                    delay(1000)
+                    continue
+                }
+                val now = System.currentTimeMillis()
+                val midnight = AgendaPage.day(now).plusDays(1).atStartOfDay(AgendaPage.zone).toInstant().toEpochMilli()
+                val next = repo.state.value.agenda.page?.items?.firstOrNull { it.nextAt > now }?.nextAt ?: midnight
+                // A changed service or memory epoch invalidates this page even without a timer tick.
+                withTimeoutOrNull(minOf(60_000L, minOf(next, midnight) - now + 250L)) {
+                    repo.state.first { it.agenda.entryId != entry || it.agenda == AgendaState(entry) }
+                }
+            }
+        } finally {
+            if (watch == agendaWatch && repo.state.value.agenda.entryId == entry) repo.clearAgenda()
+        }
+    }
+    internal fun refreshAgenda() {
+        val repo = repository ?: return
+        val entry = repo.state.value.agenda.entryId ?: return
+        if (!repo.state.value.agenda.loading) viewModelScope.launch { repo.loadAgenda(entry) }
+    }
+    internal fun openAgendaItem(page: AgendaPage, item: AgendaItem, followUp: Boolean) {
+        val current = mutable.value
+        val repo = repository ?: return
+        val bot = repo.state.value
+        if (current.destination != Destination.Agenda || current.connecting || bot.selected != page.entryId ||
+            !bot.canReadAgenda(page.entryId) || bot.agenda.page != page || item !in page.items ||
+            page.date != AgendaPage.day(System.currentTimeMillis())) return
+        if (followUp) {
+            if (item.kind != AgendaKind.Commitment || "commitmentDetails" !in bot.capabilities) return
+            repo.beginCommitments(if ("commitmentBrowse" in bot.capabilities) item.title.take(200) else "", "ongoing")
+            mutable.value = current.copy(agendaCommitmentId = item.id)
+            navigate(Destination.Commitments)
+        } else if (canDiscuss()) {
+            try {
+                val text = SharedText.append(current.drafts[page.entryId].orEmpty(), page.discussion(item))
+                val origin = if (current.toolOrigin == Destination.Chat) current.chatOrigin else current.toolOrigin
+                if (saveDrafts(current.copy(drafts = current.drafts + (page.entryId to text), chatOrigin = origin)))
+                    navigate(Destination.Chat)
+            } catch (error: IllegalArgumentException) { shareError(error.message ?: "暂时无法带到对话。") }
+        }
+    }
+
     private fun openCommitments() {
         val old = repository?.state?.value?.commitments
         if (old?.active != true) repository?.beginCommitments(old?.query.orEmpty(), old?.status ?: "ongoing")

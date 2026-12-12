@@ -65,7 +65,7 @@ class LifeReviewActivity : ComponentActivity() {
                 IconButton(onClick=back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
             }) }) { padding ->
                 val owner=model.owner
-                key(model.section,model.id,model.edit,model.date,model.days,model.metric) {
+                key(model.section,model.id,model.edit,model.date,model.days,model.metric,model.cursor,model.domain,model.on) {
                     Column(Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
                         verticalArrangement=Arrangement.spacedBy(14.dp)) {
                         if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -112,6 +112,19 @@ class LifeReviewActivity : ComponentActivity() {
     }
 }
 
+@Composable private fun IntervalReminder(event: JSONObject, day: LocalDate) {
+    if (event.optBoolean("archived")) return
+    val n = event.reviewText("remind_after_days") ?: return
+    val next = event.reviewText("next_due_on")
+    if (next == null) DataCaption("首次记录后 $n 天提醒")
+    else {
+        val due = next <= day.toString()
+        Text("间隔 $n 天 · $next" + (if (due) " 已到期" else ""),
+            color = if (due) com.shadow.app.ShadowTone.Orange.ink else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 @Composable private fun SectionHeading(title:String) { Text(title,style=MaterialTheme.typography.titleLarge) }
 @Composable internal fun ReviewRow(title:String, info:String, onClick:(()->Unit)?=null) {
     ShadowCard(onClick = onClick, padding = 14.dp) {
@@ -151,14 +164,15 @@ class LifeReviewActivity : ComponentActivity() {
             LifeShortcutGroup("近期回顾", listOf(LifeShortcut(Mark.Health, "比较饮食、睡眠与训练") {
                 open(LifeReviewSection.Wellness, null, model.date)
             }, LifeShortcut(Mark.Life, "查看每周行动") { open(LifeReviewSection.Weekly, null, model.date) }))
-            for (r in page.rows) ReviewRow("${r.getString("from_on")} 至 ${r.getString("to_on")}",domainLabels(r)) {open(section,r.getString("id"),null)}
-            if (page.rows.size==50) Text("当前显示最近 50 份复盘。")
-        } else row?.let {
-            SectionHeading("${it.getString("from_on")} 至 ${it.getString("to_on")}")
-            Text(domainLabels(it)+" · "+it.getString("time_zone"))
-            ReviewFacts(it)
-            ReviewEvidence(it,project)
-            OutlinedButton(onClick={model.begin(ReviewEdit.Review,it)}) { Text("用最新记录重算") }
+            ReviewFilters(model.domain, model.on, model::filterReviews)
+            for (r in page.rows) ReviewRow("${r.getString("from_on")} 至 ${r.getString("to_on")}",
+                "${domainLabels(r)} · 第 ${r.getInt("revision")} 版 · ${r.getString("time_zone")}") { open(section,r.getString("id"),null) }
+        } else row?.let { snapshot ->
+            if (model.reused) DataCaption("已有相同日期、时区和领域的复盘，已打开原快照。")
+            ReviewComparison(snapshot, model.zone.id,
+                read = { period, version -> store.match(snapshot, period, version) },
+                prepare = { model.begin(ReviewEdit.Review, it) }, open = project)
+            OutlinedButton(onClick={model.begin(ReviewEdit.Review,snapshot)}) { Text("用最新记录重算") }
         }
         LifeReviewSection.Wellness -> {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -188,11 +202,13 @@ class LifeReviewActivity : ComponentActivity() {
                             Text("${last.getInt("days_ago")} 天", style = MaterialTheme.typography.headlineSmall)
                             DataCaption("距所选日 · 上次 ${last.getString("occurred_on")}")
                         } else DataCaption("还没有发生记录")
+                        IntervalReminder(r,model.date)
                     }
                 }
             }
         } else row?.let { event ->
             SectionHeading(event.getString("name"))
+            IntervalReminder(event,model.date)
             if (!event.optBoolean("archived")) Button(onClick={model.begin(ReviewEdit.Occurrence,JSONObject().put("event_id",event.getString("id")))}) { Text("记一次") }
             OutlinedButton(onClick={model.begin(ReviewEdit.Event,event)}){ Text("编辑事项") }
             val history = event.reviewRows("history")
@@ -263,7 +279,7 @@ class LifeReviewActivity : ComponentActivity() {
     }
     if (!detail && page.rows.isEmpty() && section !in listOf(LifeReviewSection.Wellness,LifeReviewSection.Weekly,LifeReviewSection.Private)) {
         val emptyTitle = when (section) {
-            LifeReviewSection.Reviews -> "还没有生活复盘。"
+            LifeReviewSection.Reviews -> if (model.domain != null || model.on != null) "没有符合条件的复盘。" else "还没有生活复盘。"
             LifeReviewSection.Intervals -> "还没有间隔事项。"
             LifeReviewSection.Labs -> "没有符合条件的体检指标。"
             LifeReviewSection.Episodes -> "还没有不适记录。"

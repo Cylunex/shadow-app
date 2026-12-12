@@ -130,7 +130,11 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
     val tabs = kitchenTabs(model.caps)
     val tab = model.tab.takeIf { it in tabs } ?: tabs.keys.firstOrNull()
     val kind = when (tab) { "recipes" -> KitchenKind.Recipe; "lots" -> KitchenKind.Lot; "lists" -> KitchenKind.List; else -> KitchenKind.Plan }
-    val records = model.rows[kind].orEmpty()
+    var batchQuery by rememberSaveable { mutableStateOf("") }
+    val loaded = model.rows[kind].orEmpty()
+    val records = if (kind != KitchenKind.Lot || batchQuery.isBlank()) loaded else loaded.filter {
+        it.getString("name").contains(batchQuery.trim(), ignoreCase = true)
+    }
     var urgentLots by rememberSaveable { mutableStateOf(false) }
     var pendingShopping by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable(model.search) { mutableStateOf(model.search) }
@@ -152,6 +156,9 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
             else -> {
                 if (kind == KitchenKind.Plan && KitchenAction.Plan.capability in model.caps) item {
                     OutlinedButton(onClick = { model.begin(KitchenAction.Plan) }) { Text("创建餐单") }
+                }
+                if (kind == KitchenKind.Lot) item {
+                    ShadowSearchBar(batchQuery, { batchQuery = it.take(200) }, "在已加载的 ${loaded.size} 批中查找食材")
                 }
                 if (tab == "lots" && KitchenAction.Stock.capability in model.caps) item {
                     OutlinedButton(onClick = { model.begin(KitchenAction.Stock) }) { Text("添加食材批次") }
@@ -178,7 +185,11 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                 TextButton(onClick = { model.dayPage(true) },enabled = model.nextDayCursor != null) { Text("下一页") }
             } }
         } else if (tab != null) {
-            if (records.isEmpty()) item { ShadowEmptyState(Mark.Meal, if (tab == "recipes" && model.search.isNotBlank()) "没有匹配的食谱。" else "暂无${kind.label}。") }
+            if (records.isEmpty()) item { ShadowEmptyState(Mark.Meal, when {
+                tab == "recipes" && model.search.isNotBlank() -> "没有匹配的食谱。"
+                kind == KitchenKind.Lot && batchQuery.isNotBlank() -> "已加载的批次中没有匹配的食材。"
+                else -> "暂无${kind.label}。"
+            }) }
             val groups = records.groupBy { row -> when (kind) {
                 KitchenKind.Lot -> if (row.kText("quantity")?.toBigDecimalOrNull()?.signum() == 0) "已用完" else row.kText("expires_on")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let {
                     when { it < model.day -> "已到期"; it <= model.day.plusDays(7) -> "七天内到期"; else -> "较晚到期" }
@@ -253,7 +264,7 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                             }, trailing = {
                                 Text(row.qty(), color = Mark.Meal.ink, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
                                 if (urgent && whenDue != null) {
-                                    val tone = if (days != null && days < 0) ShadowTone.Red else ShadowTone.Gold
+                                    val tone = if (days < 0) ShadowTone.Red else ShadowTone.Gold
                                     Surface(shape = MaterialTheme.shapes.small, color = tone.accent, contentColor = tone.onAccent) {
                                         Text(whenDue, Modifier.padding(horizontal = 7.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium)
                                     }
@@ -272,7 +283,13 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
               }
             }
         }
-        if (error == null && (kind == KitchenKind.Lot && model.stockTruncated || kind == KitchenKind.Plan && records.size == 50 && !(tab == "day" && model.dayFiltered) ||
+        if (error == null && kind == KitchenKind.Lot && model.stockTruncated) item {
+            model.lotError?.let { KitchenProblem(it,model::foreground) }
+            OutlinedButton(enabled = !model.loadingLots, onClick = model::moreLots) {
+                Text(if (model.loadingLots) "正在读取批次…" else "加载更多库存")
+            }
+        }
+        if (error == null && (kind == KitchenKind.Plan && records.size == 50 && !(tab == "day" && model.dayFiltered) ||
                 kind == KitchenKind.List && (records.size == 100 || model.rows[KitchenKind.Plan]?.size == 50) || kind == KitchenKind.Recipe && records.size == 100))
             item { Text(if (kind == KitchenKind.Recipe) "当前最多展示 100 个匹配食谱，可搜索具体名称。" else "当前显示服务返回的最近记录。",style = MaterialTheme.typography.bodySmall) }
     }
@@ -284,7 +301,10 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
     val needed = counts["needed"] ?: 0
     val bought = counts["bought"] ?: 0
     val skipped = counts["skipped"] ?: 0
-    ValueEntry(if (open == null) "购物进度" else row.getString("title"), "待买 $needed 项", "已买 $bought 项 · 跳过 $skipped 项",
+    val note = row.kText("required_on")?.let { "按 $it 有效库存核对" }
+        ?: row.kText("shortfall_on")?.let { "$it 缺货清单" }
+    ValueEntry(if (open == null) "购物进度" else row.getString("title"), "待买 $needed 项",
+        listOfNotNull("已买 $bought 项 · 跳过 $skipped 项",note).joinToString(" · "),
         valueFraction(bought.toBigDecimal(), (bought + needed).toBigDecimal()), mark = Mark.Meal, open = open)
 }
 
@@ -351,6 +371,15 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                     val state = pending?.value("state")?.takeIf { !failed } ?: item.getString("state")
                     Column {
                         Text(listOf(item.getString("name"),item.qty()).filter(String::isNotBlank).joinToString(" · "),style = MaterialTheme.typography.titleMedium)
+                        if (state == "needed") shoppingStockLabel(row,item)?.let { label ->
+                            val gap = item.optJSONObject("stock_check")?.kText("missing")?.toBigDecimalOrNull()
+                            val color = when {
+                                row.kText("required_on") == null || gap == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                                gap.signum() == 0 -> ShadowTone.Green.ink
+                                else -> ShadowTone.Orange.ink
+                            }
+                            Text(label, color = color, style = MaterialTheme.typography.bodyMedium)
+                        }
                         discuss(ResourceRef("life.shopping_item",item.getString("id"),parentId = target.id),"讨论这项")
                         val sources = item.optJSONArray("source_entry_ids")
                         if (sources != null) for (i in 0 until sources.length()) {

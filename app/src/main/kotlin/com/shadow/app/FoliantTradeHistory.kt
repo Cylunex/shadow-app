@@ -226,9 +226,9 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 ShadowSearchBar(input, { input = it.take(120) }, "搜索成交")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TradeFilterMenu(period, TradePeriod.entries, TradePeriod::label) { period = it }
-                    TradeFilterMenu(direction, TradeDirection.entries, TradeDirection::label) { direction = it }
-                    TradeFilterMenu(daily, listOf(initialQuery.isBlank(), initialQuery.isNotBlank()),
+                    FoliantFilterMenu(period, TradePeriod.entries, TradePeriod::label) { period = it }
+                    FoliantFilterMenu(direction, TradeDirection.entries, TradeDirection::label) { direction = it }
+                    FoliantFilterMenu(daily, listOf(initialQuery.isBlank(), initialQuery.isNotBlank()),
                         { if (it) "按日汇总" else "逐笔明细" }) { daily = it }
                 }
                 if (error != null) {
@@ -283,7 +283,7 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
     }
 }
 
-@Composable private fun <T> TradeFilterMenu(selection: T, options: List<T>, label: (T) -> String, select: (T) -> Unit) {
+@Composable internal fun <T> FoliantFilterMenu(selection: T, options: List<T>, label: (T) -> String, select: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         ShadowFilterChip(selection != options.first(), { open = true }, label = {

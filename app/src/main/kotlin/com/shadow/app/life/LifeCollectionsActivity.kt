@@ -53,10 +53,12 @@ class LifeCollectionsActivity : ComponentActivity() {
             intent(context, owner.accountId, owner.subjectId, LifeCollection.Money)
                 .putExtra("ledgerMonth", filter.month.toString()).putExtra("ledgerCurrency", filter.currency)
                 .putExtra("ledgerDay", filter.day?.toString()).putExtra("ledgerCategory", filter.category)
-                .putExtra("ledgerGeneration", owner.generation)
+                .putExtra("ledgerGeneration", owner.generation).putExtra("ledgerExpenses", filter.expensesOnly)
 
-        internal fun searchIntent(context: Context, owner: ProductSession, query: String) =
+        internal fun searchIntent(context: Context, owner: ProductSession, query: String, filter: LifeBrowseFilter) =
             intent(context, owner.accountId, owner.subjectId, LifeCollection.Search).putExtra("query", query)
+                .putExtra("searchDomain", filter.domain).putExtra("period", filter.period.name)
+                .putExtra("searchFacts", filter.facts).putExtra("searchDay", filter.today.toString())
     }
 
     private var resumed by mutableIntStateOf(0)
@@ -71,7 +73,8 @@ class LifeCollectionsActivity : ComponentActivity() {
         val selectExpense = intent.getBooleanExtra("selectExpense", false)
         val ledger = intent.getStringExtra("ledgerMonth")?.let {
             LedgerFilter(java.time.YearMonth.parse(it), intent.getStringExtra("ledgerCurrency"),
-                intent.getStringExtra("ledgerCategory"), intent.getStringExtra("ledgerDay")?.let(java.time.LocalDate::parse))
+                intent.getStringExtra("ledgerCategory"), intent.getStringExtra("ledgerDay")?.let(java.time.LocalDate::parse),
+                intent.getBooleanExtra("ledgerExpenses", false))
         }
         val initialSection = LifeCollection.entries.find { it.name == intent.getStringExtra("section") }
         val date = intent.getStringExtra("refundDate")?.let(java.time.LocalDate::parse) ?: java.time.LocalDate.now()
@@ -126,12 +129,19 @@ class LifeCollectionsActivity : ComponentActivity() {
                             }
                         }
                         else -> pages.SaveableStateProvider(active.accountId + "/" + active.subjectId + "/" + section.name) {
-                            CollectionList(section, initialQuery = intent.getStringExtra("query").orEmpty(), browse = if (section == LifeCollection.Search) { options, term, cursor ->
+                            CollectionList(section, initialQuery = intent.getStringExtra("query").orEmpty(),
+                                initialFilter = intent.getStringExtra("searchDay")?.let { day ->
+                                    LifeBrowseFilter(intent.getBooleanExtra("searchFacts", true), intent.getStringExtra("searchDomain").orEmpty(),
+                                        BrowsePeriod.entries.firstOrNull { it.name == intent.getStringExtra("period") } ?: BrowsePeriod.All,
+                                        java.time.LocalDate.parse(day))
+                                }, browse = if (section == LifeCollection.Search) { options, term, cursor ->
                                 readBrowseCollection(app, active, options.path(term,cursor)) { options.page(it,term) }
                             } else null, actions = if (selectExpense || ledger != null || section == LifeCollection.Search) null else ({
                                 CollectionActions(this@LifeCollectionsActivity, section, active, date, launchChild)
-                            }), filteredLibrary = if(section==LifeCollection.Library) ({ query, cursor, type ->
-                                readBrowseCollection(app,active,section.path(query,cursor,libraryType=type)){section.page(it,query)}
+                            }), filtered = if (section in setOf(LifeCollection.Library, LifeCollection.Plans, LifeCollection.Items)) ({ query, cursor, options ->
+                                readBrowseCollection(app, active, section.path(query, cursor, options = options)) {
+                                    section.page(it, query, cursor)
+                                }
                             }) else null, thumbnail={id, size -> LibraryThumbnail(app,active,id,size)}, load = { query, cursor ->
                                 val path = section.path(query, cursor, expensesOnly = selectExpense, ledger = ledger)
                                 if (selectExpense) readLifeApi(app, active, path) { section.page(it.readLifeJson(), query) }
@@ -178,17 +188,20 @@ class LifeCollectionsActivity : ComponentActivity() {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CollectionList(section: LifeCollection, actions: (@Composable () -> Unit)? = null, browse: (suspend (LifeBrowseFilter,String,String?) -> CollectionPage)? = null, load: suspend (String, String?) -> CollectionPage,
-    filteredLibrary:(suspend (String,String?,String?)->CollectionPage)?=null,
-    thumbnail:(@Composable (String,Modifier)->Unit)?=null, initialQuery: String = "", open: (CollectionRow) -> Unit) {
+    filtered: (suspend (String, String?, RecordOptions) -> CollectionPage)? = null,
+    thumbnail:(@Composable (String,Modifier)->Unit)?=null, initialQuery: String = "", initialFilter: LifeBrowseFilter? = null, open: (CollectionRow) -> Unit) {
     var text by rememberSaveable { mutableStateOf(initialQuery) }
     var query by rememberSaveable { mutableStateOf(initialQuery.trim()) }
     var revision by rememberSaveable { mutableIntStateOf(0) }
-    var domain by rememberSaveable { mutableStateOf("") }
-    var period by rememberSaveable { mutableStateOf(BrowsePeriod.All) }
-    var facts by rememberSaveable { mutableStateOf(section == LifeCollection.Search && initialQuery.isNotBlank()) }
+    var domain by rememberSaveable { mutableStateOf(initialFilter?.domain.orEmpty()) }
+    var period by rememberSaveable { mutableStateOf(initialFilter?.period ?: BrowsePeriod.All) }
+    var facts by rememberSaveable { mutableStateOf(initialFilter?.facts ?: (section == LifeCollection.Search && initialQuery.isNotBlank())) }
     var attention by rememberSaveable(section) { mutableStateOf(CollectionFocus.All) }
-    val filter = LifeBrowseFilter(facts,domain,period)
+    val filter = (initialFilter ?: LifeBrowseFilter(facts,domain,period)).copy(facts = facts, domain = domain, period = period)
     var libraryType by rememberSaveable { mutableStateOf<String?>(null) }
+    var due by rememberSaveable { mutableStateOf(ActionDue.All) }
+    var reading by rememberSaveable { mutableStateOf(ReadingStatus.All) }
+    val options = RecordOptions(libraryType, attention, due, reading)
     val typeScroll = rememberScrollState()
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val search: () -> Unit = {
@@ -197,7 +210,7 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
         focus.clearFocus()
     }
     val needsQuery = browse == null && section == LifeCollection.Search && query.isBlank()
-    key(query, revision, filter, libraryType) {
+    key(query, revision, filter, options.takeIf { filtered != null }) {
         var requestedDepth by rememberSaveable { mutableIntStateOf(1) }
         var loadedDepth by remember { mutableIntStateOf(0) }
         var retry by remember { mutableIntStateOf(0) }
@@ -225,7 +238,7 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
                 while (loadedDepth < requestedDepth && (loadedDepth == 0 || next != null)) {
                     val after = next
                     val page = browse?.invoke(filter, query, after)
-                        ?: filteredLibrary?.invoke(query, after, libraryType)
+                        ?: filtered?.invoke(query, after, options)
                         ?: load(query, after)
                     check(page.next == null || page.next != after && page.next !in visited) { "分页未能继续，请重新查找。" }
                     after?.let(visited::add)
@@ -257,20 +270,16 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
         val galleryColumns = if (with(density) { width.toDp() } >= 320.dp && density.fontScale <= 1.4f) 2 else 1
         val imageOnly = section == LifeCollection.Library && libraryType == "image"
         val columns = if (imageOnly) galleryColumns else 1
-        val visibleRows = remember(rows, attention) { rows.filter(attention::includes) }
+        val visibleRows = if (filtered != null) rows else rows.filter(attention::includes)
         val content = remember(visibleRows, section, columns) { collectionLayout(section, visibleRows, columns == 2) }
         val filters = when (section) {
-            LifeCollection.Items -> listOf(CollectionFocus.All, CollectionFocus.Owned) +
-                listOf(CollectionFocus.Return, CollectionFocus.Warranty).filter { filter ->
-                    attention == filter || rows.any { (it.previewData as? CollectionPreview.Item)?.let { data ->
-                        if (filter == CollectionFocus.Return) data.returnStatus != null else data.warrantyStatus != null
-                    } == true }
-                }
+            LifeCollection.Items -> listOf(CollectionFocus.All, CollectionFocus.Owned, CollectionFocus.Return,
+                CollectionFocus.Warranty, CollectionFocus.Past)
             LifeCollection.Plans -> listOf(CollectionFocus.All, CollectionFocus.Active)
             else -> emptyList()
         }
-        val showAttention = filters.isNotEmpty() && rows.isNotEmpty()
-        val showTypes = section == LifeCollection.Library && filteredLibrary != null
+        val showAttention = filters.isNotEmpty()
+        val showTypes = section == LifeCollection.Library && filtered != null
         val showActions = actions != null && cachedAt == null && !busy && error == null
         val prefix = listOfNotNull("search", "filters".takeIf { browse != null },
             "offline".takeIf { cachedAt != null }, "actions".takeIf { showActions }, "attention".takeIf { showAttention })
@@ -296,7 +305,8 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
         }
         val searchField: @Composable () -> Unit = {
             val hint = when (section) {
-                LifeCollection.Plans -> "筛选最近项目"
+                LifeCollection.Plans -> "搜索项目、目标或行动"
+                LifeCollection.Items -> "搜索物品或位置"
                 LifeCollection.Search -> "搜索生活记录"
                 else -> "搜索${section.title}"
             }
@@ -309,6 +319,9 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
                     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
                         searchField()
                         Row(Modifier.horizontalScroll(typeScroll), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            BrowseMenu(reading.title, ReadingStatus.entries.map { it.title }, reading != ReadingStatus.All) {
+                                reading = ReadingStatus.entries[it]
+                            }
                             ShadowFilterChip(libraryType == null, { libraryType = null }, label = { Text("全部") })
                             libraryTypes.forEach { (key, option) ->
                                 ShadowFilterChip(libraryType == key, { libraryType = key }, label = { Text(option.first) })
@@ -329,12 +342,14 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
                 if (showAttention) item(key = "attention") {
                     Column {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (section == LifeCollection.Plans) BrowseMenu(due.title, ActionDue.entries.map { it.title }, due != ActionDue.All) {
+                                due = ActionDue.entries[it]
+                            }
                             for (filter in filters) ShadowFilterChip(attention == filter, {
                                 attention = filter
                                 list.requestScrollToItem(0)
                             }, { Text(filter.title) })
                         }
-                        if (limited) DataCaption(if (section == LifeCollection.Items) "在本次加载的物品中筛选" else "在本次加载的项目中筛选")
                     }
                 }
                 items(content, key = { it.key }) { band ->
@@ -362,7 +377,7 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
                         error != null -> JournalError(requireNotNull(error)) { retry++ }
                         next != null -> TextButton(onClick = { requestedDepth = loadedDepth + 1 }) { Text("更多记录") }
                         visibleRows.isEmpty() && rows.isNotEmpty() -> ShadowEmptyState(lifeDomainMark(section.domain), "已加载的记录中没有符合此筛选条件的结果。")
-                        limited -> Text(if (section == LifeCollection.Plans) "服务仅提供最近 50 个项目。" else "仅显示本次查询的前 100 项，可缩小搜索范围。")
+                        limited -> Text("查询结果不完整，请缩小搜索范围。")
                         rows.isEmpty() -> ShadowEmptyState(lifeDomainMark(section.domain), if (query.isBlank()) "还没有${section.title}记录。" else "没有找到符合条件的记录。")
                     }
                 }

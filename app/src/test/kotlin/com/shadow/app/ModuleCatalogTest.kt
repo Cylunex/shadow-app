@@ -32,6 +32,14 @@ class ModuleCatalogTest {
         assertTrue(actions.values.matchingFunctions("健康 睡觉").any { it.key == "insights/sleep" })
         assertTrue(actions.values.matchingFunctions("称重").any { it.key == "weigh" })
         assertTrue(actions.values.matchingFunctions("  ").isEmpty())
+        for ((text, id) in mapOf("往日回忆" to "calendar", "复盘对照" to "review/Reviews", "月付识别" to "finance/Recurring",
+            "中位价" to "finance/Prices", "七天安排" to "upcoming", "行李清单" to "bags", "模拟组合" to "invest/settlement",
+            "选股复盘" to "invest/research", "周度对照" to "invest/weekly", "定时跟进" to "agenda")) {
+            assertTrue("未找到 $text", actions.values.matchingFunctions(text).any { it.key == id })
+        }
+        assertEquals(foliantResearchPages.keys, moduleLayouts.getValue(ShadowModule.Investment).tabs
+            .single { it.title == "研究" }.keys.map { it.removePrefix("invest/") }.toSet())
+        assertEquals(Destination.Agenda, assistantTools.getValue("agenda").first)
     }
 
     @Test fun returningFromNativeActivitiesRestoresModuleAndRejectsUnknownRoutes() {

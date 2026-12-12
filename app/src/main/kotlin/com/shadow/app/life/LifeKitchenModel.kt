@@ -57,6 +57,12 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
         private set
     var stockTruncated by mutableStateOf(false)
         private set
+    var loadingLots by mutableStateOf(false)
+        private set
+    var lotError by mutableStateOf<String?>(null)
+        private set
+    private var lotRequest: Job? = null
+    private var stockOffset = 0
     var tab by mutableStateOf(saved.get<String>("tab") ?: "day")
         private set
     var search by mutableStateOf(saved.get<String>("search").orEmpty())
@@ -109,8 +115,33 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
             ?: error("当前服务的最近列表没有这条记录，请从支持按编号读取的生活服务重新打开。"))
     }
 
+    fun moreLots() {
+        val session = owner ?: return
+        if (!stockTruncated || loadingLots || loading?.isActive == true || tab != "lots") return
+        val existing = rows[KitchenKind.Lot].orEmpty()
+        lotError = null
+        loadingLots = true
+        lotRequest = viewModelScope.launch {
+            try {
+                val response = fetch(session, stockBatchPath(day, zone, stockOffset))
+                val page = response.kRows(KitchenKind.Lot.section)
+                val more = response.getBoolean("stock_truncated")
+                val merged = (existing + page).distinctBy { it.getString("id") }
+                check(!more || merged.size > existing.size) { "批次列表已变化，请重新读取库存。" }
+                rows = rows + (KitchenKind.Lot to merged)
+                stockOffset += page.size
+                stockTruncated = more
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (failure: Exception) { lotError = describe(failure) }
+            finally { loadingLots = false }
+        }
+    }
+
     fun foreground() {
         loading?.cancel()
+        lotRequest?.cancel()
+        lotError = null
+        loadingLots = false
         recoveryPending = ticket != null && receipt == null
         loading = viewModelScope.launch {
             try {
@@ -142,6 +173,7 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
                         nextDayCursor = if (dayFiltered) plans.kText("next_plan_id")?.takeIf(kitchenId::matches) else null
                         for (kind in listOf(KitchenKind.Plan,KitchenKind.List,KitchenKind.Lot)) results[kind] = plans.kRows(kind.section)
                         stockTruncated = plans.getBoolean("stock_truncated")
+                        stockOffset = results[KitchenKind.Lot].orEmpty().size
                     } catch (cancel: CancellationException) { throw cancel }
                     catch (failure: Exception) { planningError = describe(failure) }
                 }

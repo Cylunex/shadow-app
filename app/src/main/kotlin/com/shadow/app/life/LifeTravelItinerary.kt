@@ -101,16 +101,3 @@ internal fun travelItinerary(data: TravelData): List<ItineraryEvent> = buildList
 }
 
 internal val itineraryTime: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
-
-@Composable internal fun BagProgress(items: List<JSONObject>) {
-    if (items.isEmpty()) return
-    val packed = items.count { it.optString("state") == "packed" }
-    val needed = items.count { it.optString("state") == "needed" }
-    val skipped = items.count { it.optString("state") == "skipped" }
-    ShadowCard(padding = 14.dp) {
-        Text("已备好 $packed · 待准备 $needed · 跳过 $skipped", style = MaterialTheme.typography.titleSmall)
-        if (packed + needed > 0) LinearProgressIndicator(progress = { packed.toFloat() / (packed + needed) }, modifier = Modifier.fillMaxWidth(),
-            color = if (needed == 0) Mark.Health.accent else Mark.Travel.accent,
-            trackColor = MaterialTheme.colorScheme.outlineVariant, drawStopIndicator = {})
-    }
-}

@@ -74,7 +74,7 @@ class LifeMealItemsActivity : ComponentActivity() {
             }
             BackHandler(onBack = back)
             Scaffold(topBar = { ShadowTopAppBar(title = { Text(when (model.mode) {
-                MealAction.Create -> "逐项记一餐"; MealAction.AddFood -> "添加菜品"; MealAction.EditFood -> "更正菜品"; MealAction.RemoveFood -> "移除菜品"
+                MealAction.Create -> if (model.draft.optBoolean("repeated")) "再吃一次" else "逐项记一餐"; MealAction.AddFood -> "添加菜品"; MealAction.EditFood -> "更正菜品"; MealAction.RemoveFood -> "移除菜品"
                 MealAction.Payment -> "补记实际付款"; MealAction.LinkPayment -> "关联已有支出"; MealAction.Photo -> "添加餐照"
                 null -> "菜品与付款"
             }) }, navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } }) }) { padding ->
@@ -93,6 +93,7 @@ class LifeMealItemsActivity : ComponentActivity() {
                             }) { Text("打开这餐") }
                             Button(onClick = back) { Text(if (model.mealId == null) "完成" else "返回这餐") }
                         }
+                        model.mode == MealAction.Create && model.draft.optBoolean("repeated") -> RepeatMealEditor(model)
                         model.mode != null -> key(model.mode) { MealItemsEditor(model,
                             takePhoto={runCatching { camera.launch(model.cameraUri()) }.onFailure{model.cameraUnavailable()}},
                             pickPhoto={gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))}) }
@@ -294,6 +295,45 @@ class LifeMealItemsActivity : ComponentActivity() {
                 MealAction.Photo -> "关联所选餐照"; MealAction.RemoveFood -> "确认移除"; else -> "保存菜品"
             })
         } }
+    }
+}
+
+@Composable private fun RepeatMealEditor(model: MealItemsModel) {
+    val draft = model.draft
+    val foods = draft.getJSONArray("foods").mealRows()
+    val editable = !model.busy
+    val list = rememberLazyListState()
+    val error = model.invalidFood
+    LaunchedEffect(error) { error?.row?.let { list.scrollToItem(it + 1) } }
+    LazyColumn(Modifier.fillMaxSize().imePadding(), state = list, contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            JournalDateSelector(LocalDate.parse(draft.getString("date")), { model.change("date",it.toString()) }, step = false)
+            MealChoiceRow(mealLabels,draft.getString("type"),editable) { model.change("type",it) }
+            DataCaption("按原份量估算本次摄入。付款、照片、备注和原餐时刻不会带入。")
+        }
+        items(foods.size) { index ->
+            val food = foods[index]
+            val preview = runCatching { mealFoodInput(food).mealFoodForDisplay() }.getOrNull()
+            val amount = listOfNotNull(food.mealText("quantity")?.let { it.decimalText() + food.optString("unit") },
+                food.mealText("amount_g")?.let { "${it.decimalText()} 克" }).distinct().joinToString(" · ")
+            com.shadow.app.ShadowCard(padding = 14.dp) {
+                Text(food.getString("name"),style = MaterialTheme.typography.titleMedium)
+                if (amount.isNotEmpty()) DataCaption("原份量 $amount")
+                MealPercentField(food,editable,error = error?.takeIf { it.row == index }?.detail) {
+                    model.changeFood(index,"consumed_percent",it)
+                }
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    val energy = preview?.takeIf { mealConsumptionPercent(food).isNotBlank() }?.let { mealEnergy(listOf(it)) }
+                    if (energy != null) Text("估算摄入 ${energy.first}", Modifier.weight(1f), color = Mark.Meal.ink)
+                    if (foods.size > 1) TextButton(onClick = { model.removeDraftFood(index) }, enabled = editable) { Text("移除") }
+                }
+            }
+        }
+        item {
+            if (error == null) model.message?.let { Text(it,color = MaterialTheme.colorScheme.error) }
+            Button(onClick = model::submit, enabled = editable, modifier = Modifier.fillMaxWidth()) { Text("记录本次餐食") }
+        }
     }
 }
 

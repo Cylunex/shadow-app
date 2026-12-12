@@ -41,6 +41,24 @@ internal fun kitchenListPath(kind: KitchenKind, day: LocalDate, zone: ZoneId, se
     if (kind == KitchenKind.Recipe) "/api/life/foods?limit=100" + if (search.isBlank()) "" else "&q=" + Uri.encode(search.trim())
     else "/api/life/meal-planning?limit=50&on=$day&time_zone=" + Uri.encode(zone.id)
 
+internal fun stockBatchPath(day: LocalDate, zone: ZoneId, offset: Int): String {
+    require(offset in 1..1_000_000)
+    return "/api/life/meal-planning?limit=1&on=$day&time_zone=${Uri.encode(zone.id)}&stock_offset=$offset"
+}
+
+internal fun shoppingStockLabel(list: JSONObject, item: JSONObject): String? {
+    if (item.kText("state") != "needed") return null
+    list.kText("shortfall_on")?.let {
+        return if (item.kText("quantity") == null) "待核对采购量" else "已按 $it 扣除库存"
+    }
+    if (list.kText("required_on") == null) return "原清单未注明是否扣过库存"
+    val stock = item.optJSONObject("stock_check") ?: return "库存未知"
+    val amount = stock.getString("available").decimalText()
+    val missing = stock.getString("missing").decimalText()
+    val unit = item.kText("unit").orEmpty()
+    return "可用 $amount $unit · " + if (missing == "0") "库存足够" else "缺口 $missing $unit"
+}
+
 internal fun kitchenRow(target: KitchenTarget, row: JSONObject): JSONObject {
     check(row.getString("id") == target.id && row.getInt("revision") > 0) { "厨房记录与请求不一致。" }
     val child = when (target.kind) {

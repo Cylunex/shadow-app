@@ -6,7 +6,7 @@ import com.shadow.app.life.*
 /** Stable names are used for restoring navigation. Tab contents reference the native directory keys. */
 enum class ShadowModule(val title: String, val subtitle: String) {
     Money("账本", "流水 · 预算"), Health("健康", "睡眠 · 训练"), Food("饮食", "餐食 · 厨房"),
-    Investment("投资", "持仓 · 成交"), Travel("出行", "行程 · 地图"), Library("资料", "笔记 · 站点"),
+    Investment("投资", "持仓 · 研究"), Travel("出行", "行程 · 地图"), Library("资料", "笔记 · 站点"),
     Daily("日常", "计划 · 物品"), Capture("采集", "录音 · 订单"), Assistant("助手", "事项 · 记忆");
 
     internal val mark get() = when (this) {
@@ -49,9 +49,10 @@ internal val moduleLayouts = mapOf(
         tab("组合", Mark.Investment, "invest/overview invest/snapshots invest/cash invest/market"),
         tab("持仓", Mark.List, "invest/stocks invest/intraday invest/market"),
         tab("基金", Mark.Money, "invest/funds invest/plans"),
-        tab("成交", Mark.Exchange, "invest/trades invest/cash")),
+        tab("成交", Mark.Exchange, "invest/trades invest/cash"),
+        tab("研究", Mark.Document, "invest/settlement invest/research invest/weekly")),
     ShadowModule.Travel to layout("travel map entry/Visit personal/2/2",
-        tab("行程", Mark.Calendar, "entry/Trip travel browse/Travel personal/2/0"),
+        tab("行程", Mark.Calendar, "entry/Trip travel bags browse/Travel personal/2/0"),
         tab("地图", Mark.Travel, "map entry/Visit"),
         tab("票据", Mark.Document, "personal/2/3 personal/2/4"),
         tab("旅记", Mark.Quick, "personal/2/1 personal/2/2")),
@@ -59,9 +60,9 @@ internal val moduleLayouts = mapOf(
         tab("资料库", Mark.Library, "note/new notes browse/Library entry/Library"),
         tab("筛选", Mark.List, "personal/1/0 personal/1/1 personal/1/2"),
         tab("站点", Mark.More, "sites")),
-    ShadowModule.Daily to layout("timeline inbox new/Plans new/Items",
-        tab("今天", Mark.Overview, "today timeline inbox browse/Search directory features"),
-        tab("计划", Mark.Calendar, "browse/Plans new/Plans review/Weekly review/Intervals"),
+    ShadowModule.Daily to layout("calendar inbox new/Plans new/Items",
+        tab("今天", Mark.Overview, "today calendar upcoming timeline inbox browse/Search directory features"),
+        tab("计划", Mark.Calendar, "browse/Plans new/Plans upcoming review/Weekly review/Intervals"),
         tab("物品", Mark.Archive, "browse/Items new/Items personal/4/0 personal/4/1 personal/4/2 personal/4/3"),
         tab("复盘", Mark.Clock, "review/Reviews review/Weekly review/Wellness")),
     ShadowModule.Capture to layout("capture/activities capture/orders capture/search capture/sources",
@@ -69,9 +70,9 @@ internal val moduleLayouts = mapOf(
         tab("订单", Mark.List, "capture/orders capture/originals"),
         tab("回顾", Mark.Clock, "capture/reviews capture/archive personal/8/0 personal/8/1"),
         tab("来源", Mark.Settings, "capture/sources devices")),
-    ShadowModule.Assistant to layout("work memory commitments roles",
+    ShadowModule.Assistant to layout("agenda work memory roles",
         tab("对话", Mark.Assistant, "chat roles assistant/threads"),
-        tab("事项", Mark.List, "work commitments browser assistant/tasks"),
+        tab("事项", Mark.List, "agenda work commitments browser assistant/tasks"),
         tab("记忆", Mark.Library, "memory growth assistant/intentions assistant/learning"),
         tab("伙伴", Mark.Profile, "roles persona settings")),
 )
@@ -103,10 +104,16 @@ private val featureNames = mapOf(
 private val aliases = mapOf(
     "entry/Refund" to "退钱 退费 退款入账", "import" to "导入账单 支付宝 微信", "training" to "健身 锻炼",
     "insights/sleep" to "睡觉", "devices" to "健康同步", "travel" to "出行", "after" to "换货",
+    "finance/Recurring" to "月付识别 订阅 周期费用", "review/Intervals" to "间隔提醒 天数",
+    "review/Reviews" to "复盘对照 历史修订 上一期 历史版本",
+    "finance/Prices" to "我的常购价 比价 原单 同款 历史中位价",
+    "browse/Items" to "位置 保修 退货临期 过期", "browse/Plans" to "项目行动 逾期 今天到期 里程碑",
+    "browse/Library" to "阅读进度 未读 在读 已读完",
     "finance/Stats" to "消费分析 商户排行", "finance/Foreign" to "AA", "cash" to "记一笔",
 )
 
 internal val assistantTools = mapOf(
+    "agenda" to (Destination.Agenda to "agenda"),
     "work" to (Destination.Progress to "work"), "browser" to (Destination.Browser to "browserHandoff"),
     "memory" to (Destination.Memories to "memories"), "commitments" to (Destination.Commitments to "commitments"),
     "growth" to (Destination.Growth to "growth"), "persona" to (Destination.Persona to "personas"),
@@ -134,6 +141,10 @@ internal fun moduleFeatures(context: Context): Map<String, ModuleFeature> {
         ModuleFeature("invest/intraday", "盘中观察", Mark.Clock, "股票"),
         ModuleFeature("invest/market", "市场晨报", Mark.Document, "行情"),
         ModuleFeature("invest/cash", "现金余额", Mark.Money),
+        ModuleFeature("invest/settlement", "模拟组合", Mark.Exchange, "研究 交易日 回放 结算 模拟盘"),
+        ModuleFeature("invest/research", "选股复盘", Mark.Investment, "研究 股票 回测"),
+        ModuleFeature("invest/weekly", "周度对照", Mark.Calendar, "研究 周报 贡献 归因"),
+        ModuleFeature("agenda", "今日安排", Mark.Calendar, "日程 提醒 定时跟进 工作台"),
         ModuleFeature("chat", "打开对话", Mark.Assistant, "聊天"),
         ModuleFeature("roles", "我的伙伴", Mark.Profile, "助手列表"),
         ModuleFeature("work", "事项与成果", Mark.CheckList, "任务"),
@@ -151,12 +162,15 @@ internal fun moduleFeatures(context: Context): Map<String, ModuleFeature> {
             if (native == null) extra[key]?.let { put(key, it) }
             else {
                 val mark = when (key) {
+                    "calendar" -> Mark.Calendar
+                    "upcoming" -> Mark.Clock
                     "weight", "scale" -> Mark.Scale
                     "import", "entry/Library" -> Mark.Upload
                     "new/Items", "browse/Items", "after" -> Mark.Parcel
                     "personal/2/2" -> Mark.Quick
                     "personal/2/1" -> Mark.Book
                     "personal/2/0", "browse/Travel" -> Mark.List
+                    "bags" -> Mark.CheckList
                     "travel", "entry/Trip" -> Mark.Trip
                     "capture/activities" -> Mark.Health
                     "capture/search", "browse/Search" -> Mark.Find

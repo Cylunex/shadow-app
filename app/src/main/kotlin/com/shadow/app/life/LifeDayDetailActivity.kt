@@ -206,7 +206,10 @@ class LifeDayDetailActivity : ComponentActivity() {
                                 LifeOfflineLabel(cachedAt)
                                 TextButton(onClick = ::refresh, enabled = !loading) { Text("重新联网读取") }
                             }
-                            dayDetailFacts(selectedTarget, record, settings) { related ->
+                            val price: ((String) -> Unit)? = owner?.takeIf { cachedAt == null && canVoid }?.let { account ->
+                                { id -> launchChild(LifeFinanceActivity.intent(this@LifeDayDetailActivity, account, LifeFinanceSection.Prices, id)) }
+                            }
+                            dayDetailFacts(selectedTarget, record, settings, price) { related ->
                                 owner?.let { launchChild(intent(this@LifeDayDetailActivity, it, related)) }
                             }
                             sleepFact?.let { fact -> item { LifeHealthSleepFacts(fact) } }

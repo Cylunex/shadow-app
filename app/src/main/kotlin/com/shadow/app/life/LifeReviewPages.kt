@@ -28,7 +28,7 @@ internal fun pointTime(row:JSONObject,zone:String):String = Instant.parse(row.ge
 internal fun pointSummary(row:JSONObject)=listOfNotNull(row.reviewText("severity")?.let { "程度 $it/10" },row.reviewText("note")).joinToString(" · ")
 internal fun outcome(value:String?)=when(value) { "completed"->"已完成"; "not_done"->"本人记录未完成";else->"尚未记录执行结果" }
 
-@Composable internal fun ReviewFacts(row:JSONObject) {
+@Composable internal fun ReviewFacts(row: JSONObject, other: JSONObject? = null) {
     val metrics=row.getJSONObject("metrics")
     val coverage=row.getJSONObject("coverage")
     val available = reviewDomains.filterKeys { metrics.has(it) || coverage.has(it) }
@@ -39,12 +39,13 @@ internal fun outcome(value:String?)=when(value) { "completed"->"已完成"; "not
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for ((key, title) in available) {
                 val covered = coverage.optJSONObject(key)
-                val label = covered?.let { "$title ${it.getInt("days_recorded")}/${it.getInt("period_days")} 天" } ?: title
+                val label = covered?.takeIf { key != "items" && it.has("days_recorded") && it.has("period_days") }
+                    ?.let { "$title ${it.getInt("days_recorded")}/${it.getInt("period_days")} 天" } ?: title
                 ShadowFilterChip(domain == key, { selected = key }, {
                     Column(Modifier.padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(label)
-                        if (covered?.optInt("period_days") == 7) {
+                        if (key != "items" && covered?.optInt("period_days") == 7) {
                             val recorded = covered.getInt("days_recorded").coerceIn(0, 7)
                             val mark = lifeDomainMark(key)
                             Row(Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -59,22 +60,75 @@ internal fun outcome(value:String?)=when(value) { "completed"->"已完成"; "not
             }
         }
         val fact = metrics.optJSONObject(domain)
-        val c=coverage.optJSONObject(domain)
-        if (c != null || fact != null) ShadowCard(padding = 14.dp) {
-            c?.reviewText("records")?.let { DataCaption("本期记录 $it 条") }
-            if (fact != null) when(domain) {
-                "money" -> for (totals in fact.reviewRows("totals")) {
-                    val currency=totals.getString("currency")
-                    LifeMetricGrid(totals.readings(Triple("gross_expense","支出",currency),Triple("refund","退款",currency),Triple("income","收入",currency)))
+        val c = coverage.optJSONObject(domain)
+        val prior = other?.optJSONObject("metrics")?.optJSONObject(domain)
+        val priorCoverage = other?.optJSONObject("coverage")?.optJSONObject(domain)
+        val accent = lifeDomainMark(domain)
+        ShadowCard(padding = 14.dp) {
+            if (domain == "items") DataCaption("物品状态取自生成复盘时的记录")
+            if (other == null) {
+                c?.reviewText("records")?.let { DataCaption("本期记录 $it 条") }
+                if (domain == "meals") fact?.reviewText("records")?.let { Text("共 $it 餐") }
+            } else {
+                val records = c?.reviewText("records") ?: "—"
+                val old = priorCoverage?.reviewText("records") ?: "—"
+                DataCaption("本期记录 $records 条 · 对照 $old 条")
+                if (domain != "items") priorCoverage?.let {
+                    DataCaption("对照期记录 ${it.optInt("days_recorded")} / ${it.optInt("period_days")} 天")
                 }
-                "health" -> LifeMetricGrid(fact.readings(Triple("measurements","测量","次"),Triple("workouts","训练","次")))
-                "meals" -> fact.reviewText("records")?.let { Text("共 $it 餐") }
-                "items" -> fact.reviewText("idle_owned")?.let { Text("闲置持有物品 $it 件") }
-                "library" -> {
-                    val detail = listOfNotNull(fact.reviewText("captured")?.let { "收录 $it 项" },
-                        fact.reviewText("reading_activity")?.let { "阅读活动 $it 次" })
-                    if (detail.isNotEmpty()) Text(detail.joinToString(" · "))
+            }
+            if (domain == "money") {
+                val current = fact?.reviewRows("totals").orEmpty().associateBy { it.getString("currency") }
+                val previous = prior?.reviewRows("totals").orEmpty().associateBy { it.getString("currency") }
+                val currencies = current.keys + previous.keys
+                if (currencies.isEmpty()) DataCaption("区间内没有收支流水。")
+                for (currency in currencies) {
+                    val now = current[currency]
+                    val old = previous[currency]
+                    Text(currency, style = MaterialTheme.typography.titleMedium, color = accent.ink)
+                    val amounts = linkedMapOf("net_spending" to "净支出", "net_cashflow" to "净现金流",
+                        "gross_expense" to "支出", "refund" to "退款", "income" to "收入", "entries" to "笔数")
+                    if (other == null) ValueFacts(amounts.mapNotNull { (key,label) ->
+                        now?.reviewText(key)?.let { label to it.decimalText() }
+                    }) { ledgerTone(it)?.ink }
+                    else for ((key, label) in amounts) {
+                        val value = now?.reviewText(key)
+                        val before = old?.reviewText(key)
+                        if (value != null || before != null) {
+                            val change = amountChange(value, before)
+                            Column {
+                                Text("$label  ${value?.decimalText() ?: "无记录"}", color = ledgerTone(label)?.ink ?: MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.titleMedium)
+                                DataCaption("对照 ${before?.decimalText() ?: "无记录"}" + (change?.let { " · 差额 $it" } ?: ""))
+                            }
+                        }
+                    }
                 }
+            } else {
+                val measures = when (domain) {
+                    "health" -> listOf("measurements" to "健康测量", "workouts" to "训练", "active_days" to "有记录天数", "day_coverage" to "记录覆盖率")
+                    "meals" -> listOfNotNull(if (other != null) "records" to "餐食" else null, "recorded_days" to "有记录天数", "day_coverage" to "记录覆盖率")
+                    "library" -> listOf("captured" to "收藏资料", "reading_activity" to "更新过阅读进度的资料")
+                    else -> listOf("owned" to "持有", "gifted" to "送出", "returned" to "退回", "disposed" to "处置", "lost" to "遗失", "idle_owned" to "持有且未填启用日")
+                }
+                fun read(source: JSONObject?, key: String): String? {
+                    val value = source?.reviewText(key) ?: source?.optJSONObject("by_state")?.reviewText(key) ?: return null
+                    return if (key == "day_coverage") value.toBigDecimalOrNull()?.let {
+                        it.movePointRight(2).stripTrailingZeros().toPlainString() + "%"
+                    } else value
+                }
+                ValueFacts(measures.mapNotNull { (key, label) ->
+                    val value = read(fact, key)
+                    val before = read(prior, key)
+                    if (value == null && before == null) null else
+                        label to ((value ?: "无记录") + if (other == null) "" else "  ·  对照 ${before ?: "无记录"}")
+                }) { accent.ink }
+            }
+            c?.reviewText("evidence_included")?.let {
+                DataCaption("本期来源 $it 条" + (if (c.optBoolean("evidence_truncated")) "（部分）" else "") +
+                    priorCoverage?.reviewText("evidence_included")?.let { count ->
+                        " · 对照 $count 条" + if (priorCoverage.optBoolean("evidence_truncated")) "（部分）" else ""
+                    }.orEmpty())
             }
         }
     }

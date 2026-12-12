@@ -24,6 +24,7 @@ data class BotState(
     val memoryBrowser: MemoryBrowserState = MemoryBrowserState(),
     val workBrowser: WorkBrowserState = WorkBrowserState(),
     val growth: GrowthState = GrowthState(),
+    val agenda: AgendaState = AgendaState(),
     val browser: BrowserHandoffState = BrowserHandoffState(),
     val commitments: CommitmentState = CommitmentState(),
     val projectDirectory: ProjectDirectory? = null,
@@ -185,6 +186,41 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
                 if (error is ApiFailure && error.status == 409) refreshLocked()
             } finally {
                 if (request == commitmentRequest) mutable.value = mutable.value.copy(commitments = mutable.value.commitments.copy(loading = false))
+            }
+        }
+    }
+
+    private var agendaRequest = 0L
+
+    // The assistant module may preview one contact without selecting its chat or marking it read.
+    fun clearAgenda(entryId: String? = null) {
+        agendaRequest++
+        mutable.value = mutable.value.copy(agenda = AgendaState(entryId))
+    }
+    suspend fun loadAgenda(entryId: String, silent: Boolean = false) {
+        val request = agendaRequest
+        fun current(): Boolean {
+            val bot = mutable.value
+            return request == agendaRequest && bot.agenda.entryId == entryId && bot.canReadAgenda(entryId)
+        }
+        operation(silent = true) {
+            if (!current()) return@operation
+            val previous = mutable.value.agenda
+            mutable.value = mutable.value.copy(agenda = previous.copy(loading = !silent, error = null))
+            try {
+                val page = api.agenda(entryId)
+                if (!currentSession() || !current()) return@operation
+                check(page.entryId == entryId && page.date == AgendaPage.day(System.currentTimeMillis()))
+                mutable.value = mutable.value.copy(agenda = AgendaState(entryId, page))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (!currentSession() || !current()) return@operation
+                if (error is ApiFailure && error.status in setOf(401, 403)) throw error
+                mutable.value = mutable.value.copy(agenda = AgendaState(entryId, error = "暂时无法读取今日安排，请重试。"))
+            } finally {
+                if (request == agendaRequest && mutable.value.agenda.loading)
+                    mutable.value = mutable.value.copy(agenda = mutable.value.agenda.copy(loading = false))
             }
         }
     }
@@ -423,6 +459,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         clearBrowser(close = true)
         clearCommitments(close = true)
         clearGrowth(close = true)
+        clearAgenda()
         clearWorks(close = true)
         clearMemories(close = true)
         clearMessageContext()
@@ -477,6 +514,14 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         if (mutable.value.projectDirectory != directory) mutable.value = mutable.value.copy(projectDirectory = directory)
         if (generation != hello.generation || memoryEpoch != hello.memoryEpoch || "browserHandoff" !in hello.capabilities) clearBrowser()
         if (generation != hello.generation || memoryEpoch != hello.memoryEpoch || "commitmentDetails" !in hello.capabilities || ("commitmentBrowse" in mutable.value.capabilities) != ("commitmentBrowse" in hello.capabilities)) clearCommitments()
+        mutable.value.agenda.entryId?.let { entry ->
+            val previous = mutable.value.roles.find { it.id == entry }
+            val next = hello.roles.find { it.id == entry }
+            if ("agenda" !in hello.capabilities || next == null || next.archived && mutable.value.selected == null)
+                clearAgenda()
+            else if (generation != hello.generation || memoryEpoch != hello.memoryEpoch || previous?.conversationId != next.conversationId)
+                clearAgenda(entry)
+        }
         val currentRole = mutable.value.roles.find { it.id == mutable.value.selected }
         val nextRole = hello.roles.find { it.id == mutable.value.selected }
         if (generation != hello.generation || memoryEpoch != hello.memoryEpoch || "growth" !in hello.capabilities ||
@@ -531,6 +576,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
                 clearBrowser()
                 clearCommitments()
                 clearGrowth()
+                clearAgenda(mutable.value.agenda.entryId)
                 clearWorks()
                 clearMemories()
                 clearMessageContext()
@@ -580,6 +626,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         clearBrowser(close = true)
         clearCommitments(close = true)
         clearGrowth(close = true)
+        clearAgenda()
         clearWorks(close = true)
         clearMemories(close = true)
         clearMessageContext()
@@ -922,6 +969,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         clearBrowser(close = true)
         clearCommitments(close = true)
         clearGrowth(close = true)
+        clearAgenda()
         clearWorks(close = true)
         mutable.value = mutable.value.copy(commitments = CommitmentState(), selected = entryId, messages = emptyList(), works = emptyList(), liveReply = null, workBrowser = WorkBrowserState())
         refreshLocked()

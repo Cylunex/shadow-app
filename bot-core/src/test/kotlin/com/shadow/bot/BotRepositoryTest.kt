@@ -42,6 +42,57 @@ class BotRepositoryTest {
         assertEquals("draft", store.saved.drafts["losna"])
     }
 
+    @Test fun agendaPreviewDoesNotSelectAChatAndWithdrawsOnContactEpochOrGrantChanges() = runBlocking {
+        val api = Api()
+        val repo = BotRepository(api, Store())
+        repo.refresh()
+        repo.clearAgenda("losna")
+        repo.loadAgenda("losna")
+        assertEquals(0, api.agendaReads)
+        api.resourceGrants = setOf("agenda")
+        repo.refresh()
+        repo.clearAgenda("losna")
+        repo.loadAgenda("losna")
+        assertEquals("losna", repo.state.value.agenda.page?.entryId)
+        assertNull(repo.state.value.selected)
+        api.epoch++
+        repo.refresh()
+        assertNull(repo.state.value.agenda.page)
+        repo.loadAgenda("losna")
+        repo.select("doll")
+        assertNull(repo.state.value.agenda.page)
+        repo.clearAgenda("losna")
+        repo.loadAgenda("losna")
+        assertEquals(2, api.agendaReads)
+        repo.clearAgenda("doll")
+        repo.loadAgenda("doll")
+        assertEquals("doll", repo.state.value.agenda.page?.entryId)
+        api.resourceGrants = emptySet()
+        repo.refresh()
+        assertNull(repo.state.value.agenda.page)
+    }
+
+    @Test fun agendaDropsStaleResponsesAndClearsOldItemsAfterReadFailure() = runBlocking {
+        val api = Api().apply { resourceGrants = setOf("agenda") }
+        val repo = BotRepository(api, Store())
+        repo.refresh()
+        repo.clearAgenda("losna")
+        api.beforeAgenda = { repo.clearAgenda("doll") }
+        repo.loadAgenda("losna")
+        assertEquals(AgendaState("doll"), repo.state.value.agenda)
+        api.beforeAgenda = {}
+        repo.loadAgenda("doll")
+        assertNotNull(repo.state.value.agenda.page)
+        api.beforeAgenda = { throw IOException("offline") }
+        repo.loadAgenda("doll", silent = true)
+        assertNull(repo.state.value.agenda.page)
+        assertNotNull(repo.state.value.agenda.error)
+        api.beforeAgenda = { throw ApiFailure(401, "expired") }
+        repo.loadAgenda("doll")
+        assertTrue(repo.state.value.needsLogin)
+        assertEquals(AgendaState(), repo.state.value.agenda)
+    }
+
     @Test fun commitmentSnapshotsPreserveUnchangedAndWithdrawOnAuthorityChanges() = runBlocking {
         val api = Api(); val repo = BotRepository(api, Store()); repo.refresh(); repo.select("losna"); repo.beginCommitments()
         val page = commitmentPage(); api.commitmentPages.add(page); repo.loadCommitments()
@@ -233,6 +284,13 @@ class BotRepositoryTest {
         var beforeCommitments: suspend () -> Unit = {}
         override suspend fun commitments(entryId: String, ifRevision: String?): CommitmentPage {
             commitmentRequests.add(ifRevision); beforeCommitments(); commitmentError?.let { throw it }; return commitmentPages.removeFirst()
+        }
+        var agendaReads = 0
+        var beforeAgenda: () -> Unit = {}
+        override suspend fun agenda(entryId: String): AgendaPage {
+            agendaReads++
+            beforeAgenda()
+            return AgendaPage(entryId, AgendaPage.day(System.currentTimeMillis()), emptyList(), false)
         }
         var growthEnabled = true
         var growthSnapshots = true

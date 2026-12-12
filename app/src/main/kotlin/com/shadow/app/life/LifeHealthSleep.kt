@@ -22,12 +22,13 @@ internal fun reviewEvidenceTarget(r:JSONObject):DayRecordTarget?{
 }
 @Composable internal fun ReviewEvidence(row:JSONObject,open:(DayRecordTarget)->Unit){
     val evidence=row.reviewRows("evidence")
-    var count by rememberSaveable(row.getString("id")){mutableIntStateOf(6)}
+    var count by rememberSaveable(row.getString("id"), row.optInt("revision")){mutableIntStateOf(6)}
     Text("复盘使用的原记录 · ${evidence.size}",style=MaterialTheme.typography.titleMedium)
     localTimestampLabel(row.reviewText("generated_at"), recordZone(row.reviewText("time_zone")))?.let {
         Text("生成于 $it", style = MaterialTheme.typography.bodySmall)
     }
     if(evidence.isEmpty())Text("本次复盘没有可引用的原记录。")
+    else DataCaption("下方显示生成时的修订号，点开可查看当前记录。")
     for((index,r) in evidence.take(count).withIndex()){
         val name=evidenceKinds[r.getString("type")]?.first ?: r.getString("type")
         ReviewRow("$name · ${index+1}","生成时引用第 ${r.getInt("revision")} 版",reviewEvidenceTarget(r)?.let{dest->{open(dest)}})

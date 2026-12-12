@@ -421,7 +421,7 @@ internal const val MIN_TREND_POINTS = 4
             }
         }
         if (showZero) {
-            Text("参考线 · 0%", style = axisText, color = muted)
+            Text("参考线 · 0$unit", style = axisText, color = muted)
             if (low != floor || high != ceiling) {
                 Text("区间高 ${format(high)}$unit · 低 ${format(low)}$unit", style = axisText, color = muted)
             }

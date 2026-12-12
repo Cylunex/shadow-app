@@ -34,7 +34,7 @@ private val healthValues = setOf("测量值", "步数", "总时长（分钟）",
     "活动热量（千卡）", "运动热量（千卡）", "情绪评分", "精力评分", "睡眠质量", "完成次数")
 
 internal fun LazyListScope.dayDetailFacts(target: DayRecordTarget, detail: DayRecordDetail, settings: HomeHealthSettings? = null,
-    open: (DayRecordTarget) -> Unit) {
+    price: ((String) -> Unit)? = null, open: (DayRecordTarget) -> Unit) {
     val fields = detail.fields.toMutableList()
     val mark = lifeDomainMark(target.domain)
     fun take(label: String) = fields.firstOrNull { it.first == label }?.also(fields::remove)?.second
@@ -78,6 +78,7 @@ internal fun LazyListScope.dayDetailFacts(target: DayRecordTarget, detail: DayRe
                 detail.goods.forEachIndexed { index, line ->
                     if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     ReceiptLine(line)
+                    if (price != null && line.id != null) TextButton(onClick = { price(line.id) }) { Text("查看常购价") }
                 }
             }
         }

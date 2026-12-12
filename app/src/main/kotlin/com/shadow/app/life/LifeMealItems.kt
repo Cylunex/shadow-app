@@ -83,6 +83,28 @@ internal data class MealDetails(val meal: MealSnapshot, val items: List<MealItem
     }
 }
 
+internal fun repeatMealDraft(source: MealDetails, date: LocalDate, zone: ZoneId): JSONObject {
+    check(source.items.size in 1..100) { "原餐没有可复用的菜品，请重新打开餐食记录。" }
+    val foods = source.items.map { item ->
+        val food = JSONObject(item.input)
+        val estimated = food.has("weight_basis") || food.has("quantity") || food.optBoolean("estimate") ||
+            food.mealText("provenance") == "estimated" || nutrientFields.keys.any { it != "consumed_fraction" && food.has(it) }
+        food.remove("weight_basis")
+        food.remove("grouping_origin")
+        if (estimated) {
+            val reason = "沿用历史餐次的份量或营养估算。"
+            food.put("provenance","estimated").put("estimate",true)
+            food.put("evidence_note",(reason + food.mealText("evidence_note").orEmpty().removePrefix(reason)).take(500))
+        }
+        // Nutrients describe the original serving. Change only its consumed fraction.
+        food.put("consumed_percent",mealConsumptionPercent(food).ifBlank { "100" })
+        food.remove("consumed_fraction")
+        food
+    }
+    return JSONObject().put("date",date.toString()).put("zone",zone.id)
+        .put("type",source.meal.type).put("foods",JSONArray(foods)).put("repeated",true)
+}
+
 internal fun mealFoodInput(draft: JSONObject): JSONObject {
     val result = JSONObject()
     val name = draft.mealText("name")
@@ -146,7 +168,12 @@ internal fun mealItemsCommand(mode: MealAction, draft: JSONObject): JournalComma
     return when (mode) {
         MealAction.Create -> {
             val foods = draft.getJSONArray("foods").mealRows().mapIndexed { index, row ->
-                try { mealFoodInput(row) } catch (error: MealFoodError) {
+                try {
+                    val food = mealFoodInput(row)
+                    if (draft.optBoolean("repeated") && (food.mealText("consumed_fraction")?.toBigDecimal()?.signum() ?: 0) <= 0)
+                        throw MealFoodError("consumed_fraction","本次实吃比例须大于 0%，没有吃的菜品可移除。")
+                    food
+                } catch (error: MealFoodError) {
                     throw MealFoodError(error.field, error.detail, index)
                 }
             }

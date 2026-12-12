@@ -149,11 +149,12 @@ internal data class OverviewOwner(val revision: Int, val result: Result<ProductS
 internal data class OverviewReadings(val values: Map<Indicator, Reading>, val refreshing: Boolean)
 
 @Composable internal fun activeOverviewOwner(app: ShadowApp?, resumed: Boolean, retry: Int): State<OverviewOwner?> {
+    if (app == null) return rememberUpdatedState(OverviewOwner(retry, Result.success(null)))
     var revision by remember(app) { mutableIntStateOf(0) }
-    if (app != null) WatchLifeBrowseOwner(app) { revision++ }
+    WatchLifeBrowseOwner(app) { revision++ }
     return key(app, revision) {
         produceState<OverviewOwner?>(null, resumed, retry) {
-            if (resumed) value = OverviewOwner(retry, withContext(Dispatchers.IO) { runCatching { app?.sessions?.active() } })
+            if (resumed) value = OverviewOwner(retry, withContext(Dispatchers.IO) { runCatching { app.sessions.active() } })
         }
     }
 }

@@ -95,6 +95,15 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
                     error("生活账号已切换，请从当前账号重新打开。")
                 }
                 owner = account
+                val repeat = saved.get<String>("repeatMeal")
+                if (repeat != null && !draft.optBoolean("repeated")) {
+                    check(mealId == null && mode == MealAction.Create)
+                    val id = mealIdValue(repeat)
+                    val source = readLifeApi(life,account,"/api/life/records/$id") { MealDetails.read(id,it.readLifeJson()) }
+                    val value = repeatMealDraft(source, LocalDate.parse(day), ZoneId.systemDefault())
+                    persistDraft(value)
+                    saved["initialDraft"] = value.toString()
+                }
                 val handoff = saved.get<String>("handoffDraft")
                 if (handoff != null && saved.get<Boolean>("handoffApplied") != true) {
                     val (group,sourceMeal) = withContext(Dispatchers.IO) {

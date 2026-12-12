@@ -50,7 +50,7 @@ internal fun travelFormDate(data:TravelData):String {
     return LocalDate.now(data.zone).toString().coerceIn(trip.getString("starts_on"),trip.getString("ends_on"))
 }
 internal fun travelForm(data:TravelData,edit:TravelEdit,date:String=travelFormDate(data)):JSONObject=JSONObject().put("date",date).also{ f->
-    val base=when(edit){TravelEdit.Day->data.day(date);TravelEdit.Check->data.workspace.optJSONObject("checklist");else->null}
+    val base=when(edit){TravelEdit.Day->data.day(date);TravelEdit.Check->data.bagList;else->null}
     if(base!=null)f.put("base",base.getString("id")).put("revision",base.getInt("revision"))
     if(edit==TravelEdit.Destination)f.put("revision",data.rows("destinations").find{it.getString("on_date")==date}?.travelText("revision"))
     if(edit==TravelEdit.Trip)f.put("end",date).put("zone",data.zone.id)
@@ -75,6 +75,9 @@ class LifeTravelActivity:ComponentActivity(){
             WatchLifeBrowseOwner(application as com.shadow.life.ShadowApp) { model.resume() }
             val owner=model.owner;val data=model.data;val launch=rememberLifeChildLauncher(this)
             val workspaces = rememberSaveableStateHolder()
+            val bags = intent.getBooleanExtra("bagsTab", false)
+            fun tripIntent(account: ProductSession, trip: String) = intent(this@LifeTravelActivity, account, trip)
+                .putExtra("bagsTab", bags && model.target.tripId == null)
             val back = com.shadow.app.rememberDraftBack(model.draftChanged && model.command == null && model.inlineItem == null,
                 model.edit != null && model.busy) {
                 when {
@@ -97,11 +100,14 @@ class LifeTravelActivity:ComponentActivity(){
                     model.error?.let { Text(it,Modifier.padding(12.dp));TextButton(onClick=model::resume){Text("重新读取")} }
                     if(owner!=null && model.offlineAllowed){
                         for((id,title)in model.savedTrips)if(model.target.tripId==null||model.target.tripId==id)TextButton(onClick={
-                            if(model.target.tripId==id)model.showOffline() else launch(intent(this@LifeTravelActivity,owner,id))
+                            if(model.target.tripId==id)model.showOffline() else launch(tripIntent(owner,id))
                         }){Text("离线行程单 · $title")}
                     }
                 }else{
-                    val open:(TravelTarget)->Unit={ t->launch(intent(this@LifeTravelActivity,owner,t.tripId,t.kind,t.id)) }
+                    val open:(TravelTarget)->Unit={ t->
+                        launch(if (t.tripId != null && t.kind == null) tripIntent(owner, t.tripId)
+                            else intent(this@LifeTravelActivity,owner,t.tripId,t.kind,t.id))
+                    }
                     val fact:(String,String,String?)->Unit={ kind,id,parent->
                         if (kind == "reservation" && parent != null && !model.offline)
                             launch(LifeReservationActivity.intent(this@LifeTravelActivity, owner, parent, id))
@@ -130,7 +136,7 @@ class LifeTravelActivity:ComponentActivity(){
                                 { trip,place->launch(intent(this@LifeTravelActivity,owner,trip,plannedPlace=place)) }){k,id,parent->
                                 if(!model.offline)DayRecordTarget("travel",k,id,parent).cardRef()?.let{LifeRecordDiscussion(this@LifeTravelActivity,owner,it)}
                             } else workspaces.SaveableStateProvider(libraryOwnerKey(owner, "travel/${t.tripId.orEmpty()}")) {
-                                TravelOverview(model, owner.subjectId, data, intent.getBooleanExtra("mapTab", false), open, fact, library,
+                                TravelOverview(model, owner.subjectId, data, intent.getBooleanExtra("mapTab", false), bags, open, fact, library,
                                     { booking -> launch(LifeReservationActivity.intent(this@LifeTravelActivity, owner, requireNotNull(t.tripId), booking)) },
                                     { day -> launch(LifeDailyEntryActivity.intent(this@LifeTravelActivity, owner, DailyEntry.Visit, t.tripId, zone = data.zone.id, date = day)) },
                                     { launch(LifeTripExportActivity.intent(this@LifeTravelActivity, owner, requireNotNull(t.tripId))) }) {
@@ -152,10 +158,16 @@ class LifeTravelActivity:ComponentActivity(){
     FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)){for((key,label)in choices)ShadowFilterChip(selected==key,{select(key)},label={Text(label)})}
 }
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun TravelOverview(model:LifeTravelModel,subject:String,data:TravelData,mapTab:Boolean,open:(TravelTarget)->Unit,
+@Composable private fun TravelOverview(model:LifeTravelModel,subject:String,data:TravelData,mapTab:Boolean,bags:Boolean,open:(TravelTarget)->Unit,
     fact:(String,String,String?)->Unit,library:(String)->Unit,book:(String?)->Unit,visit:(LocalDate?)->Unit,export:()->Unit,discussion:@Composable ()->Unit){
     val trip=data.trip;val id=data.target.tripId
-    var savedTab by rememberSaveable { mutableStateOf(if(mapTab)"map" else if(trip==null)"trips" else "plan") }
+    var savedTab by rememberSaveable { mutableStateOf(when {
+        trip != null && bags -> "bags"
+        mapTab -> "map"
+        trip == null -> "trips"
+        else -> "plan"
+    }) }
+    var bagFilter by rememberSaveable(id) { mutableStateOf("") }
     val edit= data.role(subject) in setOf("owner","editor") && !model.offline
     val caps=if(model.offline)emptySet() else data.caps
     val choices=if(trip==null)linkedMapOf("trips" to "旅程","map" to "地图","places" to "收藏") else linkedMapOf("plan" to "行程","map" to "地图",
@@ -192,6 +204,7 @@ class LifeTravelActivity:ComponentActivity(){
         }
         when(tab){
             "trips"->{
+                if (bags) item { TravelHeading("选择旅程查看行李清单") }
                 if(TravelEdit.Trip.cap in caps)item{TravelButton("创建旅程"){form(TravelEdit.Trip)}}
                 val grouped = data.rows("trips").groupBy { row ->
                     val zone = row.travelText("time_zone")?.let { runCatching { java.time.ZoneId.of(it) }.getOrNull() } ?: data.zone
@@ -342,24 +355,8 @@ class LifeTravelActivity:ComponentActivity(){
                 if(edit && TravelEdit.Publish.cap in caps && data.rows("day_plans").isNotEmpty())item{TravelButton("保存计划版本"){form(TravelEdit.Publish)}}
                 for((section,kind)in listOf("plan_versions" to "version","my_runs" to "run"))items(data.rows(section)){r->TravelButton(travelTitle(kind,r)){child(kind,r)}}
             }
-            "bags"->{
-                val list=data.workspace.optJSONObject("checklist")
-                if(edit && TravelEdit.Check.cap in caps)item{TravelButton("添加行李"){form(TravelEdit.Check)}}
-                if(list!=null){
-                    item { BagProgress(list.travelRows("items")) }
-                    if(!model.offline)item{TravelButton("打开行李清单"){child("checklist",list)}}
-                    items(list.travelRows("items"), key = { "bag-" + it.getString("id") }) { row ->
-                        val id = row.getString("id")
-                        val updating = model.inlineItem == id
-                        TravelBagRow(row, edit && TravelEdit.Check.cap in caps && model.inlineItem == null, remove = {
-                            model.startAndSubmit(TravelEdit.Check, travelForm(data, TravelEdit.Check).put("item", id).put("remove", true))
-                        }, pendingState = model.inlineState.takeIf { updating }) { state ->
-                            model.startAndSubmit(TravelEdit.Check, travelForm(data, TravelEdit.Check).put("item", id).put("state", state))
-                        }
-                        if (updating) TravelInlineStatus(model)
-                    }
-                }else item{ShadowEmptyState(Mark.Travel, "暂无行李清单。")}
-            }
+            "bags" -> travelBagList(model, data, edit && TravelEdit.Check.cap in caps,
+                bagFilter, { bagFilter = it }, if (model.offline) null else ({ child("checklist", it) }))
             "diary"->{
                 if(TravelEdit.Diary.cap in caps)item{TravelButton("写旅记"){form(TravelEdit.Diary)}}
                 data.errors["diary"]?.let{item{Text(it)}}

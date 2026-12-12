@@ -9,7 +9,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.DropdownMenu
@@ -25,7 +25,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 internal enum class BrowsePeriod(val title: String) { All("全部日期"), Today("今天"), Week("近七天"), Month("本月") }
-private val browseDomains=mapOf("" to "全部分类","meals" to "饮食","money" to "收支","health" to "健康","travel" to "旅行","library" to "资料")
+internal val browseDomains=mapOf("" to "全部分类","meals" to "饮食","money" to "收支","health" to "健康","travel" to "旅行","library" to "资料")
 
 internal data class LifeBrowseFilter(val facts: Boolean, val domain: String, val period: BrowsePeriod,
     val today: LocalDate = LocalDate.now(), val zone: ZoneId = ZoneId.systemDefault()) {
@@ -40,13 +40,14 @@ internal data class LifeBrowseFilter(val facts: Boolean, val domain: String, val
 
     fun path(term:String,cursor:String?):String {
         require(term.length <= 200)
-        val builder=Uri.parse(if(term.isBlank()) "/api/timeline" else "/api/search").buildUpon()
+        val timeline = term.isBlank() && start == null
+        val builder=(if(timeline) "/api/timeline" else "/api/search").toUri().buildUpon()
             .appendQueryParameter("view",if(facts) "facts" else "events")
             .appendQueryParameter("limit","50")
-        if(domain.isNotEmpty()) builder.appendQueryParameter(if(term.isBlank()) "domains" else "types",domain)
-        if(term.isBlank()) builder.appendQueryParameter("time_zone",zone.id)
+        if(domain.isNotEmpty()) builder.appendQueryParameter(if(timeline) "domains" else "types",domain)
+        if(timeline) builder.appendQueryParameter("time_zone",zone.id)
         else {
-            builder.appendQueryParameter("q",term)
+            if (term.isNotBlank()) builder.appendQueryParameter("q",term)
             start?.let { builder.appendQueryParameter("from_on",it.toString()).appendQueryParameter("to_on_exclusive",end.toString()) }
         }
         cursor?.let { builder.appendQueryParameter("cursor",it) }
@@ -92,7 +93,7 @@ internal data class LifeBrowseFilter(val facts: Boolean, val domain: String, val
     }
 }
 
-@Composable private fun BrowseMenu(label: String, options: List<String>, active: Boolean, select: (Int) -> Unit) {
+@Composable internal fun BrowseMenu(label: String, options: List<String>, active: Boolean, select: (Int) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     androidx.compose.foundation.layout.Box {
         ShadowFilterChip(selected = active, onClick = { expanded = true }, label = {

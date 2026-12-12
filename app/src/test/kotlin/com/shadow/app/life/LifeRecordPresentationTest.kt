@@ -85,7 +85,7 @@ class LifeRecordPresentationTest {
         restorer.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale.floatValue)) {
                 BotTheme { CollectionList(LifeCollection.Library, load = { _,_ -> page },
-                    filteredLibrary = { _,_,_ -> page }) { opened = it.id } }
+                    filtered = { _,_,_ -> page }) { opened = it.id } }
             }
         }
         ui.onNodeWithText("图片").performClick()

@@ -46,7 +46,7 @@ import org.json.JSONObject
         LifeFinanceSection.Prices->{
             line("购买行原名","raw_name");line("行金额","line_amount");line("包装数","pack_count");line("每包数量","pack_size")
             line("规格单位","unit");line("已分摊优惠","discount")
-            r.reviewText("unavailable_reason")?.let{Text(when(it){"unallocated_refund"->"退款尚未分摊到商品行";"missing_spec"->"缺少包装规格";"missing_line_amount"->"缺少单行金额";"free_item"->"免费商品";else->"扣减超过行金额"})}
+            priceBasisLabel(r)?.let { DataCaption("计价方式 · $it") }
             OutlinedButton(onClick={source(DayRecordTarget("money","purchase",r.getString("record_id"),null))}){Text("查看原始购买记录")}
         }
         else->Unit

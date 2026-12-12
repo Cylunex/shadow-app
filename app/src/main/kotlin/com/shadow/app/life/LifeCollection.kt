@@ -7,18 +7,19 @@ internal val libraryTypes = mapOf("image" to ("图片" to "image,photo,screensho
     "link" to ("链接" to "link,web,url"),"note" to ("笔记" to "note"),"ticket" to ("票券" to "ticket,receipt"))
 
 internal data class LedgerFilter(val month: java.time.YearMonth, val currency: String? = null,
-    val category: String? = null, val day: java.time.LocalDate? = null) {
+    val category: String? = null, val day: java.time.LocalDate? = null, val expensesOnly: Boolean = false) {
     init {
-        require((category != null) != (day != null))
+        require((category != null || expensesOnly) != (day != null))
         require(day == null || java.time.YearMonth.from(day) == month)
     }
     val title get() = listOfNotNull(day?.toString() ?: month.toString(),
-        category?.let { it.ifBlank { "未分类" } + "支出" } ?: "收支明细", currency).joinToString(" · ")
+        category?.let { it.ifBlank { "未分类" } + "支出" } ?: if (expensesOnly) "全部支出" else "收支明细", currency).joinToString(" · ")
 
     fun parameters() = buildString {
         append("&period=").append(month)
         currency?.let { append("&currency=").append(Uri.encode(it)) }
-        category?.let { append("&entry_type=expense&category=").append(Uri.encode(it)) }
+        if (expensesOnly || category != null) append("&entry_type=expense")
+        category?.let { append("&category=").append(Uri.encode(it)) }
         day?.let { append("&on=").append(it) }
     }
 }
@@ -32,7 +33,8 @@ internal enum class LifeCollection(val title: String, val domain: String, val de
     Items("我的物品", "items", "位置、保修与持有记录"),
     Plans("生活项目", "plans", "目标、里程碑与行动");
 
-    fun path(query: String, cursor: String?, expensesOnly: Boolean = false, libraryType: String? = null, ledger: LedgerFilter? = null): String {
+    fun path(query: String, cursor: String?, expensesOnly: Boolean = false, libraryType: String? = null, ledger: LedgerFilter? = null,
+        options: RecordOptions = RecordOptions()): String {
         require(!expensesOnly || this == Money)
         require(ledger == null || this == Money && !expensesOnly)
         require(libraryType == null || (this == Library && libraryType in libraryTypes))
@@ -42,10 +44,48 @@ internal enum class LifeCollection(val title: String, val domain: String, val de
             Plans -> "/api/life/projects?limit=50"
             else -> "/api/$domain?limit=50"
         }
-        return base + ledger?.parameters().orEmpty() + (if (expensesOnly) "&entry_type=expense" else "") + (if (query.isNotBlank() && this != Plans) "&q=${Uri.encode(query)}" else "") +
-            (libraryType?.let { "&item_types=" + Uri.encode(libraryTypes.getValue(it).second) }.orEmpty()) + (cursor?.let { "&cursor=${Uri.encode(it)}" } ?: "")
+        return buildString {
+            append(base)
+            append(ledger?.parameters().orEmpty())
+            if (expensesOnly) append("&entry_type=expense")
+            if (query.isNotBlank()) append("&q=").append(Uri.encode(query))
+            when (this@LifeCollection) {
+                Plans -> {
+                    if (options.focus == CollectionFocus.Active) append("&state=active")
+                    options.due.wire?.let { append("&action_due=").append(it) }
+                    if (options.due in setOf(ActionDue.Today, ActionDue.Overdue)) append("&on=").append(options.today)
+                }
+                Items -> {
+                    append("&on=").append(options.today).append("&time_zone=").append(Uri.encode(options.zone.id))
+                    if (options.focus == CollectionFocus.Owned) append("&state=owned")
+                    options.focus.deadline?.let { append("&deadline=").append(it) }
+                }
+                Library -> {
+                    (libraryType ?: options.libraryType)?.let { append("&item_types=").append(Uri.encode(libraryTypes.getValue(it).second)) }
+                    options.reading.wire?.let { append("&reading_status=").append(it) }
+                }
+                else -> Unit
+            }
+            if (cursor != null) {
+                if (this@LifeCollection == Plans || this@LifeCollection == Items)
+                    append("&offset=").append(cursor.toInt().also { require(it in 1..1_000_000) })
+                else append("&cursor=").append(Uri.encode(cursor))
+            }
+        }
     }
 }
+
+internal enum class ActionDue(val title: String, val wire: String?) {
+    All("全部行动", null), Open("未完成", "open"), Today("今天到期", "today"), Overdue("逾期", "overdue"), Undated("未定日期", "undated")
+}
+internal enum class ReadingStatus(val title: String, val wire: String?) {
+    All("全部进度", null), Unread("未读", "unread"), Active("在读", "active"), Completed("已读完", "completed")
+}
+internal data class RecordOptions(
+    val libraryType: String? = null, val focus: CollectionFocus = CollectionFocus.All,
+    val due: ActionDue = ActionDue.All, val reading: ReadingStatus = ReadingStatus.All,
+    val today: java.time.LocalDate = java.time.LocalDate.now(), val zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+)
 
 internal data class CollectionRow(
     val id: String, val title: String, val subtitle: String, val target: DayRecordTarget?, val library: Boolean, val batch: String? = null, val thumbnail:String?=null,
@@ -67,7 +107,7 @@ internal suspend fun readBrowseCollection(
 }
 private fun JSONObject.stringOrNull(key: String) = if (isNull(key)) null else getString(key).trim().takeIf(String::isNotEmpty)
 
-internal fun LifeCollection.page(data: JSONObject, query: String): CollectionPage {
+internal fun LifeCollection.page(data: JSONObject, query: String, cursor: String? = null): CollectionPage {
     val items = data.getJSONArray("items")
     val itemAttention = if (this == LifeCollection.Items) {
         data.optJSONObject("attention")?.reviewRows("items").orEmpty().associateBy { it.getString("item_id") }
@@ -101,7 +141,11 @@ internal fun LifeCollection.page(data: JSONObject, query: String): CollectionPag
                 },
                 preview?.stringOrNull("source"),preview?.stringOrNull("excerpt"))
         }.filterNotNull().distinct().joinToString(" · ")
-        if (this == LifeCollection.Plans && !title.contains(query, true) && !details.contains(query, true)) return@mapNotNull null
+        val hit = if (this == LifeCollection.Plans && query.isNotEmpty()) {
+            (item.reviewRows("actions") + item.reviewRows("milestones")).firstOrNull {
+                it.optString("title").contains(query, true)
+            }?.reviewText("title")
+        } else null
         val date = item.stringOrNull("happened_on") ?: if (this == LifeCollection.Plans) item.stringOrNull("ends_on") else null
         val rawState = item.stringOrNull("ownership_state") ?: item.stringOrNull("state")
         val supporting = summary?.takeUnless { it == date || it == rawState }
@@ -110,7 +154,7 @@ internal fun LifeCollection.page(data: JSONObject, query: String): CollectionPag
             sourceDomain == "money" -> CollectionPreview.Money(
                 item.stringOrNull("currency")?.let { code -> item.stringOrNull("amount")?.let { lifeMoneyText(it, code) } },
                 lifeRecordLabel(item.stringOrNull("entry_type")))
-            this == LifeCollection.Plans -> CollectionPreview.Project(item.stringOrNull("goal"), item.lifeProgress("actions"), item.lifeProgress("milestones"))
+            this == LifeCollection.Plans -> CollectionPreview.Project(item.stringOrNull("goal"), item.lifeProgress("actions"), item.lifeProgress("milestones"), hit)
             this == LifeCollection.Items -> CollectionPreview.Item(item.optJSONArray("location_path")?.let { path ->
                 (0 until path.length()).map { path.getString(it) }.joinToString(" › ").ifBlank { null }
             } ?: item.stringOrNull("location"), item.stringOrNull("return_by"), item.stringOrNull("warranty_ends_on"),
@@ -119,7 +163,9 @@ internal fun LifeCollection.page(data: JSONObject, query: String): CollectionPag
             kind == "library_item" -> {
                 val type = preview?.stringOrNull("item_type")
                 val typeName = libraryTypes.values.find { type in it.second.split(',') }?.first ?: type ?: "资料"
-                CollectionPreview.Library(typeName, preview?.stringOrNull("source"), preview?.stringOrNull("excerpt"))
+                val reading = preview?.optJSONObject("reading_state")
+                CollectionPreview.Library(typeName, preview?.stringOrNull("source"), preview?.stringOrNull("excerpt"),
+                    reading?.reviewText("state"), reading?.optDouble("progress")?.takeIf { it in 0.0..1.0 }?.toFloat())
             }
             else -> CollectionPreview.Event(sourceDomain)
         }
@@ -128,19 +174,26 @@ internal fun LifeCollection.page(data: JSONObject, query: String): CollectionPag
             preview?.stringOrNull("image_version_id")?.takeIf { it.matches(Regex("[a-z][a-z0-9_]{7,127}")) },
             previewData, date, lifeRecordLabel(rawState), kindLabel, supporting, "$sourceDomain/$kind/$id", rawState)
     }
-    val next = data.stringOrNull("next_cursor")
+    val offset = cursor?.toIntOrNull() ?: 0
+    val next = when (this) {
+        LifeCollection.Plans -> if (data.isNull("next_offset")) null else data.getInt("next_offset")
+            .also { check(it > offset && items.length() > 0) }.toString()
+        LifeCollection.Items -> if (data.optBoolean("truncated")) (offset + items.length()).also { check(it > offset) }.toString() else null
+        else -> data.stringOrNull("next_cursor")
+    }
     require(next == null || next.length <= 1000)
-    return CollectionPage(rows, next, data.optBoolean("truncated") || this == LifeCollection.Plans && items.length() == 50)
+    return CollectionPage(rows, next, next == null && data.optBoolean("truncated"))
 }
 
-internal enum class CollectionFocus(val title: String) {
-    All("全部"), Active("进行中"), Owned("持有中"), Return("退货临期"), Warranty("保修临期");
+internal enum class CollectionFocus(val title: String, val deadline: String? = null) {
+    All("全部"), Active("进行中"), Owned("持有中"), Return("退货临期", "return"), Warranty("保修临期", "warranty"), Past("已过期", "past");
 
     fun includes(row: CollectionRow) = when (this) {
         All -> true
         Active -> row.rawState == "active"
         Owned -> row.rawState == "owned"
         Return -> (row.previewData as? CollectionPreview.Item)?.returnStatus in setOf("today", "soon")
+        Past -> (row.previewData as? CollectionPreview.Item)?.let { it.returnStatus == "past" || it.warrantyStatus == "past" } == true
         Warranty -> (row.previewData as? CollectionPreview.Item)?.warrantyStatus in setOf("today", "soon")
     }
 }

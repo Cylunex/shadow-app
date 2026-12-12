@@ -1,6 +1,11 @@
 package com.shadow.app.life
 
+import com.shadow.app.ShadowDateField
 import com.shadow.app.ShadowTimeField
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import com.shadow.app.ShadowSwitchRow
 
 import com.shadow.app.ShadowTopAppBar
@@ -58,7 +63,7 @@ import kotlinx.coroutines.launch
 internal data class LifeInboxState(
     val session: ProductSession? = null, val items: List<LifeNotice> = emptyList(), val next: String? = null,
     val preferences: InboxPreferences? = null, val preferencePending: InboxPending? = null,
-    val savingRows: Set<String> = emptySet(),
+    val savingRows: Set<String> = emptySet(), val filter: NoticeFilter = NoticeFilter(),
     val busy: Boolean = true, val error: String? = null, val signedOut: Boolean = false, val wrongOwner: Boolean = false,
 )
 
@@ -124,6 +129,14 @@ internal class LifeInboxController(private val store: LifeNoticeStore, private v
         fetch(owner, null)
     }
 
+    fun filter(value: NoticeFilter) {
+        val owner = state.session ?: return
+        if (state.busy || state.savingRows.isNotEmpty() || state.filter == value || !current(owner)) return
+        usedCursors.clear()
+        state = state.copy(filter = value, items = emptyList(), next = null)
+        fetch(owner, null)
+    }
+
     fun more() {
         val owner = state.session ?: return
         val cursor = state.next ?: return
@@ -135,7 +148,7 @@ internal class LifeInboxController(private val store: LifeNoticeStore, private v
         retryAction = null
         job = scope.launch {
             try {
-                val result = store.page(owner, cursor)
+                val result = store.page(owner, cursor, state.filter)
                 if (!current(owner)) return@launch
                 if (cursor != null) usedCursors += cursor
                 val items = if (cursor == null) result.items else state.items + result.items
@@ -152,24 +165,27 @@ internal class LifeInboxController(private val store: LifeNoticeStore, private v
 
     fun retry() { if (!state.busy) retryAction?.invoke() }
 
-    fun update(id: String, action: NoticeAction) {
+    fun update(id: String, action: NoticeAction, until: Instant? = null) {
         val owner = state.session ?: return
         val notice = state.items.find { it.id == id } ?: return
         if (state.busy || id in state.savingRows || notice.receipt == ReadReceipt.Waiting || !current(owner)) return
         if (notice.receipt == ReadReceipt.Failed) {
             if (action != notice.action) return
         } else if ((action == NoticeAction.Read && notice.isRead) || (action == NoticeAction.Unread && !notice.isRead)) return
+        val requested = if (action == NoticeAction.Snooze) until ?: notice.snoozeUntil?.takeIf {
+            notice.receipt == ReadReceipt.Failed && it > Instant.now()
+        } ?: Instant.now().plusSeconds(3600) else null
         state = state.copy(savingRows = state.savingRows + id)
         scope.launch {
             try {
-                val command = store.update(owner, id, action)
+                val command = store.update(owner, id, action, requested)
                 if (current(owner)) state = state.copy(items = state.items.map {
-                    if (it.id == id) it.copy(receipt = ReadReceipt.Waiting, commandId = command, action = action) else it
+                    if (it.id == id) it.copy(receipt = ReadReceipt.Waiting, commandId = command, action = action, snoozeUntil = requested ?: it.snoozeUntil) else it
                 })
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
                 if (current(owner)) state = state.copy(items = state.items.map {
-                    if (it.id == id) it.copy(receipt = ReadReceipt.Failed, action = action) else it
+                    if (it.id == id) it.copy(receipt = ReadReceipt.Failed, action = action, snoozeUntil = requested ?: it.snoozeUntil) else it
                 })
             } finally {
                 if (state.session.matchesInboxOwner(owner)) state = state.copy(savingRows = state.savingRows - id)
@@ -187,7 +203,13 @@ internal class LifeInboxController(private val store: LifeNoticeStore, private v
                     "committed" -> when(row.action) {
                         NoticeAction.Dismiss -> null
                         NoticeAction.Read, NoticeAction.Unread -> row.copy(isRead = row.action == NoticeAction.Read, receipt = null, commandId = null)
-                        NoticeAction.Snooze -> row.copy(snoozed = true, receipt = null, commandId = null)
+                            .takeIf { state.filter.acceptsRead(it.isRead) }
+                        NoticeAction.Snooze -> {
+                            val local = row.snoozeUntil?.atZone(ZoneId.systemDefault())
+                            row.copy(snoozed = true, receipt = null, commandId = null,
+                                scheduled = local?.format(inboxTime) ?: row.scheduled, day = local?.toLocalDate() ?: row.day)
+                                .takeUnless { state.filter.timing == NoticeTiming.Due }
+                        }
                     }
                     "failed", "blocked" -> row.copy(receipt = ReadReceipt.Failed)
                     null -> row.copy(receipt = null, commandId = null)
@@ -310,7 +332,8 @@ class LifeInboxActivity : ComponentActivity() {
     val accountId = account?.accountId ?: lastAccountId
     val subjectId = account?.subjectId ?: lastSubjectId
     var showSettings by rememberSaveable(accountId, subjectId) { mutableStateOf(false) }
-    var unreadOnly by rememberSaveable(accountId, subjectId) { mutableStateOf(false) }
+    val settingsDraft = key(accountId, subjectId) { rememberSaveableStateHolder() }
+    val filter = state.filter
     var syncOnly by rememberSaveable(accountId, subjectId) { mutableStateOf(false) }
     if (account != null) {
         SideEffect { lastAccountId = account.accountId; lastSubjectId = account.subjectId }
@@ -341,35 +364,37 @@ class LifeInboxActivity : ComponentActivity() {
             } }
             val preferences = state.preferences
             if (showSettings && preferences != null) {
-                item { InboxSettings(preferences, state.preferencePending, state.busy, deviceEnabled, onPermission, inbox::savePreferences) }
+                item { settingsDraft.SaveableStateProvider("quiet") {
+                    InboxSettings(preferences, state.preferencePending, state.busy, deviceEnabled, onPermission, inbox::savePreferences)
+                } }
             } else {
-                if (state.items.isNotEmpty() || unreadOnly || syncOnly) item {
-                    val unread = state.items.count { !it.isRead }
+                if (account != null) item {
                     val syncing = state.items.count { it.receipt != null }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ShadowFilterChip(!unreadOnly && !syncOnly, { unreadOnly = false; syncOnly = false }, { Text("全部提醒") })
-                        ShadowFilterChip(unreadOnly, { unreadOnly = true; syncOnly = false }, { Text("未读 · $unread") })
-                        if (syncing > 0 || syncOnly) ShadowFilterChip(syncOnly, { syncOnly = true; unreadOnly = false }, { Text("待同步 · $syncing") })
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (option in NoticeRead.entries) ShadowFilterChip(!syncOnly && filter.read == option, {
+                            syncOnly = false
+                            inbox.filter(filter.copy(read = option))
+                        }, { Text(option.label) }, enabled = !state.busy && state.savingRows.isEmpty())
+                        BrowseMenu(filter.timing.label, NoticeTiming.entries.map { it.label }, filter.timing != NoticeTiming.All) {
+                            syncOnly = false
+                            inbox.filter(filter.copy(timing = NoticeTiming.entries[it]))
+                        }
+                        if (syncing > 0 || syncOnly) ShadowFilterChip(syncOnly, { syncOnly = !syncOnly }, { Text("待同步 · $syncing") })
                     }
                 }
-                val noticesToShow = when {
-                    syncOnly -> state.items.filter { it.receipt != null }
-                    unreadOnly -> state.items.filterNot { it.isRead }
-                    else -> state.items
-                }
+                val noticesToShow = if (syncOnly) state.items.filter { it.receipt != null } else state.items
                 if (state.session != null && !state.busy && state.error == null && noticesToShow.isEmpty()) item {
                     ShadowEmptyState(Mark.Life, when {
                         syncOnly -> "已载入的提醒没有待同步操作。"
-                        unreadOnly -> "已载入的提醒都已读。"
+                        filter != NoticeFilter() -> "没有符合筛选条件的提醒。"
                         else -> "还没有生活提醒。"
                     })
                 }
                 for ((day, notices) in noticesToShow.groupBy { it.day }) {
                     if (day != null) item(key = "day-$day") { LifeSectionTitle(day.toString()) }
                     items(notices, key = { it.id }) { item ->
-                        InboxNoticeCard(item, state.busy, item.id in state.savingRows, { inbox.openTarget(item, onTarget) }) { action ->
-                            inbox.update(item.id, action)
-                        }
+                        InboxNoticeCard(item, state.busy, item.id in state.savingRows, { inbox.openTarget(item, onTarget) },
+                            { inbox.update(item.id, it) }, { inbox.update(item.id, NoticeAction.Snooze, it) })
                     }
                 }
                 if (state.next != null && state.error == null) item {
@@ -386,7 +411,7 @@ class LifeInboxActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun InboxNoticeCard(item: LifeNotice, busy: Boolean, saving: Boolean, open: () -> Unit, update: (NoticeAction) -> Unit) {
+@Composable private fun InboxNoticeCard(item: LifeNotice, busy: Boolean, saving: Boolean, open: () -> Unit, update: (NoticeAction) -> Unit, snooze: (Instant) -> Unit) {
     val scope = rememberCoroutineScope()
     val swipe = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled) { distance -> distance * .45f } }
     val canUpdate = !busy && !saving && item.receipt == null
@@ -440,9 +465,15 @@ class LifeInboxActivity : ComponentActivity() {
                 }
                 if (hasMenu) {
                     var menu by remember { mutableStateOf(false) }
+                    var choosing by rememberSaveable(item.id) { mutableStateOf(false) }
+                    if (choosing && canUpdate) SnoozeTimeDialog({ choosing = false }) { time ->
+                        choosing = false
+                        snooze(time)
+                    }
                     Box(Modifier.align(Alignment.TopEnd)) {
                         IconButton(onClick = { menu = true }, enabled = canUpdate) { Icon(Icons.Outlined.MoreVert, "更多提醒操作") }
                         DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("指定提醒时间") }, onClick = { menu = false; choosing = true })
                             for (command in commands) DropdownMenuItem(text = { Text(command.label) }, onClick = {
                                 menu = false
                                 update(command)
@@ -463,6 +494,23 @@ class LifeInboxActivity : ComponentActivity() {
             }
         }
     }
+}
+
+@Composable private fun SnoozeTimeDialog(dismiss: () -> Unit, save: (Instant) -> Unit) {
+    val zone = ZoneId.systemDefault()
+    var day by rememberSaveable { mutableStateOf(LocalDate.now(zone).plusDays(1).toString()) }
+    var time by rememberSaveable { mutableStateOf("09:00") }
+    val until = noticeTime(day, time, zone, Instant.now())
+    AlertDialog(onDismissRequest = dismiss, title = { Text("指定提醒时间") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ShadowDateField(day, "日期", clearable = false) { day = it }
+            ShadowTimeField(time, "时间", clearable = false) { time = it }
+            if (until == null) Text("请选择未来的有效时间。", color = MaterialTheme.colorScheme.error)
+            else DataCaption("本地时间 · ${zone.id}")
+        }
+    }, confirmButton = {
+        TextButton(onClick = { noticeTime(day, time, zone, Instant.now())?.let(save) }, enabled = until != null) { Text("推迟提醒") }
+    }, dismissButton = { TextButton(onClick = dismiss) { Text("取消") } })
 }
 
 @Composable private fun InboxSettings(value: InboxPreferences, pending: InboxPending?, busy: Boolean,

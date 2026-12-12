@@ -98,7 +98,11 @@ class LifeFinanceActivity:ComponentActivity(){
                                         launch(LifeCollectionsActivity.ledgerIntent(this@LifeFinanceActivity, current, filter))
                                     },{section,id,parent->
                                         launch(intent(this@LifeFinanceActivity,current,section,id,model.period.atDay(1)).putExtra("parent",parent))
-                                    },{ target->launch(LifeDayDetailActivity.intent(this@LifeFinanceActivity,current,target)) })
+                                    },{ target->launch(LifeDayDetailActivity.intent(this@LifeFinanceActivity,current,target)) },
+                                    compare = { product ->
+                                        launch(intent(this@LifeFinanceActivity, current, LifeFinanceSection.Prices)
+                                            .putExtra("query", product).putExtra("exactProduct", true))
+                                    })
                                     val kind=model.section.kind;val id=model.id
                                     if(kind!=null&&id!=null)LifeRecordDiscussion(this@LifeFinanceActivity,current,ResourceRef("life.$kind",id))
                                 }
@@ -148,7 +152,7 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun FinanceContent(model:FinanceModel,p:FinancePage,ledger:(LedgerFilter)->Unit,open:(LifeFinanceSection,String?,String?)->Unit,source:(DayRecordTarget)->Unit){
+@Composable private fun FinanceContent(model:FinanceModel,p:FinancePage,ledger:(LedgerFilter)->Unit,open:(LifeFinanceSection,String?,String?)->Unit,source:(DayRecordTarget)->Unit,compare:(String)->Unit){
     val s=model.section;val id=model.id;val mode=financeMode(s)
     if(s==LifeFinanceSection.Foreign){ForeignRecords(model,p,{open(s,it,null)},source);return}
     if(s==LifeFinanceSection.Overview){
@@ -182,7 +186,7 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
     if(s in listOf(LifeFinanceSection.Cards,LifeFinanceSection.Prices,LifeFinanceSection.Stats) && id==null){
         var filter by rememberSaveable(model.query){mutableStateOf(model.query)}
         val hint = when (s) {
-            LifeFinanceSection.Prices -> "搜索商品"
+            LifeFinanceSection.Prices -> "搜索商品或原单名称"
             LifeFinanceSection.Stats -> "按商户查看订单"
             else -> "搜索次卡"
         }
@@ -207,13 +211,22 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
             }
             DataCaption("按支出原额计算已用预算，退款不冲减。")
         } else if (p.rows.isNotEmpty()) add?.invoke()
-        if(s==LifeFinanceSection.Recurring)OutlinedButton(onClick={open(LifeFinanceSection.Occurrences,null,null)}){Text("查看本月期次")}
-        if(s==LifeFinanceSection.Prices)p.body.optJSONObject("coverage")?.let{Text("可比 ${it.getInt("comparable")} / ${it.getInt("total")} 行，仅比较同币种、同基准单位的单价。")}
+        if (s == LifeFinanceSection.Recurring) {
+            val month = model.period
+            RecurringSuggestions(month, { model.recurringSuggestions(month) }, source) {
+                model.start(FinanceEdit.Recurring, suggestion = it)
+            }
+            OutlinedButton(onClick={open(LifeFinanceSection.Occurrences,null,null)}){Text("查看本月期次")}
+        }
+        if (s == LifeFinanceSection.Prices) {
+            if (model.exactProduct) PurchaseComparisons(p.body, model.query, source)
+            p.body.optJSONObject("coverage")?.let { PriceCoverage(it) }
+        }
         if (s == LifeFinanceSection.Prices) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             com.shadow.app.ShadowFilterChip(!model.comparableOnly, { model.showComparable(false) }, { Text("全部") })
             com.shadow.app.ShadowFilterChip(model.comparableOnly, { model.showComparable(true) }, { Text("只看可比") })
         }
-        FinanceRecordList(s,p) { open(s,it,null) }
+        FinanceRecordList(s,p,compare.takeUnless { model.exactProduct }) { open(s,it,null) }
         if (p.rows.isEmpty()) ShadowEmptyState(Mark.Money,
             if (s == LifeFinanceSection.Budgets) "本月还没有预算。" else "没有匹配的记录。", add)
         if(p.truncated)Text("本月列表达到服务数量上限。")
@@ -221,6 +234,10 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
         val row=p.rows.single()
         FinanceRecordValue(s,row)
         FinanceDetail(model,row,open,source)
+        if (s == LifeFinanceSection.Prices) Button(onClick = { compare(row.getString("product")) }) { Text("比较同款") }
+        if (s == LifeFinanceSection.Budgets) Button(onClick = {
+            ledger(LedgerFilter(model.period, row.getString("currency"), row.reviewText("category"), expensesOnly = true))
+        }) { Text("查看预算支出") }
         if(mode!=null && (mode != FinanceEdit.Budget || writableBudget(row))) OutlinedButton(onClick={model.start(mode,row)}){Text(if(mode==FinanceEdit.Occurrence)"更新期次状态" else if(mode==FinanceEdit.Spec)"填写包装与计价规格" else "编辑资料")}
     }
     p.next?.let{OutlinedButton(onClick={model.more(it,p.nextDay)}){Text("下一页")}}

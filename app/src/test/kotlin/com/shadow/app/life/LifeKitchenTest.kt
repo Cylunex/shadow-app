@@ -38,6 +38,28 @@ class LifeKitchenTest {
     private val listId = "shopping_list_week"
     private val itemId = "shopping_item_egg"
 
+    @Test fun shoppingAvailabilityKeepsMissingUnknownAndAlreadyDeductedQuantitiesDistinct() {
+        val row = JSONObject("""{"name":"番茄","state":"needed","quantity":"2","unit":"个"}""")
+        val list = JSONObject()
+        assertEquals("原清单未注明是否扣过库存", shoppingStockLabel(list,row))
+        list.put("required_on",date)
+        assertEquals("库存未知",shoppingStockLabel(list,row))
+        val check = JSONObject().put("available","1.0000").put("missing","1")
+        row.put("stock_check",check)
+        assertEquals("可用 1 个 · 缺口 1 个",shoppingStockLabel(list,row))
+        check.put("available","3").put("missing","0.00")
+        assertEquals("可用 3 个 · 库存足够",shoppingStockLabel(list,row))
+        list.remove("required_on")
+        list.put("shortfall_on",date)
+        assertEquals("已按 $date 扣除库存",shoppingStockLabel(list,row))
+        row.put("quantity",JSONObject.NULL)
+        assertEquals("待核对采购量",shoppingStockLabel(list,row))
+        row.put("state","bought")
+        assertNull(shoppingStockLabel(list,row))
+        assertEquals("100",android.net.Uri.parse(stockBatchPath(java.time.LocalDate.parse(date),zone,100))
+            .getQueryParameter("stock_offset"))
+    }
+
     @Test fun planToShoppingAndLotEditsPreserveExactRecipeRevisionAndOriginalStockFields() {
         val entries = listOf(KitchenEntry(date,"lunch","番茄汤","2","recipe_tomato",7),KitchenEntry("2026-12-01","dinner","面条","1"))
         val plan = KitchenDraft(KitchenAction.Plan,mapOf("title" to "两日餐单"),entries)

@@ -11,6 +11,23 @@ import java.util.concurrent.TimeUnit
 
 /** Exercises Kotlin DTOs against the actual Losna Product/Store/Conversation services. */
 class LosnaIntegrationTest {
+    @Test fun agendaReadsTodaysReminderThroughRealProductHttp() = runBlocking {
+        val process = ProcessBuilder("node", System.getProperty("fixtureScript"), System.getProperty("losnaRepo"), "", "agenda")
+            .redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        try {
+            val api = HttpProductApi.fixture(process.inputStream.bufferedReader().readLine().toHttpUrl())
+            assertTrue("agenda" in api.handshake().capabilities)
+            val today = api.agenda("losna")
+            assertEquals("2026-12-12", today.date.toString())
+            assertEquals("合成出行提醒", today.items.single().title)
+            assertEquals("23:35", today.items.single().time)
+            assertEquals(AgendaKind.Reminder, today.items.single().kind)
+        } finally {
+            process.outputStream.close()
+            if (!process.waitFor(10, TimeUnit.SECONDS)) process.destroyForcibly()
+        }
+    }
+
     @Test fun realMobileDeviceGrantPlaybackTakeoverAndRevocation() = runBlocking<Unit> {
         val process = ProcessBuilder("node", System.getProperty("fixtureScript"), System.getProperty("losnaRepo"), "", "mobile").redirectError(ProcessBuilder.Redirect.INHERIT).start()
         try {

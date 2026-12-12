@@ -120,7 +120,7 @@ internal data class OverviewRow(
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun LocalLifeOverview(query: String, vm: BotViewModel, state: ScreenState, day: LocalDate = LocalDate.now(), refresh: Boolean = true, revision: Int = 0, fallback: @Composable () -> Unit) {
+@Composable internal fun LocalLifeOverview(query: String, vm: BotViewModel, state: ScreenState, day: LocalDate = LocalDate.now(), refresh: Boolean = true, revision: Int = 0, searchFilter: LifeBrowseFilter? = null, fallback: @Composable () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as? ShadowApp
     if (app == null) { fallback(); return }
@@ -128,7 +128,7 @@ internal data class OverviewRow(
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     fun open(intent: android.content.Intent) {
-        if (query.isNotEmpty()) {
+        if (searchFilter != null) {
             focus.clearFocus()
             keyboard?.hide()
         }
@@ -155,18 +155,18 @@ internal data class OverviewRow(
         else if (checked) fallback()
         return
     }
-    val identity = libraryOwnerKey(current, current.apiBase)
+    val identity = libraryOwnerKey(current, current.apiBase) to searchFilter
     var cachedAt by remember(query, identity) { mutableStateOf<Long?>(null) }
     var hasMore by remember(query, identity) { mutableStateOf(false) }
     var recentDay by remember(day, identity) { mutableStateOf(day) }
-    val emptyLabel = if (query.isEmpty()) "近三天暂无生活记录" else "没有找到生活记录"
+    val emptyLabel = if (searchFilter == null) "近三天暂无生活记录" else "没有找到生活记录"
     SourceRows(query, identity to day, "生活", emptyLabel,
         status = {
-            if (query.isEmpty() && recentDay != day) DataCaption(recentDay.toString())
+            if (searchFilter == null && recentDay != day) DataCaption(recentDay.toString())
             LifeOfflineLabel(cachedAt)
         }, refresh = refresh, revision = revision, empty = {
             Text(emptyLabel)
-            if (query.isEmpty() && cachedAt == null) {
+            if (searchFilter == null && cachedAt == null) {
                 val entries = listOf(
                     "记一餐" to { LifeMealItemsActivity.intent(context, current.accountId, current.subjectId, current.generation, day) },
                     "记一笔" to { LifeMoneyEntryActivity.intent(context, current, day) },
@@ -177,12 +177,12 @@ internal data class OverviewRow(
                 }
             }
         }, more = {
-            if (query.isEmpty()) TextButton(onClick = {
+            if (searchFilter == null) TextButton(onClick = {
                 open(android.content.Intent(context, LifeWorkspaceActivity::class.java).setAction(LifeWorkspaceActivity.TIMELINE)
                     .putExtra(LifeWorkspaceActivity.DATE, recentDay.toString()))
             }) { Text("查看全部生活记录") }
             else if (hasMore) TextButton(onClick = {
-                open(LifeCollectionsActivity.searchIntent(context, current, query))
+                open(LifeCollectionsActivity.searchIntent(context, current, query, searchFilter))
             }) { Text("查看全部生活结果") }
         }, render = { row: CollectionRow ->
             CollectionRecord(row, preview = null, searchQuery = query, open = {
@@ -192,7 +192,7 @@ internal data class OverviewRow(
             })
         }) {
         var next: String? = null
-        val rows = if (query.isEmpty()) {
+        val rows = if (searchFilter == null) {
             val zone = ZoneId.systemDefault()
             var entries = emptyList<CollectionRow>()
             recentDay = day
@@ -214,7 +214,7 @@ internal data class OverviewRow(
             }
             entries
         } else {
-            val search = LifeCollection.Search
+            val search = searchFilter
             val snapshot = readLifeBrowseJson(app, current, search.path(query, null))
             cachedAt = snapshot.cachedAt
             val page = search.page(snapshot.value, query)
@@ -304,23 +304,48 @@ internal data class OverviewRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun OverviewSearchScreen(state: ScreenState, vm: BotViewModel) {
     var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val query = input.trim()
     val launcher = moduleLauncher(state, vm) {}
-    val stateOfList = key(query) { androidx.compose.foundation.lazy.rememberLazyListState() }
+    var period by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(BrowsePeriod.All) }
+    var domain by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    val filter = LifeBrowseFilter(true, domain, period)
+    val narrowed = period != BrowsePeriod.All || domain.isNotEmpty()
+    val stateOfList = key(query, filter) { androidx.compose.foundation.lazy.rememberLazyListState() }
     Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp)) {
         ShadowSearchBar(input, { input = it.take(120) }, "搜索记录或事项", autofocus = input.isEmpty())
         androidx.compose.foundation.lazy.LazyColumn(state = stateOfList,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (query.isEmpty()) item {
-                ShadowEmptyState(Mark.Overview, "搜索功能、模块、本地笔记、生活记录、投资和助手事项。")
-            } else {
-                item { FunctionResults(query, launcher, vm::navigate) }
+            if (query.isNotEmpty() && !narrowed) item { FunctionResults(query, launcher, vm::navigate) }
+            item {
+                ShadowCard(padding = 16.dp) {
+                    Text(if (query.isBlank() && !narrowed) "按日期和分类查找" else "生活记录", style = MaterialTheme.typography.titleLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        BrowseMenu(browseDomains.getValue(domain), browseDomains.values.toList(), domain.isNotEmpty()) {
+                            domain = browseDomains.keys.elementAt(it)
+                        }
+                        BrowseMenu(period.title, BrowsePeriod.entries.map { it.title }, period != BrowsePeriod.All) {
+                            period = BrowsePeriod.entries[it]
+                        }
+                        if (narrowed) TextButton(onClick = { period = BrowsePeriod.All; domain = "" }) { Text("重置") }
+                    }
+                    if (query.isNotEmpty() || narrowed) LocalLifeOverview(query, vm, state, refresh = false, searchFilter = filter) {
+                        DataCaption("连接生活账号后可搜索")
+                    } else ShadowRow(Mark.Calendar, "记录月历", "按日期浏览，回看往年同日", open = { launcher.open("calendar") })
+                }
+            }
+            if (query.isEmpty() && !narrowed) item {
+                ShadowCard(padding = 16.dp) {
+                    Text("常用查找", style = MaterialTheme.typography.titleLarge)
+                    for (id in listOf("finance/Prices", "invest/settlement", "agenda")) FeatureRow(launcher, launcher.features.getValue(id), showModule = true)
+                }
+                DataCaption("输入关键词查找功能、笔记、生活记录、持仓、成交和助手事项。")
+            }
+            if (query.isNotEmpty() && !narrowed) {
                 item { LocalLibraryOverview(query, vm) }
-                item { ShadowCard { Text("生活记录", style = MaterialTheme.typography.titleLarge)
-                    LocalLifeOverview(query, vm, state, refresh = false) { DataCaption("连接生活账号后可搜索") } } }
                 if (FoliantClient.configured) item { ShadowCard { Text("持仓与成交", style = MaterialTheme.typography.titleLarge)
                     InvestmentOverview(query, vm, refresh = false) } }
                 val bot = state.bot

@@ -205,6 +205,10 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
                 }
             }
         }
+        if (module == ShadowModule.Assistant && top && connected && roles.isNotEmpty() && "agenda" in state.bot.capabilities)
+            item("agenda") { AgendaPreview(state, vm) { launcher.open("agenda") } }
+        if (module == ShadowModule.Investment && tab.keys.contains("invest/settlement") && FoliantClient.configured)
+            item("research") { FoliantResearchPreview { launcher.open("invest/$it") } }
         if (module == ShadowModule.Assistant && top && connected && roles.isNotEmpty() && "workBrowse" in state.bot.capabilities)
             item("works") {
                 ShadowCard {
@@ -219,6 +223,9 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
             }
         }
         if (app != null && owner != null) {
+            if (module == ShadowModule.Daily && top && resumed) item("upcoming") {
+                LifeUpcoming(app, owner, day, launch, preview = { launcher.open("upcoming") })
+            }
             if (module == ShadowModule.Food && top) item("meals") {
                 ModuleMeals(app, owner, day, resumed, retry, { retry++ }) { meal ->
                     launch(LifeWorkspaceActivity.mealIntent(context, day, meal.id, owner))

@@ -83,6 +83,15 @@ class MainActivity : ComponentActivity() {
             catch (_: RuntimeException) { model.cancelLifeLaunch() }
         }
     }
+    internal var searchShortcut: (() -> Unit)? = null
+
+    override fun onKeyShortcut(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_K && (event.isCtrlPressed || event.isMetaPressed)) {
+            searchShortcut?.let { if (event.repeatCount == 0) it(); return true }
+        }
+        return super.onKeyShortcut(keyCode, event)
+    }
+
     private var pendingCollection by mutableStateOf<String?>(null)
     private fun receiveShare(incoming: Intent?) {
         if (incoming == null) return
@@ -162,6 +171,17 @@ class MainActivity : ComponentActivity() {
 @Composable private fun WorkspaceScreen(state: ScreenState, vm: BotViewModel) {
     val overviewPages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val projectBrowser = rememberProjectBrowseMemory(state)
+    val activity = androidx.activity.compose.LocalActivity.current as? MainActivity
+    val startSearch: () -> Unit = {
+        overviewPages.removeState("search-" + vm.overviewSessionKey)
+        vm.navigate(Destination.OverviewSearch)
+    }
+    if (activity != null && (state.destination == Destination.Ecosystem || state.destination is Destination.Module)) {
+        DisposableEffect(activity, vm, overviewPages) {
+            activity.searchShortcut = startSearch
+            onDispose { activity.searchShortcut = null }
+        }
+    }
     val chatListState = remember(state.baseUrl, state.bot.selected, state.bot.projectDirectory?.connectionId) { LazyListState() }
     val searchListState = rememberLazyListState()
     val workListState = rememberLazyListState()
@@ -186,7 +206,8 @@ class MainActivity : ComponentActivity() {
         Destination.WorkDetail -> state.workOrigin
         Destination.ArtifactPreview -> state.artifactOrigin
         Destination.Search, Destination.AttachmentPreview -> Destination.Chat
-        Destination.Progress, Destination.Persona, Destination.Memories, Destination.Commitments, Destination.Browser, Destination.Growth -> state.toolOrigin
+        Destination.Commitments -> if (state.agendaCommitmentId != null) Destination.Agenda else state.toolOrigin
+        Destination.Agenda, Destination.Progress, Destination.Persona, Destination.Memories, Destination.Browser, Destination.Growth -> state.toolOrigin
         else -> Destination.Conversations
     }
     var memoryDraftDirty by remember(state.bot.memoryBrowser.detail?.item?.id) { mutableStateOf(false) }
@@ -260,6 +281,7 @@ class MainActivity : ComponentActivity() {
             Destination.MessageContext -> "消息前后文"
             Destination.Settings -> "连接设置"
             Destination.CreateRole -> "新的伙伴"
+            Destination.Agenda -> "今日安排"
             Destination.Progress -> "事项与成果"
             Destination.WorkDetail -> "事项详情"
             Destination.ArtifactPreview -> "成果预览"
@@ -290,6 +312,9 @@ class MainActivity : ComponentActivity() {
                 when (state.destination) {
                     Destination.WorkDetail -> ShadowRefreshButton("刷新事项", canRead, vm::reloadWorkDetail)
                     Destination.ArtifactPreview -> ShadowRefreshButton("刷新成果", canRead, vm::reloadWorkDetail)
+                    Destination.Agenda -> if ("agenda" in state.bot.capabilities) {
+                        ShadowRefreshButton("刷新今日安排", canRead, vm::refreshAgenda)
+                    }
                     Destination.Progress -> if ("workBrowse" in state.bot.capabilities) {
                         ShadowRefreshButton("刷新事项", canRead && !state.bot.workBrowser.loading, vm::reloadWorks)
                     }
@@ -323,15 +348,11 @@ class MainActivity : ComponentActivity() {
             NoticeBanner(error, state.bot.needsLogin, retry, vm::dismissNotice)
             ShadowPageTransition(state.destination, direction, Modifier.weight(1f).fillMaxWidth(), frameScope) {
                 when (val destination = state.destination) {
-                    Destination.Ecosystem -> overviewPages.SaveableStateProvider("overview-" + vm.overviewSessionKey) { EcosystemScreen(state, vm, projectBrowser) {
-                        overviewPages.removeState("search-" + vm.overviewSessionKey)
-                        vm.navigate(Destination.OverviewSearch)
-                    } }
+                    Destination.Ecosystem -> overviewPages.SaveableStateProvider("overview-" + vm.overviewSessionKey) {
+                        EcosystemScreen(state, vm, projectBrowser, startSearch)
+                    }
                     is Destination.Module -> overviewPages.SaveableStateProvider("module-" + destination.module.name + "-" + vm.overviewSessionKey) {
-                        ShadowModuleScreen(destination.module, state, vm) {
-                            overviewPages.removeState("search-" + vm.overviewSessionKey)
-                            vm.navigate(Destination.OverviewSearch)
-                        }
+                        ShadowModuleScreen(destination.module, state, vm, startSearch)
                     }
                     Destination.Profile -> overviewPages.SaveableStateProvider("profile") { ProfileScreen(state, vm) }
                     Destination.OverviewSearch -> overviewPages.SaveableStateProvider("search-" + vm.overviewSessionKey) { OverviewSearchScreen(state, vm) }
@@ -351,6 +372,7 @@ class MainActivity : ComponentActivity() {
                     Destination.Chat -> key(state.bot.selected) { Chat(state, vm, chatListState) }
                     Destination.Settings -> Settings(state, vm)
                     Destination.CreateRole -> CreateRole(state, vm)
+                    Destination.Agenda -> AgendaScreen(state, vm)
                     Destination.Progress -> Progress(state.bot, vm, workListState, connecting = state.connecting)
                     Destination.WorkDetail -> WorkDetailScreen(state, vm)
                     Destination.ArtifactPreview -> ArtifactScreen(state)
@@ -404,6 +426,7 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
         ),
         listOf(
             ChatTool(Mark.Library, "共享记忆", "memories" in capabilities) { vm.navigate(Destination.Memories) },
+            ChatTool(Mark.Calendar, "今日安排", "agenda" in capabilities) { vm.navigate(Destination.Agenda) },
             ChatTool(Mark.Calendar, "持续事项", "commitments" in capabilities) { vm.navigate(Destination.Commitments) },
             ChatTool(Mark.Document, "成长手记", "growth" in capabilities) { vm.navigate(Destination.Growth) },
         ),
@@ -472,7 +495,7 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
         } }
         item { ShadowCard { Text("账号与服务", style = MaterialTheme.typography.titleLarge); AccountSources(state, vm) } }
         item { ShadowCard { ShadowRow(Mark.Library, "资料库", "笔记、收藏与站点", open = { vm.navigate(Destination.Library) }) } }
-        item { ShadowCard { AppearanceSettings(); ModuleAccentSettings(9) } }
+        item { ShadowCard { HomeNameSetting(); ShadowRowDivider(); AppearanceSettings(); ModuleAccentSettings(9) } }
         item { ProfileNotifications(state) }
         item { com.shadow.app.life.DataCaption("Shadow  ·  " + androidx.compose.ui.platform.LocalContext.current.let { context ->
             context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()

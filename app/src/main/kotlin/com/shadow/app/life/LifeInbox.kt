@@ -14,6 +14,7 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
@@ -62,26 +63,52 @@ internal data class InboxPreferences(val enabled: Boolean, val start: String?, v
     }
 }
 
+internal enum class NoticeRead(val label: String, val wire: String?) {
+    All("全部提醒", null), Unread("未读", "unread"), Read("已读", "read")
+}
+internal enum class NoticeTiming(val label: String, val wire: String?) {
+    All("全部时间", null), Due("已到时间", "due"), Later("稍后提醒", "later")
+}
+internal data class NoticeFilter(val read: NoticeRead = NoticeRead.All, val timing: NoticeTiming = NoticeTiming.All) {
+    fun path(cursor: String?) = buildString {
+        append("/api/notifications?limit=20")
+        read.wire?.let { append("&read_state=").append(it) }
+        timing.wire?.let { append("&timing=").append(it) }
+        cursor?.let { append("&cursor=").append(Uri.encode(it)) }
+    }
+    fun acceptsRead(isRead: Boolean) = read == NoticeRead.All || (read == NoticeRead.Read) == isRead
+}
+
+internal fun noticeTime(day: String, time: String, zone: ZoneId, now: Instant): Instant? = runCatching {
+    val local = LocalDate.parse(day).atTime(LocalTime.parse(time))
+    val zoned = local.atZone(zone)
+    require(zoned.toLocalDateTime() == local)
+    zoned.toInstant().takeIf { it > now }
+}.getOrNull()
+
 internal data class InboxPending(val id: String, val receipt: ReadReceipt, val input: JSONObject)
 internal data class LifeNotice(
     val id: String, val title: String, val body: String, val scheduled: String,
     val isRead: Boolean, val target: NoticeDestination?, val receipt: ReadReceipt? = null, val commandId: String? = null,
     val action: NoticeAction = NoticeAction.Read, val snoozed: Boolean = false, val day: LocalDate? = null,
+    val snoozeUntil: Instant? = null,
 )
 internal data class LifeNoticePage(val items: List<LifeNotice>, val next: String?,
     val preferences: InboxPreferences? = null, val preferencePending: InboxPending? = null)
 
-private val inboxTime = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm")
+internal val inboxTime = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm")
 internal fun lifeNoticePage(json: JSONObject): LifeNoticePage {
     val items = json.getJSONArray("items")
     val rows = (0 until items.length()).map { index ->
         val row = items.getJSONObject(index)
         val target = noticeDestination(row.optJSONObject("target"))
-        val time = row.getString("scheduled_at")
+        val snoozed = row.optString("state") == "snoozed" || row.optString("delivery_state") == "snoozed"
+        val until = if (snoozed) row.reviewText("snoozed_until")?.let(Instant::parse) else null
+        val time = until?.toString() ?: row.getString("scheduled_at")
         val local = runCatching { Instant.parse(time).atZone(ZoneId.systemDefault()) }.getOrNull()
         val displayTime = local?.format(inboxTime) ?: time
         LifeNotice(row.getString("id"), row.getString("title"), row.getString("body"), displayTime,
-            row.getString("read_state") == "read", target, snoozed = row.optString("delivery_state") == "snoozed", day = local?.toLocalDate())
+            row.getString("read_state") == "read", target, snoozed = snoozed, day = local?.toLocalDate(), snoozeUntil = until)
     }
     return LifeNoticePage(rows, if (json.isNull("next_cursor")) null else json.getString("next_cursor").takeIf { it.isNotBlank() },
         json.optJSONObject("preferences")?.let(InboxPreferences::parse))
@@ -89,8 +116,8 @@ internal fun lifeNoticePage(json: JSONObject): LifeNoticePage {
 
 internal interface LifeNoticeStore {
     fun active(): ProductSession?
-    suspend fun page(owner: ProductSession, cursor: String?): LifeNoticePage
-    suspend fun update(owner: ProductSession, item: String, action: NoticeAction): String
+    suspend fun page(owner: ProductSession, cursor: String?, filter: NoticeFilter = NoticeFilter()): LifeNoticePage
+    suspend fun update(owner: ProductSession, item: String, action: NoticeAction, until: Instant? = null): String
     suspend fun preferences(owner: ProductSession, value: InboxPreferences): String
     fun observe(owner: ProductSession, commandId: String): Flow<String?>
 }
@@ -105,8 +132,8 @@ private fun readKey(session: ProductSession, id: String): String {
 
 internal class AndroidLifeNoticeStore(private val app: ShadowApp) : LifeNoticeStore {
     override fun active() = app.sessions.active()
-    override suspend fun page(owner: ProductSession, cursor: String?): LifeNoticePage = withContext(Dispatchers.IO) {
-        val path = "/api/notifications?limit=50" + (cursor?.let { "&cursor=" + Uri.encode(it) } ?: "")
+    override suspend fun page(owner: ProductSession, cursor: String?, filter: NoticeFilter): LifeNoticePage = withContext(Dispatchers.IO) {
+        val path = filter.path(cursor)
         val page = readLifeApi(app, owner, path) { lifeNoticePage(it.readLifeJson()) }
         val receipts = mutableMapOf<String, InboxPending>()
         val keys = page.items.mapTo(mutableSetOf(PREFERENCE_KEY)) { readKey(owner, it.id) }
@@ -131,13 +158,15 @@ internal class AndroidLifeNoticeStore(private val app: ShadowApp) : LifeNoticeSt
         page.copy(preferencePending = receipts[PREFERENCE_KEY], items = page.items.map { row ->
             val pending = receipts[readKey(owner, row.id)]
             val action = NoticeAction.entries.find { it.wire == pending?.input?.optString("action") }
-            if (pending == null || action == null) row else row.copy(receipt = pending.receipt, commandId = pending.id, action = action)
+            if (pending == null || action == null) row else row.copy(receipt = pending.receipt, commandId = pending.id, action = action,
+                snoozeUntil = pending.input.reviewText("snoozed_until")?.let(Instant::parse) ?: row.snoozeUntil)
         })
     }
 
-    override suspend fun update(owner: ProductSession, item: String, action: NoticeAction): String {
+    override suspend fun update(owner: ProductSession, item: String, action: NoticeAction, until: Instant?): String {
         val input = JSONObject().put("notification_id", item).put("action", action.wire)
-        if (action == NoticeAction.Snooze) input.put("snoozed_until", Instant.now().plusSeconds(3600).toString())
+        require(until == null || action == NoticeAction.Snooze && until > Instant.now())
+        if (action == NoticeAction.Snooze) input.put("snoozed_until", (until ?: Instant.now().plusSeconds(3600)).toString())
         val id = enqueue(owner, readKey(owner, item), "notifications.update", input)
         if (action != NoticeAction.Unread) app.getSystemService(NotificationManager::class.java).cancel(item.hashCode())
         return id

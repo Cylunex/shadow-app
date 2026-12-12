@@ -29,7 +29,7 @@ class LifeInboxTest {
         val marks = mutableListOf<String>()
         var gate: CompletableDeferred<Unit>? = null
         override fun active() = user
-        override suspend fun page(owner: ProductSession, cursor: String?): LifeNoticePage {
+        override suspend fun page(owner: ProductSession, cursor: String?, filter: NoticeFilter): LifeNoticePage {
             reads += cursor
             gate?.await()
             return if (cursor == null) LifeNoticePage(listOf(notice("first")), "page two")
@@ -39,7 +39,7 @@ class LifeInboxTest {
             }
         }
         override suspend fun preferences(owner: ProductSession, value: InboxPreferences) = "cmd_preferences"
-        override suspend fun update(owner: ProductSession, item: String, action: NoticeAction): String {
+        override suspend fun update(owner: ProductSession, item: String, action: NoticeAction, until: java.time.Instant?): String {
             marks += item
             return "cmd_first"
         }
@@ -75,10 +75,10 @@ class LifeInboxTest {
         val launched = mutableListOf<String>()
         val inbox = LifeInboxController(object : LifeNoticeStore {
             override fun active() = owner
-            override suspend fun page(owner: ProductSession, cursor: String?) =
+            override suspend fun page(owner: ProductSession, cursor: String?, filter: NoticeFilter) =
                 if (cursor == null) LifeNoticePage(listOf(notice("first")), "next")
                 else LifeNoticePage(listOf(notice("second")), null)
-            override suspend fun update(owner: ProductSession, item: String, action: NoticeAction): String {
+            override suspend fun update(owner: ProductSession, item: String, action: NoticeAction, until: java.time.Instant?): String {
                 launched += item
                 if (item == "first") firstWrite.await()
                 return "command_$item"
@@ -206,6 +206,11 @@ class LifeInboxTest {
         assertTrue(java.time.Instant.parse(snoozedInput.getString("snoozed_until")).isAfter(java.time.Instant.now()))
         assertEquals(snooze,store.update(owner,"notice_second",NoticeAction.Snooze))
         assertTrue(runCatching { store.update(owner,"notice_second",NoticeAction.Dismiss) }.isFailure)
+        val future = java.time.Instant.now().plusSeconds(86400)
+        val custom = store.update(owner, "notice_custom", NoticeAction.Snooze, future)
+        val body = withContext(Dispatchers.IO) { JSONObject(app.queue.commandBody(dao.command(custom)!!)).getJSONObject("input") }
+        assertEquals(future.toString(), body.getString("snoozed_until"))
+        assertTrue(runCatching { store.update(owner, "notice_old", NoticeAction.Snooze, java.time.Instant.EPOCH) }.isFailure)
         val prefs = InboxPreferences(true,"22:00","07:00","Asia/Shanghai")
         val prefsId = store.preferences(owner,prefs)
         assertEquals(prefsId,store.preferences(owner,prefs))

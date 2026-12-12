@@ -33,17 +33,6 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 import java.time.LocalDate
 
-@Composable internal fun TravelBagRow(row:JSONObject,editable:Boolean,remove:()->Unit,
-    pendingState: String? = null, choose:(String)->Unit){
-    val states=mapOf("needed" to "待准备","packed" to "已备好","skipped" to "跳过")
-    var confirm by rememberSaveable(row.getString("id")){mutableStateOf(false)}
-    Column { Text(row.getString("title"));row.travelText("note")?.let{Text(it)}
-        if(editable)TravelTabs(states,row.getString("state")){if(it!=row.getString("state"))choose(it)}
-        else Text(states[pendingState ?: row.getString("state")].orEmpty())
-        if(editable)Row{TravelButton(if(confirm)"确认移除此项" else "移除此项"){if(confirm){confirm=false;remove()}else confirm=true}
-            if(confirm)TravelButton("取消"){confirm=false}}
-    }
-}
 @Composable internal fun TravelInlineStatus(model: LifeTravelModel) {
     val receipt = model.receipt
     val error = model.error
@@ -82,6 +71,7 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
 @Composable internal fun TravelDetailPage(model:LifeTravelModel,data:TravelData,kind:String,row:JSONObject,open:(TravelTarget)->Unit,
     fact:(String,String,String?)->Unit,library:(String)->Unit,recording:(String,String)->Unit,visit:(String)->Unit,planPlace:(String,String)->Unit,discussion:@Composable (String,String,String?)->Unit){
     val id=row.getString("id");val trip=data.target.tripId
+    var bagFilter by rememberSaveable(id) { mutableStateOf("") }
     val caps = data.caps
     val writable = model.edit == null && !model.busy && !model.offline && data.role(model.owner!!.subjectId) in setOf("owner", "editor")
     fun link(k:String,r:String)=open(TravelTarget(if(k in setOf("place","travel_map"))null else trip,k,r))
@@ -236,22 +226,8 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                     }
                 }
             }
-            "checklist"->{
-                item { BagProgress(row.travelRows("items")) }
-                if(writable&&TravelEdit.Check.cap in caps)item{TravelButton("添加行李"){start(TravelEdit.Check,travelForm(data,TravelEdit.Check))}}
-                items(row.travelRows("items"), key = { it.getString("id") }) { r ->
-                    val id = r.getString("id")
-                    val updating = model.inlineItem == id
-                    Column {
-                        TravelBagRow(r, writable && TravelEdit.Check.cap in caps && model.inlineItem == null, remove = {
-                            model.startAndSubmit(TravelEdit.Check, travelForm(data, TravelEdit.Check).put("item", id).put("remove", true))
-                        }, pendingState = model.inlineState.takeIf { updating }) { state ->
-                            model.startAndSubmit(TravelEdit.Check, travelForm(data, TravelEdit.Check).put("item", id).put("state", state))
-                        }
-                        if (updating) TravelInlineStatus(model)
-                    }
-                }
-            }
+            "checklist" -> travelBagList(model, data, writable && TravelEdit.Check.cap in caps,
+                bagFilter, { bagFilter = it })
             "connection"->item{
                 Text(listOfNotNull(row.travelText("plan_date"),tripModes[row.getString("mode")],row.travelText("travel_minutes")?.let{"行程 $it 分钟"},
                     "预留 ${row.getInt("buffer_minutes")} 分钟",row.travelText("margin_minutes")?.let{"余量 $it 分钟"}).joinToString(" · "))
@@ -304,6 +280,10 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
 }
 
 @Composable internal fun TravelFormPage(model:LifeTravelModel,data:TravelData,edit:TravelEdit){
+    if (edit == TravelEdit.Check) {
+        TravelBagEditor(model, data)
+        return
+    }
     val form=model.form
     var dateWarning by remember(edit, form.optString("date")) { mutableStateOf<String?>(null) }
     fun set(k:String,v:String)=model.field(k,v)
@@ -386,7 +366,6 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                 item{input("tags","标签（每行一个）",1950)};item{ShadowFilterChip(form.optBoolean("favorite"),{model.set(JSONObject(form.toString()).put("favorite",!form.optBoolean("favorite")))},label={Text("喜欢这个地点")})}}
             TravelEdit.Map->{if(form.travelText("base")==null)item{input("title","地图名称",200)};item{placeField()};item{TravelTabs(travelState,form.optString("state","candidate")){set("state",it)}}}
             TravelEdit.Day->{item{placeField()};item{input("title","停留名称",200)};item{input("time","当地时刻（可选）",12)};item{input("note","备注（选填）",1000)}}
-            TravelEdit.Check->if(!form.has("item"))item{input("title","行李名称",200)}
             TravelEdit.Segment->{item{input("origin","出发地",200,next=true)};item{input("destination","到达地",200)};item{TravelTabs(tripModes,form.getString("mode")){set("mode",it)}}
                 item{input("time","出发时刻（可选）",12)};item{input("note","备注（选填）",2000)}}
             TravelEdit.Diary->{item{input("body","旅记正文",8000)}
@@ -406,7 +385,7 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                 item{input("time","出发时刻",12)};item{TravelTabs(tripModes.filterKeys{it in setOf("walk","metro","bus","rail","taxi","car","other")},form.getString("mode")){set("mode",it)}}
                 item{input("minutes","预计路程分钟（未知可留空）",5,next=true)};item{input("buffer","预留分钟",5)}}
             TravelEdit.Destination->{item{placeField()};item{input("address","手动补充地址（选填）",600)}}
-            TravelEdit.Outcome,TravelEdit.Run->Unit
+            TravelEdit.Check,TravelEdit.Outcome,TravelEdit.Run->Unit
         }
         item{Button(onClick=model::submit,enabled=!model.busy){Text("保存")}}
     }

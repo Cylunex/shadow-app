@@ -104,6 +104,7 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
     }
     val shortcuts = launcher.shortcuts(launcher.pins)
     val quickActions = launcher.shortcuts(quickKeys)
+    val nickname = homeName()
     fun openCard(kind: Indicator) = when (kind) {
         Indicator.Scale -> openLife { DeviceSettingsActivity.measurementIntent(context, it, startScan = false) }
         Indicator.Steps -> openLife { LifeHealthInsightsActivity.intent(context, it, "activity", day) }
@@ -120,7 +121,8 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
         item(key = "header") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("今日概览", style = MaterialTheme.typography.headlineLarge)
+                    Text(if (nickname.isEmpty()) "今日概览" else "你好，$nickname",
+                        style = MaterialTheme.typography.headlineLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     DataCaption(day.format(DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.CHINA)))
                 }
                 IconButton(onClick = startSearch) { Icon(Icons.Outlined.Search, "搜索记录或事项") }

@@ -212,7 +212,7 @@ internal fun LazyListScope.mealList(state: LifeJournalState, onRefresh: () -> Un
 internal fun LazyListScope.mealDetail(meal: JournalMeal, date: LocalDate, onDiscuss: ((ResourceRef, String) -> Unit)?,
     onEdit: (() -> Unit)? = null, onManage: (() -> Unit)? = null, onVoid:(()->Unit)?=null, onDiet:(()->Unit)?=null,
     photoScope: Long? = null, photoPreview: (suspend (String, Int) -> android.graphics.Bitmap)? = null,
-    onTemplate: (() -> Unit)? = null) {
+    onTemplate: (() -> Unit)? = null, onRepeat: (() -> Unit)? = null) {
     val label = mealLabels[meal.mealType] ?: "餐食"
     item {
         val info = listOfNotNull(date.format(calendarDate),meal.snapshot?.recordedTime()).joinToString(" · ")
@@ -220,6 +220,9 @@ internal fun LazyListScope.mealDetail(meal: JournalMeal, date: LocalDate, onDisc
         val energy = mealEnergy(meal.foods)
         if (energy == null) Text(label,style = MaterialTheme.typography.headlineLarge)
         else ValuePanel("$label · 已记录摄入",energy.first, Mark.Meal) { Text(energy.second,style = MaterialTheme.typography.bodySmall) }
+    }
+    if (onRepeat != null) item {
+        FilledTonalButton(onClick = onRepeat) { Text("再吃一次") }
     }
     if (meal.photos.isNotEmpty()) item(key = "meal-photos:${meal.id}:$photoScope") {
         if (photoPreview != null) MealPhotoGallery(meal.photos, preview = photoPreview)

@@ -82,7 +82,7 @@ class LifeWorkspaceActivity : ComponentActivity() {
         enableEdgeToEdge()
         val page = LifeWorkspacePage.entries.find { it.name == intent.getStringExtra(PAGE) } ?: LifeWorkspacePage.Today
         val date = intent.getStringExtra(DATE)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-        val timeline = intent.action == TIMELINE
+        val timeline = intent.action == TIMELINE || intent.action == UPCOMING
         setContent { BotTheme {
             val state by journal.state.collectAsStateWithLifecycle()
             WatchLifeBrowseOwner(life) { journal.onForeground() }
@@ -113,7 +113,8 @@ class LifeWorkspaceActivity : ComponentActivity() {
                 when {
                     timeline || selectedTimeline != null -> key(loginRevision, selectedTimeline) {
                         LifeTimelineScreen(onExit = if (timeline) ::finish else closeEmbedded, onLogin = ::login,
-                            initialDate = selectedTimeline?.let(LocalDate::parse) ?: date, open = launchChild)
+                            initialDate = selectedTimeline?.let(LocalDate::parse) ?: date, open = launchChild,
+                            calendar = timeline && intent.getBooleanExtra(CALENDAR, false), upcoming = intent.action == UPCOMING)
                     }
                     selectedDirectory != null && expectedDirectoryOwner != null ->
                         LifeFeatureDirectoryScreen(life, expectedDirectoryOwner, LocalDate.parse(selectedDirectory),
@@ -339,6 +340,8 @@ class LifeWorkspaceActivity : ComponentActivity() {
         private const val SUBJECT = "com.shadow.app.life.SUBJECT"
         private const val MEAL = "com.shadow.app.life.MEAL"
         private const val EDIT_LAYOUT = "com.shadow.app.life.EDIT_LAYOUT"
+        internal const val CALENDAR = "com.shadow.app.life.CALENDAR"
+        internal const val UPCOMING = "com.shadow.app.life.UPCOMING"
         internal const val TIMELINE = "com.shadow.app.life.TIMELINE"
         internal const val GATEWAY_SESSION = "com.shadow.app.life.GATEWAY_SESSION"
         internal const val CARD_FEATURES = "com.shadow.app.life.CARD_FEATURES"

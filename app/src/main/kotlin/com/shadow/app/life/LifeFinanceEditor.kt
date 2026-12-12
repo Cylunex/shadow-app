@@ -43,9 +43,9 @@ import org.json.JSONObject
                 change = change)
             else -> {
                 val keyboard = when (key) {
-                    "interval_days", "replenish_lead_days", "total_units", "units", "pack_count" -> KeyboardType.Number
+                    "interval_days", "replenish_lead_days", "total_units", "units" -> KeyboardType.Number
                     "amount", "rate", "base_amount", "expected_amount", "initial_quantity", "expected_daily_usage",
-                    "replenish_threshold", "quantity", "pack_size", "discount" -> KeyboardType.Decimal
+                    "replenish_threshold", "quantity", "pack_count", "pack_size", "discount" -> KeyboardType.Decimal
                     else -> KeyboardType.Text
                 }
                 ShadowTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) },
@@ -59,7 +59,7 @@ import org.json.JSONObject
     @Composable fun choose(key:String,label:String,list:Map<String,String>,active:Boolean=can){
         Text(label,style=MaterialTheme.typography.titleMedium)
         FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){
-            for((k,v) in list)ShadowFilterChip(selected=d.reviewText(key)==k,onClick={m.change(key,k)},label={Text(v)},enabled=active)
+            for((k,v) in list)ShadowFilterChip(selected=(d.reviewText(key) ?: "skip".takeIf { key == "missing_date_policy" }) == k,onClick={m.change(key,k)},label={Text(v)},enabled=active)
         }
     }
     fun states(vararg keys:String)=keys.associateWith(::financeLabel)
@@ -89,6 +89,10 @@ import org.json.JSONObject
             choose("cadence","重复频率",states("daily","weekly","monthly","yearly","interval"),can&&!d.has("id"))
             if(d.optString("cadence")=="interval")field("interval_days","间隔天数",3,can&&!d.has("id"))
             field("next_due_on","下次日期",10);field("local_time","当地提醒时间（可选）",8)
+            if (!d.has("id") && d.reviewText("cadence") in setOf("monthly", "yearly")) {
+                d.reviewText("anchor_on")?.let { DataCaption("按每月 ${it.takeLast(2).toInt()} 日续期，修改下次日期后以新日期为准。") }
+                choose("missing_date_policy","当月没有这一天",mapOf("skip" to "跳过该期","last_day" to "使用当月最后一天"))
+            }
             choose("state","计划状态",states("active","paused","ended"))
             if(d.optString("state")=="ended")field("ended_on","终止日期",10)
             Text("时区 ${d.getString("time_zone")}");d.reviewText("recurrence_rule")?.let{Text("既有规则 $it")}
@@ -134,7 +138,8 @@ import org.json.JSONObject
             field("product","同款商品名",next=true);field("pack_count","包装数",23,next=true);field("pack_size","每包净含量",23)
             choose("unit","规格单位",mapOf("g" to "克","kg" to "千克","ml" to "毫升","L" to "升","件" to "件"))
             choose("price_basis","行价口径",mapOf("listed" to "标价","paid" to "实付"))
-            if(d.optString("price_basis")!="paid")field("discount","已知该行优惠",27)
+            if (d.optString("price_basis") == "paid") DataCaption("实付行价已包含优惠，保存时不再扣减。")
+            else field("discount","已知该行优惠",27)
         }
     }
     Button(onClick = m::save, enabled = !m.busy) { Text(if (m.busy) "正在保存…" else if (m.locked) "继续提交" else "保存") }

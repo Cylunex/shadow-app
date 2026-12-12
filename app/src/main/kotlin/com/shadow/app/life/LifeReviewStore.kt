@@ -23,8 +23,15 @@ internal class LifeReviewStore(private val app: ShadowApp, private val owner: Pr
         return get("/api/planning/agenda?from_on=$start&to_on_exclusive=${start.plusWeeks(1)}&time_zone=${Uri.encode(zone.id)}&limit=200")
     }
 
+    suspend fun match(row: JSONObject, period: ReviewPeriod, revision: Int? = null): JSONObject? {
+        val result = get(reviewMatchPath(row, period, revision)).reviewRows("items")
+        if (result.isEmpty()) return null
+        return result.single().also { requireReviewMatch(row, period, revision, it) }
+    }
+
     suspend fun page(section: LifeReviewSection, day: LocalDate, zone: ZoneId, cursor: String? = null,
-                     id: String? = null, days: Int = 7, metric: String? = null, unit: String? = null): ReviewPage {
+                     id: String? = null, days: Int = 7, metric: String? = null, unit: String? = null,
+                     domain: String? = null, on: String? = null): ReviewPage {
         id?.let(::reviewId)
         val detail = id != null
         val limit = if (detail) 1 else 40
@@ -32,7 +39,7 @@ internal class LifeReviewStore(private val app: ShadowApp, private val owner: Pr
         val exact = if (detail) "&id=$id" else ""
         val tz = Uri.encode(zone.id)
         val reply = when (section) {
-            LifeReviewSection.Reviews -> get("/api/life/reviews?limit=${if (detail) 1 else 50}$exact")
+            LifeReviewSection.Reviews -> get(if (detail) "/api/life/reviews?limit=1$exact" else reviewListPath(domain, on, offset))
             LifeReviewSection.Labs -> get("/api/health/lab-results?limit=$limit&offset=$offset$exact" +
                 (metric?.let { "&raw_name=${Uri.encode(it)}&unit=${Uri.encode(unit.orEmpty())}" } ?: ""))
             LifeReviewSection.Episodes -> get("/api/health/episodes?limit=$limit&offset=$offset$exact")
@@ -74,6 +81,9 @@ internal class LifeReviewStore(private val app: ShadowApp, private val owner: Pr
             } else null
             section == LifeReviewSection.Intervals -> reply.reviewText("next")
             else -> reply.reviewText("next_offset")
+        }
+        if (section == LifeReviewSection.Reviews && next != null) {
+            check(next.toInt() > offset) { "复盘列表无法继续翻页，请重新读取。" }
         }
         return ReviewPage(rows,next,reply)
     }

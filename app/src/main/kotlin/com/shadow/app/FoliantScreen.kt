@@ -33,10 +33,10 @@ import org.json.JSONObject
 internal typealias FoliantRead = suspend (String, String) -> JSONObject
 
 private val investmentPages = linkedMapOf("overview" to "概览", "stocks" to "持仓", "funds" to "基金",
-    "trades" to "成交", "snapshots" to "估值", "plans" to "定投", "intraday" to "盘中观察", "market" to "晨报")
+    "trades" to "成交", "snapshots" to "估值", "plans" to "定投", "intraday" to "盘中观察", "market" to "晨报") + foliantResearchPages.mapValues { it.value.title }
 
 private val pageFeatures = mapOf("snapshots" to "snapshots", "funds" to "funds", "plans" to "fund-plans",
-    "intraday" to "intraday", "market" to "market-briefing")
+    "intraday" to "intraday", "market" to "market-briefing") + foliantResearchPages.mapValues { it.value.path }
 private val optionalEndpoints = pageFeatures.values.toSet() + setOf("fund-history", COMBINED_ASSET_VIEW)
 private val observedStockCode = Regex("(?i)^(?:(?:SH|SZ|BJ)[.]?)?([0-9]{6})(?:[.](?:SH|SS|SZ|BJ))?$")
 
@@ -50,11 +50,14 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
         val feature = when {
             path == COMBINED_ASSET_PATH -> COMBINED_ASSET_VIEW
             path.startsWith("funds/") -> "fund-history"
-            else -> path
+            else -> path.substringBefore('?')
         }
         if (feature in optionalEndpoints) {
-            val supported = features ?: mutex.withLock {
-                features ?: direct("me", "").foliantMobileViews().also { features = it }
+            // The saved grant may predate newly released research pages. Recheck discovery
+            // before returning an unsupported message, never probe an unadvertised URL.
+            val supported = mutex.withLock {
+                features?.takeUnless { feature in foliantResearchPaths && feature !in it }
+                    ?: direct("me", "").foliantMobileViews().also { features = it }
             }
             if (feature !in supported) throw ApiFailure(404, "当前投资服务尚未提供这一页。")
         }
@@ -350,7 +353,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
         "intraday" -> "盘中观察"
         "market" -> "市场晨报"
         "cash" -> "现金余额"
-        else -> "投资账本"
+        else -> foliantResearchPages[kind]?.title ?: "投资账本"
     }
     val subtitle = when (kind) {
         "stock", "fund", "fund-history" -> listOfNotNull(holding?.folioText("name"), argument).distinct().joinToString(" · ")
@@ -383,6 +386,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                         }
                     }
                     "snapshots" -> FoliantPerformanceView(reader::read, onDenied, goBack, revision)
+                    in foliantResearchPages -> FoliantResearchView(kind, reader::read, onDenied, revision, ::openObservedStock)
                     "market" -> FoliantMarketBriefingView(reader::read, onDenied, revision, ::openObservedStock)
                     "cash" -> FoliantReadPage(COMBINED_ASSET_PATH, { _, _ -> readCombined() },
                         onDenied = { if (it.status == 401) onDenied(it) }, revision = revision,

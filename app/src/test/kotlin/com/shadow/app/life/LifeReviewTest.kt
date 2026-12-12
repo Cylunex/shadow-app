@@ -14,6 +14,60 @@ import java.time.ZoneId
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[34])
 class LifeReviewTest {
+    @Test fun periodsRespectWeekStartsLeapMonthsAndCrossMonthDurations() {
+        val p = reviewPresets(LocalDate.parse("2024-03-31"))
+        assertEquals("2024-03-25",p.getValue("近七天").start.toString())
+        assertEquals("2024-03-18",p.getValue("上周").start.toString())
+        assertEquals("2024-02-29",p.getValue("上月").end.toString())
+        assertEquals(p.getValue("上月"),p.getValue("本月").previous())
+        val partial = ReviewPeriod(LocalDate.parse("2025-01-01"),LocalDate.parse("2025-01-09"))
+        assertEquals("2024-12-23",partial.previous()?.start.toString())
+        assertNull(ReviewPeriod(LocalDate.of(1,1,1),LocalDate.of(1,1,1)).previous())
+    }
+
+    @Test fun snapshotsAndSameProductQueriesUseExactScopesAndNeverCompareUnrelatedRows() {
+        val snapshot = JSONObject("""{"id":"review_main","revision":3,"from_on":"2026-11-01","to_on":"2026-11-30",
+            "time_zone":"Asia/Shanghai","domains":["money","library"],"algorithm_version":"life-review-v1"}""")
+        val period = ReviewPeriod(snapshot)
+        val previous = requireNotNull(period.previous())
+        val path = android.net.Uri.parse(reviewMatchPath(snapshot,previous,null))
+        assertEquals("2026-10-01",path.getQueryParameter("from_on"))
+        assertEquals("2026-10-31",path.getQueryParameter("to_on"))
+        assertEquals("Asia/Shanghai",path.getQueryParameter("time_zone"))
+        assertEquals("library,money",path.getQueryParameter("domains"))
+        assertEquals("/api/life/reviews?limit=1&id=review_main&revision=1",reviewMatchPath(snapshot,period,1))
+        assertEquals("/api/life/reviews?limit=20&offset=20&domain=money&on=2026-11-29",reviewListPath("money","2026-11-29",20))
+        assertThrows(IllegalStateException::class.java) { requireReviewMatch(snapshot,previous,null,snapshot) }
+        assertThrows(IllegalStateException::class.java) { requireReviewMatch(snapshot,period,1,snapshot) }
+        val old = JSONObject(snapshot.toString()).put("revision",1).put("domains",JSONArray(listOf("library","money")))
+        requireReviewMatch(snapshot,period,1,old)
+        assertThrows(IllegalStateException::class.java) { requireReviewMatch(snapshot,period,1,old.put("algorithm_version","v2")) }
+        val product = "冷泡茶 & 50% +"
+        val exact = android.net.Uri.parse(purchasePricePath(null,product,true,50))
+        assertEquals(product,exact.getQueryParameter("product"))
+        assertNull(exact.getQueryParameter("query"))
+        assertEquals(product,android.net.Uri.parse(purchasePricePath(null,product,false,50)).getQueryParameter("query"))
+        assertEquals("/api/life/purchase-prices?limit=50&item_id=purchase_item",purchasePricePath("purchase_item",product,true,50))
+        assertEquals("+0.000001",amountChange("99999999999999999.000002","99999999999999999.000001"))
+        assertNull(amountChange(null,"3"))
+        assertEquals("0",amountChange("20.00","20"))
+        assertEquals("-3.2",amountChange("10.00","13.2"))
+        assertEquals("135%",budgetUsagePercent("13.500001".toBigDecimal(),"10".toBigDecimal()))
+    }
+
+    @Test fun intervalRemindersPreserveLegacyFieldsAndCanBeEnabledOrExplicitlyCleared() {
+        val source = JSONObject("""{"id":"interval_test","revision":3,"name":"更换滤芯","archived":false}""")
+        fun save(d: JSONObject) = reviewCommand(ReviewEdit.Event,d).input
+        val old = reviewDraft(ReviewEdit.Event,source,day,zone)
+        assertFalse(save(old).has("remind_after_days"))
+        val current = reviewDraft(ReviewEdit.Event,source.put("remind_after_days",90),day,zone)
+        assertEquals(90,save(current).getInt("remind_after_days"))
+        val clear = save(current.put("remind_after_days",""))
+        assertTrue(clear.has("remind_after_days") && clear.isNull("remind_after_days"))
+        assertEquals(3,clear.getInt("expected_revision"))
+        assertThrows(IllegalStateException::class.java) { save(current.put("remind_after_days","3651")) }
+    }
+
     private val day=LocalDate.parse("2026-11-29")
     private val zone=ZoneId.of("Asia/Tokyo")
     @Test fun sundayBelongsToPreviousMondayAndAnExistingWeeksEvidenceSurvivesAnOutcomeChange() {

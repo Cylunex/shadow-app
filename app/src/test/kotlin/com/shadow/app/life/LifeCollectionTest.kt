@@ -32,7 +32,8 @@ class LifeCollectionTest {
         val types = mutableListOf<String?>()
         restore.setContent { MaterialTheme {
             CollectionList(LifeCollection.Library, load = { _, _ -> error("使用资料类型查询") },
-                filteredLibrary = { _, _, type ->
+                filtered = { _, _, options ->
+                    val type = options.libraryType
                     types += type
                     val rows = if (type == "document") listOf(CollectionRow("library_file", "资料文件", "", null, true))
                     else List(30) { index -> CollectionRow("library_$index", "资料 $index", "", null, true) }
@@ -94,10 +95,12 @@ class LifeCollectionTest {
         assertEquals("2026-11-16", daily.getQueryParameter("on"))
         assertNull(daily.getQueryParameter("entry_type"))
         assertNull(daily.getQueryParameter("currency"))
-        assertNull(android.net.Uri.parse(LifeCollection.Plans.path("计划", null)).getQueryParameter("q"))
+        assertEquals("计划", android.net.Uri.parse(LifeCollection.Plans.path("计划", null)).getQueryParameter("q"))
         val plan = JSONObject("""{"items":[{"id":"project_fixture","title":"出游","goal":"买火车票"}]}""")
         assertEquals("project_fixture", LifeCollection.Plans.page(plan, "火车").rows.single().target?.id)
-        assertTrue(LifeCollection.Plans.page(plan, "游泳").rows.isEmpty())
+        plan.getJSONArray("items").getJSONObject(0).put("actions", org.json.JSONArray("""[{"title":"预约游泳"}]"""))
+        val hit = LifeCollection.Plans.page(plan, "游泳").rows.single()
+        assertEquals("预约游泳", (hit.previewData as CollectionPreview.Project).match)
     }
 
     @Test fun opensOriginalFromSecondPageAndKeepsForeignCurrency() {

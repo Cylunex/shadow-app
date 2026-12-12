@@ -47,7 +47,7 @@ internal fun reviewDraft(edit: ReviewEdit, base: JSONObject?, day: LocalDate, zo
             d.put("valid_from",start.toString()).put("valid_to_exclusive",start.plusWeeks(1).toString()).put("key","wellness.week.$start")
             d.keep(row,"statement","goal_outcome","state","category","minutes","amount","currency","project_ref")
         }
-        ReviewEdit.Event -> d.keep(row,"name","archived")
+        ReviewEdit.Event -> d.keep(row,"name","archived","remind_after_days")
         ReviewEdit.Occurrence -> {
             d.put("event_id",row.getString("event_id")).put("occurred_on",day.toString())
             d.keep(row,"occurred_on","occurred_at","time_zone","source_kind","source_id","note")
@@ -114,7 +114,16 @@ internal fun reviewCommand(edit: ReviewEdit, d: JSONObject, now: Instant = Insta
             v.keep(d,"project_ref","minutes","amount","currency")
             if (d.has("id")) v.put("reason","本人更新每周行动")
         }
-        ReviewEdit.Event -> { field("name","事项名称",160); v.put("archived",d.optBoolean("archived")) }
+        ReviewEdit.Event -> {
+            field("name","事项名称",160)
+            v.put("archived",d.optBoolean("archived"))
+            if (d.has("remind_after_days")) {
+                val days = d.reviewText("remind_after_days")?.let {
+                    it.toIntOrNull()?.takeIf { value -> value in 1..3650 } ?: error("提醒间隔须为 1 至 3650 天。")
+                }
+                v.put("remind_after_days",days ?: JSONObject.NULL)
+            }
+        }
         ReviewEdit.Occurrence -> {
             v.put("event_id",reviewId(d.getString("event_id"))).put("time_zone",zone.id)
             if (d.has("source_kind")) v.keep(d,"source_kind","source_id")

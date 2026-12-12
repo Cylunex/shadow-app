@@ -30,6 +30,8 @@ internal class FinanceModel(application:Application,private val saved:SavedState
     var edit by mutableStateOf(saved.get<String>("edit")?.let(FinanceEdit::valueOf));private set
     var draft by mutableStateOf(saved.get<String>("draft")?.let(::JSONObject));private set
     var query by mutableStateOf((saved.get<String>("query")?:saved.get<String>("parent").takeIf{section==LifeFinanceSection.Prices}).orEmpty());private set
+    var exactProduct by mutableStateOf(saved.get<Boolean>("exactProduct") ?: false)
+        private set
     var category by mutableStateOf(saved.get<String>("category"));private set
     var stats by mutableStateOf(FinanceStatsOptions(saved.get<Int>("months")?:3,saved.get<String>("scene").orEmpty(),
         saved.get<String>("merchantRank")?:"orders",saved.get<String>("itemRank")?:"purchased_orders",
@@ -86,7 +88,7 @@ internal class FinanceModel(application:Application,private val saved:SavedState
             owner=session
             if(edit!=null && observation?.isActive != true)observe(session)
             else if(edit!=null)busy=false else{
-                val data=FinanceStore(app,session).read(section,period,zone,id,query,saved.get<String>("cursor"),saved.get<String>("before"),saved.get<String>("parent"),category,stats,comparableOnly)
+                val data=FinanceStore(app,session).read(section,period,zone,id,query,saved.get<String>("cursor"),saved.get<String>("before"),saved.get<String>("parent"),category,stats,comparableOnly,exactProduct)
                 page=data
                 if(id!=null)data.period?.let{period=it;saved["date"]=it.atDay(1).toString()}
                 busy=false
@@ -102,7 +104,9 @@ internal class FinanceModel(application:Application,private val saved:SavedState
     }
     fun search(text:String,newCategory:String?=category) {
         val term = text.trim()
-        if (term != query || newCategory != category) page = null
+        if (term != query || newCategory != category || exactProduct) page = null
+        exactProduct = false
+        saved["exactProduct"] = false
         query = term
         saved["query"] = query
         category = newCategory
@@ -115,12 +119,17 @@ internal class FinanceModel(application:Application,private val saved:SavedState
         saved["before"] = day
         reload()
     }
-    fun start(mode:FinanceEdit,record:JSONObject?=null,use:JSONObject?=null){
+    suspend fun recurringSuggestions(month: YearMonth): JSONObject {
+        check(section == LifeFinanceSection.Recurring && month == period)
+        return FinanceStore(app,requireNotNull(owner)).recurringSuggestions(month)
+    }
+    fun start(mode:FinanceEdit,record:JSONObject?=null,use:JSONObject?=null,suggestion:JSONObject?=null){
         if(busy||edit!=null||owner==null)return
         if (mode == FinanceEdit.Budget && record != null && !writableBudget(record)) return
         val today=LocalDate.now(zone)
         val date=if(YearMonth.from(today)==period)today else period.atDay(1)
         val data=financeDraft(mode,period,date,zone,record,use)
+        if (mode == FinanceEdit.Recurring && record == null && suggestion != null) fillRecurringSuggestion(data,suggestion)
         if(mode==FinanceEdit.Occurrence)page?.body?.reviewRows("recurring_plans")?.firstOrNull {it.getString("id")==record?.getString("plan_id")}?.let{data.put("time_zone",it.getString("time_zone"))}
         edit=mode;saved["edit"]=mode.name;draft=data;saved["draft"]=data.toString(); saved["initialDraft"] = draft.toString();saved["command"]=journalCommandId(UUID.randomUUID().toString())
         observe(requireNotNull(owner))
@@ -128,7 +137,14 @@ internal class FinanceModel(application:Application,private val saved:SavedState
     fun change(key:String,value:Any?){
         if(busy||locked||receipt!=null)return
         if (edit == FinanceEdit.Budget && key == "currency") return
-        draft=JSONObject(requireNotNull(draft).toString()).apply{if(value==null)remove(key) else put(key,value)}
+        draft=JSONObject(requireNotNull(draft).toString()).apply {
+            if (edit == FinanceEdit.Spec && key == "price_basis" && value == "paid") put("discount","0")
+            if (edit == FinanceEdit.Recurring && !has("id") && key in setOf("cadence","next_due_on") && value != opt(key)) {
+                remove("anchor_on")
+                if (key == "cadence" && value !in setOf("monthly","yearly")) remove("missing_date_policy")
+            }
+            if(value==null)remove(key) else put(key,value)
+        }
         saved["draft"]=draft.toString();error=null
     }
     private fun observe(session:ProductSession){

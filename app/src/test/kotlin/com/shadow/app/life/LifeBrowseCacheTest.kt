@@ -32,7 +32,10 @@ class LifeBrowseCacheTest {
         compose.setContent { WatchLifeBrowseOwner(app) { changes++ } }
         compose.runOnIdle { app.sessions.save(owner.copy(tokenRevision = owner.tokenRevision + 1)) }
         compose.runOnIdle { assertEquals(0, changes); app.sessions.logoutAll() }
+        // Owner reads happen on Dispatchers.IO, which can finish after Compose becomes idle.
+        compose.waitUntil(5_000) { changes == 1 }
         compose.runOnIdle { assertEquals(1, changes); testLifeSession(app, "second-owner") }
+        compose.waitUntil(5_000) { changes == 2 }
         compose.runOnIdle { assertEquals(2, changes) }
     }
 

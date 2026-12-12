@@ -68,6 +68,25 @@ class ModuleNavigationTest {
         }
     }
 
+    @Test fun newFeatureShortcutsCanBeFoundAndPinnedAcrossModules() {
+        val vm = BotViewModel(compose.activity.application)
+        compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
+        compose.onNodeWithContentDescription("搜索记录或事项").performClick()
+        compose.onNodeWithText("记录月历").assertIsDisplayed()
+        compose.onNodeWithText("常用查找").assertIsDisplayed()
+        compose.captureUiPage("shadow-search-shortcuts")
+        for (title in listOf("模拟组合", "七天安排", "今日安排")) {
+            compose.onNodeWithContentDescription("搜索记录或事项").performTextReplacement(title)
+            compose.onNodeWithContentDescription("固定到首页$title").performClick()
+            compose.onNodeWithContentDescription("从首页移除$title").assertExists()
+        }
+        compose.onNodeWithContentDescription("返回").performClick()
+        for (title in listOf("模拟组合", "七天安排", "今日安排")) {
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(title))
+            compose.onNodeWithText(title).assertIsDisplayed().assertHasClickAction()
+        }
+    }
+
     @Test fun switchingModulesAndSearchingKeepsEachTabAndUpdatesTheHomeShortcuts() {
         val vm = BotViewModel(compose.activity.application)
         compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
