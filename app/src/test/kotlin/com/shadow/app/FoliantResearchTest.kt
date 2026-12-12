@@ -17,6 +17,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -39,7 +42,7 @@ class FoliantResearchTest {
     private fun books() = JSONObject("""{
         "model_books":[
           {"baseline":"fusion","blocker":{"trade_date":"2026-12-09","stage":"execution_evidence","missing":{"111111":["volume","limit_up"]}},
-           "pending_targets":{"due":2},"period_performance":{"net_return_pct":null,"max_drawdown_pct":-1.01}},
+           "pending_targets":{"due":2,"not_due":1,"calendar_unresolved":3},"period_performance":{"net_return_pct":null,"max_drawdown_pct":-1.01}},
           {"baseline":"top5","latest":{"trade_date":"2026-12-11"},"period_performance":{"latest_verified_date":"2026-12-11","net_return_pct":1.4,"max_drawdown_pct":-0.81}},
           {"baseline":"source:formal","blocker":{"trade_date":"2026-12-08","stage":"original_session_required"},"pending_targets":{"due":1}}
         ],
@@ -73,6 +76,25 @@ class FoliantResearchTest {
         }
     }
 
+    @Test fun overviewOpensAvailableResearchTabsAndReturnsWithoutStackingThem() {
+        val calls = mutableListOf<String>()
+        render("overview") { path, _ ->
+            calls += path
+            when (path) {
+                "portfolio" -> JSONObject("""{"mobile_views":["selection-review","weekly-contribution"],"holdings":[]}""")
+                "weekly-contribution" -> JSONObject("""{"batches":[]}""")
+                else -> JSONObject("""{"rows":[]}""")
+            }
+        }
+        ui.onNodeWithText("研究").performClick()
+        ui.onNodeWithText("模拟组合").assertDoesNotExist()
+        ui.onNodeWithText("选股复盘").assertIsSelected()
+        ui.onNodeWithText("周度对照").performClick().assertIsSelected()
+        ui.onNodeWithContentDescription("返回").performClick()
+        ui.onNodeWithText("组合").assertIsSelected()
+        assertEquals(listOf("portfolio", "selection-review?days=30&horizon=5", "weekly-contribution"), calls)
+    }
+
     @Test fun settlementFiltersDetailsAndOrdersUseOneRead() {
         val calls = mutableListOf<String>()
         render("settlement") { path, _ ->
@@ -80,6 +102,8 @@ class FoliantResearchTest {
             books()
         }
         ui.onNodeWithText("2 个待结算").assertIsDisplayed()
+        ui.onNodeWithText("1 个无阻塞").assertIsDisplayed()
+        ui.onNodeWithText("未到期调仓 1 项 · 交易日待确认 3 项").assertIsDisplayed()
         ui.onNodeWithText("查看缺失字段").performClick()
         ui.onNodeWithText("111111 · 成交量、涨停价").assertIsDisplayed()
         ui.captureUiPage("foliant-settlement-dark")
@@ -121,15 +145,34 @@ class FoliantResearchTest {
         ui.onNodeWithText("参考线 · 0 个百分点").assertIsDisplayed()
         ui.captureUiPage("foliant-selection-dark")
         ui.onNodeWithText("与沪深 300 比").performClick()
+        ui.onNodeWithText("指数超额 · 3 批可比").assertIsDisplayed()
+        ui.onNodeWithText("2026-12-04").assertDoesNotExist()
+        ui.captureUiPage("foliant-selection-sparse-dark")
         scroll("+1.38%")
         ui.onNodeWithText("近 30 天").performClick()
         ui.onNodeWithText("近 90 天").performClick()
+        ui.onNodeWithText("指数超额 · 3 批可比").assertIsDisplayed()
         ui.onNodeWithText("5 个交易日").performClick()
         ui.onNodeWithText("10 个交易日").performClick()
         ui.onNodeWithText("所选范围内暂无完整配对的批次。").assertIsDisplayed()
         ui.onNodeWithText("+0.35 个百分点").assertDoesNotExist()
         assertEquals(listOf("selection-review?days=30&horizon=5", "selection-review?days=90&horizon=5",
             "selection-review?days=90&horizon=10"), calls)
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun weeklyNavigationUsesShanghaiMondaysAndStopsAtTheCurrentWeek() {
+        val calls = mutableListOf<String>()
+        val prior = LocalDate.now(ZoneId.of("Asia/Shanghai")).with(DayOfWeek.MONDAY).minusWeeks(1)
+        render("weekly") { path, _ ->
+            calls += path
+            JSONObject("""{"batches":[]}""")
+        }
+        ui.onNodeWithContentDescription("下一周").assertIsNotEnabled()
+        ui.onNodeWithContentDescription("上一周").performClick()
+        ui.onNodeWithContentDescription("下一周").assertIsEnabled().performClick()
+        ui.onNodeWithContentDescription("下一周").assertIsNotEnabled()
+        assertEquals(listOf("weekly-contribution", "weekly-contribution?week_of=$prior", "weekly-contribution"), calls)
     }
 
     @Test fun weeklyPresentationSeparatesUnmatchedPricesFromComparableNetFills() {
@@ -145,6 +188,8 @@ class FoliantResearchTest {
                     "formal":{"filled":2,"total":2,"fees":2.2,"return_pct":0.22}}}]}""")
         }
         ui.onNodeWithText("价格标签待齐").assertIsDisplayed()
+        ui.onNodeWithText("0 / 1 批").assertIsDisplayed()
+        ui.onNodeWithText("1 / 1 批").assertIsDisplayed()
         ui.onNodeWithText("暂无对照").assertIsDisplayed()
         ui.onNodeWithText("+0.12 个百分点").assertIsDisplayed()
         ui.captureUiPage("foliant-weekly-dark")

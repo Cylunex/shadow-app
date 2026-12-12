@@ -170,16 +170,34 @@ internal fun wellnessReadings(period: JSONObject): Map<String, String> = buildMa
     }
 }
 
-internal fun agendaProject(row:JSONObject):DayRecordTarget? {
-    val dest=row.optJSONObject("target") ?: return null
-    val parent=dest.reviewText("project_id") ?: return null
-    if (row.optString("source_kind")=="project_action" && dest.optString("kind")=="project" && dest.reviewText("id")==parent) {
-        return DayRecordTarget("plans","action_completion",row.getString("source_id"),parent).takeIf { it.path!=null }
-    }
-    return DayRecordTarget("plans","project",parent,null).takeIf{it.path!=null}
+internal data class AgendaBill(val id: String, val day: LocalDate)
+
+internal fun agendaBill(row: JSONObject): AgendaBill? {
+    val target = row.optJSONObject("target")?.takeIf { it.optString("kind") == "money_occurrence" } ?: return null
+    val id = target.reviewText("id")?.let { runCatching { reviewId(it) }.getOrNull() } ?: return null
+    // Finance looks up an occurrence by its original billing month even after a snooze.
+    val origin = target.reviewText("original_due_on") ?: row.reviewText("due_on") ?: return null
+    return runCatching { AgendaBill(id, LocalDate.parse(origin)) }.getOrNull()
 }
 
-@Composable internal fun WeekAgenda(store:LifeReviewStore,date:LocalDate,zone:ZoneId,open:(DayRecordTarget)->Unit,occurrence:(String)->Unit) {
+internal fun agendaProject(row: JSONObject): DayRecordTarget? {
+    val dest = row.optJSONObject("target") ?: return null
+    val parent = dest.reviewText("project_id") ?: return null
+    val project = DayRecordTarget("plans", "project", parent, null).takeIf { it.path != null } ?: return null
+    val action = when (row.optString("source_kind")) {
+        "project_action" -> row.reviewText("source_id")?.takeIf {
+            dest.optString("kind") == "project" && dest.reviewText("id") == parent
+        }
+        // source_id identifies the habit, while primary_action points to this occurrence.
+        "health_habit" -> row.optJSONObject("primary_action")?.takeIf {
+            dest.optString("kind") == "health_habit" && it.optString("capability") == "life.save_action_item"
+        }?.reviewText("target_id")
+        else -> null
+    } ?: return project
+    return DayRecordTarget("plans", "action_completion", action, parent).takeIf { it.path != null } ?: project
+}
+
+@Composable internal fun WeekAgenda(store:LifeReviewStore,date:LocalDate,zone:ZoneId,open:(DayRecordTarget)->Unit,occurrence:(AgendaBill)->Unit) {
     var data by remember(store,date) { mutableStateOf<JSONObject?>(null) }
     var error by remember(store,date) { mutableStateOf<String?>(null) }
     var retries by remember { mutableIntStateOf(0) }
@@ -200,10 +218,11 @@ internal fun agendaProject(row:JSONObject):DayRecordTarget? {
                 "open","pending"->"待办";"completed","handled"->"已完成";"reminded"->"已提醒";"snoozed"->"已延后"
                 "dismissed"->"已忽略";"cancelled"->"已取消";else->"不适用"
             }
-            val target=agendaProject(row)
-            val kind=row.getJSONObject("target").getString("kind")
-            val navigate:(()->Unit)?=if(kind=="money_occurrence") ({occurrence(row.getJSONObject("target").getString("id"))}) else target?.let { dest->{ open(dest) } }
-            ItineraryLine(null,state,row.getString("title"),null,navigate)
+            val bill = agendaBill(row)
+            val navigate: (() -> Unit)? = if (bill != null) ({ occurrence(bill) })
+                else agendaProject(row)?.let { dest -> { open(dest) } }
+            val original = bill?.day?.takeUnless { it.toString() == day }?.let { "原定 $it" }
+            ItineraryLine(null, state, row.getString("title"), original, navigate)
             }
         }
         if(it.optBoolean("truncated")) Text("本周日程超过 200 条，仅显示前 200 条。")

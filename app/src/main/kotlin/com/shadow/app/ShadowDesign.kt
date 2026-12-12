@@ -73,7 +73,7 @@ internal enum class Mark(private val tone: ShadowTone, val path: String) {
     Life(ShadowTone.Green, "M4 18Q1 6 19 3Q22 17 11 19Q7 20 4 18 M3 21L15 9"),
     Health(ShadowTone.Green, "M2 12H7L10 5L14 19L17 12H22"),
     Sleep(ShadowTone.Purple, "M20.6 14.7A9.2 9.2 0 0 1 9.3 3.4A9.1 9.1 0 1 0 20.6 14.7Z M17 3V9 M14 6H20"),
-    Workout(ShadowTone.Orange, "M3 8V16 M6 5V19 M6 12H18 M18 5V19 M21 8V16"),
+    Workout(ShadowTone.Green, "M3 8V16 M6 5V19 M6 12H18 M18 5V19 M21 8V16"),
     Sync(ShadowTone.Blue, "M4 10A8 8 0 0 1 18 7L20 9 M20 4V9H15 M20 14A8 8 0 0 1 6 17L4 15 M4 20V15H9"),
     Upload(ShadowTone.Blue, "M12 3V15 M7 8L12 3L17 8 M4 14V19Q4 21 6 21H18Q20 21 20 19V14"),
     Tag(ShadowTone.Pink, "M3 4L12 3L21 12L12 21L3 12Z M9 8A1 1 0 1 0 7 8A1 1 0 1 0 9 8"),

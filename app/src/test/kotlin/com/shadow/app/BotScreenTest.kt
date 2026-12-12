@@ -125,6 +125,12 @@ class BotScreenTest {
                     val path = android.net.Uri.parse(headers.readLine().split(" ")[1]).path
                     while (!headers.readLine().isNullOrEmpty()) { /* consume the HTTP headers */ }
                     val body = when (path) {
+                        "/api/health/trend" -> {
+                            val points = listOf(64.9, 65.4, 64.8, 63.8, 64.2, 63.5, 63.7, 63.2).mapIndexed { index, kg ->
+                                """{"id":"w$index","occurred_on":"${day.minusDays(7L - index)}","value":$kg,"unit":"kg"}"""
+                            }
+                            """{"metric_key":"weight","points":[${points.joinToString()}],"coverage":{"truncated":false}}"""
+                        }
                         "/api/health/daily/$day" -> """{"occurred_on":"$day","result":{"facts":[],"workouts":[],"activity":{"steps":5214}}}"""
                         "/api/today" -> """{"date":"$day","domains":{"money":{"entries":1,"due_items":[],"totals":[{"net_spending":"86.5","income":"0","currency":"CNY"}]}}}"""
                         else -> """{"date":"$day","time_zone":"${java.time.ZoneId.systemDefault().id}","authorized_domains":[],"as_of":"fixture","total":0,"items":[]}"""
@@ -160,6 +166,8 @@ class BotScreenTest {
                 compose.onNodeWithText(label).performClick()
                 compose.onNodeWithText("概览").performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("5,214 步").fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(5000) { compose.onAllNodesWithText("8 天有记录").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("近 30 天").assertHasClickAction()
                 compose.onNodeWithText("65%").assertIsDisplayed()
                 compose.onNodeWithText("未达目标").assertIsDisplayed()
                 val steps = compose.onNodeWithText("今日步数").getUnclippedBoundsInRoot()
@@ -185,6 +193,10 @@ class BotScreenTest {
             val weight = activity.nextStartedActivity
             assertEquals(com.shadow.app.life.LifeDailyEntryActivity::class.java.name, weight.component?.className)
             assertEquals("weight", weight.getStringExtra("metric"))
+            compose.onNodeWithText("近 30 天").performClick()
+            val trend = activity.nextStartedActivity
+            assertEquals(com.shadow.app.life.LifeWorkspaceActivity::class.java.name, trend.component?.className)
+            assertEquals("Weight", trend.getStringExtra(com.shadow.app.life.LifeWorkspaceActivity.PAGE))
             compose.onNodeWithText("小米体脂秤").performClick()
             val scaleDetails = activity.nextStartedActivity
             assertEquals(com.shadow.app.life.DeviceSettingsActivity::class.java.name, scaleDetails.component?.className)

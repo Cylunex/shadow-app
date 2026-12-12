@@ -12,6 +12,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.*
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,7 +28,7 @@ class AgendaScreenTest {
     private val day = AgendaPage.day(System.currentTimeMillis())
     private fun clock(h: Int, m: Int) = day.atTime(h, m).atZone(AgendaPage.zone).toInstant().toEpochMilli()
     private val page = AgendaPage("losna", day, listOf(
-        AgendaItem("a", AgendaKind.Reminder, "出门前带上相机和充电器", clock(18, 40)),
+        AgendaItem("a", AgendaKind.Reminder, "出门前带上相机和充电器", clock(19, 10)),
         AgendaItem("b", AgendaKind.Commitment, "核对周末出行的改签邮件", clock(19, 30)),
         AgendaItem("c", AgendaKind.Reminder, "整理今天的阅读笔记", clock(21, 15)),
     ), false)
@@ -38,20 +39,49 @@ class AgendaScreenTest {
         works = listOf(Work("w", "losna", "整理行程清单", "running", "", ""),
             Work("private", "book", "其他伙伴的工作", "completed", "", "")))
 
+    @Test fun remainingTimeRoundsUpUntilTheDueInstant() {
+        assertEquals("1 小时 1 分钟后", agendaDueLabel(3_600_001))
+        assertEquals("1 小时后", agendaDueLabel(3_600_000))
+        assertEquals("2 分钟后", agendaDueLabel(60_001))
+        assertEquals("1 分钟内", agendaDueLabel(60_000))
+        assertEquals("1 分钟内", agendaDueLabel(1))
+        assertEquals("已到时间", agendaDueLabel(0))
+        assertEquals("已到时间", agendaDueLabel(-1))
+    }
+
     @Test fun dailyPageExpandsTheRightEntryAndWithdrawsOnLostGrant() {
         val vm = BotViewModel(ui.activity.application)
         val model = mutableStateOf(bot)
         ui.setContent { BotTheme { BotScreen(ScreenState(bot = model.value, destination = Destination.Agenda), vm) } }
-        ui.onNodeWithText("18:40").assertIsDisplayed()
+        ui.onNodeWithText("19:10").assertIsDisplayed()
         ui.onNodeWithText("带到对话").assertHasClickAction()
         ui.onNodeWithText("其他伙伴的工作").assertDoesNotExist()
         ui.onNodeWithText("整理行程清单").assertHasClickAction()
         ui.onNodeWithText("核对周末出行的改签邮件").performClick()
         ui.onNodeWithText("查看持续事项").assertHasClickAction()
+        ui.onAllNodesWithText("带到对话").assertCountEquals(1)
         ui.captureUiPage("losna-agenda-dark")
+        ui.onNodeWithText("核对周末出行的改签邮件").performClick()
+        ui.onNodeWithText("带到对话").assertDoesNotExist()
+        ui.runOnIdle {
+            val remaining = page.copy(items = page.items.drop(1))
+            model.value = bot.copy(agenda = AgendaState("losna", remaining))
+        }
+        ui.onNodeWithText("查看持续事项").assertHasClickAction()
+        ui.onNodeWithText("出门前带上相机和充电器").assertDoesNotExist()
         ui.runOnIdle { model.value = bot.copy(capabilities = emptySet()) }
         ui.onNodeWithText("核对周末出行的改签邮件").assertDoesNotExist()
         ui.onNodeWithText("当前伙伴服务尚未开放今日安排。").assertExists()
+    }
+
+    @Test fun readOnlyAgendaHasNoEmptyExpandControls() {
+        val vm = BotViewModel(ui.activity.application)
+        val readOnly = bot.copy(capabilities = setOf("agenda"))
+        ui.setContent { BotTheme { AgendaScreen(ScreenState(bot = readOnly, directGateway = true), vm) } }
+        ui.onNodeWithText("核对周末出行的改签邮件").assertIsDisplayed().assertHasNoClickAction()
+        ui.onNodeWithText("工作动态").assertDoesNotExist()
+        ui.onNodeWithText("带到对话").assertDoesNotExist()
+        ui.onNodeWithText("查看持续事项").assertDoesNotExist()
     }
 
     @Test fun previewShowsOnlyTwoAndNeverLeaksAcrossPartners() {
@@ -66,6 +96,7 @@ class AgendaScreenTest {
         }
         ui.onNodeWithText("出门前带上相机和充电器").assertIsDisplayed()
         ui.onNodeWithText("整理今天的阅读笔记").assertDoesNotExist()
+        ui.onNodeWithText("北京时间 · 共 3 项").assertIsDisplayed()
         ui.captureUiPage("losna-agenda-preview-dark")
         ui.onNodeWithText("阅读伙伴").performClick()
         ui.onNodeWithText("出门前带上相机和充电器").assertDoesNotExist()

@@ -30,6 +30,8 @@ class OverviewCardsTest {
         val order = listOf(Meals, Scale, Steps, Sleep, Spending)
         assertEquals(listOf(listOf(Meals), listOf(Scale), listOf(Steps, Sleep), listOf(Spending)), indicatorRows(order))
         assertTrue(indicatorRows(emptyList()).isEmpty())
+        assertEquals(listOf(listOf(Week), listOf(Portfolio), listOf(Sleep)),
+            indicatorRows(listOf(Week, Portfolio, Sleep)))
     }
 
     @Test fun healthStatusFollowsTheSelectedMetricAndHiddenReadingsStayHidden() {

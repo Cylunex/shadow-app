@@ -30,12 +30,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
+internal val defaultPins = listOf("cash", "meal", "training", "invest/plans")
 internal val quickKeys = listOf("cash", "meal", "weigh", "note/new")
 
 internal class ModuleLauncher(
     val features: Map<String, ModuleFeature>, val pins: List<String>, val recent: List<String>,
-    val toggle: (String) -> Unit, val open: (String) -> Unit, val pick: () -> Unit,
+    val savePins: (List<String>) -> Unit, val open: (String) -> Unit, val pick: () -> Unit,
 ) {
+    fun toggle(key: String) = savePins(if (key in pins) pins - key else pins + key)
     fun shortcuts(keys: List<String>, compact: Boolean = false): List<Shortcut> = keys.mapNotNull { key ->
         features[key]?.let { f -> Shortcut(if (compact) f.shortTitle else f.title, f.mark) { open(key) } }
     }
@@ -63,7 +65,7 @@ internal class ModuleLauncher(
     val prefs = remember(context) { context.getSharedPreferences("shadow_overview_layout", Context.MODE_PRIVATE) }
     fun read(key: String, default: String = "") = prefs.getString(key, default).orEmpty()
         .split(',').filter(features::containsKey).distinct()
-    var pins by remember(prefs) { mutableStateOf(read("pins", quickKeys.joinToString(","))) }
+    var pins by remember(prefs) { mutableStateOf(read("pins", defaultPins.joinToString(","))) }
     var recent by remember(prefs) { mutableStateOf(read("recent")) }
     var picker by remember { mutableStateOf(false) }
     var tool by remember(state.bot.roles, state.bot.projectDirectory, state.bot.connected) { mutableStateOf<String?>(null) }
@@ -125,8 +127,8 @@ internal class ModuleLauncher(
             }
         }
     }
-    val launcher = ModuleLauncher(features, pins, recent, toggle = { key ->
-        pins = if (key in pins) pins - key else pins + key
+    val launcher = ModuleLauncher(features, pins, recent, savePins = { keys ->
+        pins = keys.distinct().filter(features::containsKey)
         prefs.edit { putString("pins", pins.joinToString(",")) }
     }, open = ::open, pick = { picker = true })
     if (picker) ModuleSheet({ picker = false }) {
@@ -213,7 +215,7 @@ internal class ModuleLauncher(
             MarkTile(feature.mark, 36.dp)
             Column(Modifier.weight(1f)) {
                 Text(feature.title, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                if (showModule) DataCaption(feature.module.title)
+                if (showModule) DataCaption(feature.location)
             }
         }
         IconButton(onClick = { launcher.toggle(feature.key) }, modifier = Modifier.semantics {

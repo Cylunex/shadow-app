@@ -1,5 +1,12 @@
 # Shadow App 实现记录
 
+## 2026-12-12 首页与跨模块浏览
+
+- 首页默认固定记收支、记一餐、训练计划和基金定投，保留本机已保存的顺序和空列表。独立的「快记」仍提供手动记体重和新建笔记。
+- 称重卡沿用 Life 体重页的 30 天查询、单位换算、账号隔离和离线标记。隐藏体重时不加载图表。体脂秤的本机读数和同步状态独立于历史查询。
+- Foliant 概览与投资页共用资产构成和盈亏覆盖口径。只显示服务已声明的研究内页标签，直接打开旧授权未包含的可选页时先刷新能力清单。
+- 可用 `ModuleNavigationTest`、`BotScreenTest`、`PortfolioSummaryTest`、`FoliantResearchTest`、`LifePlanningBrowseTest` 和 `AgendaScreenTest` 回归。通过 Gradle 参数 `-PbotScreenshots=<本地目录>` 输出示例页面。
+
 ## 2026-12-12 生活、投资和助手模块
 
 各功能在[手机使用入口](personal-workspace.md)中按操作列出。首页保留称重主卡，新增页面可以搜索或固定，模块沿用深色外观。

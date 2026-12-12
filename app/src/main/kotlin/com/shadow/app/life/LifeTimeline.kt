@@ -185,6 +185,9 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
             IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
         }, actions = {
             val current = owner
+            if (!upcoming && date != LocalDate.now(zone) && ready && current != null) {
+                TextButton(onClick = { dateText = LocalDate.now(zone).toString() }) { Text("今天") }
+            }
             if (ready && !identityError && current != null) IconButton(onClick = {
                 val destination = LifeCollectionsActivity.intent(context, current.accountId, current.subjectId, LifeCollection.Search, date = date)
                 if (open != null) open(destination) else context.startActivity(destination)
@@ -197,9 +200,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                 !ready -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 identityError -> JournalError("无法读取 Life 的本机账号。") { attempt++ }
                 session == null -> Button(onClick = onLogin, modifier = Modifier.padding(20.dp)) { Text("登录 Life") }
-                upcoming -> key(epoch) {
-                    LifeUpcoming(app, session, date, open ?: { context.startActivity(it) })
-                }
+                upcoming -> LifeUpcoming(app, session, date, open ?: { context.startActivity(it) }, refreshEpoch = epoch)
                 else -> history.SaveableStateProvider(libraryOwnerKey(session, "day/$date/$zone/$facts/$domain/$showMonth")) {
                     val openingScope = rememberCoroutineScope()
                     var openingMeal by remember { mutableStateOf(false) }

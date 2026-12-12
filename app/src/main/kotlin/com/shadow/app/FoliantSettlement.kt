@@ -10,6 +10,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -103,13 +105,20 @@ internal class SettlementSummary(private val books: List<JSONObject>) {
     val blocked = summary.pending.size
     ShadowCard(padding = 16.dp, onClick = open, onClickLabel = "查看模拟组合",
         color = MaterialTheme.colorScheme.surfaceContainer) {
-        Text("模拟组合结算", style = MaterialTheme.typography.titleMedium)
-        ShadowSplitRow(leading = {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("模拟组合结算", style = MaterialTheme.typography.titleMedium)
+            DataCaption("共 ${summary.total} 个组合")
+        }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("$blocked 个待结算", style = MaterialTheme.typography.titleLarge,
                 color = if (blocked > 0) ShadowTone.Orange.ink else ShadowTone.Cyan.ink)
-        }, trailing = { DataCaption("共 ${summary.total} 个组合") })
-        ShadowGoalBar((summary.total - blocked).toFloat() / summary.total, ShadowTone.Cyan.ink)
-        DataCaption(listOfNotNull("无阻塞 ${summary.total - blocked} 个", summary.oldest?.let { "最早待处理日 $it" }).joinToString(" · "))
+            Text("${summary.total - blocked} 个无阻塞", style = MaterialTheme.typography.titleLarge, color = ShadowTone.Cyan.ink)
+        }
+        ShadowGoalBar(blocked.toFloat() / summary.total, ShadowTone.Orange.ink,
+            Modifier.semantics { contentDescription = "待结算占比" }, track = ShadowTone.Cyan.ink)
+        summary.oldest?.let { DataCaption("最早待处理日 $it") }
     }
 }
 
@@ -142,7 +151,7 @@ private const val booksPerPage = 8
         else {
             item { SettlementHeader(summary) }
             item {
-                ShadowChipRow {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     summary.counts.forEach { (key, count) ->
                         val label = when (key) {
                             "all" -> "全部"
@@ -205,6 +214,7 @@ private const val booksPerPage = 8
     val blocker = book.optJSONObject("blocker")
     val stage = book.stage()
     val performance = book.optJSONObject("period_performance")
+    val pending = book.optJSONObject("pending_targets")
     val net = performance?.folioNumber("net_return_pct")
     val drawdown = performance?.folioNumber("max_drawdown_pct")
     val missing = blocker?.optJSONObject("missing")
@@ -216,12 +226,17 @@ private const val booksPerPage = 8
                 style = MaterialTheme.typography.labelLarge)
         })
         if (blocker != null) {
-            val due = book.optJSONObject("pending_targets")?.folioNumber("due").investmentText()
+            val due = pending?.folioNumber("due").investmentText()
             DataCaption("待处理日 ${date ?: "待确认"} · 到期调仓 $due 项")
         } else {
             val last = book.optJSONObject("latest")?.folioText("trade_date") ?: "—"
             DataCaption("最近记账 $last · 最近核验 ${performance?.folioText("latest_verified_date") ?: "—"}")
         }
+        val scheduled = listOfNotNull(
+            pending?.folioNumber("not_due")?.takeIf { it.signum() > 0 }?.let { "未到期调仓 ${it.investmentText()} 项" },
+            pending?.folioNumber("calendar_unresolved")?.takeIf { it.signum() > 0 }?.let { "交易日待确认 ${it.investmentText()} 项" },
+        )
+        if (scheduled.isNotEmpty()) DataCaption(scheduled.joinToString(" · "))
         FolioMetrics("本月扣费后收益" to net.researchValue(empty = "不可核验"),
             "最大回撤" to drawdown.researchValue(empty = "不可核验"), changes = mapOf("本月扣费后收益" to net))
         if (missing != null && missing.length() > 0) {

@@ -60,12 +60,36 @@ class ModuleNavigationTest {
             compose.captureUiPage("module-dark-" + module.name.lowercase())
             layout.tabs.drop(1).forEach { target ->
                 tab(target.title).performClick().assertIsSelected()
-                compose.onNodeWithContentDescription("固定到首页" + vm.features.getValue(target.keys.first()).title)
+                val key = target.keys.first()
+                val action = if (key in defaultPins) "从首页移除" else "固定到首页"
+                compose.onNodeWithContentDescription(action + vm.features.getValue(key).title)
                     .assertExists()
             }
             compose.onNodeWithContentDescription("返回概览").performClick()
             compose.onNodeWithText("今日概览").assertIsDisplayed()
         }
+    }
+
+    @Test fun homeEditorReordersPinsAndAddsFunctionsWithoutLeavingTheSheet() {
+        val vm = BotViewModel(compose.activity.application)
+        val prefs = compose.activity.getSharedPreferences("shadow_overview_layout", 0)
+        prefs.edit().putString("pins", "meal,training,invest/plans").apply()
+        compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
+        compose.onNodeWithText("编辑首页").performClick()
+        compose.onNode(hasText("快捷操作") and hasClickAction()).performClick()
+        compose.onNodeWithContentDescription("上移训练计划").performClick()
+        compose.onNodeWithContentDescription("移除记一餐").performClick()
+        compose.onNodeWithText("添加快捷操作").performClick()
+        compose.onNodeWithContentDescription("搜索快捷操作").performTextInput("投资 研究 选股")
+        compose.onNodeWithText("投资 · 研究").assertIsDisplayed()
+        compose.onNodeWithContentDescription("添加选股复盘").performClick()
+        compose.onNodeWithContentDescription("移除选股复盘").assertExists()
+        compose.onNodeWithContentDescription("返回排序").performClick()
+        compose.onNodeWithContentDescription("下移选股复盘").assertIsNotEnabled()
+        compose.onNodeWithText("完成").performClick()
+        compose.onNodeWithText("选股复盘").assertIsDisplayed()
+        compose.onNodeWithText("记一餐").assertDoesNotExist()
+        assertEquals("training,invest/plans,invest/research", prefs.getString("pins", null))
     }
 
     @Test fun newFeatureShortcutsCanBeFoundAndPinnedAcrossModules() {
@@ -179,6 +203,7 @@ class ModuleNavigationTest {
         }
         awaitText("8,572 步")
         compose.onNodeWithText("今日步数").assertIsDisplayed()
+        compose.onNodeWithText("100%").assertIsDisplayed().assertHasClickAction()
         compose.onNodeWithText("已达目标").assertIsDisplayed()
         checkColor("8,572 步", ShadowTone.Green, darkBackground = true)
         awaitText("6小时15分")

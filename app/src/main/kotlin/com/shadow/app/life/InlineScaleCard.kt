@@ -29,13 +29,11 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shadow.app.BusyMark
 import com.shadow.app.Mark
 import com.shadow.app.MarkTile
 import com.shadow.app.ShadowCard
-import com.shadow.app.ShadowPrint
 import com.shadow.app.dayLabel
 import com.shadow.app.localTimestampLabel
 import com.shadow.app.shadowAccent
@@ -74,7 +72,7 @@ import kotlinx.coroutines.flow.catch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun FeaturedScaleCard(
-    weight: String?, caption: String, grade: HealthStatus?, measuredAt: Long?, sync: String?,
+    overview: ScaleOverview, weight: String?, caption: String, grade: HealthStatus?, measuredAt: Long?, sync: String?,
     label: String, action: (() -> Unit)?, openDetails: () -> Unit, measuring: Boolean,
     details: @Composable ColumnScope.() -> Unit,
 ) {
@@ -100,9 +98,7 @@ import kotlinx.coroutines.flow.catch
                         if (grade != null) HealthStatusTag(grade)
                     }
                 }
-                Box(Modifier.fillMaxWidth(if (largeText) .32f else .46f), contentAlignment = Alignment.CenterEnd) {
-                    ShadowPrint(9, accent, Modifier.widthIn(max = 156.dp).fillMaxWidth().aspectRatio(1f))
-                }
+                ScaleHistoryLink(overview, accent, Modifier.fillMaxWidth(if (largeText) .36f else .46f))
             }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -130,7 +126,8 @@ import kotlinx.coroutines.flow.catch
     }
 }
 
-@Composable internal fun InlineScaleCard(app: ShadowApp, owner: DeviceOwner, featured: Boolean = false) = key(owner.id, owner.subject, owner.generation) {
+@Composable internal fun InlineScaleCard(app: ShadowApp, owner: DeviceOwner, overview: ScaleOverview? = null) = key(owner.id, owner.subject, owner.generation) {
+    val featured = overview != null
     val context = LocalContext.current
     val capture = DeviceCapture.Scale
     val status by remember(app, owner) { app.deviceSync.observe(owner.id).catch { emit(DeviceSyncStatus()) } }
@@ -238,21 +235,23 @@ import kotlinx.coroutines.flow.catch
                 .onFailure { notice = "请在系统设置中开启蓝牙。" }
         }) { Text("打开蓝牙设置", color = link) }
     }
-    if (featured) {
-        val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-        val settings = rememberHealthSettings(owner, lifecycle)
+    if (overview != null) {
+        val settings = overview.settings
         val hidden = settings != null && "weight" in settings.hidden
-        val weight = live?.weight ?: saved?.takeIf { settings != null && !hidden }
+        val journal = overview.days.lastOrNull()?.takeIf { saved == null && !hidden && settings != null }
+        val weight = live?.weight ?: saved?.takeIf { settings != null && !hidden } ?: journal?.kilograms?.toString()
         val caption = when {
             live?.weight != null -> "本次读数"
             hidden -> "已隐藏读数"
+            journal != null -> (if (overview.offline) "离线记录" else "生活记录") + " · ${journal.date.monthValue}/${journal.date.dayOfMonth}"
             weight != null -> "上次称重"
             saved != null -> "点按查看读数"
             else -> "等待首次称重"
         }
         val stable = weight != null && live?.weight == null
         val grade = if (stable) settings?.status("weight", weight?.toDoubleOrNull(), "kg") else null
-        FeaturedScaleCard(weight?.healthNumberText("weight", settings, "kg"), caption, grade, status.scaleMeasuredAt.takeIf { stable },
+        FeaturedScaleCard(overview, weight?.healthNumberText("weight", settings, "kg"), caption, grade,
+            status.scaleMeasuredAt.takeIf { stable && saved != null },
             uploadState.takeIf { live?.weight == null }, button, action, openDetails, measuring, details)
     } else {
         val caption = live?.weight?.let { "本次读数 · ${it.healthNumberText()} kg" }

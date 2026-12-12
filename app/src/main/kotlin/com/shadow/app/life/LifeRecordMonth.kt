@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,6 +17,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.shadow.app.ShadowCard
@@ -25,6 +27,7 @@ import kotlin.math.sqrt
 
 @Composable internal fun RecordMonth(date: LocalDate, counts: Map<LocalDate, Int>, select: (LocalDate) -> Unit) {
     val first = date.withDayOfMonth(1)
+    val today = LocalDate.now()
     val start = first.dayOfWeek.value - 1
     val peak = counts.values.maxOrNull() ?: 1
     val tone = ShadowTone.Cyan
@@ -62,7 +65,11 @@ import kotlin.math.sqrt
                                     else -> Color.Transparent
                                 }
                                 Surface(selected = selected, onClick = { select(day) }, shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.weight(1f).semantics { contentDescription = "$day，$count 条记录" },
+                                    modifier = Modifier.weight(1f).semantics {
+                                        contentDescription = "$day，$count 条记录"
+                                        if (day == today) stateDescription = "今天"
+                                    },
+                                    border = if (day == today && !selected) BorderStroke(1.dp, tone.ink) else null,
                                     color = fill, contentColor = if (selected) tone.onAccent else MaterialTheme.colorScheme.onSurface) {
                                     Column(Modifier.heightIn(min = 46.dp).padding(vertical = 3.dp),
                                         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {

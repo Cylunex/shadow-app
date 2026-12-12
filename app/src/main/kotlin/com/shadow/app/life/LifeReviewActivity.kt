@@ -94,7 +94,7 @@ class LifeReviewActivity : ComponentActivity() {
                                         launchChild(intent(this@LifeReviewActivity,owner,section,id,on))
                                     }
                                     ReviewContent(model,requireNotNull(model.page),store,open,
-                                        occurrence={ launchChild(LifeFinanceActivity.intent(this@LifeReviewActivity,owner,LifeFinanceSection.Occurrences,it,model.date)) },
+                                        occurrence={ launchChild(LifeFinanceActivity.intent(this@LifeReviewActivity,owner,LifeFinanceSection.Occurrences,it.id,it.day)) },
                                         report={ id, rev, page -> launchChild(LifeReferenceActivity.forAccount(this@LifeReviewActivity,id,owner.accountId,owner.subjectId,rev.toLong(),page)) },
                                         similar={ name,unit -> launchChild(intent(this@LifeReviewActivity,owner,LifeReviewSection.Labs)
                                             .putExtra("metric",name).putExtra("unit",unit.orEmpty())) },
@@ -140,7 +140,7 @@ class LifeReviewActivity : ComponentActivity() {
 }
 
 @Composable private fun ReviewContent(model: LifeReviewModel, page: ReviewPage, store: LifeReviewStore,
-    open:(LifeReviewSection,String?,LocalDate?)->Unit,occurrence:(String)->Unit,report:(String,Int,Int)->Unit,similar:(String,String?)->Unit,meals:(LocalDate)->Unit,project:(DayRecordTarget)->Unit) {
+    open:(LifeReviewSection,String?,LocalDate?)->Unit,occurrence:(AgendaBill)->Unit,report:(String,Int,Int)->Unit,similar:(String,String?)->Unit,meals:(LocalDate)->Unit,project:(DayRecordTarget)->Unit) {
     val section=model.section; val detail=model.id!=null
     val row=page.rows.firstOrNull()
     if (!detail && section in listOf(LifeReviewSection.Weekly,LifeReviewSection.Recovery,LifeReviewSection.Wellness,LifeReviewSection.Evening) || section==LifeReviewSection.Intervals)

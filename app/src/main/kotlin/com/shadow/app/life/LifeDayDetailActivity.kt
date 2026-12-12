@@ -222,11 +222,13 @@ class LifeDayDetailActivity : ComponentActivity() {
                                     OutlinedButton(onClick={ launchChild(LifeReferenceActivity.forAccount(this@LifeDayDetailActivity,
                                         requireNotNull(target.parentId),session.accountId,session.subjectId).putExtra("focusAnnotation",target.id)) }) { Text("在原资料中定位批注") }
                                 }
-                                if (target.kind == "owned_item" || target.kind == "project") item {
+                                if (target.kind in setOf("owned_item", "project", "action_completion")) item {
                                     val section = if (target.domain == "items") LifeCollection.Items else LifeCollection.Plans
+                                    val action = target.kind == "action_completion"
+                                    val id = if (action) requireNotNull(target.parentId) else target.id
                                     OutlinedButton(onClick = {
-                                        launchChild(LifeManagedActivity.intent(this@LifeDayDetailActivity, session, section, target.id))
-                                    }) { Text(if (section == LifeCollection.Items) "管理物品" else "管理项目") }
+                                        launchChild(LifeManagedActivity.intent(this@LifeDayDetailActivity, session, section, id))
+                                    }) { Text(when { action -> "管理所属项目"; section == LifeCollection.Items -> "管理物品"; else -> "管理项目" }) }
                                 }
                                 purchaseRecordId?.takeIf { target.kind=="purchase" }?.let { recordId -> item {
                                     OutlinedButton(onClick = { launchChild(LifeAfterSaleActivity.intent(this@LifeDayDetailActivity, session, recordId = recordId)) }) {

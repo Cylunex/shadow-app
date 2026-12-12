@@ -53,10 +53,10 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
             else -> path.substringBefore('?')
         }
         if (feature in optionalEndpoints) {
-            // The saved grant may predate newly released research pages. Recheck discovery
+            // A saved grant may predate newly released mobile pages. Recheck discovery
             // before returning an unsupported message, never probe an unadvertised URL.
             val supported = mutex.withLock {
-                features?.takeUnless { feature in foliantResearchPaths && feature !in it }
+                features?.takeIf { feature in it }
                     ?: direct("me", "").foliantMobileViews().also { features = it }
             }
             if (feature !in supported) throw ApiFailure(404, "当前投资服务尚未提供这一页。")
@@ -198,6 +198,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
     val latestRead by rememberUpdatedState(read)
     val reader = remember(initialViews) { FoliantBrowseReader(initialViews) { path, query -> latestRead(path, query) } }
     val available = investmentPages.filterKeys { pageFeatures[it]?.let { feature -> reader.features?.contains(feature) } != false }
+    val researchTabs = foliantResearchPages.filterValues { it.path in reader.features.orEmpty() }.mapValues { it.value.title }
     val route = stack.last()
     val kind = route.substringBefore('/')
     val argument = Uri.decode(route.substringAfter('/', ""))
@@ -361,13 +362,22 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
         else -> null
     }
     Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
-        if (kind !in setOf("trade", "snapshots", "cash")) InvestmentTopBar(goBack, title = title, scrollBehavior = scroll, subtitle = subtitle) {
+        if (kind in researchTabs && researchTabs.size > 1) {
+            ShadowTopAppBar(title = {
+                ShadowTabs(researchTabs, kind, { selected ->
+                    if (selected != kind) stack = stack.dropLast(1) + selected
+                }, Modifier.padding(end = 8.dp))
+            }, navigationIcon = {
+                IconButton(onClick = goBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
+            })
+        } else if (kind !in setOf("trade", "snapshots", "cash")) InvestmentTopBar(goBack, title = title, scrollBehavior = scroll, subtitle = subtitle) {
             if (kind == "funds" && "plans" in available) TextButton(onClick = { navigate("plans") }) { Text("定投") }
         }
         if (primaryPage) {
             val primary = linkedMapOf("overview" to "组合", "stocks" to "持仓")
             if ("funds" in available || kind == "funds") primary["funds"] = "基金"
             primary["trades"] = "成交"
+            researchTabs.keys.firstOrNull()?.let { primary[it] = "研究" }
             ShadowTabs(primary, kind, { if (kind != it) selectPage(it) }, Modifier.padding(horizontal = 20.dp))
         }
         ShadowPageTransition(route, direction, Modifier.weight(1f).fillMaxWidth()) {

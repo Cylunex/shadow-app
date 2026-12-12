@@ -5,10 +5,12 @@ import android.net.Uri
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.shadow.app.BotTheme
+import com.shadow.app.Mark
 import com.shadow.app.TestLifeEncryptedPreferences
 import com.shadow.app.TestLifeMasterKeys
 import com.shadow.app.captureUiPage
@@ -36,6 +38,16 @@ class LifePlanningBrowseTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
     private val day = LocalDate.of(2026, 12, 12)
     private val zone = ZoneId.of("Asia/Shanghai")
+
+    @Test fun bothAgendaViewsUseTheOriginalBillingMonthAndRejectInvalidIds() {
+        val target = JSONObject("""{"kind":"money_occurrence","id":"occurrence_first","original_due_on":"2026-11-30"}""")
+        val row = JSONObject().put("target", target).put("due_on", day.toString())
+        assertEquals(AgendaBill("occurrence_first", LocalDate.of(2026, 11, 30)), agendaBill(row))
+        target.remove("original_due_on")
+        assertEquals(AgendaBill("occurrence_first", day), agendaBill(row))
+        target.put("id", "!")
+        assertNull(agendaBill(row))
+    }
 
     @Test fun conditionsReachEveryPageAndKeepOffsetSeparateFromCursor() {
         val filters = RecordOptions(focus = CollectionFocus.Active, due = ActionDue.Overdue, today = day, zone = zone)
@@ -124,6 +136,13 @@ class LifePlanningBrowseTest {
                 it.getQueryParameter("view") == "events" && it.getQueryParameter("date") == "2026-12-10" })
             assertTrue(seen.any { it.path == "/api/life/day" && it.getQueryParameter("date") == "2025-12-10" &&
                 it.getQueryParameter("domain") == "money" && it.getQueryParameter("include_month") == "true" })
+            val today = LocalDate.now()
+            if (today != LocalDate.of(2025, 12, 10)) {
+                ui.onNodeWithText("今天").performClick()
+                waitFor("12 天有记录")
+                assertTrue(seen.any { it.path == "/api/life/day" && it.getQueryParameter("date") == today.toString() &&
+                    it.getQueryParameter("domain") == "money" && it.getQueryParameter("include_month") == "true" })
+            }
         }
     }
 
@@ -131,7 +150,8 @@ class LifePlanningBrowseTest {
         val response = JSONObject("""{"from_on":"2026-12-12","to_on_exclusive":"2026-12-19","time_zone":"Asia/Shanghai","truncated":false,"items":[
             {"source_kind":"project_action","source_id":"action_fixture","source_key":"task","title":"整理出行资料","state":"open","due_on":"2026-12-12","due_at":"2026-12-12T11:15:00Z","target":{"kind":"project","id":"project_fixture","project_id":"project_fixture"}},
             {"source_kind":"recurring_occurrence","source_key":"bill","title":"续费云盘","state":"snoozed","due_on":"2026-12-13","target":{"kind":"money_occurrence","id":"occurrence_month","original_due_on":"2026-11-30"}},
-            {"source_kind":"health_habit","source_key":"habit","title":"晨间跑步","state":"open","due_on":"2026-12-14","target":{"kind":"health_habit","id":"habit_exercise","project_id":"project_health"}},
+            {"source_kind":"health_habit","source_key":"habit","title":"晨间跑步","state":"open","due_on":"2026-12-14","target":{"kind":"health_habit","id":"habit_exercise","project_id":"project_health"},
+                "primary_action":{"capability":"life.save_action_item","target_id":"action_running","expected_revision":2}},
             {"source_key":"old","due_on":"2026-12-15","state":"completed"}]}""")
         val path = Uri.parse(upcomingPath(day, zone, 20))
         assertEquals("open", path.getQueryParameter("view"))
@@ -143,14 +163,51 @@ class LifePlanningBrowseTest {
             if (start == day) upcomingPage(response, start, zone, offset) else UpcomingPage(emptyList(), null)
         }) { chosen = it } } } }
         ui.onNodeWithText("19:15 · 项目行动").assertIsDisplayed()
+        ui.onNodeWithText("原定11月30日", substring = true).assertIsDisplayed()
         ui.onNodeWithText("续费云盘").performClick()
-        assertEquals("occurrence_month", chosen?.bill)
-        assertEquals(LocalDate.parse("2026-11-30"), chosen?.originalDay)
+        assertEquals("occurrence_month", chosen?.bill?.id)
+        assertEquals(LocalDate.parse("2026-11-30"), chosen?.bill?.day)
         ui.captureUiPage("life-seven-days-dark")
+        ui.onNodeWithContentDescription("2026-12-14，1 项安排").performClick()
+        ui.onNodeWithText("续费云盘").assertDoesNotExist()
+        ui.onNodeWithText("晨间跑步").performClick()
+        assertEquals(DayRecordTarget("plans", "action_completion", "action_running", "project_health"), chosen?.project)
+        ui.onNodeWithText("看整周").performClick()
+        ui.onNodeWithText("续费云盘").assertIsDisplayed()
+        ui.onNodeWithContentDescription("2026-12-17，0 项安排").performClick()
+        ui.onNodeWithText("12月17日没有待处理的安排。").assertIsDisplayed()
         ui.onNodeWithText("过去七天").performClick()
         ui.onNodeWithText("这七天没有待处理的安排。").assertIsDisplayed()
         ui.onNodeWithText("续费云盘").assertDoesNotExist()
         assertEquals(listOf(day, day.minusDays(7)), calls)
+    }
+
+    @Test fun returningToAnOlderScheduleRefreshesLoadedPagesWithoutLosingTheSelectedDate() {
+        val past = day.minusDays(7)
+        val calls = mutableListOf<Pair<LocalDate, Int>>()
+        val epoch = mutableIntStateOf(0)
+        ui.setContent { BotTheme {
+            UpcomingList(day, null, { start, offset ->
+                calls += start to offset
+                fun task(title: String, days: Long) = UpcomingEntry(title, start.plusDays(days), title, "项目行动",
+                    Mark.CheckList, null, null)
+                when {
+                    start == day -> UpcomingPage(emptyList(), null)
+                    offset == 0 -> UpcomingPage(listOf(task("第一天", 0)), 1)
+                    else -> UpcomingPage(listOf(task("更新 ${epoch.intValue}", 6)), null)
+                }
+            }, refreshEpoch = epoch.intValue) {}
+        } }
+        ui.onNodeWithText("过去七天").performClick()
+        ui.onNodeWithContentDescription("2026-12-11，已加载0 项安排").performClick()
+        ui.onNodeWithText("12月11日没有待处理的安排。").assertDoesNotExist()
+        ui.onNodeWithText("加载更多安排").performClick()
+        ui.onNodeWithText("更新 0").assertIsDisplayed()
+        ui.runOnIdle { epoch.intValue++ }
+        ui.onNodeWithText("更新 1").assertIsDisplayed()
+        ui.onNodeWithText("第一天").assertDoesNotExist()
+        ui.onNodeWithContentDescription("2026-12-11，1 项安排").assertIsSelected()
+        assertEquals(listOf(day to 0, past to 0, past to 1, past to 0, past to 1), calls)
     }
 
     @Test fun notificationTimeUsesTheSelectedLocalZoneAndRejectsPastTimesAndClockGaps() {

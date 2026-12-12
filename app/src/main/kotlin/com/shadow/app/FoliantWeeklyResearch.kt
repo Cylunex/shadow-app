@@ -3,13 +3,56 @@ package com.shadow.app
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.shadow.app.life.DataCaption
 import org.json.JSONObject
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.ZoneId
+
+@Composable internal fun WeeklyNavigator(week: String, change: (String) -> Unit) {
+    val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+    val current = today.with(DayOfWeek.MONDAY)
+    val start = if (week.isBlank()) current else LocalDate.parse(week).with(DayOfWeek.MONDAY)
+    val end = start.plusDays(6)
+    var picking by rememberSaveable { mutableStateOf(false) }
+    var future by rememberSaveable(week) { mutableStateOf(false) }
+    fun select(date: LocalDate) {
+        val monday = date.with(DayOfWeek.MONDAY)
+        future = monday > current
+        if (!future) change(if (monday == current) "" else monday.toString())
+    }
+    if (picking) ShadowDatePicker(if (start == current) today else start, { picking = false }, { today }, ::select)
+    Column {
+        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, border = shadowCardBorder()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton({ select(start.minusWeeks(1)) }) {
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "上一周")
+                }
+                TextButton({ picking = true }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp)) {
+                    MarkIcon(Mark.Calendar, Modifier.size(18.dp), tint = Mark.Investment.ink)
+                    Spacer(Modifier.width(6.dp))
+                    val range = "${start.monthValue}/${start.dayOfMonth} – ${end.monthValue}/${end.dayOfMonth}"
+                    Text(if (start == current) "本周" else range, color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center)
+                }
+                IconButton({ select(start.plusWeeks(1)) }, enabled = start < current) {
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "下一周")
+                }
+            }
+        }
+        if (future) DataCaption("请选择本周或更早的日期")
+    }
+}
 
 private val researchStates = mapOf(
     "missing_capsule" to "缺冻结决策", "no_packet" to "未建盲提名任务", "missing_input" to "输入缺失或不可用",
@@ -40,10 +83,11 @@ private val researchFields = mapOf(
                 DataCaption("${report.folioText("start") ?: "—"} 至 ${report.folioText("end") ?: "—"} · ${batches.size} 个正式批次")
                 if (summary != null && batches.isNotEmpty()) {
                     FolioMetrics("盲提名" to "${summary.folioNumber("nominated").investmentText()} 项",
-                        "正式 TOP15 之外" to "${summary.folioNumber("outside_formal").investmentText()} 项",
-                        "五日价格可比" to "${summary.folioNumber("price_pairs").investmentText()} 批",
-                        "首日含费可比" to "${summary.folioNumber("net_pairs").investmentText()} 批")
+                        "正式 TOP15 之外" to "${summary.folioNumber("outside_formal").investmentText()} 项")
                     DataCaption("${summary.folioNumber("with_source").investmentText()} 项提名附有冻结事实")
+                    ShadowRowDivider()
+                    CoverageBar("五日价格可比", summary, "price_pairs", batches.size, ShadowTone.Cyan)
+                    CoverageBar("首日含费可比", summary, "net_pairs", batches.size, ShadowTone.Purple)
                 }
             }
         }
@@ -63,6 +107,17 @@ private val researchFields = mapOf(
             DataCaption("盲提名与同池正式组按证券等权比较。只在双方五日标签完整、区间和版本一致时计算差值。首日模拟已扣买入费用，未计未来卖出费用。")
             report.folioText("as_of")?.let { DataCaption("依据截至 $it 的记录") }
         }
+    }
+}
+
+@Composable private fun CoverageBar(label: String, summary: JSONObject, key: String, total: Int, tone: ShadowTone) {
+    val count = summary.folioNumber(key)
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Text("${count.investmentText()} / $total 批", style = MaterialTheme.typography.labelLarge, color = tone.ink)
+        }
+        if (count != null) ShadowGoalBar(count.toFloat() / total, tone.ink)
     }
 }
 

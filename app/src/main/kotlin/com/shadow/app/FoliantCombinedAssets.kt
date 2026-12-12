@@ -56,19 +56,58 @@ internal data class CombinedAssetSummary(val total: BigDecimal?, val known: BigD
     }
 }
 
-internal fun JSONObject?.combinedDailyPnl(): String? {
+internal data class AssetChange(val date: String, val amount: BigDecimal, val coverage: String) {
+    val label get() = "$date 盈亏 ${amount.signedInvestmentAmount()} 元$coverage"
+}
+
+internal fun JSONObject?.assetChange(): AssetChange? {
     val row = this ?: return null
     val day = shortDay(row.folioText("daily_pnl_on")) ?: return null
     val amount = row.folioNumber("daily_pnl") ?: return null
     val coverage = row.optInt("daily_pnl_count")
     val count = row.optInt("position_count")
-    return "$day 盈亏 ${amount.signedInvestmentAmount()} 元" + if (coverage in 1 until count) " · $coverage/$count 只" else ""
+    return AssetChange(day, amount, if (coverage in 1 until count) " · $coverage/$count 只" else "")
 }
+
+internal fun JSONObject?.combinedDailyPnl(): String? = assetChange()?.label
 
 internal fun JSONObject.combinedAssetSummary(): CombinedAssetSummary? {
     if (folioText("currency") != "CNY") return null
     val rows = runCatching { folioRows("components").associateBy { it.getString("kind") } }.getOrNull() ?: return null
     return CombinedAssetSummary(folioNumber("total"), folioNumber("known_total"), rows, folioText("total_scope"))
+}
+
+internal class AssetAllocation(summary: CombinedAssetSummary) {
+    val assets = listOf("stocks" to "股票", "funds" to "基金", "cash" to "现金")
+    val tones = listOf(ShadowTone.Blue, ShadowTone.Purple, ShadowTone.Gold)
+    val segments = assets.map { (kind, _) -> summary.rows[kind]?.folioNumber("amount")?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO }
+    val hasNegative = assets.any { (kind, _) -> summary.rows[kind]?.folioNumber("amount")?.signum() == -1 }
+    val segmentTotal = segments.sumOf { it }
+    val note = when {
+        hasNegative -> "${summary.note}，占比按正值分项计算"
+        summary.total == null && segmentTotal.signum() > 0 -> "${summary.note}，占比按已知资产计算"
+        else -> summary.note
+    }
+}
+
+@Composable internal fun AssetBar(allocation: AssetAllocation) {
+    val palette = allocation.tones.map { it.accent }
+    with(allocation) {
+        if (segmentTotal.signum() > 0) {
+            Canvas(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
+                val gap = 1.5.dp.toPx()
+                val available = (size.width - gap * (segments.count { it.signum() > 0 } - 1)).coerceAtLeast(0f)
+                var left = 0f
+                segments.forEachIndexed { index, amount ->
+                    if (amount.signum() > 0) {
+                        val width = amount.divide(segmentTotal, MathContext.DECIMAL64).toFloat() * available
+                        if (width > 0f) drawRect(palette[index], Offset(left, 0f), Size(width, size.height))
+                        left += width + gap
+                    }
+                }
+            }
+        } else HorizontalDivider(thickness = .5.dp)
+    }
 }
 
 @Composable internal fun CombinedAssetsCard(data: JSONObject?, error: String?, openStocks: () -> Unit,
@@ -86,32 +125,14 @@ internal fun JSONObject.combinedAssetSummary(): CombinedAssetSummary? {
         return
     }
     val colors = MaterialTheme.colorScheme
-    val assets = listOf("stocks" to "股票", "funds" to "基金", "cash" to "现金")
-    val palette = listOf(ShadowTone.Blue.accent, ShadowTone.Purple.accent, ShadowTone.Gold.accent)
-    val segments = assets.map { (kind, _) -> summary.rows[kind]?.folioNumber("amount")?.max(BigDecimal.ZERO) ?: BigDecimal.ZERO }
-    val hasNegative = assets.any { (kind, _) -> summary.rows[kind]?.folioNumber("amount")?.signum() == -1 }
-    val segmentTotal = segments.sumOf { it }
-    val note = when {
-        hasNegative -> "${summary.note}，占比按正值分项计算"
-        summary.total == null && segmentTotal.signum() > 0 -> "${summary.note}，占比按已知资产计算"
-        else -> summary.note
-    }
+    val allocation = remember(summary) { AssetAllocation(summary) }
+    val segmentTotal = allocation.segmentTotal
+    val assets = allocation.assets
+    val palette = allocation.tones.map { it.accent }
+    val note = allocation.note
     FolioBanner(summary.label, summary.value?.let { "¥" + it.investmentAmount() },
         listOf(note), emptyLabel = "暂无可汇总金额", emphasizedAmount = true, highlight = summary.value != null) {
-        if (segmentTotal.signum() > 0) {
-            Canvas(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
-                val gap = 1.5.dp.toPx()
-                val available = (size.width - gap * (segments.count { it.signum() > 0 } - 1)).coerceAtLeast(0f)
-                var left = 0f
-                segments.forEachIndexed { index, amount ->
-                    if (amount.signum() > 0) {
-                        val width = amount.divide(segmentTotal, MathContext.DECIMAL64).toFloat() * available
-                        if (width > 0f) drawRect(palette[index], Offset(left, 0f), Size(width, size.height))
-                        left += width + gap
-                    }
-                }
-            }
-        } else HorizontalDivider(thickness = .5.dp)
+        AssetBar(allocation)
         for ((index, entry) in assets.withIndex()) {
             val (kind, label) = entry
             val row = summary.rows[kind]

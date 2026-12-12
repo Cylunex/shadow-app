@@ -1,6 +1,11 @@
 package com.shadow.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
@@ -180,11 +185,14 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
                     needsAccount -> "账号暂不可用"
                     else -> "正在读取…"
                 }
-                ModuleHero(module, accent,
+                if (reading?.assets != null) PortfolioSummary(reading.assets) { launcher.open("invest/$it") }
+                else ModuleHero(module, accent,
                     label = if (connectInHero) module.title + "概览" else label,
                     reading = reading ?: Reading(note = placeholder),
                     title = if (connectInHero) "连接生活账号" else launcher.features.getValue(layout.primary).shortTitle,
-                    open = { launcher.open(if (connectInHero) "today" else layout.primary) }, retry = { retry++ })
+                    open = { launcher.open(if (connectInHero) "today" else layout.primary) },
+                    openGoal = { launcher.open(if (module == ShadowModule.Health) "insights/activity" else "review/Weekly") },
+                    retry = { retry++ })
             }
             item("shortcuts") {
                 ShortcutGrid(launcher.shortcuts(layout.shortcuts, compact = true))
@@ -246,11 +254,34 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun ModuleHero(module: ShadowModule, accent: Color, label: String, reading: Reading, title: String,
-    open: () -> Unit, retry: () -> Unit) {
+    open: () -> Unit, openGoal: () -> Unit, retry: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().background(heroSurface, MaterialTheme.shapes.extraLarge).padding(20.dp)) {
         val picture = if (LocalDensity.current.fontScale > 1.4f) 0.dp else (maxWidth * .39f).coerceAtMost(170.dp)
-        if (picture > 0.dp) ShadowPrint(module.ordinal, accent, Modifier.size(picture).align(Alignment.CenterEnd))
-        Column(Modifier.fillMaxWidth().padding(end = picture), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val progress = reading.goalProgress
+        val ring = progress != null && picture >= 96.dp
+        if (ring) {
+            val ink = reading.health?.tone?.inkFor(true) ?: accent
+            val action = if (module == ShadowModule.Health) "查看运动详情" else "查看本周日程"
+            val percentage = (progress * 100).roundToInt()
+            Box(Modifier.size(picture).align(Alignment.CenterEnd).clip(CircleShape)
+                .clickable(role = Role.Button, onClickLabel = action, onClick = openGoal).padding(4.dp),
+                contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxSize(),
+                    color = ink, trackColor = Color(0xFF393B44), strokeWidth = 9.dp, gapSize = 0.dp)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("$percentage%", style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                        color = ink, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(14.sp, 22.sp),
+                        maxLines = 1, modifier = Modifier.widthIn(max = picture - 38.dp))
+                    if (LocalDensity.current.fontScale <= 1.15f) {
+                        Text(if (module == ShadowModule.Health) "步数目标" else "已完成",
+                            color = darkCaption, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        } else if (picture > 0.dp && progress == null) {
+            ShadowPrint(module.ordinal, accent, Modifier.size(picture).align(Alignment.CenterEnd))
+        }
+        Column(Modifier.fillMaxWidth().padding(end = if (progress == null || ring) picture else 0.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(label, color = if (reading.value.isEmpty()) darkText else darkCaption,
                 style = if (reading.value.isEmpty()) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium)
             if (reading.value.isNotEmpty()) {
@@ -270,7 +301,7 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
                     color = darkCaption, style = MaterialTheme.typography.bodySmall)
             }
             if (reading.cachedAt != null) Text("离线缓存", color = Color(0xFFFFCC44), style = MaterialTheme.typography.labelMedium)
-            reading.goalProgress?.let { progress ->
+            if (!ring && progress != null) {
                 ShadowGoalBar(progress, reading.health?.tone?.inkFor(true) ?: accent, Modifier.padding(end = 16.dp),
                     track = Color(0xFF393B44))
             }

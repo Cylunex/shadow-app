@@ -27,6 +27,7 @@ internal data class Reading(
     val value: String = "", val unit: String = "", val note: String = "", val cachedAt: Long? = null,
     val failed: Boolean = false, val goalProgress: Float? = null, val label: String? = null,
     val health: HealthStatus? = null,
+    val assets: CombinedAssetSummary? = null,
 )
 
 internal suspend fun investmentReading(read: FoliantRead, views: Set<String>? = null): Reading {
@@ -37,12 +38,7 @@ internal suspend fun investmentReading(read: FoliantRead, views: Set<String>? = 
         catch (error: com.shadow.bot.ApiFailure) { if (error.status == 401) throw error else null }
         catch (_: Exception) { null }
         return summary?.let {
-            val notes = listOfNotNull(
-                it.rows["stocks"].combinedDailyPnl()?.let { change -> "股票 $change" },
-                it.rows["funds"].combinedDailyPnl()?.let { change -> "基金 $change" },
-                it.note,
-            )
-            Reading(it.value?.investmentAmount().orEmpty(), "元", notes.joinToString(" · "), label = it.label)
+            Reading(it.value?.investmentAmount().orEmpty(), "元", it.note, label = it.label, assets = it)
         }
     }
     val advertised = views?.contains(COMBINED_ASSET_VIEW) == true
@@ -68,12 +64,12 @@ internal fun indicatorOrder(visible: String?, legacy: String? = null): List<Indi
     return (listOf(Indicator.Scale) + parse(legacy.orEmpty()).filter { it in previous } + previous).distinct()
 }
 
-// The scale has its own live controls and always occupies a full row. Never pair across it.
+// Live scale controls and the three asset classes each need a full row.
 internal fun indicatorRows(order: List<Indicator>): List<List<Indicator>> = buildList {
     var single: Indicator? = null
     for (card in order) {
         when {
-            card == Indicator.Scale -> {
+            card == Indicator.Scale || card == Indicator.Portfolio -> {
                 single?.let { add(listOf(it)) }
                 add(listOf(card))
                 single = null

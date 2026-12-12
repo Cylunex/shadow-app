@@ -25,9 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -95,6 +92,9 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
     val availableIndicators = if (owner == null) order.filter { it == Indicator.Portfolio } else order
     val overview = overviewReadings(app, ownerResult, day, resumed, retry, availableIndicators.toSet())
     val readings = overview.values
+    val scale = if (Indicator.Scale in availableIndicators && app != null && owner != null)
+        rememberScaleOverview(app, owner, day, resumed, retry) { workspace(LifeWorkspacePage.Weight) }
+    else null
     fun openLife(route: (ProductSession) -> Intent) {
         if (owner == null) workspace(LifeWorkspacePage.Today) else launch(route(owner))
     }
@@ -137,9 +137,12 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
         }
         for (row in indicatorRows(availableIndicators)) {
             item(key = row.joinToString("-") { it.name }) {
+                val assets = if (row.singleOrNull() == Indicator.Portfolio) readings[Indicator.Portfolio]?.assets else null
                 if (row.singleOrNull() == Indicator.Scale) {
-                    if (app != null && owner != null) InlineScaleCard(app,
-                        DeviceOwner(owner.accountId, owner.generation, owner.subjectId), featured = true)
+                    if (app != null && owner != null && scale != null) InlineScaleCard(app,
+                        DeviceOwner(owner.accountId, owner.generation, owner.subjectId), scale)
+                } else if (assets != null) {
+                    PortfolioSummary(assets) { launcher.open("invest/$it") }
                 } else BoxWithConstraints(Modifier.fillMaxWidth()) {
                     if (row.size == 2 && maxWidth >= 280.dp && !largeType) {
                         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -172,7 +175,7 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
                     }
                     TextButton(onClick = { sheet = "cards" }) { Text("编辑首页", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
-                if (shortcuts.isEmpty()) OutlinedButton(onClick = startSearch) { Text("查找并固定常用功能") }
+                if (shortcuts.isEmpty()) OutlinedButton(onClick = { sheet = "pins" }) { Text("查找并固定常用功能") }
                 else ShortcutGrid(shortcuts)
             }
         }
@@ -212,57 +215,21 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
             verticalArrangement = Arrangement.spacedBy(14.dp), content = overviewItems)
     }
     if (sheet != null) ModalBottomSheet(sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), onDismissRequest = { sheet = null }, containerColor = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (sheet == "quick") {
+        if (sheet == "quick") {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionTitle("快速新增", "关闭") { sheet = null }
                 ShortcutGrid(quickActions.map { action -> action.copy(open = { sheet = null; action.open() }) })
-            } else {
-                SectionTitle("首页卡片", "完成") { sheet = null }
-                fun update(next: List<Indicator>) {
-                    order = next
-                    prefs.edit { putString("visible", next.joinToString(",") { it.name }) }
-                }
-                order.forEachIndexed { index, kind ->
-                    if (index > 0) ShadowRowDivider()
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        MarkIcon(kind.mark, Modifier.size(20.dp))
-                        Text(kind.label, Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.titleMedium)
-                        fun move(to: Int) = update(order.toMutableList().apply { add(to, removeAt(index)) })
-                        IconButton(onClick = { move(index - 1) }, enabled = index > 0) {
-                            Icon(Icons.Outlined.KeyboardArrowUp, "上移" + kind.label)
-                        }
-                        IconButton(onClick = { move(index + 1) }, enabled = index < order.lastIndex) {
-                            Icon(Icons.Outlined.KeyboardArrowDown, "下移" + kind.label)
-                        }
-                        IconButton(onClick = { update(order - kind) }) {
-                            Icon(Icons.Outlined.Close, "隐藏" + kind.label)
-                        }
-                    }
-                }
-                val hidden = Indicator.entries - order.toSet()
-                if (hidden.isNotEmpty()) {
-                    Text("更多卡片", style = MaterialTheme.typography.titleMedium)
-                    hidden.forEach { kind ->
-                        Row(Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Button,
-                            onClickLabel = "添加" + kind.label, onClick = { update(order + kind) }).heightIn(min = 48.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            MarkIcon(kind.mark, Modifier.size(20.dp))
-                            Text(kind.label, Modifier.weight(1f).padding(start = 10.dp))
-                            Icon(Icons.Outlined.Add, "添加" + kind.label, Modifier.padding(horizontal = 12.dp),
-                                tint = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
-                if (owner != null) {
-                    HorizontalDivider()
-                    ShadowRow(Mark.Life, "生活首页布局", "管理生活页面的内容与顺序", open = {
-                        sheet = null
-                        launch(LifeWorkspaceActivity.homeLayoutIntent(context, owner))
-                    })
-                }
             }
-        }
+        } else HomeEditor(order, showPins = sheet == "pins", setOrder = { next ->
+            order = next
+            prefs.edit { putString("visible", next.joinToString(",") { it.name }) }
+        }, launcher = launcher, lifeLayout = owner?.let { session ->
+            {
+                sheet = null
+                launch(LifeWorkspaceActivity.homeLayoutIntent(context, session))
+            }
+        }, close = { sheet = null })
     }
 }
 
@@ -333,7 +300,9 @@ private fun Reading.tileNote(kind: Indicator): String =
             }
             if (reading == null) ReadingSkeleton() else {
                 if (reading.value.isNotBlank()) {
-                    AnimatedContent(reading.displayValue(), transitionSpec = {
+                    AnimatedContent(reading.displayValue(),
+                        modifier = Modifier.heightIn(min = with(LocalDensity.current) { 34.sp.toDp() }),
+                        transitionSpec = {
                         (slideInVertically(tween(150)) { it / 4 } + fadeIn(tween(150))) togetherWith
                             (slideOutVertically(tween(150)) { -it / 4 } + fadeOut(tween(150)))
                     }, label = "概览读数") { display ->

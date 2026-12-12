@@ -112,7 +112,7 @@ import androidx.compose.ui.text.input.VisualTransformation
         val widest = with(LocalDensity.current) {
             tabs.values.maxOf { measurer.measure(AnnotatedString(it), style, maxLines = 1).size.width }.toDp()
         }
-        if (tabs.size <= 4 && maxWidth / tabs.size >= widest + 16.dp) {
+        if (tabs.size <= 5 && maxWidth / tabs.size >= maxOf(48.dp, widest + 16.dp)) {
             PrimaryTabRow(index, containerColor = colors.background, contentColor = colors.primary, tabs = labels)
         } else {
             val scroll = rememberScrollState()

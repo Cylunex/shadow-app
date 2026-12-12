@@ -14,7 +14,6 @@ import com.shadow.bot.ApiFailure
 import org.json.JSONObject
 import java.math.BigDecimal
 import java.time.LocalDate
-import java.time.ZoneId
 
 internal data class FoliantResearchPage(val title: String, val path: String, val note: String)
 internal val foliantResearchPages = linkedMapOf(
@@ -42,6 +41,7 @@ internal fun validFoliantResearchPath(path: String): Boolean {
     val page = foliantResearchPages.getValue(kind)
     var days by rememberSaveable { mutableIntStateOf(30) }
     var horizon by rememberSaveable { mutableIntStateOf(5) }
+    var comparison by rememberSaveable { mutableStateOf("gap") }
     var week by rememberSaveable { mutableStateOf("") }
     val path = when (kind) {
         "research" -> selectionPath(days, horizon)
@@ -57,7 +57,7 @@ internal fun validFoliantResearchPath(path: String): Boolean {
                     FoliantFilterMenu(horizon, reviewHorizons, { "$it 个交易日" }) { horizon = it }
                 }
                 "weekly" -> Box(Modifier.weight(1f)) {
-                    ShadowDateField(week, "选择对照周", initialDate = LocalDate.now(ZoneId.of("Asia/Shanghai"))) { week = it }
+                    WeeklyNavigator(week) { week = it }
                 }
                 else -> Text("模拟账本 · 独立于真实持仓", Modifier.weight(1f),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -68,7 +68,7 @@ internal fun validFoliantResearchPath(path: String): Boolean {
         key(path) {
             when (kind) {
                 "settlement" -> SettlementPage(data)
-                "research" -> SelectionReviewPage(data)
+                "research" -> SelectionReviewPage(data, comparison) { comparison = it }
                 "weekly" -> WeeklyResearchPage(data, openStock)
             }
         }
@@ -80,9 +80,8 @@ internal fun BigDecimal?.researchValue(unit: String = "%", empty: String = "—"
 
 private val comparisonModes = linkedMapOf("gap" to "与 TOP15 比", "excess" to "与沪深 300 比")
 
-@Composable private fun SelectionReviewPage(report: JSONObject) {
+@Composable private fun SelectionReviewPage(report: JSONObject, comparison: String, compare: (String) -> Unit) {
     val rows = remember(report) { report.folioRows("rows") }
-    var comparison by rememberSaveable { mutableStateOf("gap") }
     val gap = report.folioNumber("mean_gap_pp")
     val excess = report.folioNumber("mean_excess_pp")
     val trend = remember(rows, comparison) {
@@ -105,17 +104,14 @@ private val comparisonModes = linkedMapOf("gap" to "与 TOP15 比", "excess" to 
         }
         if (rows.isEmpty()) item { ShadowEmptyState(Mark.Investment, "所选范围内暂无完整配对的批次。") }
         else {
-            if (rows.size >= MIN_TREND_POINTS) {
-                item {
-                    ShadowChipRow {
-                        comparisonModes.forEach { (key, label) ->
-                            ShadowFilterChip(comparison == key, { comparison = key }, { Text(label) })
-                        }
+            item {
+                ShadowChipRow {
+                    comparisonModes.forEach { (key, label) ->
+                        ShadowFilterChip(comparison == key, { compare(key) }, { Text(label) })
                     }
                 }
-                item { DatedInvestmentChart(trend, if (comparison == "gap") "组间差值" else "指数超额",
-                    " 个百分点", showZero = true) { it.signedInvestmentAmount() } }
             }
+            item { ComparisonChart(trend, if (comparison == "gap") "组间差值" else "指数超额") }
             item {
                 DataCaption("每天取最后发布的批次，按批次等权。收益从下一交易日开盘算到窗口末日收盘，未扣交易费用。缺少指数报价时留空。")
             }
@@ -136,5 +132,33 @@ private val comparisonModes = linkedMapOf("gap" to "与 TOP15 比", "excess" to 
                 }
             }
         }
+    }
+}
+
+@Composable private fun ComparisonChart(points: List<Pair<LocalDate, BigDecimal?>>, label: String) {
+    val samples = remember(points) { points.mapNotNull { (day, amount) -> amount?.let { day to it } } }
+    if (samples.size >= MIN_TREND_POINTS) {
+        DatedInvestmentChart(points, label, " 个百分点", showZero = true) { it.signedInvestmentAmount() }
+        return
+    }
+    if (samples.isEmpty()) {
+        DataCaption("所选区间暂无可比较的${label}。")
+        return
+    }
+    // Sparse comparisons are discrete observations. Missing benchmarks must never appear as zero.
+    val scale = samples.maxOf { it.second.abs() }
+    ShadowCard(padding = 16.dp) {
+        Text("$label · ${samples.size} 批可比", style = MaterialTheme.typography.titleMedium)
+        samples.asReversed().forEach { (day, value) ->
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(day.toString(), style = MaterialTheme.typography.bodyMedium)
+                    Text(value.researchValue(" 个百分点"), style = MaterialTheme.typography.titleMedium,
+                        color = investmentChangeColor(value))
+                }
+                PercentBar(value, scale)
+            }
+        }
+        DataCaption("以提名日排列，中央刻度为 0 个百分点")
     }
 }

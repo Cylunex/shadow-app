@@ -81,6 +81,11 @@ internal data class ModuleFeature(
     val key: String, val title: String, val mark: Mark, val words: String = "", val life: LifeFeature? = null,
 ) {
     val module get() = moduleLayouts.entries.first { (_, layout) -> layout.tabs.any { key in it.keys } }.key
+    val location get(): String {
+        val parent = module
+        val tab = moduleLayouts.getValue(parent).tabs.first { key in it.keys }
+        return if (tab.title == parent.title) parent.title else "${parent.title} · ${tab.title}"
+    }
     val shortTitle get() = when (key) {
         "finance/Foreign" -> "外币分摊"
         "personal/2/2" -> "写旅记"
@@ -132,17 +137,17 @@ internal fun moduleFeatures(context: Context): Map<String, ModuleFeature> {
         ModuleFeature("notes", "本机笔记", Mark.Library, "资料库 本地笔记 收藏"),
         ModuleFeature("note/new", "记笔记", Mark.Quick, "新建笔记 随手记"),
         ModuleFeature("sites", "站点收藏", Mark.Travel, "网址 网站 书签"),
-        ModuleFeature("invest/overview", "投资组合", Mark.Investment, "总资产 股票"),
+        ModuleFeature("invest/overview", "投资组合", Mark.Investment, "总资产 股票 资产构成 收益 盈亏"),
         ModuleFeature("invest/stocks", "股票持仓", Mark.Investment, "证券"),
         ModuleFeature("invest/funds", "基金持仓", Mark.Stack, "净值"),
-        ModuleFeature("invest/plans", "基金定投", Mark.Calendar, "定投计划"),
+        ModuleFeature("invest/plans", "基金定投", Mark.Calendar, "定投计划 定投回执 确认份额"),
         ModuleFeature("invest/trades", "成交记录", Mark.Exchange, "交易 买卖"),
         ModuleFeature("invest/snapshots", "估值历史", Mark.Investment, "收益 曲线"),
         ModuleFeature("invest/intraday", "盘中观察", Mark.Clock, "股票"),
         ModuleFeature("invest/market", "市场晨报", Mark.Document, "行情"),
         ModuleFeature("invest/cash", "现金余额", Mark.Money),
         ModuleFeature("invest/settlement", "模拟组合", Mark.Exchange, "研究 交易日 回放 结算 模拟盘"),
-        ModuleFeature("invest/research", "选股复盘", Mark.Investment, "研究 股票 回测"),
+        ModuleFeature("invest/research", "选股复盘", Mark.Investment, "研究 股票 回测 TOP5 TOP15 沪深300 超额收益"),
         ModuleFeature("invest/weekly", "周度对照", Mark.Calendar, "研究 周报 贡献 归因"),
         ModuleFeature("agenda", "今日安排", Mark.Calendar, "日程 提醒 定时跟进 工作台"),
         ModuleFeature("chat", "打开对话", Mark.Assistant, "聊天"),
@@ -202,7 +207,7 @@ internal fun Collection<ModuleFeature>.matchingFunctions(query: String): List<Mo
     if (query.isBlank()) return emptyList()
     val parts = query.trim().split(Regex("\\s+"))
     return filter { f ->
-        val source = listOf(f.title, f.shortTitle, f.words, f.module.title, f.life?.title, f.life?.group, f.life?.words)
+        val source = listOf(f.title, f.shortTitle, f.words, f.location, f.life?.title, f.life?.group, f.life?.words)
             .filterNotNull().joinToString(" ")
         parts.all { source.contains(it, ignoreCase = true) }
     }.sortedBy { if (it.title == query) 0 else if (it.title.contains(query, true)) 1 else 2 }
