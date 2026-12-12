@@ -40,6 +40,23 @@ class LifeMoneyEntryTest {
         fail("Missing $text. " + compose.onRoot().printToString())
     }
 
+    @Test fun onlyKnownMonetaryCurrenciesCanBeAppliedOrQueued() {
+        for (code in listOf("CNY", "USD", "JPY", "EUR", "HKD")) assertTrue(isLifeCurrency(code))
+        for (code in listOf("ZZZ", "XXX", "A12", "US")) {
+            assertFalse(isLifeCurrency(code))
+            val input = LifeMoneyInput(java.time.LocalDate.now(), "expense", "12", code)
+            assertThrows(IllegalArgumentException::class.java) { input.command(java.time.ZoneOffset.UTC) }
+        }
+    }
+
+    @Test fun decimalInputPreservesMagnitudeAndRejectsAmbiguousSeparators() {
+        assertEquals("12.50", normalizeLifeAmountInput("１２．５０"))
+        assertEquals("12.50", normalizeLifeAmountInput("12。50"))
+        for (invalid in listOf("1,250", "1。2．5", "12 50", "-12.50")) {
+            assertNotNull(lifeAmountError(normalizeLifeAmountInput(invalid), "CNY"))
+        }
+    }
+
     @Test fun savingARealMoneyFormQueuesOnceAndRestoringItAfterSwitchingAccountsHidesTheEntry() {
         val owner = testLifeSession(app, "first")
         val store = AndroidLifeJournalStore(app)
@@ -50,10 +67,17 @@ class LifeMoneyEntryTest {
             compose.onNodeWithContentDescription("返回").performClick()
             compose.onNodeWithText("放弃更改").assertIsDisplayed()
             compose.onNodeWithText("继续编辑").performClick()
-            compose.onNodeWithText("金额").performTextInput("12.3250")
+            compose.onNodeWithText("金额").performTextInput("0")
+            compose.onNodeWithText("金额须大于零。").assertExists()
+            compose.onNodeWithText("金额").performTextReplacement("１２。３２５０")
+            compose.onNodeWithText("12.3250").assertExists()
+            compose.onNodeWithText("人民币金额最多 2 位小数。").assertExists()
             compose.onNodeWithContentDescription("切换原币币种").performClick()
-            compose.onNodeWithText("三位币种代码").performTextReplacement("USD")
+            compose.onNodeWithText("三位币种代码").performTextReplacement("ZZZ")
+            compose.onNodeWithText("应用").assertIsNotEnabled()
+            compose.onNodeWithText("USD").performClick()
             compose.onNodeWithText("应用").performClick()
+            compose.onNodeWithText("人民币金额最多 2 位小数。").assertDoesNotExist()
             scenario.recreate()
             awaitText("12.3250")
             compose.onNodeWithText("USD").assertExists()

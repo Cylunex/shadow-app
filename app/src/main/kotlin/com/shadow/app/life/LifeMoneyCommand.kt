@@ -10,6 +10,29 @@ internal fun String.decimalText(): String = toBigDecimalOrNull()?.stripTrailingZ
 
 internal fun lifeMoneyText(raw: String, currency: String) = "${raw.decimalText()} $currency"
 
+// On Android, getInstance alone can accept a well-formed but unassigned code.
+private val lifeCurrencyCodes by lazy {
+    Currency.getAvailableCurrencies().filter { it.defaultFractionDigits >= 0 }.mapTo(hashSetOf()) { it.currencyCode }
+}
+
+internal fun isLifeCurrency(code: String): Boolean = code.length == 3 && code in lifeCurrencyCodes
+
+// Keep the normalized value visible. Never strip ambiguous separators such as commas.
+internal fun normalizeLifeAmountInput(text: String): String = buildString(text.length) {
+    for (character in text) append(when (character) {
+        '。', '．' -> '.'
+        in '０'..'９' -> '0' + (character - '０')
+        else -> character
+    })
+}
+
+internal fun lifeAmountError(amount: String, currency: String): String? = try {
+    lifePositiveAmount(amount, currency)
+    null
+} catch (e: IllegalArgumentException) {
+    e.message ?: "请输入有效的金额。"
+}
+
 internal fun lifePositiveAmount(amount: String, currency: String): java.math.BigDecimal {
     val raw = amount.trim()
     require(Regex("[0-9]{1,18}(?:\\.[0-9]{1,6})?").matches(raw)) { "金额最多 18 位整数和 6 位小数。" }
@@ -27,7 +50,7 @@ internal data class LifeMoneyInput(
     fun command(zone: ZoneId): JournalCommand {
         require(type == "expense" || type == "income") { "请选择支出或收入。" }
         val code = currency.trim().uppercase(Locale.ROOT)
-        require(Regex("[A-Z]{3}").matches(code) && runCatching { Currency.getInstance(code) }.isSuccess) {
+        require(isLifeCurrency(code)) {
             "请填写有效的三位币种代码，例如 CNY、USD 或 JPY。"
         }
         val value = lifePositiveAmount(amount, code)

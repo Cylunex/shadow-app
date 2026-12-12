@@ -1106,6 +1106,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         navigationEpoch++
         stopSpeaking()
         val current = mutable.value
+        if (current.destination == Destination.Search && destination == Destination.Chat) clearMessageSearch()
         // Saving a reference keeps the underlying conversation and resource context open.
         if (destination == Destination.Library) {
             if (current.destination != Destination.Library) {

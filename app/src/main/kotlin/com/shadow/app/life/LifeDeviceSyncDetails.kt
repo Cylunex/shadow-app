@@ -214,7 +214,7 @@ internal fun deviceSources(data: JSONObject, zone: ZoneId = ZoneId.systemDefault
             items(sources.orEmpty(), key = { it.id }) { source ->
                 DeviceSection(source.title) {
                     Text(source.state)
-                    if (source.checkpoints.isEmpty()) Text("尚无同步游标。", style = MaterialTheme.typography.bodySmall)
+                    if (source.checkpoints.isEmpty()) Text("此来源暂无分项同步进度。", style = MaterialTheme.typography.bodySmall)
                     source.checkpoints.forEach { checkpoint ->
                         HorizontalDivider()
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

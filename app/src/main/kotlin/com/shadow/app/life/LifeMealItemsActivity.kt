@@ -160,6 +160,13 @@ class LifeMealItemsActivity : ComponentActivity() {
     var toggledFoods by rememberSaveable(mode) { mutableStateOf(emptyList<Int>()) }
     val draft = model.draft
     val editable = !model.busy
+    val needsPayment = mode == MealAction.Payment || mode == MealAction.Create && draft.optString("paymentMode") == "new"
+    val needsLedger = mode == MealAction.LinkPayment || mode == MealAction.Create && draft.optString("paymentMode") == "existing"
+    val missingLedger = needsLedger && draft.mealText("recordId") == null
+    val paymentError = if (needsPayment) {
+        val amount = draft.optString("amount")
+        if (amount.isBlank()) "请填写实付金额。" else lifeAmountError(amount, "CNY")
+    } else null
     val openPicker = picker
     if (openPicker != null) {
         BackHandler { picker = null }
@@ -247,8 +254,10 @@ class LifeMealItemsActivity : ComponentActivity() {
             Text("本餐付款", style = MaterialTheme.typography.titleMedium)
             MealChoiceRow(mapOf("none" to "不记录", "existing" to "关联已有支出", "new" to "新增实付"), draft.optString("paymentMode", "none"), editable) { model.change("paymentMode", it) }
         }
-        if (mode == MealAction.Payment || mode == MealAction.Create && draft.optString("paymentMode") == "new") item {
-            MealField("实付金额（元）", draft, "amount", editable, number = true) { model.change("amount", it) }
+        if (needsPayment) item {
+            MealField("实付金额（元）", draft, "amount", editable, number = true, error = paymentError) {
+                model.change("amount", normalizeLifeAmountInput(it))
+            }
             Text("付款日期")
             JournalDateSelector(LocalDate.parse(draft.getString("paymentDate")), { model.change("paymentDate", it.toString()) }, step = false)
             Text("付款方式")
@@ -260,9 +269,10 @@ class LifeMealItemsActivity : ComponentActivity() {
                 }
             }
         }
-        if (mode == MealAction.LinkPayment || mode == MealAction.Create && draft.optString("paymentMode") == "existing") item {
+        if (needsLedger) item {
             draft.mealText("recordLabel")?.let { Text(it) }
             OutlinedButton(onClick = { picker = "ledger" }, enabled = editable) { Text("从账本选择实付记录") }
+            if (missingLedger) Text("请先从账本选择一笔支出。", color = MaterialTheme.colorScheme.error)
         }
         if (mode == MealAction.Photo || mode == MealAction.Create) item {
             draft.mealText("assetLabel")?.let { label ->
@@ -278,7 +288,7 @@ class LifeMealItemsActivity : ComponentActivity() {
             OutlinedButton(onClick = { picker = "photo" }, enabled = editable) { Text("从资料选择餐照") }
         }
         model.message?.takeIf { invalid == null }?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
-        item { Button(onClick = model::submit, enabled = editable, modifier = Modifier.fillMaxWidth()) {
+        item { Button(onClick = model::submit, enabled = editable && !missingLedger && paymentError == null, modifier = Modifier.fillMaxWidth()) {
             Text(if (!editable) "正在保存…" else when (mode) {
                 MealAction.Create -> "保存这餐"; MealAction.Payment -> "保存实付"; MealAction.LinkPayment -> "关联所选支出"
                 MealAction.Photo -> "关联所选餐照"; MealAction.RemoveFood -> "确认移除"; else -> "保存菜品"

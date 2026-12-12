@@ -81,6 +81,19 @@ class LifeMealItemsTest {
         assertThrows(IllegalArgumentException::class.java) { mealItemsCommand(MealAction.RemoveFood,draft.put("itemRevision",0)) }
     }
 
+    @Test fun mealPaymentValidationOnlyUsesTheSelectedMode() {
+        val draft = JSONObject().put("date", day.toString()).put("zone", "Asia/Tokyo").put("type", "lunch")
+            .put("foods", JSONArray().put(JSONObject().put("name", "米饭"))).put("paymentDate", day.toString())
+        fun create(mode: String) = mealItemsCommand(MealAction.Create, draft.put("paymentMode", mode)).input
+        assertEquals("请先从账本选择一笔支出。", assertThrows(IllegalArgumentException::class.java) { create("existing") }.message)
+        assertEquals("请填写实付金额。", assertThrows(IllegalArgumentException::class.java) { create("new") }.message)
+        draft.put("amount", "0")
+        assertEquals("金额须大于零。", assertThrows(IllegalArgumentException::class.java) { create("new") }.message)
+        assertFalse(create("none").has("payment"))
+        draft.put("amount", "12.5")
+        assertEquals("12.50", create("new").getJSONObject("payment").getString("amount"))
+    }
+
     @Test fun selectingLedgerEntryProducesOnlyALinkAndUsesTheChosenMeal() {
         val draft = JSONObject().put("date",day.toString()).put("zone","Asia/Tokyo").put("meal","meal_second_01")
             .put("recordId","record_paid_01").put("recordRevision",3)

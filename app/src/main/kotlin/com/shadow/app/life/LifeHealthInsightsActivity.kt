@@ -94,29 +94,35 @@ class LifeHealthInsightsActivity:ComponentActivity() {
             val background = MaterialTheme.colorScheme.background
             Surface(Modifier.fillMaxSize(), color = background) { Column(Modifier.safeDrawingPadding().fillMaxSize()){
                 val meal = intent.getStringExtra("meal")
-                ShadowTopAppBar(title = { Text(if (meal == null) "健康与饮食" else "单餐营养复盘") },
-                    navigationIcon = { IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
-                    actions = { LifeShellNavigation(this@LifeHealthInsightsActivity) },
-                    windowInsets = WindowInsets(0))
-                val s=owner
-                if(s==null){if(failure==null)LinearProgressIndicator(Modifier.fillMaxWidth()) else Text(failure.orEmpty())}
-                else retained.SaveableStateProvider(libraryOwnerKey(s,"insights")){
-                    val store=remember(s){LifeInsightStore(app,s)}
-                    fun open(i:Intent) {
-                        jobs.launch {
-                            try {
-                                withContext(Dispatchers.IO) { app.checkLifeAccount(s) }
-                                if (owner == s) child(i)
-                            } catch(c:CancellationException) {
-                                throw c
-                            } catch(e:Exception) {
-                                if(owner == s) {
-                                    owner=null
-                                    failure=e.message ?: "无法读取生活账号。"
-                                }
+                val s = owner
+                fun open(i:Intent) {
+                    if (s == null) return
+                    jobs.launch {
+                        try {
+                            withContext(Dispatchers.IO) { app.checkLifeAccount(s) }
+                            if (owner == s) child(i)
+                        } catch(c:CancellationException) {
+                            throw c
+                        } catch(e:Exception) {
+                            if(owner == s) {
+                                owner=null
+                                failure=e.message ?: "无法读取生活账号。"
                             }
                         }
                     }
+                }
+                ShadowTopAppBar(title = { Text(if (meal == null) "健康与饮食" else "单餐营养复盘") },
+                    navigationIcon = { IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
+                    actions = {
+                        if (meal == null && s != null) TextButton(onClick = {
+                            open(DeviceSettingsActivity.healthSyncIntent(this@LifeHealthInsightsActivity, s))
+                        }) { Text("健康同步") }
+                        LifeShellNavigation(this@LifeHealthInsightsActivity)
+                    },
+                    windowInsets = WindowInsets(0))
+                if(s==null){if(failure==null)LinearProgressIndicator(Modifier.fillMaxWidth()) else Text(failure.orEmpty())}
+                else retained.SaveableStateProvider(libraryOwnerKey(s,"insights")){
+                    val store=remember(s){LifeInsightStore(app,s)}
                     var tab by rememberSaveable{mutableStateOf(intent.getStringExtra("tab")?.takeIf{it in insightTabs} ?: "body")}
                     var date by rememberSaveable{mutableStateOf(intent.getStringExtra("date") ?: LocalDate.now().toString())}
                     val day=LocalDate.parse(date)

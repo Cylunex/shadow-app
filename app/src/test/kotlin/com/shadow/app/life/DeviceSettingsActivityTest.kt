@@ -6,6 +6,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import java.io.File
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -14,6 +16,7 @@ import androidx.work.WorkManager
 import com.shadow.app.TestLifeEncryptedPreferences
 import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.enqueueLifeCommand
+import com.shadow.life.DeviceSyncStatus
 import org.json.JSONObject
 import com.shadow.life.LifeRecordingService
 import com.shadow.life.ProductSession
@@ -39,6 +42,27 @@ import org.robolectric.annotation.GraphicsMode
 class DeviceSettingsActivityTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val app get() = RuntimeEnvironment.getApplication() as ShadowApp
+
+    @Test fun connectedSamsungResumesWithoutAuthorizationAndWaitsForFreshReadStatus() {
+        val status = androidx.compose.runtime.mutableStateOf(DeviceSyncStatus(samsungConnected = true,
+            samsungMessage = "上次已完成", samsungUpdatedAt = 1, samsungLastUploadedAt = 60_000))
+        val requests = mutableListOf<Boolean>()
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { com.shadow.app.BotTheme {
+                SamsungHealthSection(status.value) { resume -> requests.add(resume) }
+            } } }
+            compose.onNodeWithText("立即同步").performClick()
+            assertEquals(listOf(true), requests)
+            compose.onNodeWithText("立即同步").assertIsNotEnabled()
+            compose.onNodeWithText("上次已完成").assertDoesNotExist()
+            compose.runOnIdle { status.value = status.value.copy(samsungUpdatedAt = 2, samsungLastReadAt = 180_000,
+                samsungMessage = "本次已完成") }
+            compose.onNodeWithText("立即同步").assertIsEnabled()
+            compose.onNodeWithText("本次已完成").assertExists()
+            compose.onNodeWithText("最近读取  ${com.shadow.app.time(180_000)}").assertExists()
+            compose.onNodeWithText("最近上传  ${com.shadow.app.time(60_000)}").assertExists()
+        }
+    }
 
     @Test fun sourceProgressShowsReadableStateWithoutExposingTheOpaqueCursor() {
         val json = org.json.JSONObject("""{"items":[{"id":"hc","source_type":"health_connect","instance_key":"手机","permission_state":"granted","sync_epoch":3,"fingerprint":"sensitive fingerprint","cursors":[{"device_id":"手表","record_type":"步数","cursor":"sensitive cursor","state":"active","sync_epoch":3,"updated_at":"2026-12-01T00:02:00Z"}]}]}""")
@@ -351,6 +375,21 @@ class DeviceSettingsActivityTest {
             directory.mkdirs()
             File(directory, "$filename.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
             image.recycle()
+        }
+    }
+
+    @Test fun healthShortcutExcludesUnrelatedDevicesAndIsBoundToTheOriginalAccount() {
+        val session = testLifeSession(app, "health-owner")
+        val intent = DeviceSettingsActivity.healthSyncIntent(app, session)
+        ActivityScenario.launch<DeviceSettingsActivity>(intent).use {
+            compose.onNodeWithText("健康同步").assertIsDisplayed()
+            compose.onNodeWithText("同步状态与离线队列").assertIsDisplayed()
+            compose.onNodeWithText("蓝牙体脂秤").assertDoesNotExist()
+        }
+        testLifeSession(app, "new-owner")
+        ActivityScenario.launch<DeviceSettingsActivity>(intent).use {
+            compose.onNodeWithText("生活账号已变化，请从当前账号重新进入健康同步。").assertIsDisplayed()
+            compose.onNodeWithText("同步状态与离线队列").assertDoesNotExist()
         }
     }
 

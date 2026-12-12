@@ -52,8 +52,9 @@ internal fun highlightedMessage(text: String, query: String, style: SpanStyle): 
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ShadowSearchBar(query, { query = it.take(200) }, "搜索这个聊天的全部记录", autofocus = state.bot.searchQuery.isEmpty(), submitEnabled = query.isNotBlank() && !state.bot.busy, onSubmit = ::search,
             onClear = { query = ""; vm.clearMessageSearch() })
-        if (state.bot.searchQuery.isBlank()) {
-            Box(Modifier.padding(top = 20.dp)) { ShadowEmptyState(Mark.Assistant, "输入关键词，在当前聊天中查找消息。") }
+        if (query.isBlank() || query.trim() != state.bot.searchQuery) {
+            val hint = if (query.isBlank()) "输入关键词，在当前聊天中查找消息。" else "点搜索或按键盘搜索键查找消息。"
+            Box(Modifier.padding(top = 20.dp)) { ShadowEmptyState(Mark.Assistant, hint) }
             return@Column
         }
         if (state.bot.searchDone && state.bot.searchResults.isNotEmpty()) Text("已找到 ${state.bot.searchResults.size} 条${if (state.bot.searchCursor != null) "，可继续加载" else ""}",
@@ -71,7 +72,12 @@ internal fun highlightedMessage(text: String, query: String, style: SpanStyle): 
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("${if (message.role == "user") "你" else message.personaName.ifBlank { "伙伴" }} · ${time(message.at)}",
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            SearchMessageText(message.text, state.bot.searchQuery, selectable = !contextAvailable, maxLines = if (contextAvailable) 4 else Int.MAX_VALUE)
+                            val preview = remember(message.text, state.bot.searchQuery, contextAvailable) {
+                                if (contextAvailable && (message.text.length > 80 || '\n' in message.text))
+                                    com.shadow.app.life.searchExcerpt(message.text, state.bot.searchQuery)
+                                else message.text
+                            }
+                            SearchMessageText(preview, state.bot.searchQuery, selectable = !contextAvailable, maxLines = if (contextAvailable) 4 else Int.MAX_VALUE)
                         }
                         if (contextAvailable) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp),
                             tint = MaterialTheme.colorScheme.outline)

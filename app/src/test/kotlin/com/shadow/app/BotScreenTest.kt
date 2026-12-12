@@ -806,6 +806,23 @@ class BotScreenTest {
         compose.onNodeWithText(rows[19].text).assertIsDisplayed()
     }
 
+    @Test fun editingMessageSearchHidesPreviousHitsAndPagingUntilTheQueryMatches() {
+        val vm = model()
+        val hit = Message("last", "user", "很长的开头".repeat(40) + "\n周末阅读计划", now)
+        val state = ScreenState(bot = bot.copy(selected = "assistant", searchQuery = "阅读", searchDone = true,
+            searchResults = listOf(hit), searchCursor = "next", capabilities = bot.capabilities + "messageContext"), destination = Destination.Search)
+        compose.setContent { BotTheme { BotScreen(state, vm) } }
+        compose.onNodeWithText("周末阅读计划", substring = true).assertIsDisplayed()
+        val field = compose.onNodeWithContentDescription("搜索这个聊天的全部记录")
+        field.performTextReplacement("运动")
+        compose.onNodeWithText("周末阅读计划", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("更多结果").assertDoesNotExist()
+        field.performTextReplacement("阅读 ")
+        compose.onNodeWithText("更多结果").assertIsDisplayed()
+        field.performTextClearance()
+        compose.onNodeWithText("输入关键词，在当前聊天中查找消息。").assertIsDisplayed()
+    }
+
     @Test fun returningFromContextPreservesSearchScrollPosition() {
         val rows = (1..40).map { Message("$it", "user", "搜索结果 $it：周末阅读。", now + it) }
         val vm = model()

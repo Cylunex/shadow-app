@@ -128,6 +128,7 @@ internal fun mealItemsCommand(mode: MealAction, draft: JSONObject): JournalComma
     val revision = draft.optInt("revision")
     fun base() = JSONObject().put("meal_id", meal).put("expected_meal_revision", revision.also { require(it > 0) })
     fun payment(): JSONObject {
+        require(draft.mealText("amount") != null) { "请填写实付金额。" }
         val parsed = LifeMoneyInput(LocalDate.parse(draft.getString("paymentDate")), "expense", draft.optString("amount"), "CNY").command(ZoneId.of(zone)).input
         val value = JSONObject().put("amount", parsed.getString("amount")).put("currency", "CNY")
             .put("occurred_on", parsed.getString("occurred_on")).put("time_zone", zone)
@@ -140,7 +141,7 @@ internal fun mealItemsCommand(mode: MealAction, draft: JSONObject): JournalComma
         return JSONObject().put("kind", "image").put("asset_version_id", mealIdValue(asset))
             .put("captured_on", LocalDate.parse(draft.getString("photoDate")).toString())
     }
-    fun expense() = JSONObject().put("record_id", mealIdValue(draft.getString("recordId")))
+    fun expense() = JSONObject().put("record_id", mealIdValue(requireNotNull(draft.mealText("recordId")) { "请先从账本选择一笔支出。" }))
         .put("expected_record_revision", draft.getInt("recordRevision").also { require(it > 0) })
     return when (mode) {
         MealAction.Create -> {

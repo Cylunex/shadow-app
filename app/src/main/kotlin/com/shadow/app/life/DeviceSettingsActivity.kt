@@ -84,7 +84,14 @@ internal fun DeviceCapture.serviceIntent(context: Context, owner: DeviceOwner, s
 
 class DeviceSettingsActivity : ComponentActivity() {
     companion object {
+        private const val HEALTH_SYNC = "com.shadow.app.life.HEALTH_SYNC"
         private const val MEASURE = "com.shadow.app.life.MEASURE_SCALE"
+
+        internal fun healthSyncIntent(context: Context, owner: ProductSession) =
+            Intent(context, DeviceSettingsActivity::class.java).setAction(HEALTH_SYNC)
+                .putExtra("account_id", owner.accountId)
+                .putExtra("account_generation", owner.generation)
+                .putExtra("account_subject", owner.subjectId)
 
         internal fun measurementIntent(context: Context, owner: ProductSession, startScan: Boolean = true) =
             scaleDetailsIntent(context, DeviceOwner(owner.accountId, owner.generation, owner.subjectId)).putExtra("start_scan", startScan)
@@ -97,6 +104,7 @@ class DeviceSettingsActivity : ComponentActivity() {
                 .putExtra("account_subject", owner.subject)
     }
 
+    private val healthOnly get() = intent.action == HEALTH_SYNC
     private val measuring get() = intent.action == MEASURE
     private var startOnResume = false
     private var scaleRequest by mutableLongStateOf(0)
@@ -146,10 +154,10 @@ class DeviceSettingsActivity : ComponentActivity() {
         }
         setContent {
             BotTheme { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                if (measuring) WatchLifeBrowseOwner(app) { refreshOwner() }
+                if (measuring || healthOnly) WatchLifeBrowseOwner(app) { refreshOwner() }
                 val current = owner
                 if (current == null) Column(Modifier.safeDrawingPadding()) {
-                    LifePageHeading(if (measuring) "小米体脂秤" else "设备与采集", ::finish, "返回生活")
+                    LifePageHeading(if (measuring) "小米体脂秤" else if (healthOnly) "健康同步" else "设备与采集", ::finish, "返回生活")
                     Box(Modifier.padding(horizontal = 16.dp)) {
                         JournalError(notice ?: "请在生活工作区登录后打开设备。", ::refreshOwner)
                     }
@@ -175,7 +183,7 @@ class DeviceSettingsActivity : ComponentActivity() {
                             MeasurementContent(current, devices, progress, openQueue = { syncDetails = true })
                         } else {
                             val launch = rememberLifeChildLauncher(this@DeviceSettingsActivity)
-                            DevicePanel(current, devices, progress, hasScaleKey, bodyProfile, notice, ::finish,
+                            DevicePanel(current, devices, healthOnly, progress, hasScaleKey, bodyProfile, notice, ::finish,
                                 captureSettings = { LifeCaptureDeviceControls(current, app, onNotice = { notice = it }, open = { session ->
                                     launch(LifeCaptureActivity.intent(this@DeviceSettingsActivity, session))
                                 }) },
@@ -198,9 +206,9 @@ class DeviceSettingsActivity : ComponentActivity() {
                                     if (matches(current)) {
                                         val result = if (resume) SamsungHealthBridge.startIfAuthorized(this, current.id)
                                             else SamsungHealthBridge.enable(this, current.id)
-                                        notice = if (result.isFailure) "Samsung Health 无法处理请求，请检查设备、授权和服务方登记。"
-                                        else if (resume) "已请求检查 Samsung Health 的同步状态。" else "已请求 Samsung Health 授权。"
-                                    }
+                                        notice = if (result.isFailure) "Samsung Health 无法处理请求，请检查设备、授权和服务方登记。" else null
+                                        result.isSuccess
+                                    } else false
                                 })
                         }
                     }
@@ -268,12 +276,12 @@ class DeviceSettingsActivity : ComponentActivity() {
             return
         }
         val current = session?.let { DeviceOwner(it.accountId, it.generation, it.subjectId) }
-        if (measuring && (current == null || current != boundOwner)) {
+        if ((measuring || healthOnly) && (current == null || current != boundOwner)) {
             owner = null
             bodyProfile = null
             hasScaleKey = null
             scaleRequest = 0
-            notice = "生活账号已变化，请从当前账号重新进入称重。"
+            notice = if (healthOnly) "生活账号已变化，请从当前账号重新进入健康同步。" else "生活账号已变化，请从当前账号重新进入称重。"
             return
         }
         if (owner != current) notice = null
@@ -418,19 +426,57 @@ class DeviceSettingsActivity : ComponentActivity() {
     }
 }
 
+@Composable internal fun SamsungHealthSection(devices: DeviceSyncStatus, request: (resume: Boolean) -> Boolean) {
+    // Scheduling can return before WorkManager starts reading. Only the device store confirms a result.
+    var pending by remember(devices.samsungUpdatedAt) { mutableStateOf(false) }
+    var delayed by remember(devices.samsungUpdatedAt) { mutableStateOf(false) }
+    LaunchedEffect(pending) {
+        if (pending) {
+            delay(15_000)
+            pending = false
+            delayed = true
+        }
+    }
+    val enabled = !devices.samsungReading && !pending
+    val connected = devices.samsungConnected
+    fun start(resume: Boolean) {
+        delayed = false
+        pending = request(resume)
+    }
+    DeviceSection("Samsung Health", Mark.Health) {
+        Text(when {
+            pending -> "已请求同步，等待 Samsung Health 响应…"
+            delayed -> "暂未收到新状态，请检查网络和 Samsung Health 权限。"
+            else -> devices.samsungMessage
+        })
+        if (connected || devices.samsungLastReadAt > 0 || devices.samsungLastUploadedAt > 0) {
+            Text("最近读取  ${com.shadow.app.time(devices.samsungLastReadAt).ifEmpty { "暂无记录" }}",
+                style = MaterialTheme.typography.bodyMedium)
+            Text("最近上传  ${com.shadow.app.time(devices.samsungLastUploadedAt).ifEmpty { "暂无记录" }}",
+                style = MaterialTheme.typography.bodyMedium)
+        }
+        OutlinedButton(onClick = { start(connected) }, enabled = enabled) {
+            Text(if (connected) "立即同步" else "连接 Samsung Health")
+        }
+        TextButton(onClick = { start(!connected) }, enabled = enabled) {
+            Text(if (connected) "申请全部读取权限" else "恢复已授权的同步")
+        }
+    }
+}
+
 @Composable private fun DevicePanel(
-    owner: DeviceOwner, devices: DeviceSyncStatus, scale: ScaleScanProgress?, hasScaleKey: Boolean?, bodyProfile: ScaleProfileSettings?, notice: String?, onBack: () -> Unit,
+    owner: DeviceOwner, devices: DeviceSyncStatus, healthOnly: Boolean, scale: ScaleScanProgress?, hasScaleKey: Boolean?, bodyProfile: ScaleProfileSettings?, notice: String?, onBack: () -> Unit,
     onSyncDetails: () -> Unit, onScaleDetails: () -> Unit, onRecordingPause: (Boolean) -> Unit,
     onProfile: (ScaleProfileSettings) -> Boolean, recovering: Boolean, onRecover: (DeviceCapture) -> Unit,
     onControl: (DeviceCapture, Boolean) -> Unit, onKey: (String) -> Boolean, healthAvailable: Boolean, onHealth: () -> Unit,
-    samsungAvailable: Boolean, onSamsung: (Boolean) -> Unit, captureSettings: @Composable () -> Unit,
+    samsungAvailable: Boolean, onSamsung: (Boolean) -> Boolean, captureSettings: @Composable () -> Unit,
 ) {
     val recording = owner.hasRecording()
     val recordState = if (recording) LifeRecordingState.status else "idle"
     val locationOwner = owner.hasLocation()
     val locationRunning = LifeLocationState.running && locationOwner
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        LifePageHeading("设备与采集", onBack, "返回生活")
+        LifePageHeading(if (healthOnly) "健康同步" else "设备与采集", onBack, if (healthOnly) "返回健康" else "返回生活")
         if (notice != null) Text(notice, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyColumn(
             Modifier.imePadding(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -440,7 +486,7 @@ class DeviceSettingsActivity : ComponentActivity() {
                     com.shadow.app.ShadowRow(Mark.Library, "同步状态与离线队列", titleMaxLines = 2, open = onSyncDetails)
                 }
             }
-            item {
+            if (!healthOnly) item {
                 DeviceSection("蓝牙体脂秤", Mark.Scale) {
                     Text(scale?.message ?: if (devices.scaleActive) "上次测量已中断，可重新开始。" else devices.scaleMessage)
                     if (devices.scaleMeasurementSubject == owner.subject) devices.scaleLastWeight?.let { Text("上次读数  ${it.healthNumberText()} kg") }
@@ -449,6 +495,18 @@ class DeviceSettingsActivity : ComponentActivity() {
                     TextButton(onClick = onScaleDetails) { Text("查看测量详情") }
                     ScaleKeySettings(hasScaleKey, onKey)
                 }
+            }
+            if (samsungAvailable) item {
+                SamsungHealthSection(devices, onSamsung)
+            }
+            if (healthAvailable) item {
+                DeviceSection("Health Connect", Mark.Health) {
+                    OutlinedButton(onClick = onHealth) { Text("授权并同步") }
+                }
+            }
+            if (healthOnly) {
+                if (!samsungAvailable && !healthAvailable) item { Text("当前版本未启用健康数据同步。") }
+                return@LazyColumn
             }
             item {
                 DeviceSection("体成分档案") {
@@ -484,18 +542,6 @@ class DeviceSettingsActivity : ComponentActivity() {
                 }
             }
             item { DeviceSection("应用与付款采集") { captureSettings() } }
-            if (healthAvailable) item {
-                DeviceSection("Health Connect", Mark.Health) {
-                    OutlinedButton(onClick = onHealth) { Text("授权并同步") }
-                }
-            }
-            if (samsungAvailable) item {
-                DeviceSection("Samsung Health", Mark.Health) {
-                    Text(devices.samsungMessage)
-                    OutlinedButton(onClick = { onSamsung(false) }, enabled = !devices.samsungReading) { Text("连接 Samsung Health") }
-                    TextButton(onClick = { onSamsung(true) }, enabled = !devices.samsungReading) { Text("恢复已授权的同步") }
-                }
-            }
         }
     }
 }

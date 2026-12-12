@@ -166,12 +166,22 @@ class LifeMoneyEntryActivity : ComponentActivity() {
     var editingCurrency by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     if (editingCurrency) {
         var value by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(draft.currency) }
+        val valid = remember(value) { isLifeCurrency(value) }
+        val invalid = value.length == 3 && !valid
         AlertDialog(onDismissRequest = { editingCurrency = false }, title = { Text("原币币种") }, text = {
-            ShadowTextField(value, { value = it.uppercase(java.util.Locale.ROOT).take(3) }, Modifier.fillMaxWidth(),
-                label = { Text("三位币种代码") }, singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ShadowTextField(value, { value = it.trim().uppercase(java.util.Locale.ROOT).take(3) }, Modifier.fillMaxWidth(),
+                    isError = invalid, supportingText = if (invalid) ({ Text("币种代码无效。") }) else null,
+                    label = { Text("三位币种代码") }, singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (code in listOf("CNY", "USD", "JPY")) {
+                        ShadowFilterChip(selected = value == code, onClick = { value = code }, label = { Text(code) })
+                    }
+                }
+            }
         }, dismissButton = { TextButton(onClick = { editingCurrency = false }) { Text("取消") } },
             confirmButton = {
-                TextButton(enabled = value.length == 3 && value.all { it in 'A'..'Z' }, onClick = {
+                TextButton(enabled = valid, onClick = {
                     draft.currency = value
                     editingCurrency = false
                 }) { Text("应用") }
@@ -225,6 +235,7 @@ class LifeMoneyEntryActivity : ComponentActivity() {
             }
             else -> {
                 val enabled = !busy && !submitted
+                val amountError = draft.amount.takeIf { it.isNotBlank() }?.let { lifeAmountError(it, draft.currency) }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         for ((code, label) in listOf("expense" to "支出", "income" to "收入")) {
@@ -237,8 +248,9 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                     JournalDateSelector(LocalDate.parse(draft.dateText), { if (enabled) draft.dateText = it.toString() }, step = false)
                 }
                 item {
-                    ShadowTextField(draft.amount, { draft.amount = it }, Modifier.fillMaxWidth().focusRequester(focus), enabled = enabled,
+                    ShadowTextField(draft.amount, { draft.amount = normalizeLifeAmountInput(it) }, Modifier.fillMaxWidth().focusRequester(focus), enabled = enabled,
                         singleLine = true, label = { Text("金额") },
+                        isError = amountError != null, supportingText = amountError?.let { { Text(it) } },
                         trailingIcon = {
                             TextButton(enabled = enabled, onClick = { editingCurrency = true },
                                 modifier = Modifier.semantics { contentDescription = "切换原币币种" }) { Text(draft.currency) }
@@ -310,7 +322,7 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                             catch (_: Exception) { error = "未能保存到本机，请重试。" }
                             finally { busy = false }
                         }
-                    }, enabled = enabled && draft.amount.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                    }, enabled = enabled && draft.amount.isNotBlank() && amountError == null, modifier = Modifier.fillMaxWidth()) {
                         Text(if (busy || submitted) "正在保存…" else "保存收支")
                     }
                 }
