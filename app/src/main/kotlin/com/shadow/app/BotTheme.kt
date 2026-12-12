@@ -55,26 +55,39 @@ private val light = lightColorScheme(
     inversePrimary = ShadowTone.Blue.inkFor(true),
 )
 
+internal val darkCanvas = Color(0xFF090A0C)
+internal val darkPanel = Color(0xFF17181C)
+internal val darkRaised = Color(0xFF202126)
+internal val darkText = Color(0xFFF5F6F8)
+internal val darkCaption = Color(0xFFB7BAC3)
+internal val heroSurface: Color
+    @Composable get() = if (shadowDark) darkRaised else Color(0xFF101114)
+
 private val dark = darkColorScheme(
-    background = Color(0xFF050505), onBackground = Color.White,
-    surface = Color(0xFF111111), onSurface = Color.White,
-    surfaceContainerLowest = Color(0xFF050505), surfaceContainerLow = Color(0xFF171717),
-    surfaceContainer = Color(0xFF1C1C1C), surfaceContainerHigh = Color(0xFF242424),
-    surfaceContainerHighest = Color(0xFF2C2C2C), surfaceVariant = Color(0xFF242424),
-    onSurfaceVariant = Color(0xFFBDBDBD), outline = Color(0xFF949494),
-    outlineVariant = Color(0xFF373737), surfaceDim = Color(0xFF050505),
-    surfaceBright = Color(0xFF373737), surfaceTint = Color.Transparent,
-    primary = ShadowTone.Blue.inkFor(true), onPrimary = Color.Black,
-    primaryContainer = Color(0xFF102651), onPrimaryContainer = Color(0xFFB9D1FF),
-    secondary = ShadowTone.Purple.inkFor(true), onSecondary = Color.Black,
-    secondaryContainer = Color(0xFF331457), onSecondaryContainer = Color(0xFFE5C7FF),
-    tertiary = ShadowTone.Orange.inkFor(true), onTertiary = Color.Black,
-    tertiaryContainer = Color(0xFF492000), onTertiaryContainer = Color(0xFFFFCCA4),
-    error = ShadowTone.Red.inkFor(true), onError = Color.Black,
-    errorContainer = Color(0xFF51091B), onErrorContainer = Color(0xFFFFC7D3),
-    inverseSurface = Color.White, inverseOnSurface = Color(0xFF101010),
+    background = darkCanvas, onBackground = darkText,
+    surface = darkPanel, onSurface = darkText,
+    surfaceContainerLowest = darkCanvas, surfaceContainerLow = Color(0xFF1D1E23),
+    surfaceContainer = darkRaised, surfaceContainerHigh = Color(0xFF27292F),
+    surfaceContainerHighest = Color(0xFF30323A), surfaceVariant = Color(0xFF27292F),
+    onSurfaceVariant = darkCaption, outline = Color(0xFF9196A3),
+    outlineVariant = Color(0xFF303239), surfaceDim = darkCanvas,
+    surfaceBright = Color(0xFF393C45), surfaceTint = Color.Transparent,
+    primary = ShadowTone.Blue.inkFor(true), onPrimary = darkCanvas,
+    primaryContainer = ShadowTone.Blue.darkContainer, onPrimaryContainer = Color(0xFFC5D8FF),
+    secondary = ShadowTone.Purple.inkFor(true), onSecondary = darkCanvas,
+    secondaryContainer = ShadowTone.Purple.darkContainer, onSecondaryContainer = Color(0xFFE5CFFF),
+    tertiary = ShadowTone.Orange.inkFor(true), onTertiary = darkCanvas,
+    tertiaryContainer = ShadowTone.Orange.darkContainer, onTertiaryContainer = Color(0xFFFFCEAE),
+    error = ShadowTone.Red.inkFor(true), onError = darkCanvas,
+    errorContainer = ShadowTone.Red.darkContainer, onErrorContainer = Color(0xFFFFC7D3),
+    inverseSurface = darkText, inverseOnSurface = darkCanvas,
     inversePrimary = ShadowTone.Blue.inkFor(false),
 )
+
+internal val outgoingBubble: Color
+    @Composable get() = if (shadowDark) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.inverseSurface
+internal val outgoingText: Color
+    @Composable get() = if (shadowDark) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.inverseOnSurface
 
 private val typography=Typography(
   displaySmall=TextStyle(fontSize=38.sp,lineHeight=44.sp,fontWeight=FontWeight.Bold,
@@ -90,20 +103,14 @@ private val typography=Typography(
 )
 
 private const val modeKey = "theme"
-private val LocalAppearance = compositionLocalOf { Appearance.System }
+private val LocalAppearance = compositionLocalOf { Appearance.Dark }
 
 internal fun appearancePreferences(context: Context): SharedPreferences =
     context.getSharedPreferences("shadow_appearance", Context.MODE_PRIVATE)
 
-@Suppress("DEPRECATION")
 internal fun appearance(context: Context): Appearance {
-    val prefs = appearancePreferences(context)
-    val saved = prefs.getString(modeKey, null)
-    if (saved != null) return Appearance.entries.firstOrNull { it.name == saved } ?: Appearance.System
-    val info = context.packageManager.getPackageInfo(context.packageName, 0)
-    val initial = if (info.lastUpdateTime > info.firstInstallTime) Appearance.Dark else Appearance.System
-    prefs.edit { putString(modeKey, initial.name) }
-    return initial
+    val saved = appearancePreferences(context).getString(modeKey, null)
+    return Appearance.entries.firstOrNull { it.name == saved } ?: Appearance.Dark
 }
 
 internal fun android.app.Activity.applyShadowTheme() {
@@ -155,7 +162,7 @@ internal fun android.app.Activity.applyShadowTheme() {
     val selected = LocalAppearance.current
     Text("页面外观", style = MaterialTheme.typography.titleMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for ((mode, label) in listOf(Appearance.System to "跟随系统", Appearance.Light to "浅色", Appearance.Dark to "深色")) {
+        for ((mode, label) in listOf(Appearance.Dark to "深色", Appearance.Light to "浅色", Appearance.System to "跟随系统")) {
             ShadowFilterChip(selected == mode, { appearancePreferences(context).edit { putString(modeKey, mode.name) } },
                 label = { Text(label) })
         }
@@ -182,8 +189,8 @@ private val avatarMarks = listOf(Mark.Health, Mark.Meal, Mark.Assistant, Mark.In
             text.substring(0, breaks.next()).uppercase()
         }
     }
-    Box(Modifier.size(size).background(mark.accent, RoundedCornerShape(size * .34f)), contentAlignment = Alignment.Center) {
-        Text(initial, maxLines = 1, color = mark.onAccent, fontWeight = FontWeight.SemiBold,
+    Box(Modifier.size(size).background(mark.tileColor, RoundedCornerShape(size * .34f)), contentAlignment = Alignment.Center) {
+        Text(initial, maxLines = 1, color = mark.tileInk, fontWeight = FontWeight.SemiBold,
             style = if (size > 40.dp) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleSmall)
     }
 }

@@ -12,9 +12,21 @@ class ShadowToneTest {
         return (maxOf(left, right) + .05f) / (minOf(left, right) + .05f)
     }
 
+    @Test fun smallLabelsKeepContrastOnDarkCardsAndColoredTiles() {
+        for (tone in ShadowTone.entries) {
+            val ink = tone.inkFor(true)
+            assertTrue("$tone 角标", contrast(ink, tone.darkContainer) >= 4.5f)
+            assertTrue("$tone 读数", contrast(ink, darkRaised) >= 4.5f)
+        }
+        for (panel in listOf(darkCanvas, darkPanel, darkRaised)) {
+            assertTrue(contrast(darkCaption, panel) >= 4.5f)
+            assertTrue(contrast(darkText, panel) >= 7f)
+        }
+    }
+
     @Test fun labelsBadgesAndChartMarksKeepContrastInBothThemes() {
         for (dark in listOf(false, true)) {
-            val panel = if (dark) Color(0xFF111111) else Color.White
+            val panel = if (dark) darkPanel else Color.White
             for (tone in ShadowTone.entries) {
                 val ink = tone.inkFor(dark)
                 val accent = tone.accentFor(dark)

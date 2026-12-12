@@ -3,7 +3,9 @@ package com.shadow.app
 import android.content.Context
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
@@ -36,6 +38,20 @@ internal class ModuleLauncher(
 ) {
     fun shortcuts(keys: List<String>, compact: Boolean = false): List<Shortcut> = keys.mapNotNull { key ->
         features[key]?.let { f -> Shortcut(if (compact) f.shortTitle else f.title, f.mark) { open(key) } }
+    }
+}
+
+@Composable internal fun ModuleSwitchButton(open: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Button(onClick = open, shape = CircleShape,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (shadowDark) colors.surfaceContainerHigh else colors.onSurface,
+            contentColor = if (shadowDark) colors.onSurface else colors.surface,
+        )) {
+        MarkIcon(Mark.More, Modifier.size(17.dp), LocalContentColor.current)
+        Spacer(Modifier.width(6.dp))
+        Text("模块")
     }
 }
 
@@ -126,10 +142,17 @@ internal class ModuleLauncher(
                     val selected = active == module
                     Surface(onClick = { picker = false; if (!selected) vm.navigate(Destination.Module(module)) },
                         modifier = Modifier.weight(1f).fillMaxHeight(), shape = MaterialTheme.shapes.medium,
-                        border = if (selected) BorderStroke(2.dp, module.mark.accent) else null,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        border = if (selected) BorderStroke(1.dp, module.mark.ink) else null,
+                        color = when {
+                            selected && shadowDark -> module.mark.tileColor
+                            shadowDark -> MaterialTheme.colorScheme.surfaceContainerHigh
+                            else -> MaterialTheme.colorScheme.surfaceContainerLow
+                        }) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            MarkIcon(module.mark, Modifier.size(26.dp), module.mark.accent)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                MarkIcon(module.mark, Modifier.size(24.dp), module.mark.accent)
+                                if (selected) Icon(Icons.Filled.Check, "当前模块", Modifier.size(18.dp), tint = module.mark.ink)
+                            }
                             Text(module.title, style = MaterialTheme.typography.titleMedium)
                             Text(module.subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                         }

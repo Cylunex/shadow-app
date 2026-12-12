@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowTone
+import com.shadow.app.shadowDark
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -58,7 +59,8 @@ internal fun energyStatus(status: String): HealthStatus? = when (status) {
 }
 
 @Composable internal fun HealthStatusTag(status: HealthStatus) {
-    Surface(shape = CircleShape, color = status.accent, contentColor = status.onAccent) {
+    Surface(shape = CircleShape, color = if (shadowDark) status.tone.darkContainer else status.accent,
+        contentColor = if (shadowDark) status.ink else status.onAccent) {
         Text(status.label, Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
             style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
     }

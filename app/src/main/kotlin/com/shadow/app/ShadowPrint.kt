@@ -29,6 +29,8 @@ private val printColors = linkedMapOf(
     "桃红" to Color(0xFFFF64A0), "明黄" to Color(0xFFFFCE32),
 )
 
+private val defaultPrintColors = listOf("朱橙", "青柠", "明黄", "电蓝", "朱橙", "电蓝", "明黄", "桃红", "青柠", "朱橙")
+
 private fun printKey(index: Int) = if (index == 9) "accent" else "accent.$index"
 
 @Composable private fun printChoice(index: Int): String? {
@@ -50,8 +52,7 @@ private fun printKey(index: Int) = if (index == 9) "accent" else "accent.$index"
 @Composable internal fun shadowAccent(index: Int): Color {
     val global = printChoice(9)
     val override = if (index == 9) null else printChoice(index)
-    val default = listOf("朱橙", "青柠", "明黄", "电蓝", "朱橙", "电蓝", "明黄", "桃红", "青柠", "朱橙")
-    return printColors.getValue(override ?: global ?: default[index])
+    return printColors.getValue(override ?: global ?: defaultPrintColors[index])
 }
 
 @Composable internal fun ModuleAccentSettings(index: Int) {
@@ -78,8 +79,7 @@ private fun printKey(index: Int) = if (index == 9) "accent" else "accent.$index"
 }
 
 /** Vector motifs on a 200-unit square. Decorative only, independent of metric values. */
-@Composable internal fun ShadowPrint(index: Int, modifier: Modifier = Modifier) {
-    val color = shadowAccent(index)
+@Composable internal fun ShadowPrint(index: Int, color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         scale(size.minDimension / 200f, pivot = Offset.Zero) {
             val mid = Offset(100f, 100f)

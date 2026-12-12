@@ -39,6 +39,9 @@ import com.shadow.app.ShadowPrint
 import com.shadow.app.dayLabel
 import com.shadow.app.localTimestampLabel
 import com.shadow.app.shadowAccent
+import com.shadow.app.darkCaption
+import com.shadow.app.darkText
+import com.shadow.app.heroSurface
 import com.shadow.life.DeviceSyncStatus
 import com.shadow.life.ScaleScanService
 import com.shadow.life.ShadowApp
@@ -77,28 +80,28 @@ import kotlinx.coroutines.flow.catch
 ) {
     val accent = shadowAccent(9)
     val largeText = LocalDensity.current.fontScale > 1.3f
-    ShadowCard(color = Color(0xFF101010), onClick = openDetails, onClickLabel = "读数与设置", padding = 0.dp) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)) {
+    ShadowCard(color = heroSurface, onClick = openDetails, onClickLabel = "读数与设置", padding = 0.dp) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("体重", color = Color.White, style = MaterialTheme.typography.titleMedium)
-                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = Color.White)
+                        Text("体重", color = darkText, style = MaterialTheme.typography.titleMedium)
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = darkCaption)
                     }
                     Text(buildAnnotatedString {
                         append(weight ?: "—")
-                        withStyle(SpanStyle(fontSize = 16.sp)) { append(" kg") }
-                    }, color = Color.White, style = MaterialTheme.typography.displayMedium.copy(
+                        withStyle(SpanStyle(fontSize = 16.sp, color = darkCaption, letterSpacing = 0.sp)) { append(" kg") }
+                    }, color = darkText, style = MaterialTheme.typography.displayMedium.copy(
                         fontFeatureSettings = "tnum", fontWeight = FontWeight.Bold, letterSpacing = (-1).sp),
                         maxLines = 1, autoSize = TextAutoSize.StepBased(19.sp, 48.sp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(caption, color = Color.White, style = MaterialTheme.typography.labelMedium,
+                        Text(caption, color = darkCaption, style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.padding(vertical = 3.dp))
                         if (grade != null) HealthStatusTag(grade)
                     }
                 }
                 Box(Modifier.fillMaxWidth(if (largeText) .32f else .46f), contentAlignment = Alignment.CenterEnd) {
-                    ShadowPrint(9, Modifier.widthIn(max = 156.dp).fillMaxWidth().aspectRatio(1f))
+                    ShadowPrint(9, accent, Modifier.widthIn(max = 156.dp).fillMaxWidth().aspectRatio(1f))
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
@@ -114,9 +117,9 @@ import kotlinx.coroutines.flow.catch
                     Text(label, fontWeight = FontWeight.Bold)
                 }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                    Text("小米体脂秤", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                    Text("小米体脂秤", color = darkText, style = MaterialTheme.typography.labelLarge)
                     measuredAt?.let { at -> localTimestampLabel(at)?.let { time ->
-                        Text(dayLabel(at) + " " + time.substringAfter(' '), color = Color.White,
+                        Text(dayLabel(at) + " " + time.substringAfter(' '), color = darkCaption,
                             style = MaterialTheme.typography.labelMedium)
                     } }
                     if (sync != null) Text(sync, color = accent, style = MaterialTheme.typography.labelMedium)

@@ -507,12 +507,11 @@ import kotlinx.coroutines.launch
 }
 
 @Composable private fun OutgoingMessageText(text: String, modifier: Modifier = Modifier) {
-    val colors = MaterialTheme.colorScheme
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp),
-        color = colors.inverseSurface,
-        contentColor = colors.inverseOnSurface,
+        color = outgoingBubble,
+        contentColor = outgoingText,
     ) {
         Text(text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp))

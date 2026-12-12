@@ -3,7 +3,6 @@ package com.shadow.app
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Search
@@ -16,6 +15,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -81,6 +83,7 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
     val pages = rememberSaveableStateHolder()
     var active by rememberSaveable(module) { mutableIntStateOf(0) }
     val colors = MaterialTheme.colorScheme
+    val accent = shadowAccent(module.ordinal)
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp).heightIn(min = 64.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -90,34 +93,24 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
                 IconButton(onClick = { vm.enterAssistant() }) { MarkIcon(Mark.Assistant, Modifier.size(24.dp).semantics { contentDescription = "打开助手" }) }
             }
             IconButton(onClick = search) { Icon(Icons.Outlined.Search, "搜索功能和记录") }
-            Button(onClick = launcher.pick, shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = colors.onSurface, contentColor = colors.surface)) {
-                MarkIcon(Mark.More, Modifier.size(18.dp), LocalContentColor.current)
-                Spacer(Modifier.width(6.dp))
-                Text("模块")
-            }
+            ModuleSwitchButton(launcher.pick)
         }
         Box(Modifier.weight(1f)) {
             pages.SaveableStateProvider(active) {
-                ModulePage(module, layout, active, launcher, state, vm, app, day, resumed)
+                ModulePage(module, layout, active, launcher, state, vm, app, day, resumed, accent)
             }
         }
         HorizontalDivider(color = colors.outlineVariant)
         NavigationBar(containerColor = colors.surface, windowInsets = WindowInsets(0)) {
             layout.tabs.forEachIndexed { i, tab ->
-                NavigationBarItem(selected = active == i, onClick = { active = i },
-                    colors = NavigationBarItemDefaults.colors(indicatorColor = module.mark.accent,
-                        selectedTextColor = module.mark.ink, unselectedTextColor = colors.onSurfaceVariant),
-                    icon = { MarkIcon(tab.mark, Modifier.size(22.dp), if (i == active) module.mark.onAccent else colors.onSurfaceVariant) },
-                    label = { Text(tab.title) })
+                ShadowNavigationItem(active == i, tab.title, tab.mark, if (shadowDark) accent else colors.primary) { active = i }
             }
         }
     }
 }
 
 @Composable private fun ModulePage(module: ShadowModule, layout: ModuleLayout, active: Int,
-    launcher: ModuleLauncher, state: ScreenState, vm: BotViewModel, app: ShadowApp?, day: LocalDate, resumed: Boolean) {
+    launcher: ModuleLauncher, state: ScreenState, vm: BotViewModel, app: ShadowApp?, day: LocalDate, resumed: Boolean, accent: Color) {
     val context = LocalContext.current
     val launch = rememberLifeIntentLauncher(vm, state)
     val shown = sections(module, active)
@@ -148,6 +141,8 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
     val connected = state.bot.connected && !state.bot.offline && !state.bot.needsLogin && !state.connecting && state.bot.syncIssue == null
     val roles = if (connected) state.bot.roles.filterNot { it.archived } else emptyList()
     val functions = tab.keys.mapNotNull(launcher.features::get)
+    val needsAccount = shown.isNotEmpty() && checked != null && owner == null
+    val connectInHero = top && needsAccount && module != ShadowModule.Library && checked?.result?.isSuccess == true
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (top) {
@@ -180,16 +175,23 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
                     ShadowModule.Capture -> "今日采集"
                     ShadowModule.Assistant -> "我的伙伴"
                 }
-                val missing = if (checked != null && owner == null && shown.isNotEmpty()) "连接生活账号后查看" else "正在读取…"
-                ModuleHero(module, label, reading ?: Reading(note = missing), launcher.features.getValue(layout.primary).shortTitle,
-                    open = { launcher.open(layout.primary) }, retry = { retry++ })
+                val placeholder = when {
+                    connectInHero -> module.subtitle
+                    needsAccount -> "账号暂不可用"
+                    else -> "正在读取…"
+                }
+                ModuleHero(module, accent,
+                    label = if (connectInHero) module.title + "概览" else label,
+                    reading = reading ?: Reading(note = placeholder),
+                    title = if (connectInHero) "连接生活账号" else launcher.features.getValue(layout.primary).shortTitle,
+                    open = { launcher.open(if (connectInHero) "today" else layout.primary) }, retry = { retry++ })
             }
             item("shortcuts") {
                 ShortcutGrid(launcher.shortcuts(layout.shortcuts, compact = true))
             }
         }
         if (!top) item("features") { ModuleActions(tab.title, functions, launcher) }
-        if (shown.isNotEmpty() && checked != null && owner == null) item("account") {
+        if (needsAccount && !connectInHero) item("account") {
             ShadowCard(padding = 14.dp) {
                 if (checked?.result?.isFailure == true) JournalError("暂时无法读取生活账号。") { retry++ }
                 else ShadowRow(Mark.Life, "连接生活账号", "查看${module.title}记录", open = { launcher.open("today") })
@@ -235,28 +237,38 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
     }
 }
 
-@Composable private fun ModuleHero(module: ShadowModule, label: String, reading: Reading, title: String,
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun ModuleHero(module: ShadowModule, accent: Color, label: String, reading: Reading, title: String,
     open: () -> Unit, retry: () -> Unit) {
-    val accent = shadowAccent(module.ordinal)
-    BoxWithConstraints(Modifier.fillMaxWidth().background(Color.Black, MaterialTheme.shapes.extraLarge).padding(20.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().background(heroSurface, MaterialTheme.shapes.extraLarge).padding(20.dp)) {
         val picture = if (LocalDensity.current.fontScale > 1.4f) 0.dp else (maxWidth * .39f).coerceAtMost(170.dp)
-        if (picture > 0.dp) ShadowPrint(module.ordinal, Modifier.size(picture).align(Alignment.CenterEnd))
+        if (picture > 0.dp) ShadowPrint(module.ordinal, accent, Modifier.size(picture).align(Alignment.CenterEnd))
         Column(Modifier.fillMaxWidth().padding(end = picture), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(label, color = Color.White, style = MaterialTheme.typography.titleSmall)
+            Text(label, color = if (reading.value.isEmpty()) darkText else darkCaption,
+                style = if (reading.value.isEmpty()) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium)
             if (reading.value.isNotEmpty()) {
-                val value = listOf(reading.value, reading.unit).filter(String::isNotBlank).joinToString(" ")
-                val size = when { value.length > 11 -> 21; value.length > 7 -> 26; else -> 34 }
-                Text(value, color = reading.health?.tone?.inkFor(true) ?: Color.White, fontWeight = FontWeight.Bold,
-                    fontSize = size.sp, lineHeight = (size + 5).sp)
+                val value = reading.displayValue()
+                Text(buildAnnotatedString {
+                    if (reading.unit.isNotBlank() && value.endsWith(" " + reading.unit)) {
+                        append(reading.value)
+                        withStyle(SpanStyle(fontSize = 16.sp, letterSpacing = 0.sp)) { append(" " + reading.unit) }
+                    } else append(value)
+                }, color = reading.health?.tone?.inkFor(true) ?: darkText, style = MaterialTheme.typography.displaySmall,
+                    autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(18.sp, 38.sp),
+                    maxLines = if (value.length > 14) 2 else 1)
             }
-            reading.health?.let { HealthStatusTag(it) }
-            if (reading.note.isNotEmpty()) Text(reading.note, color = Color(0xFFE6E6E6), style = MaterialTheme.typography.bodySmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                reading.health?.let { HealthStatusTag(it) }
+                if (reading.note.isNotEmpty()) Text(reading.note, Modifier.padding(vertical = 2.dp),
+                    color = darkCaption, style = MaterialTheme.typography.bodySmall)
+            }
             if (reading.cachedAt != null) Text("离线缓存", color = Color(0xFFFFCC44), style = MaterialTheme.typography.labelMedium)
             reading.goalProgress?.let { progress ->
-                LinearProgressIndicator(progress = { progress }, color = reading.health?.tone?.inkFor(true) ?: accent,
-                    trackColor = Color(0xFF393939), modifier = Modifier.fillMaxWidth().padding(end = 16.dp))
+                ShadowGoalBar(progress, reading.health?.tone?.inkFor(true) ?: accent, Modifier.padding(end = 16.dp),
+                    track = Color(0xFF393B44))
             }
-            Button(onClick = open, colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black)) {
+            Button(onClick = open, contentPadding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black)) {
                 Text(title, fontWeight = FontWeight.Bold)
             }
             if (reading.failed) TextButton(onClick = retry) { Text("重新读取", color = Color.White) }
@@ -269,7 +281,7 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
         Text(title, style = MaterialTheme.typography.titleLarge)
         Column {
             functions.forEachIndexed { index, feature ->
-                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (index > 0) ShadowRowDivider()
                 FeatureRow(launcher, feature)
             }
         }

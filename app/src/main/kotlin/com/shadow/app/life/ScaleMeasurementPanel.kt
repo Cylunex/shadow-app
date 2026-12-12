@@ -12,6 +12,8 @@ import com.shadow.app.Mark
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowRow
 import com.shadow.app.shadowExpansion
+import com.shadow.app.shadowAccent
+import com.shadow.app.shadowDark
 import com.shadow.app.dayLabel
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -79,8 +81,11 @@ internal fun ScaleMeasurementPanel(
             val savedSync = scaleUploadLabel(reading?.queueState)?.takeIf { latest != null && status.scaleState in setOf("queued", "committed") }
             val idle = status.scaleState in setOf("idle", "queued", "committed")
             val showStatus = weight == null || active || notice != null || status.scaleActive || !idle
-            ShadowCard(color = if (active && weight == null) Mark.Scale.wash else MaterialTheme.colorScheme.surface,
-                highlight = Mark.Scale.takeIf { weight != null }) {
+            ShadowCard(color = when {
+                shadowDark -> com.shadow.app.heroSurface
+                active && weight == null -> Mark.Scale.wash
+                else -> MaterialTheme.colorScheme.surface
+            }, highlight = if (!shadowDark && weight != null) Mark.Scale else null) {
                 if (weight != null) {
                     val assessment = if (liveWeight == null) settings?.status("weight", weight.toDoubleOrNull(), "kg") else null
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -137,7 +142,9 @@ internal fun ScaleMeasurementPanel(
                     if (active) OutlinedButton(onClick = stop, enabled = progress != null && progress.stage != "reading",
                         colors = ButtonDefaults.outlinedButtonColors(disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) { Text("停止扫描") }
-                    else Button(onClick = start) { Text("开始称重") }
+                    else Button(onClick = start, colors = if (shadowDark) ButtonDefaults.buttonColors(
+                        containerColor = shadowAccent(9), contentColor = androidx.compose.ui.graphics.Color.Black)
+                        else ButtonDefaults.buttonColors()) { Text("开始称重") }
                     if (needsBluetooth) TextButton(onClick = bluetoothSettings) { Text("打开蓝牙设置") }
                     if (!active && reading?.queueState in setOf("failed", "blocked", "unknown")) {
                         TextButton(onClick = openQueue) { Text("查看同步队列") }

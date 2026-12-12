@@ -194,11 +194,13 @@ import androidx.compose.ui.text.input.VisualTransformation
         haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
         onClick()
     }
+    val selectedFill = if (shadowDark) colors.primaryContainer else colors.primary
+    val selectedInk = if (shadowDark) colors.onPrimaryContainer else colors.onPrimary
     if (compact) {
         val active = selected && enabled
-        val edge = if (active) colors.primary else colors.outlineVariant
-        val fill = if (active) colors.primary else Color.Transparent
-        val ink = if (active) colors.onPrimary else colors.onSurface
+        val edge = if (active) selectedFill else colors.outlineVariant
+        val fill = if (active) selectedFill else Color.Transparent
+        val ink = if (active) selectedInk else colors.onSurface
         Surface(selected, choose, modifier = modifier, enabled = enabled, shape = CircleShape,
             color = fill, contentColor = if (enabled) ink else ink.copy(alpha = .38f), border = BorderStroke(1.dp, edge)) {
             Row(Modifier.heightIn(min = 32.dp).padding(horizontal = 8.dp, vertical = 3.dp),
@@ -212,10 +214,10 @@ import androidx.compose.ui.text.input.VisualTransformation
     FilterChip(selected, choose, label, modifier = modifier, enabled = enabled, leadingIcon = leadingIcon,
         shape = CircleShape,
         border = FilterChipDefaults.filterChipBorder(enabled, selected,
-            borderColor = colors.outlineVariant, selectedBorderColor = colors.primary),
+            borderColor = colors.outlineVariant, selectedBorderColor = selectedFill),
         colors = FilterChipDefaults.filterChipColors(
-            containerColor = Color.Transparent, labelColor = colors.onSurface, selectedContainerColor = colors.primary,
-            selectedLabelColor = colors.onPrimary, selectedLeadingIconColor = colors.onPrimary,
+            containerColor = Color.Transparent, labelColor = colors.onSurface, selectedContainerColor = selectedFill,
+            selectedLabelColor = selectedInk, selectedLeadingIconColor = selectedInk,
         ))
 }
 

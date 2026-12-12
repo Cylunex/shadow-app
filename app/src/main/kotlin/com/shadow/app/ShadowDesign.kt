@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -108,7 +109,9 @@ internal enum class Mark(private val tone: ShadowTone, val path: String) {
     Settings(ShadowTone.Neutral, "M10 3H14L14.7 5.6L16.3 6.6L19 5.9L21 9.4L19.1 11.3V12.7L21 14.6L19 18.1L16.3 17.4L14.7 18.4L14 21H10L9.3 18.4L7.7 17.4L5 18.1L3 14.6L4.9 12.7V11.3L3 9.4L5 5.9L7.7 6.6L9.3 5.6Z M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z");
 
     fun inkFor(dark: Boolean): Color = tone.inkFor(dark)
-    fun washFor(dark: Boolean): Color = Color(if (dark) 0xFF292929 else 0xFFEBEBEB)
+    fun washFor(dark: Boolean): Color = if (dark) ShadowTone.Neutral.darkContainer else Color(0xFFEBEBEB)
+    val tileColor: Color @Composable get() = if (shadowDark) tone.darkContainer else accent
+    val tileInk: Color @Composable get() = if (shadowDark) ink else onAccent
     val ink: Color @Composable get() = tone.ink
     val accent: Color @Composable get() = tone.accent
     val onAccent: Color @Composable get() = tone.onAccent
@@ -125,8 +128,29 @@ internal enum class Mark(private val tone: ShadowTone, val path: String) {
 }
 
 @Composable internal fun MarkTile(mark: Mark, size: Dp = 38.dp) {
-    Box(Modifier.size(size).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
-        contentAlignment = Alignment.Center) { MarkIcon(mark, Modifier.size(size * .54f)) }
+    val tile = if (shadowDark) Modifier.background(mark.tileColor, RoundedCornerShape(size * .34f))
+        else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+    Box(Modifier.size(size).then(tile), contentAlignment = Alignment.Center) { MarkIcon(mark, Modifier.size(size * .55f)) }
+}
+
+@Composable internal fun ShadowGoalBar(progress: Float, color: Color, modifier: Modifier = Modifier,
+    track: Color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+    LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) },
+        modifier = modifier.fillMaxWidth().height(5.dp), color = color,
+        trackColor = track, gapSize = 0.dp, drawStopIndicator = {})
+}
+
+@Composable internal fun RowScope.ShadowNavigationItem(
+    selected: Boolean, title: String, mark: Mark, accent: Color, onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val indicator = if (shadowDark) accent.copy(alpha = .14f).compositeOver(colors.surface) else colors.primaryContainer
+    NavigationBarItem(selected = selected, onClick = onClick,
+        colors = NavigationBarItemDefaults.colors(indicatorColor = indicator,
+            selectedIconColor = accent, selectedTextColor = accent, unselectedIconColor = colors.onSurfaceVariant,
+            unselectedTextColor = colors.onSurfaceVariant),
+        icon = { MarkIcon(mark, Modifier.size(23.dp), LocalContentColor.current) },
+        label = { Text(title, fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.SemiBold else null) })
 }
 
 @Composable internal fun BusyMark(mark: Mark, size: Dp) {
@@ -149,8 +173,15 @@ internal fun Modifier.shadowExpansion() = animateContentSize(
         val scale by animateFloatAsState(if (pressed) .98f else 1f, tween(150), label = "卡片按压")
         Modifier.graphicsLayer { scaleX = scale; scaleY = scale }
     } else Modifier
-    Surface(modifier.fillMaxWidth().then(feedback), shape = MaterialTheme.shapes.extraLarge, color = color,
-        border = highlight?.let { BorderStroke(1.dp, it.accent) } ?: shadowCardBorder()) {
+    val dark = shadowDark
+    val panel = if (dark && color == MaterialTheme.colorScheme.surface && highlight != null) darkRaised else color
+    val edge = when {
+        highlight != null -> BorderStroke(1.dp, if (dark) highlight.ink.copy(alpha = .28f) else highlight.accent)
+        dark -> null
+        else -> shadowCardBorder()
+    }
+    Surface(modifier.fillMaxWidth().then(feedback), shape = MaterialTheme.shapes.extraLarge, color = panel,
+        border = edge) {
         val action = if (onClick != null) Modifier.clickable(interactionSource = source, indication = LocalIndication.current,
             role = Role.Button, onClickLabel = onClickLabel, onClick = onClick) else Modifier
         Column(Modifier.fillMaxWidth().then(action).padding(padding),
@@ -204,8 +235,8 @@ internal fun Modifier.shadowExpansion() = animateContentSize(
             if (note.isNotBlank()) DataCaption(note)
         }
         if (status != null) Surface(shape = CircleShape,
-            color = if (statusActive) mark.accent else MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = if (statusActive) mark.onAccent else MaterialTheme.colorScheme.onSurfaceVariant) {
+            color = if (statusActive) mark.tileColor else MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = if (statusActive) mark.tileInk else MaterialTheme.colorScheme.onSurfaceVariant) {
             Text(status, Modifier.padding(horizontal = 9.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         } else if (value.isNotBlank()) {

@@ -33,6 +33,17 @@ class ModuleNavigationTest {
 
     private fun tab(name: String) = compose.onNode(hasText(name) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
 
+    @Test fun darkIsTheDefaultAndExistingAppearanceChoicesTakePrecedence() {
+        val context = compose.activity
+        val prefs = appearancePreferences(context)
+        prefs.edit().remove("theme").apply()
+        assertEquals(Appearance.Dark, appearance(context))
+        for (mode in Appearance.entries) {
+            prefs.edit().putString("theme", mode.name).apply()
+            assertEquals(mode, appearance(context))
+        }
+    }
+
     @Test fun everyModuleOffersItsOwnTabsAndReturnsToTheOverview() {
         val vm = BotViewModel(compose.activity.application)
         appearancePreferences(compose.activity).edit().putString("theme", Appearance.Dark.name).apply()
@@ -40,6 +51,12 @@ class ModuleNavigationTest {
         for ((module, layout) in moduleLayouts) {
             compose.runOnIdle { vm.navigate(Destination.Module(module)) }
             tab(layout.tabs.first().title).assertIsSelected()
+            if (module in setOf(ShadowModule.Money, ShadowModule.Health, ShadowModule.Food, ShadowModule.Travel,
+                    ShadowModule.Daily, ShadowModule.Capture)) {
+                compose.onAllNodesWithText("连接生活账号").assertCountEquals(1)
+                compose.onNodeWithText("连接生活账号").assertHasClickAction()
+                compose.onNodeWithText("连接生活账号后查看").assertDoesNotExist()
+            }
             compose.captureUiPage("module-dark-" + module.name.lowercase())
             layout.tabs.drop(1).forEach { target ->
                 tab(target.title).performClick().assertIsSelected()
@@ -148,6 +165,14 @@ class ModuleNavigationTest {
         awaitText("6小时15分")
         checkColor("6小时15分", ShadowTone.Blue)
         compose.captureUiPage("module-health-today")
+        fun changeTheme(mode: Appearance) = compose.runOnIdle {
+            appearancePreferences(app).edit().putString("theme", mode.name).apply()
+        }
+        changeTheme(Appearance.Dark)
+        checkColor("6小时15分", ShadowTone.Blue, darkBackground = true)
+        checkColor("已达目标", ShadowTone.Green, darkBackground = true)
+        compose.captureUiPage("module-health-today-dark")
+        changeTheme(Appearance.Light)
         tab("趋势").performClick().assertIsSelected()
         awaitText("身体分析")
         val list = compose.onNode(hasScrollToIndexAction())
@@ -159,6 +184,12 @@ class ModuleNavigationTest {
         checkColor("460", ShadowTone.Green)
         checkColor("556", ShadowTone.Orange)
         compose.captureUiPage("module-health-week")
+        changeTheme(Appearance.Dark)
+        checkColor("355", ShadowTone.Blue, darkBackground = true)
+        checkColor("460", ShadowTone.Green, darkBackground = true)
+        checkColor("556", ShadowTone.Orange, darkBackground = true)
+        compose.captureUiPage("module-health-week-dark")
+        changeTheme(Appearance.Light)
         compose.onNodeWithContentDescription("返回概览").performClick()
         awaitText("8,572 步")
         awaitText("65.3 kg")
@@ -170,5 +201,9 @@ class ModuleNavigationTest {
         awaitText("体脂秤测量记录")
         compose.onNodeWithText("暂时无法读取，点击重试").assertDoesNotExist()
         compose.captureUiPage("module-health-dashboard")
+        changeTheme(Appearance.Dark)
+        checkColor("偏高", ShadowTone.Orange, darkBackground = true)
+        checkColor("8,572 步", ShadowTone.Green, darkBackground = true)
+        compose.captureUiPage("module-health-dashboard-dark")
     }
 }

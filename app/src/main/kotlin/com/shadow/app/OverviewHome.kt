@@ -124,14 +124,7 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
                     DataCaption(day.format(DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.CHINA)))
                 }
                 IconButton(onClick = startSearch) { Icon(Icons.Outlined.Search, "搜索记录或事项") }
-                Button(onClick = launcher.pick, shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.onSurface,
-                        contentColor = MaterialTheme.colorScheme.surface)) {
-                    MarkIcon(Mark.More, Modifier.size(18.dp), LocalContentColor.current)
-                    Spacer(Modifier.width(6.dp))
-                    Text("模块")
-                }
+                ModuleSwitchButton(launcher.pick)
             }
         }
         if (ownerResult != null && owner == null) item(key = "life-connection") {
@@ -175,7 +168,7 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
                         Icon(Icons.Outlined.Add, "快速新增", Modifier.size(18.dp))
                         Text("快记")
                     }
-                    TextButton(onClick = { sheet = "cards" }) { Text("编辑首页") }
+                    TextButton(onClick = { sheet = "cards" }) { Text("编辑首页", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 if (shortcuts.isEmpty()) OutlinedButton(onClick = startSearch) { Text("查找并固定常用功能") }
                 else ShortcutGrid(shortcuts)
@@ -285,9 +278,9 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
                         Column(Modifier.weight(1f).clip(MaterialTheme.shapes.medium)
                             .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = entry.open).padding(vertical = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Box(Modifier.size(46.dp).background(entry.mark.accent, MaterialTheme.shapes.medium),
+                            Box(Modifier.size(48.dp).background(entry.mark.tileColor, MaterialTheme.shapes.medium),
                                 contentAlignment = Alignment.Center) {
-                                MarkIcon(entry.mark, Modifier.size(24.dp), entry.mark.onAccent)
+                                MarkIcon(entry.mark, Modifier.size(25.dp), entry.mark.tileInk)
                             }
                             Text(entry.title, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
                         }
@@ -306,7 +299,7 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
     }
 }
 
-private fun Reading.displayValue() = when {
+internal fun Reading.displayValue() = when {
     value.isEmpty() -> ""
     unit == "CNY" || unit == "元" -> yuanText(value)
     else -> listOf(value, unit).filter(String::isNotBlank).joinToString(" ")
@@ -355,8 +348,7 @@ private fun Reading.tileNote(kind: Indicator): String =
                 }
                 reading.goalProgress?.let { progress ->
                     val animated by androidx.compose.animation.core.animateFloatAsState(progress, tween(240), label = "目标进度")
-                    LinearProgressIndicator(progress = { animated }, modifier = Modifier.fillMaxWidth().height(6.dp),
-                        color = reading.health?.accent ?: kind.mark.accent, trackColor = kind.mark.wash)
+                    ShadowGoalBar(animated, reading.health?.accent ?: kind.mark.accent)
                 }
                 if (reading.health != null || reading.goalProgress != null) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

@@ -429,6 +429,7 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
 }
 
 @Composable private fun ShadowNavigation(selected: Destination, navigate: (Destination) -> Unit) {
+    val accent = shadowAccent(9)
     val colors = MaterialTheme.colorScheme
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     Column {
@@ -439,19 +440,12 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
                 Triple(Destination.Conversations, "助手", Mark.Assistant),
                 Triple(Destination.Profile, "我的", Mark.Profile),
             ).forEach { (tab, name, mark) ->
-                NavigationBarItem(selected = selected == tab, onClick = { if (selected != tab) {
-                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick)
-                    navigate(tab)
-                } },
-                    colors = NavigationBarItemDefaults.colors(
-                        indicatorColor = colors.primaryContainer,
-                        selectedTextColor = colors.onSurface, unselectedTextColor = colors.onSurfaceVariant),
-                    icon = {
-                        MarkIcon(mark, tint = when {
-                            selected == tab -> colors.onPrimaryContainer
-                            else -> colors.onSurfaceVariant
-                        })
-                    }, label = { Text(name) })
+                ShadowNavigationItem(selected == tab, name, mark, if (shadowDark) accent else colors.primary) {
+                    if (selected != tab) {
+                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick)
+                        navigate(tab)
+                    }
+                }
             }
         }
     }
