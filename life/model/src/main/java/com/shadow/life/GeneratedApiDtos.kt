@@ -1238,7 +1238,8 @@ data class LifeReviewsResultDtoItemsEntry(
 @Serializable
 data class LifeReviewsResultDto(
   @SerialName("items") val items: List<LifeReviewsResultDtoItemsEntry>,
-  @SerialName("as_of") val asOf: String
+  @SerialName("as_of") val asOf: String,
+  @SerialName("next_offset") val nextOffset: Long? = null
 )
 
 @Serializable
