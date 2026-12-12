@@ -252,7 +252,7 @@ private fun JSONObject.templates() = getJSONArray("items").mealRows().map(MealTe
                         ShadowCard(padding = 12.dp) {
                             MealField("菜品名称", row, "name", editable) { update("name", it.take(200)) }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(Modifier.weight(1f)) { MealField("份量", row, "quantity", editable, true) { update("quantity", it) } }
+                                Box(Modifier.weight(1f)) { MealField("份量", row, "quantity", editable, number = true) { update("quantity", it) } }
                                 Box(Modifier.weight(1f)) { MealField("单位", row, "unit", editable) { update("unit", it) } }
                             }
                             var nutrition by rememberSaveable(index) { mutableStateOf(false) }
@@ -260,7 +260,7 @@ private fun JSONObject.templates() = getJSONArray("items").mealRows().map(MealTe
                             if (nutrition) {
                                 for ((key, label) in nutrientFields) {
                                     if (key == "consumed_fraction") MealPercentField(row, editable) { update("consumed_percent", it) }
-                                    else MealField(label, row, key, editable, true) { update(key, it) }
+                                    else MealField(label, row, key, editable, number = true) { update(key, it) }
                                 }
                             }
                             if (foods.size > 1) TextButton(enabled = editable,

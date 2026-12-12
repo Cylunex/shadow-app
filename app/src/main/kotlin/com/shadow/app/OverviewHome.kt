@@ -65,7 +65,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun OverviewHome(
     state: ScreenState, vm: BotViewModel, directory: ProjectDirectory?,
-    life: EcosystemProject?, foliant: EcosystemProject?, unavailable: String,
+    life: EcosystemProject?, foliant: EcosystemProject?, unavailable: String, startSearch: () -> Unit,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as? ShadowApp
@@ -133,7 +133,7 @@ private data class Shortcut(val title: String, val mark: Mark, val open: () -> U
                     Text("今日概览", style = MaterialTheme.typography.headlineLarge)
                     DataCaption(day.format(DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.CHINA)))
                 }
-                IconButton(onClick = { vm.navigate(Destination.OverviewSearch) }) { Icon(Icons.Outlined.Search, "搜索记录或事项") }
+                IconButton(onClick = startSearch) { Icon(Icons.Outlined.Search, "搜索记录或事项") }
                 IconButton(onClick = { sheet = "quick" }) {
                     Icon(Icons.Outlined.Add, "快速新增", tint = MaterialTheme.colorScheme.primary)
                 }

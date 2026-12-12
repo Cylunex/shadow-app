@@ -17,6 +17,15 @@ import org.robolectric.annotation.Config
 class LifeCollectionTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun searchPreviewFindsALateMatchAndCollapsesMultilineText() {
+        val source = "较早的内容\n".repeat(40) + "匹配 ABC-00\n" + "后续材料\n".repeat(50)
+        val preview = searchExcerpt(source, "abc-00")
+        assertTrue(preview.contains("ABC-00"))
+        assertTrue(preview.startsWith("…") && preview.endsWith("…"))
+        assertFalse(preview.contains('\n'))
+        assertTrue(preview.length <= 162)
+    }
+
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
     fun librarySearchAndTypeRemainReachableAfterScrolling() {
         val restore = StateRestorationTester(compose)

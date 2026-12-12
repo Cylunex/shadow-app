@@ -130,7 +130,7 @@ internal class PersonalLibraryViewModel(
     fun discard() = operate { closeEditor() }
 
     fun save(draft: LibraryEditor) = operate {
-        val updated = draft.note.copy(title = draft.note.title.trim())
+        val updated = draft.note.forSave()
         notes = withContext(Dispatchers.IO) { store.save(draft.original, updated) }
         closeEditor()
         notice = "笔记已保存到本机。"

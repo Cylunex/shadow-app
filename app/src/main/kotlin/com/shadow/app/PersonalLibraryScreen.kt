@@ -149,7 +149,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
                             }
                         }
                         TextButton(onClick = { vm.save(draft) },
-                            enabled = vm.ready && !vm.busy && draft.note.title.isNotBlank() && draft.note.body.isNotBlank()) { Text("保存") }
+                            enabled = vm.ready && !vm.busy && draft.note.body.isNotBlank()) { Text("保存") }
                     } else if (vm.ready && !showSites && !showReader) {
                         IconButton(onClick = { vm.edit(LibraryEditor.new()) }, enabled = !vm.busy) {
                             Icon(Icons.Outlined.Add, "新建笔记")
@@ -277,7 +277,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
             keyboardActions = KeyboardActions(onNext = { bodyFocus.requestFocus() }),
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "标题" }, decorationBox = { input ->
                 Box {
-                    if (note.title.isEmpty()) Text("标题", style = titleStyle, color = colors.onSurfaceVariant)
+                    if (note.title.isEmpty()) Text("标题（选填）", style = titleStyle, color = colors.onSurfaceVariant)
                     input()
                 }
             })

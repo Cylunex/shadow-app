@@ -64,7 +64,8 @@ internal class ProjectBrowseMemory {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun EcosystemScreen(state: ScreenState, vm: BotViewModel,
-    memory: ProjectBrowseMemory = rememberProjectBrowseMemory(state)) {
+    memory: ProjectBrowseMemory = rememberProjectBrowseMemory(state),
+    startSearch: () -> Unit = { vm.navigate(Destination.OverviewSearch) }) {
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val visible = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     val bot = state.bot
@@ -132,7 +133,7 @@ internal class ProjectBrowseMemory {
     }
     val life = entries.firstOrNull { it.id == "life" && canEnter(it) }
     val foliant = entries.firstOrNull { it.id == "foliant" && canEnter(it) }
-    OverviewHome(state, vm, directory, life, foliant, unavailable)
+    OverviewHome(state, vm, directory, life, foliant, unavailable, startSearch)
 }
 
 internal class RecentReading<T> {

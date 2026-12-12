@@ -17,6 +17,16 @@ class PersonalLibraryTest {
     private fun note(title: String, body: String) = PersonalNote(UUID.randomUUID().toString(), title, body)
     private fun json(vararg notes: PersonalNote) = PersonalLibraryFile.encode(notes.toList())
 
+    @Test fun bodyOnlyNotesRoundTripWithTheFirstNonBlankLineAsTitle() {
+        val prefix = "记".repeat(PersonalLibraryFile.maxTitle - 1)
+        val body = "\n  $prefix🍵  \n下一行"
+        val saved = note("  ", body).forSave()
+        assertEquals(prefix, saved.title)
+        store().save(null, saved)
+        assertEquals(body, store().notes().single().body)
+        assertEquals("手填标题", saved.copy(title = " 手填标题 ").forSave().title)
+    }
+
     @Test fun editsAreVisibleAcrossStoresAndStaleChangesNeverOverwriteOrDelete() {
         val original = note("购书", "研究材料\n保留换行")
         val store = store()

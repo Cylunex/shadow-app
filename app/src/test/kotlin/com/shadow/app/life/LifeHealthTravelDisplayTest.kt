@@ -154,6 +154,12 @@ class LifeHealthTravelDisplayTest {
             await("0 步")
             refreshed.performScrollToNode(hasText("训练计划与组次"))
             ui.onNodeWithText("训练计划与组次").performClick()
+            ui.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+                var launched = false
+                scenario.onActivity { launched = shadowOf(it).peekNextStartedActivity() != null }
+                launched
+            }
             scenario.onActivity { assertEquals(day.minusDays(1).toString(), shadowOf(it).nextStartedActivity.getStringExtra("day")) }
         }
     }

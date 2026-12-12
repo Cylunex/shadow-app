@@ -13,13 +13,16 @@ internal fun mealConsumptionPercent(row: JSONObject): String =
     if (row.has("consumed_percent")) row.optString("consumed_percent")
     else row.mealText("consumed_fraction")?.toBigDecimalOrNull()?.movePointRight(2)?.stripTrailingZeros()?.toPlainString().orEmpty()
 
+internal class MealFoodError(val field: String, val detail: String, val row: Int? = null) :
+    IllegalArgumentException(if (row == null) detail else "第 ${row + 1} 道菜：$detail")
+
 private fun mealConsumptionFraction(row: JSONObject): String? {
     if (!row.has("consumed_percent")) return row.mealText("consumed_fraction")
     val raw = row.optString("consumed_percent").trim()
     if (raw.isEmpty()) return null
     val percentage = raw.toBigDecimalOrNull()
-    require(raw.matches(Regex("""[0-9]{1,3}(?:\.[0-9]{1,4})?""")) &&
-        percentage != null && percentage <= 100.toBigDecimal()) { "实际食用比例应在 0% 到 100% 之间，最多四位小数。" }
+    if (!(raw.matches(Regex("""[0-9]{1,3}(?:\.[0-9]{1,4})?""")) &&
+        percentage != null && percentage <= 100.toBigDecimal())) throw MealFoodError("consumed_fraction", "实际食用比例应在 0% 到 100% 之间，最多四位小数。")
     return percentage.movePointLeft(2).stripTrailingZeros().toPlainString()
 }
 
@@ -83,19 +86,22 @@ internal data class MealDetails(val meal: MealSnapshot, val items: List<MealItem
 internal fun mealFoodInput(draft: JSONObject): JSONObject {
     val result = JSONObject()
     val name = draft.mealText("name")
-    require(name != null && name.length <= 200) { "请填写菜品名称，最多 200 字。" }
+    if (name == null) throw MealFoodError("name", "请填写菜品名称。")
+    if (name.length > 200) throw MealFoodError("name", "菜品名称最多 200 字。")
     result.put("name", name)
     val quantity = draft.mealText("quantity")
     val unit = draft.mealText("unit")
-    require((quantity == null) == (unit == null) && unit.orEmpty().length <= 32) { "份量和单位须一起填写，单位最多 32 字。" }
+    if ((quantity == null) != (unit == null) || unit.orEmpty().length > 32) {
+        throw MealFoodError(if (quantity == null) "quantity" else "unit", "份量和单位须一起填写，单位最多 32 字。")
+    }
     if (unit != null) result.put("unit", unit)
     for (field in listOf("quantity") + nutrientFields.keys) {
         val raw = (if (field == "consumed_fraction") mealConsumptionFraction(draft) else draft.mealText(field)) ?: continue
         val label = nutrientFields[field] ?: "份量"
-        require(raw.matches(Regex("[0-9]{1,18}(?:\\.[0-9]{1,6})?"))) { "$label 须为非负数，最多六位小数。" }
+        if (!raw.matches(Regex("[0-9]{1,18}(?:\\.[0-9]{1,6})?"))) throw MealFoodError(field, "$label 须为非负数，最多六位小数。")
         val value = raw.toBigDecimal()
-        if (field == "quantity" || field == "amount_g") require(value.signum() > 0) { "$label 须大于零。" }
-        if (field == "consumed_fraction") require(value <= java.math.BigDecimal.ONE) { "实际食用比例应在 0 到 1 之间。" }
+        if ((field == "quantity" || field == "amount_g") && value.signum() <= 0) throw MealFoodError(field, "$label 须大于零。")
+        if (field == "consumed_fraction" && value > java.math.BigDecimal.ONE) throw MealFoodError(field, "实际食用比例应在 0 到 1 之间。")
         result.put(field, value.stripTrailingZeros().toPlainString())
     }
     for (key in listOf("food_ref_id", "free_text", "weight_basis", "provenance", "grouping_origin", "evidence_note")) {
@@ -104,9 +110,12 @@ internal fun mealFoodInput(draft: JSONObject): JSONObject {
     val estimate = draft.optBoolean("estimate", false)
     result.put("estimate", estimate)
     val evidence = result.mealText("evidence_note")
-    require(evidence.orEmpty().length <= 500 && (!estimate || evidence != null)) { "估算数据需要填写依据，最多 500 字。" }
+    if (evidence.orEmpty().length > 500 || estimate && evidence == null) throw MealFoodError("evidence_note", "估算数据需要填写依据，最多 500 字。")
     val basis = result.mealText("weight_basis")
-    require(basis == null || result.has("amount_g") && evidence != null && (basis != "payment_derived" || estimate)) { "有称重依据的菜品需保留净重和依据；按付款推算的重量需标为估算。" }
+    if (basis != null && (!result.has("amount_g") || evidence == null || basis == "payment_derived" && !estimate)) {
+        throw MealFoodError(if (!result.has("amount_g")) "amount_g" else "evidence_note",
+            "有称重依据的菜品需保留净重和依据；按付款推算的重量需标为估算。")
+    }
     return result
 }
 
@@ -135,7 +144,11 @@ internal fun mealItemsCommand(mode: MealAction, draft: JSONObject): JournalComma
         .put("expected_record_revision", draft.getInt("recordRevision").also { require(it > 0) })
     return when (mode) {
         MealAction.Create -> {
-            val foods = draft.getJSONArray("foods").mealRows().map(::mealFoodInput)
+            val foods = draft.getJSONArray("foods").mealRows().mapIndexed { index, row ->
+                try { mealFoodInput(row) } catch (error: MealFoodError) {
+                    throw MealFoodError(error.field, error.detail, index)
+                }
+            }
             require(foods.size in 1..100) { "每餐请填写 1 到 100 种菜品。" }
             val type = draft.getString("type")
             require(type in setOf("breakfast", "lunch", "dinner", "snack", "other"))

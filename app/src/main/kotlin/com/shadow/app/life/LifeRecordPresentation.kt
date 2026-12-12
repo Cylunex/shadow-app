@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import com.shadow.app.MetricGrid
 import androidx.compose.material3.*
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,10 +103,24 @@ internal fun recordKindTitle(kind: String) = when (kind) {
 }
 
 @Composable internal fun CollectionRecord(row: CollectionRow, preview: (@Composable () -> Unit)?, open: (() -> Unit)?,
-    showProjectState: Boolean = true) {
+    showProjectState: Boolean = true, searchQuery: String = "") {
     ShadowCard(Modifier.padding(vertical = 3.dp), onClick = open, padding = 0.dp) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             val data = row.previewData
+            if (searchQuery.isNotBlank()) {
+                val title = if (row.target?.kind == "activity_capture" && androidPackage.matches(row.title)) lifeApplicationName(row.title) else row.title
+                val meta = listOfNotNull(row.kindLabel, row.date, (data as? CollectionPreview.Money)?.amount).joinToString(" · ")
+                if (meta.isNotEmpty()) DataCaption(meta)
+                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val excerpt = remember(row, searchQuery) {
+                    val sources = listOfNotNull(row.supporting, (data as? CollectionPreview.Library)?.excerpt)
+                    val source = sources.firstOrNull { it.contains(searchQuery, ignoreCase = true) } ?: sources.firstOrNull()
+                    source?.let { searchExcerpt(it, searchQuery) }
+                }
+                if (!excerpt.isNullOrBlank()) Text(excerpt, style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+                return@Column
+            }
             when (data) {
                 is CollectionPreview.Money -> {
                     DataCaption(listOfNotNull(data.type ?: row.kindLabel, row.date).joinToString(" · "))
@@ -169,6 +184,16 @@ internal fun recordKindTitle(kind: String) = when (kind) {
             }
         }
     }
+}
+
+private val excerptWhitespace = Regex("\\s+")
+internal fun searchExcerpt(text: String, query: String): String {
+    val line = text.trim().replace(excerptWhitespace, " ")
+    val match = line.indexOf(query.trim(), ignoreCase = true)
+    val start = (match - 16).coerceAtLeast(0)
+    val end = (start + 160).coerceAtMost(line.length)
+    val excerpt = line.substring(start, end).trimStart(Char::isLowSurrogate).trimEnd(Char::isHighSurrogate)
+    return (if (start > 0) "…" else "") + excerpt + (if (end < line.length) "…" else "")
 }
 
 private fun deadlineLabel(status: String?, period: String?): String? {

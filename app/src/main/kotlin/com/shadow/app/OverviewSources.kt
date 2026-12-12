@@ -185,7 +185,7 @@ internal data class OverviewRow(
                 open(LifeCollectionsActivity.searchIntent(context, current, query))
             }) { Text("查看全部生活结果") }
         }, render = { row: CollectionRow ->
-            CollectionRecord(row, preview = null, open = {
+            CollectionRecord(row, preview = null, searchQuery = query, open = {
                 val target = if (row.library) LifeReferenceActivity.forAccount(context, row.id, current.accountId, current.subjectId)
                     else LifeDayDetailActivity.intent(context, current, requireNotNull(row.target))
                 open(target)

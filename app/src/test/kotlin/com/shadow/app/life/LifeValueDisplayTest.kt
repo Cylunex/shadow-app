@@ -441,7 +441,7 @@ class LifeValueDisplayTest {
             else -> null
         } }) { owner ->
             ActivityScenario.launch<LifeFinanceActivity>(LifeFinanceActivity.intent(app,owner,date=day)).use { scenario ->
-                waitForText("本月净支出 · CNY")
+                waitForText("2026 年 11 月净支出 · CNY")
                 val ledger = ui.onNode(hasScrollToIndexAction())
                 fun show(matcher: SemanticsMatcher): SemanticsNodeInteraction {
                     ledger.performScrollToNode(matcher)
@@ -458,8 +458,8 @@ class LifeValueDisplayTest {
                 }
                 ledger.performScrollToIndex(0)
                 ui.onNodeWithText("USD").assertIsDisplayed().performClick()
-                show(hasText("本月净支出 · USD")).assertIsDisplayed()
-                show(hasText("$105.12") and hasAnySibling(hasText("本月净支出 · USD"))).assertIsDisplayed()
+                show(hasText("2026 年 11 月净支出 · USD")).assertIsDisplayed()
+                show(hasText("$105.12") and hasAnySibling(hasText("2026 年 11 月净支出 · USD"))).assertIsDisplayed()
                 show(hasText("分类支出 · USD")).assertIsDisplayed()
                 ui.onNodeWithText("分类支出 · CNY").assertDoesNotExist()
                 ledger.performScrollToIndex(0)

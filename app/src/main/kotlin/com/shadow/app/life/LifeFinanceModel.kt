@@ -41,6 +41,19 @@ internal class FinanceModel(application:Application,private val saved:SavedState
         page = null
         more(null)
     }
+    var ledgerCurrency by mutableStateOf(saved.get<String>("ledgerCurrency"))
+        private set
+    var ledgerDaily by mutableStateOf(saved.get<Boolean>("ledgerDaily") ?: false)
+        private set
+    fun selectLedgerCurrency(code: String) {
+        ledgerCurrency = code
+        saved["ledgerCurrency"] = code
+    }
+    fun selectLedgerDaily(value: Boolean) {
+        ledgerDaily = value
+        saved["ledgerDaily"] = value
+    }
+
     var comparableOnly by mutableStateOf(saved.get<Boolean>("comparableOnly") ?: false)
         private set
     fun showComparable(only: Boolean) {

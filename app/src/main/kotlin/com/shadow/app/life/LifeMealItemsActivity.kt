@@ -26,6 +26,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -164,7 +167,20 @@ class LifeMealItemsActivity : ComponentActivity() {
         else MealSourcePicker(model, openPicker == "photo") { picker = null }
         return
     }
-    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val list = rememberLazyListState()
+    val requester = remember { FocusRequester() }
+    val invalid = model.invalidFood
+    LaunchedEffect(invalid) {
+        val row = invalid?.row ?: return@LaunchedEffect
+        if (invalid.field !in setOf("name", "quantity", "unit") && row !in toggledFoods) {
+            toggledFoods = toggledFoods + row
+        }
+        // The meal header and food picker precede the editable rows in Create mode.
+        list.scrollToItem(row + 2)
+        withFrameNanos { }
+        requester.requestFocus()
+    }
+    LazyColumn(Modifier.fillMaxSize().imePadding(), state = list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (mode == MealAction.Create) {
             item {
                 JournalDateSelector(LocalDate.parse(draft.getString("date")), { next ->
@@ -192,27 +208,30 @@ class LifeMealItemsActivity : ComponentActivity() {
             val foods = draft.getJSONArray("foods")
             items(foods.length()) { index ->
                 val row = foods.getJSONObject(index)
+                val error = invalid?.takeIf { it.row == index }
+                fun focus(field: String) = if (error?.field == field) Modifier.focusRequester(requester) else Modifier
+                fun errorText(field: String) = error?.takeIf { it.field == field }?.message
                 val expanded = (mode != MealAction.Create) != (index in toggledFoods)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (draft.optBoolean("fractionOnly")) {
                         MealPercentField(row, editable) { model.changeFood(index, "consumed_percent", it) }
                     } else {
-                        MealField("菜品名称", row, "name", editable, next = true) { model.changeFood(index, "name", it) }
+                        MealField("菜品名称", row, "name", editable, next = true, modifier = focus("name"), error = errorText("name")) { model.changeFood(index, "name", it) }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(Modifier.weight(1f)) { MealField("份量", row, "quantity", editable, true, next = true) { model.changeFood(index, "quantity", it) } }
-                            Box(Modifier.weight(1f)) { MealField("单位", row, "unit", editable) { model.changeFood(index, "unit", it) } }
+                            Box(Modifier.weight(1f)) { MealField("份量", row, "quantity", editable, number = true, next = true, modifier = focus("quantity"), error = errorText("quantity")) { model.changeFood(index, "quantity", it) } }
+                            Box(Modifier.weight(1f)) { MealField("单位", row, "unit", editable, modifier = focus("unit"), error = errorText("unit")) { model.changeFood(index, "unit", it) } }
                         }
                         TextButton(onClick = {
                             toggledFoods = if (index in toggledFoods) toggledFoods - index else toggledFoods + index
                         }) { Text(if (expanded) "收起营养字段" else "填写营养和食用比例") }
                         if (expanded) {
                             nutrientFields.forEach { (key, label) ->
-                                if (key == "consumed_fraction") MealPercentField(row, editable) { model.changeFood(index, "consumed_percent", it) }
-                                else MealField(label, row, key, editable, true, next = true) { model.changeFood(index, key, it) }
+                                if (key == "consumed_fraction") MealPercentField(row, editable, focus(key), errorText(key)) { model.changeFood(index, "consumed_percent", it) }
+                                else MealField(label, row, key, editable, number = true, next = true, modifier = focus(key), error = errorText(key)) { model.changeFood(index, key, it) }
                             }
                             ShadowCheckRow("使用估算数据", row.optBoolean("estimate"),
                                 { model.changeFood(index, "estimate", it) }, enabled = editable)
-                            MealField("营养或估算依据", row, "evidence_note", editable) { model.changeFood(index, "evidence_note", it) }
+                            MealField("营养或估算依据", row, "evidence_note", editable, modifier = focus("evidence_note"), error = errorText("evidence_note")) { model.changeFood(index, "evidence_note", it) }
                         }
                         if (mode == MealAction.Create && foods.length() > 1) TextButton(onClick = {
                             model.removeDraftFood(index)
@@ -229,7 +248,7 @@ class LifeMealItemsActivity : ComponentActivity() {
             MealChoiceRow(mapOf("none" to "不记录", "existing" to "关联已有支出", "new" to "新增实付"), draft.optString("paymentMode", "none"), editable) { model.change("paymentMode", it) }
         }
         if (mode == MealAction.Payment || mode == MealAction.Create && draft.optString("paymentMode") == "new") item {
-            MealField("实付金额（元）", draft, "amount", editable, true) { model.change("amount", it) }
+            MealField("实付金额（元）", draft, "amount", editable, number = true) { model.change("amount", it) }
             Text("付款日期")
             JournalDateSelector(LocalDate.parse(draft.getString("paymentDate")), { model.change("paymentDate", it.toString()) }, step = false)
             Text("付款方式")
@@ -258,7 +277,7 @@ class LifeMealItemsActivity : ComponentActivity() {
             }
             OutlinedButton(onClick = { picker = "photo" }, enabled = editable) { Text("从资料选择餐照") }
         }
-        model.message?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
+        model.message?.takeIf { invalid == null }?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
         item { Button(onClick = model::submit, enabled = editable, modifier = Modifier.fillMaxWidth()) {
             Text(if (!editable) "正在保存…" else when (mode) {
                 MealAction.Create -> "保存这餐"; MealAction.Payment -> "保存实付"; MealAction.LinkPayment -> "关联所选支出"
@@ -274,16 +293,18 @@ class LifeMealItemsActivity : ComponentActivity() {
         choices.forEach { (code, label) -> ShadowFilterChip(selected == code, { onSelect(code) }, label = { Text(label) }, enabled = editable) }
     }
 }
-@Composable internal fun MealPercentField(row: JSONObject, editable: Boolean, change: (String) -> Unit) {
+@Composable internal fun MealPercentField(row: JSONObject, editable: Boolean, modifier: Modifier = Modifier, error: String? = null, change: (String) -> Unit) {
     val value = mealConsumptionPercent(row)
-    ShadowTextField(value, { if (it.length <= 8) change(it) }, Modifier.fillMaxWidth(), enabled = editable,
-        label = { Text("实际食用比例（%）") }, singleLine = true,
+    ShadowTextField(value, { if (it.length <= 8) change(it) }, modifier.fillMaxWidth(), enabled = editable, isError = error != null,
+        supportingText = error?.let { { Text(it) } }, label = { Text("实际食用比例（%）") }, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
     MealChoiceRow(linkedMapOf("50" to "50%", "75" to "75%", "100" to "100%"), value, editable, change)
 }
 
-@Composable internal fun MealField(label: String, row: JSONObject, key: String, editable: Boolean, number: Boolean = false, next: Boolean = false, change: (String) -> Unit) {
-    ShadowTextField(value = row.optString(key), onValueChange = change, modifier = Modifier.fillMaxWidth(),
+@Composable internal fun MealField(label: String, row: JSONObject, key: String, editable: Boolean, modifier: Modifier = Modifier,
+    number: Boolean = false, next: Boolean = false, error: String? = null, change: (String) -> Unit) {
+    ShadowTextField(value = row.optString(key), onValueChange = change, modifier = modifier.fillMaxWidth(),
+        isError = error != null, supportingText = error?.let { { Text(it) } },
         enabled = editable, label = { Text(label) }, singleLine = key !in setOf("note", "evidence_note"),
         keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Decimal else KeyboardType.Text),
         imeAction = if (next) ImeAction.Next else ImeAction.Unspecified)

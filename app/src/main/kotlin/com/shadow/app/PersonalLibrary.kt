@@ -10,6 +10,14 @@ import java.nio.ByteBuffer
 import java.util.UUID
 
 internal data class PersonalNote(val id: String, val title: String, val body: String) {
+    fun forSave(): PersonalNote {
+        val savedTitle = title.trim().ifEmpty {
+            body.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty).orEmpty()
+                .take(PersonalLibraryFile.maxTitle).dropLastWhile(Char::isHighSurrogate)
+        }
+        return copy(title = savedTitle)
+    }
+
     fun matches(query: String) = title.contains(query.trim(), ignoreCase = true) || body.contains(query.trim(), ignoreCase = true)
     fun asText() = "$title\n\n$body"
 }

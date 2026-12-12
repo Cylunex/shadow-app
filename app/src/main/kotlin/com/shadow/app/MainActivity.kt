@@ -319,7 +319,10 @@ class MainActivity : ComponentActivity() {
             NoticeBanner(error, state.bot.needsLogin, retry, vm::dismissNotice)
             ShadowPageTransition(state.destination, direction, Modifier.weight(1f).fillMaxWidth(), frameScope) {
                 when (val destination = state.destination) {
-                    Destination.Ecosystem -> overviewPages.SaveableStateProvider("overview-" + vm.overviewSessionKey) { EcosystemScreen(state, vm, projectBrowser) }
+                    Destination.Ecosystem -> overviewPages.SaveableStateProvider("overview-" + vm.overviewSessionKey) { EcosystemScreen(state, vm, projectBrowser) {
+                        overviewPages.removeState("search-" + vm.overviewSessionKey)
+                        vm.navigate(Destination.OverviewSearch)
+                    } }
                     Destination.Profile -> overviewPages.SaveableStateProvider("profile") { ProfileScreen(state, vm) }
                     Destination.OverviewSearch -> overviewPages.SaveableStateProvider("search-" + vm.overviewSessionKey) { OverviewSearchScreen(state, vm) }
                     Destination.ResourcePicker -> EcosystemScreen(state, vm, projectBrowser)

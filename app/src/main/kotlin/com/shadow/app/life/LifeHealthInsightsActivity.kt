@@ -181,8 +181,8 @@ class LifeHealthInsightsActivity:ComponentActivity() {
         }
     }
 }
-@Composable internal fun InsightWindow(days:Int,options:List<Int>,pick:(Int)->Unit){
-    InsightChoices(options.associate{it.toString() to if(it==1)"当天" else "$it 天"},days.toString()){pick(it.toInt())}
+@Composable internal fun InsightWindow(days:Int,options:List<Int>, inset: androidx.compose.ui.unit.Dp = 20.dp, pick:(Int)->Unit){
+    InsightChoices(options.associate{it.toString() to if(it==1)"当天" else "$it 天"},days.toString(), inset){pick(it.toInt())}
 }
 internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value).trimEnd('0').trimEnd('.')
 @Composable internal fun InsightChart(values: List<Pair<LocalDate, Double>>, daily: Boolean = false,

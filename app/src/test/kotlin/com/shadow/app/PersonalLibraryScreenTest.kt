@@ -76,7 +76,7 @@ class PersonalLibraryScreenTest {
         } }
         awaitState { share.value == null && draft?.contains("分享进来的原文") == true }
         compose.onNodeWithContentDescription("正文").assert(hasSetTextAction())
-        compose.onNodeWithText("保存").assertIsNotEnabled()
+        compose.onNodeWithText("保存").assertIsEnabled()
         compose.onNodeWithContentDescription("标题").performTextInput("摘录")
         awaitState { draft?.contains("摘录") == true }
         compose.onNodeWithContentDescription("返回").performClick()

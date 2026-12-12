@@ -152,7 +152,8 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
     val s=model.section;val id=model.id;val mode=financeMode(s)
     if(s==LifeFinanceSection.Foreign){ForeignRecords(model,p,{open(s,it,null)},source);return}
     if(s==LifeFinanceSection.Overview){
-        LedgerOverview(p.body, { currency, category, day -> ledger(LedgerFilter(model.period, currency, category, day)) }, tools = {
+        LedgerOverview(p.body, model.period, model.ledgerCurrency, model::selectLedgerCurrency,
+            model.ledgerDaily, model::selectLedgerDaily, { currency, category, day -> ledger(LedgerFilter(model.period, currency, category, day)) }, tools = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 FinanceMonthSwitcher(model)
                 model.error?.let { JournalError(it, model::reload) }

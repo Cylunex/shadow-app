@@ -36,20 +36,23 @@ private fun sleepDurationReading(record: JSONObject) =
     var days by rememberSaveable{mutableIntStateOf(30)}
     var retry by remember{mutableIntStateOf(0)}
     val stats=linkedMapOf("steps" to "步数","active_minutes" to "活动分钟","calories_kcal" to "活动千卡")
-    if(!sleep)InsightChoices(stats,metric){metric=it} else InsightWindow(days,listOf(7,30,90)){days=it}
+    if (!sleep) InsightChoices(stats, metric) { metric = it }
     LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=20.dp)){
-        if(sleep)item { Column(Modifier.padding(horizontal = 20.dp)) { InsightRead(day to days,{store.sleep(day,days)},revision){v->
-            val summary = listOfNotNull(durationLabel(v.reviewText("average_minutes"))?.let { "平均主睡眠" to it }) +
-                v.readings(Triple("at_least_seven_hours","满七小时","晚"),
-                Triple("average_efficiency_percent","平均睡眠效率","%"),Triple("efficiency_nights","有效效率记录","晚"),
-                Triple("deep_percent","深睡占比","%"),Triple("rem_percent","快速眼动占比","%"),Triple("average_bedtime","平均入睡",""),
-                Triple("bedtime_variation_minutes","入睡时间波动","分钟"))
-            ShadowCard(padding = 16.dp) {
+        if (sleep) item {
+            ShadowCard(Modifier.padding(horizontal = 20.dp), padding = 16.dp) {
                 LifeSectionTitle("睡眠概览")
-                DataCaption("${v.getString("from")} 至 ${v.getString("to")} · 共 ${v.getInt("nights")} 晚")
-                LifeMetricGrid(summary)
+                InsightWindow(days, listOf(7, 30, 90), inset = 0.dp) { days = it }
+                InsightRead(day to days, { store.sleep(day, days) }, revision) { v ->
+                    val summary = listOfNotNull(durationLabel(v.reviewText("average_minutes"))?.let { "平均主睡眠" to it }) +
+                        v.readings(Triple("at_least_seven_hours","满七小时","晚"),
+                        Triple("average_efficiency_percent","平均睡眠效率","%"),Triple("efficiency_nights","有效效率记录","晚"),
+                        Triple("deep_percent","深睡占比","%"),Triple("rem_percent","快速眼动占比","%"),Triple("average_bedtime","平均入睡",""),
+                        Triple("bedtime_variation_minutes","入睡时间波动","分钟"))
+                    DataCaption("${v.getString("from")} 至 ${v.getString("to")} · 共 ${v.getInt("nights")} 晚")
+                    LifeMetricGrid(summary)
+                }
             }
-        }}}
+        }
         item{InsightRead(day,{store.week(day)},revision + retry){week->
             val points=week.mapNotNull{r->
                 val v=if(sleep)r.data?.optJSONObject("sleep")?.let(::asleepMinutes)?.toString() else r.data?.optJSONObject("activity")?.reviewText(metric)

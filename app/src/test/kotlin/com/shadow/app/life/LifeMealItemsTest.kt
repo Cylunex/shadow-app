@@ -31,6 +31,18 @@ class LifeMealItemsTest {
     private val app get() = RuntimeEnvironment.getApplication() as ShadowApp
     private val day = LocalDate.parse("2026-11-21")
 
+    @Test fun multiDishValidationIdentifiesTheFirstInvalidRowAndField() {
+        val foods = JSONArray().put(JSONObject().put("name", "米饭"))
+            .put(JSONObject()).put(JSONObject().put("name", "面条"))
+        val draft = JSONObject().put("date", day.toString()).put("zone", "Asia/Shanghai")
+            .put("type", "lunch").put("foods", foods)
+        val error = assertThrows(MealFoodError::class.java) { mealItemsCommand(MealAction.Create, draft) }
+        assertEquals(1, error.row)
+        assertEquals("name", error.field)
+        assertTrue(error.message.orEmpty().contains("第 2 道菜"))
+        assertEquals("面条", foods.getJSONObject(2).getString("name"))
+    }
+
     @Test fun fractionOnlyUsesItsOwnRevisionAndFullCorrectionKeepsNutritionAndProvenance() {
         val item = JSONObject().put("name","青菜").put("quantity","1.5").put("unit","份").put("sodium_mg","0")
             .put("amount_g","150").put("weight_basis","measured_net").put("calcium_mg","4").put("iron_mg","1.7")

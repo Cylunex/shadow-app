@@ -48,6 +48,8 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         private set
     var receipt by mutableStateOf<JournalSubmission?>(null)
         private set
+    var invalidFood by mutableStateOf<MealFoodError?>(null)
+        private set
     var message by mutableStateOf<String?>(null)
         private set
     var createdMealId by mutableStateOf<String?>(null)
@@ -182,6 +184,7 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
     }
 
     private fun persistDraft(value: JSONObject) {
+        invalidFood = null
         draft = value
         saved["draft"] = value.toString()
         message = null
@@ -245,6 +248,7 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         val frozen = JSONObject(draft.toString())
         if (local != null) frozen.put("asset","assetv_pending_photo")
         val built = try { mealItemsCommand(action, frozen) } catch (failure: Exception) {
+            invalidFood = (failure as? MealFoodError)?.takeIf { it.row != null }
             message = (failure as? IllegalArgumentException)?.message ?: "请补齐餐食信息。"
             return
         }

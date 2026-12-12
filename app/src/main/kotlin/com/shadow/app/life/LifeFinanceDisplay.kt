@@ -130,28 +130,29 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
-@Composable internal fun LedgerOverview(body: JSONObject, openLedger: (String, String?, LocalDate?) -> Unit,
+@Composable internal fun LedgerOverview(body: JSONObject, period: YearMonth, selected: String?, selectCurrency: (String) -> Unit,
+    daily: Boolean, selectDaily: (Boolean) -> Unit, openLedger: (String, String?, LocalDate?) -> Unit,
     tools: @Composable () -> Unit, navigation: @Composable () -> Unit) {
     val byCurrency = body.reviewRows("totals").associateBy { it.getString("currency") }
-    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    val monthLabel = "${period.year} 年 ${period.monthValue} 月"
     val currency = selected?.takeIf { it in byCurrency } ?: byCurrency.keys.firstOrNull()
     val total = currency?.let(byCurrency::get)
     val days = body.reviewRows("days").filter { currency != null && it.reviewText("currency") == currency }.sortedBy { it.getString("on") }
     val categories = body.reviewRows("categories").filter { currency != null && it.reviewText("currency") == currency }
         .sortedByDescending { it.decimal("gross_expense") }
-    var daily by rememberSaveable { mutableStateOf(false) }
     val showModes = categories.isNotEmpty() && days.isNotEmpty()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item("month") { Box(Modifier.padding(top = 20.dp)) { tools() } }
         if (currency == null || total == null) {
-            item { ShadowEmptyState(Mark.Money, "本月没有已确认的收支。") }
+            item { ShadowEmptyState(Mark.Money, "${monthLabel}没有已确认的收支。") }
         } else {
             if (byCurrency.size > 1) item("currencies") { com.shadow.app.ShadowChipRow {
-                for (code in byCurrency.keys) ShadowFilterChip(code == currency, { selected = code }, label = { Text(code) })
+                for (code in byCurrency.keys) ShadowFilterChip(code == currency, { selectCurrency(code) }, label = { Text(code) })
             } }
             item("totals") {
-                ValuePanel("本月净支出 · $currency", ledgerAmount(total.getString("net_spending"), currency)) {
+                if (selected != null && selected != currency) DataCaption("${monthLabel}没有 $selected 收支，显示 $currency。")
+                ValuePanel("${monthLabel}净支出 · $currency", ledgerAmount(total.getString("net_spending"), currency)) {
                     val facts = listOf("支出原额" to "gross_expense", "退款" to "refund", "收入" to "income", "净现金流" to "net_cashflow")
                     ValueFacts(facts.mapNotNull { (label, key) ->
                         total.reviewText(key)?.let { label to ledgerAmount(it, currency, symbol = false) }
@@ -167,8 +168,8 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         val style = MaterialTheme.typography.labelMedium
-                        ShadowFilterChip(!daily, { daily = false }, label = { Text("分类支出", style = style) })
-                        ShadowFilterChip(daily, { daily = true }, label = { Text("逐日净支出", style = style) })
+                        ShadowFilterChip(!daily, { selectDaily(false) }, label = { Text("分类支出", style = style) })
+                        ShadowFilterChip(daily, { selectDaily(true) }, label = { Text("逐日净支出", style = style) })
                     }
                     Text(currency, Modifier.semantics { contentDescription = "账本币种 $currency" },
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
