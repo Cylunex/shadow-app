@@ -52,7 +52,6 @@ import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
-import kotlin.math.abs
 import com.shadow.app.life.DataCaption
 
 internal fun BigDecimal.investmentAmount(): String =
@@ -165,11 +164,13 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                             }
                         }
                         if (days == 0 && history.size >= 365) DataCaption("已显示服务端最近的 365 条估值记录")
-                        val points = visible.map { point -> point.day to when (series) {
-                            "持仓成本" -> point.cost
-                            "持仓盈亏率" -> point.percentValue
-                            else -> point.marketValue
-                        } }
+                        val points = remember(visible, series) {
+                            visible.map { point -> point.day to when (series) {
+                                "持仓成本" -> point.cost
+                                "持仓盈亏率" -> point.percentValue
+                                else -> point.marketValue
+                            } }
+                        }
                         val returns = series == "持仓盈亏率"
                         DatedInvestmentChart(points, series, if (returns) "%" else " 元", showZero = returns) {
                             if (returns) it.signedInvestmentAmount() else it.snapshotAmount()
@@ -208,6 +209,20 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
 
 internal const val MIN_TREND_POINTS = 4
 
+/** Samples are chronological, with unavailable dates omitted. Prefer the earlier point on ties. */
+internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
+    require(days.isNotEmpty())
+    val index = days.binarySearch(target)
+    if (index >= 0) return index
+    val right = -index - 1
+    return when {
+        right == 0 -> 0
+        right == days.size -> days.lastIndex
+        target - days[right - 1] <= days[right] - target -> right - 1
+        else -> right
+    }
+}
+
 @Composable internal fun DatedInvestmentChart(points: List<Pair<LocalDate, BigDecimal?>>, label: String, unit: String,
     showZero: Boolean = false, format: (BigDecimal) -> String = { it.investmentText() }) {
     val samples = remember(points) { points.mapNotNull { (day, value) -> value?.let { day to it } } }
@@ -219,14 +234,28 @@ internal const val MIN_TREND_POINTS = 4
         DataCaption("记录不足，暂不绘图")
         return
     }
-    val low = samples.minOf { it.second }
-    val high = samples.maxOf { it.second }
+    val low = remember(samples) { samples.minOf { it.second } }
+    val high = remember(samples) { samples.maxOf { it.second } }
     val floor = if (showZero) minOf(low, BigDecimal.ZERO) else low
     val ceiling = if (showZero) maxOf(high, BigDecimal.ZERO) else high
     val span = ceiling - floor
     val first = points.first().first
     val last = points.last().first
     val days = last.toEpochDay() - first.toEpochDay()
+    val sampleDays = remember(samples) { DoubleArray(samples.size) { samples[it].first.toEpochDay().toDouble() } }
+    fun normalizedY(amount: BigDecimal): Float {
+        val fraction = if (span.signum() == 0) .5f else (ceiling - amount).divide(span, MathContext.DECIMAL64).toFloat()
+        return .12f + .76f * fraction
+    }
+    // Scrubbing changes the selection, not the high-precision scale or the trading-day gaps.
+    val coordinates = remember(points, floor, ceiling) {
+        val start = first.toEpochDay()
+        points.map { (date, amount) -> amount?.let {
+            val x = if (days == 0L) .5f else (date.toEpochDay() - start).toFloat() / days
+            Offset(x, normalizedY(it))
+        } }
+    }
+    val zero = remember(floor, ceiling, showZero) { if (showZero) normalizedY(BigDecimal.ZERO) else null }
     val observed = remember(points) { points.indices.filter { points[it].second != null } }
     val (segments, bridges) = remember(points) {
         // The response has no trading calendar. Only a returned date with a missing value confirms a gap.
@@ -246,8 +275,10 @@ internal const val MIN_TREND_POINTS = 4
     val density = LocalDensity.current
     val axisHeight = with(density) { axisText.lineHeight.toDp() }
     val measure = rememberTextMeasurer()
-    val axisValues = if (span.signum() == 0) listOf(floor) else listOf(ceiling, (ceiling + floor).divide(BigDecimal(2)), floor)
-    val axisLabels = axisValues.map { (if (unit == " 元" && it.abs() >= BigDecimal(10_000)) it.compactInvestmentAmount() else format(it)) + unit }
+    val axisLabels = remember(floor, ceiling, unit, format) {
+        val values = if (span.signum() == 0) listOf(floor) else listOf(ceiling, (ceiling + floor).divide(BigDecimal(2)), floor)
+        values.map { (if (unit == " 元" && it.abs() >= BigDecimal(10_000)) it.compactInvestmentAmount() else format(it)) + unit }
+    }
     val desiredGutter = remember(axisLabels, measure, axisText, density) {
         with(density) {
             (axisLabels.maxOfOrNull { measure.measure(it, axisText, maxLines = 1, softWrap = false).size.width } ?: 0).toDp()
@@ -265,8 +296,12 @@ internal const val MIN_TREND_POINTS = 4
         -1 -> negative
         else -> neutral
     }
+    val pointColors = remember(points, showZero, color, positive, negative, neutral) {
+        points.map { it.second?.let(::pointInk) }
+    }
     val (day, value) = samples[selected]
-    val reading = "$day · $label ${format(value)}$unit"
+    val formattedValue = format(value) + unit
+    val reading = "$day · $label $formattedValue"
     fun select(next: Int): Boolean {
         if (next !in samples.indices || next == selected) return false
         selected = next
@@ -277,7 +312,7 @@ internal const val MIN_TREND_POINTS = 4
     fun scrub(x: Float, width: Float, inset: Float) {
         val fraction = ((x - inset) / (width - 2 * inset).coerceAtLeast(1f)).coerceIn(0f, 1f)
         val target = first.toEpochDay() + days * fraction.toDouble()
-        select(samples.indices.minBy { abs(samples[it].first.toEpochDay() - target) })
+        select(nearestInvestmentSample(sampleDays, target))
     }
     val description = "${label}趋势，$first 至 $last，最低 ${format(low)}$unit，最高 ${format(high)}$unit。" +
         gapNote?.let { "$it。" }.orEmpty()
@@ -290,7 +325,7 @@ internal const val MIN_TREND_POINTS = 4
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(label, style = axisText, color = muted)
-                Text(format(value) + unit, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                Text(formattedValue, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                     color = if (showZero) pointInk(value) else MaterialTheme.colorScheme.onSurface)
             }
         }
@@ -333,14 +368,9 @@ internal const val MIN_TREND_POINTS = 4
                 val top = axisHeight.toPx()
                 val bottom = size.height - top
                 val plotHeight = bottom - top
-                fun yFor(amount: BigDecimal): Float {
-                    val fraction = if (span.signum() == 0) .5f else (ceiling - amount).divide(span, MathContext.DECIMAL64).toFloat()
-                    return top + (.12f + .76f * fraction) * plotHeight
-                }
-                val zeroY = if (showZero) yFor(BigDecimal.ZERO) else null
-                val positions = points.map { (date, amount) -> amount?.let {
-                    val x = if (days == 0L) .5f else (date.toEpochDay() - first.toEpochDay()).toFloat() / days
-                    Offset(plotLeft + x * (plotRight - plotLeft), yFor(it))
+                val zeroY = zero?.let { top + it * plotHeight }
+                val positions = coordinates.map { point -> point?.let {
+                    Offset(plotLeft + it.x * (plotRight - plotLeft), top + it.y * plotHeight)
                 } }
                 for (fraction in listOf(.12f, .5f, .88f)) {
                     val y = top + plotHeight * fraction
@@ -379,7 +409,7 @@ internal const val MIN_TREND_POINTS = 4
                 }
                 positions.forEachIndexed { index, position ->
                     if (position != null) {
-                        val dot = pointInk(requireNotNull(points[index].second))
+                        val dot = requireNotNull(pointColors[index])
                         drawCircle(dot, if (points.size <= 30) 2.8.dp.toPx() else 1.3.dp.toPx(), position)
                         if (points[index].first == day) {
                             drawLine(dot, Offset(position.x, top), Offset(position.x, bottom), 1.dp.toPx(),
@@ -398,7 +428,7 @@ internal const val MIN_TREND_POINTS = 4
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (dragging && days > 0) {
-                val caption = "${day.monthValue}/${day.dayOfMonth}  ${format(value)}$unit"
+                val caption = "${day.monthValue}/${day.dayOfMonth}  $formattedValue"
                 val textWidth = with(density) { measure.measure(caption, axisText, maxLines = 1, softWrap = false).size.width.toDp() }
                 val width = minOf(textWidth + 18.dp, maxWidth)
                 val fraction = (day.toEpochDay() - first.toEpochDay()).toFloat() / days

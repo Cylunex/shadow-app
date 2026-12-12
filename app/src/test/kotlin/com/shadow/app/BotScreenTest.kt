@@ -370,6 +370,63 @@ class BotScreenTest {
         compose.onNodeWithText("午餐 · 鸡肉饭").assertIsDisplayed()
         compose.runOnIdle { assertEquals(Destination.Chat, vm.state.value.destination) }
     }
+    @Test fun fileOnlyShareSurvivesSwitchingTabsAndCanBeDismissed() {
+        val vm = model()
+        val photo = android.net.Uri.parse("content://photos/one")
+        compose.runOnIdle { vm.receiveShare(null, listOf(photo, photo)) }
+        compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
+        compose.onNodeWithText("选择伙伴，添加 1 个附件").assertIsDisplayed()
+        compose.onNodeWithText("概览").performClick()
+        compose.onNodeWithText("助手").performClick()
+        compose.onNodeWithText("选择伙伴，添加 1 个附件").assertIsDisplayed()
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle {
+            assertTrue(vm.state.value.sharedUris.isEmpty())
+            assertFalse(vm.state.value.systemShare)
+        }
+    }
+
+    @Test fun mixedShareIsReplacedAsAUnitAndTextCanBeSavedSeparately() {
+        val vm = model()
+        val photo = android.net.Uri.parse("content://photos/one")
+        compose.runOnIdle {
+            vm.receiveShare("图片说明", listOf(photo))
+            vm.receiveShare("不完整的分享", listOf(android.net.Uri.parse("file:///unreadable")))
+            assertEquals("图片说明", vm.state.value.sharedText)
+            assertEquals(listOf(photo.toString()), vm.state.value.sharedUris)
+            vm.collectSharedText(includeTextFromFiles = true)
+            assertEquals(Destination.Library, vm.state.value.destination)
+            assertEquals("图片说明", vm.state.value.libraryIncomingText)
+            vm.navigate(Destination.Conversations)
+            assertNull(vm.state.value.sharedText)
+            assertEquals(listOf(photo.toString()), vm.state.value.sharedUris)
+            vm.receiveShare("新的文字")
+            assertTrue(vm.state.value.sharedUris.isEmpty())
+            assertEquals("新的文字", vm.state.value.sharedText)
+        }
+    }
+
+    @Test fun acceptingAMixedSharePreservesOtherDraftsAndChecksTheWholeSelection() {
+        val file = AttachmentDraft("photo", "content://photos/one")
+        val previous = AttachmentDraft("previous", "content://photos/previous")
+        val state = ScreenState(bot = bot, sharedText = "附件说明", sharedUris = listOf(file.uri), systemShare = true,
+            drafts = mapOf("assistant" to "原文", "other" to "不变"), attachmentDrafts = mapOf("assistant" to listOf(previous)))
+        val result = state.acceptShare("assistant", listOf(file))
+        assertFalse(result.hasShare)
+        assertFalse(result.systemShare)
+        assertEquals(mapOf("assistant" to "原文\n\n附件说明", "other" to "不变"), result.drafts)
+        assertEquals(listOf(previous, file), result.attachmentDrafts["assistant"])
+        assertThrows(IllegalArgumentException::class.java) {
+            state.copy(drafts = mapOf("assistant" to "文".repeat(4000))).acceptShare("assistant", listOf(file))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            state.copy(attachmentDrafts = mapOf("assistant" to List(8) { previous.copy(id = "old-$it") }))
+                .acceptShare("assistant", listOf(file))
+        }
+        assertEquals("原文", state.drafts["assistant"])
+        assertEquals(listOf(file.uri), state.sharedUris)
+    }
+
     @Test fun incomingTextCanBeCollectedBeforeConnectingOrChoosingAnAssistant() {
         val vm = model()
         compose.runOnIdle { vm.receiveShare("旅途中读到的一段文字") }

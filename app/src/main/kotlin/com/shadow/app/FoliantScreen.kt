@@ -25,12 +25,26 @@ import com.shadow.app.life.rememberLifeLauncher
 import com.shadow.bot.ApiFailure
 import com.shadow.bot.ResourceRef
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
 internal typealias FoliantRead = suspend (String, String) -> JSONObject
+
+// A blocking read may finish (or throw) after its screen or ledger revision has changed.
+internal suspend fun FoliantRead.readActive(path: String, query: String): JSONObject {
+    val context = currentCoroutineContext()
+    context.ensureActive()
+    val result = try { this(path, query) } catch (failure: Exception) {
+        context.ensureActive()
+        throw failure
+    }
+    context.ensureActive()
+    return result
+}
 
 private val investmentPages = linkedMapOf("overview" to "概览", "stocks" to "持仓", "funds" to "基金",
     "trades" to "成交", "snapshots" to "估值", "plans" to "定投", "intraday" to "盘中观察", "market" to "晨报") + foliantResearchPages.mapValues { it.value.title }
@@ -57,11 +71,11 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
             // before returning an unsupported message, never probe an unadvertised URL.
             val supported = mutex.withLock {
                 features?.takeIf { feature in it }
-                    ?: direct("me", "").foliantMobileViews().also { features = it }
+                    ?: direct.readActive("me", "").foliantMobileViews().also { features = it }
             }
             if (feature !in supported) throw ApiFailure(404, "当前投资服务尚未提供这一页。")
         }
-        val result = direct(path, query)
+        val result = direct.readActive(path, query)
         if (path == "portfolio") features = result.foliantMobileViews()
         return result
     }
@@ -211,8 +225,8 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
     var combinedAttempt by remember { mutableIntStateOf(0) }
     var lastCombinedAttempt by remember { mutableIntStateOf(-1) }
     var combinedError by remember { mutableStateOf<String?>(null) }
-    var combinedLoading by remember { mutableStateOf(false) }
     val combinedAvailable = reader.features?.contains(COMBINED_ASSET_VIEW) == true
+    var combinedLoading by remember(kind, combinedAvailable, revision, combinedAttempt) { mutableStateOf(false) }
     suspend fun readCombined(): JSONObject {
         val attempt = combinedAttempt
         val result = try { reader.read(COMBINED_ASSET_PATH, "") }
@@ -454,8 +468,10 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
     additionalLoading: Boolean = false, onRefresh: () -> Unit = {},
     body: @Composable (JSONObject, () -> Unit, Boolean) -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
-    var loading by remember { mutableStateOf(cache[path] == null) }
-    var message by remember { mutableStateOf<String?>(null) }
+    var loading by remember(path, attempt, revision) {
+        mutableStateOf(attempt != 0 || loadedRevisions[path] != revision || cache[path] == null)
+    }
+    var message by remember(path, attempt, revision) { mutableStateOf<String?>(null) }
     LaunchedEffect(path, attempt, revision) {
         if (attempt == 0 && loadedRevisions[path] == revision && cache.containsKey(path)) return@LaunchedEffect
         loading = true

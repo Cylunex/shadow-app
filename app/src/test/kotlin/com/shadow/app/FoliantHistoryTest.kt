@@ -349,6 +349,15 @@ class FoliantHistoryTest {
         ui.onNodeWithText("所选区间暂无持仓成本记录").assertExists()
     }
 
+    @Test fun scrubUsesCalendarDistanceAcrossMissingQuotesAndClampsToTheObservedRange() {
+        val days = doubleArrayOf(1.0, 2.0, 8.0, 10.0)
+        assertEquals(0, nearestInvestmentSample(days, -1.0))
+        assertEquals(1, nearestInvestmentSample(days, 2.0))
+        assertEquals(1, nearestInvestmentSample(days, 5.0))
+        assertEquals(2, nearestInvestmentSample(days, 5.1))
+        assertEquals(3, nearestInvestmentSample(days, 14.0))
+    }
+
     @Test fun snapshotTrendConnectsHolidayDatesAndMarksOnlyExplicitEmptyValues() {
         val dates = listOf("2026-09-30", "2026-10-08", "2026-10-09", "2026-10-12", "2026-10-13")
             .map(java.time.LocalDate::parse)

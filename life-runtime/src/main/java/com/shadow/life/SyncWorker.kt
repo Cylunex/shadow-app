@@ -22,7 +22,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -143,14 +143,16 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
     val handledByBatch=mutableSetOf<String>()
     val batchCandidates=mutableListOf<Pair<PendingCommand,String>>()
     for(command in pendingCommands.filter{it.capability=="health.ingest_raw"}){
-      try{batchCandidates+=command to app.queue.commandBody(command)}
+      try{batchCandidates+=command to JSONObject(app.queue.commandBody(command)).toString()}
       catch(_:QueueKeyUnavailableException){dao.setCommandState(command.commandId,"blocked","key_unavailable");handledByBatch+=command.commandId}
+      catch(_:JSONException){dao.setCommandState(command.commandId,"blocked","validation");handledByBatch+=command.commandId}
     }
     for(batch in healthCommandBatches(batchCandidates)){
       val outcome=uploadHealthBatch(app,session,accessToken,batch)
       if(outcome.reauthRequired)return Result.failure(workDataOf("reason" to "reauth_required"))
       if(outcome.pauseUploads)return Result.retry()
-      if(!outcome.fallbackToSingles)handledByBatch+=batch.map{it.first.commandId}
+      if(outcome.fallbackToSingles)break
+      handledByBatch+=batch.map{it.first.commandId}
       needsRetry=needsRetry||outcome.needsRetry
       committedCommands+=outcome.committed
     }
@@ -211,8 +213,7 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
       }catch(error:CancellationException){throw error
       }catch(_:QueueKeyUnavailableException){dao.setCommandState(command.commandId,"blocked","key_unavailable")
       }catch(_:Exception){
-        dao.setCommandState(command.commandId, "unknown")
-        needsRetry = true
+        if (dao.deferUploads(accountId, session.subjectId, listOf(command.commandId)) > 0) needsRetry = true
       }finally{connection?.disconnect()}
     }
     // Also recovers a process death after the atomic receipt commit but before the wake-up.
@@ -279,7 +280,7 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
   private suspend fun uploadHealthBatch(app:ShadowApp,session:ProductSession,accessToken:String,batch:List<Pair<PendingCommand,String>>):BatchUploadOutcome{
     val dao=app.database.commands()
     batch.forEach{(command,_)->dao.mark(command.commandId,"uploading")}
-    val payload=JSONObject().put("commands",JSONArray(batch.map{JSONObject(it.second)})).toString()
+    val payload=healthBatchPayload(batch)
     var connection:HttpURLConnection?=null
     try{
       val activeConnection=(URL("${session.apiBase}/api/commands/batch").openConnection() as HttpURLConnection).apply{
@@ -292,7 +293,11 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
       activeConnection.outputStream.use{it.write(payload.toByteArray(StandardCharsets.UTF_8))}
       val code=activeConnection.responseCode
       if(code==401){batch.forEach{dao.setCommandState(it.first.commandId,"unknown")};app.sessions.revoke(session.accountId);return BatchUploadOutcome(reauthRequired=true)}
-      if(code==404)return BatchUploadOutcome(fallbackToSingles=true)
+      if(code==404){
+        // The endpoint does not exist. Only the single-command fallback is an upload attempt.
+        dao.restoreUnsupportedBatch(session.accountId,session.subjectId,batch.map { it.first.commandId })
+        return BatchUploadOutcome(fallbackToSingles=true)
+      }
       if(code!=200){
         val errorBody=activeConnection.errorStream?.bufferedReader()?.use{it.readText()}.orEmpty()
         if(code==503&&retryableNotApplied(errorBody)){batch.forEach{dao.setCommandState(it.first.commandId,"pending")};return BatchUploadOutcome(pauseUploads=true)}
@@ -334,8 +339,9 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
   private suspend fun deferBatchReceipts(
     app: ShadowApp, batch: List<Pair<PendingCommand, String>>, pauseUploads: Boolean = false
   ): BatchUploadOutcome {
-    for ((command, _) in batch) app.database.commands().setCommandState(command.commandId, "unknown")
-    return BatchUploadOutcome(needsRetry = true, pauseUploads = pauseUploads)
+    val owner = batch.first().first
+    val unresolved = app.database.commands().deferUploads(owner.accountId, owner.subjectId, batch.map { it.first.commandId })
+    return BatchUploadOutcome(needsRetry = unresolved > 0, pauseUploads = pauseUploads)
   }
 
   private fun lookupReceipt(session:ProductSession,accessToken:String,command:PendingCommand):ReceiptLookup{
@@ -415,9 +421,27 @@ internal fun queueHttpIssue(status:Int,code:String=""):String=when{
   else->"server_rejected"
 }
 internal fun isDeterministicCommandFailure(status:Int)=status in listOf(400,403,409,413,415,422)
+private const val HEALTH_BATCH_PREFIX = "{\"commands\":["
+private const val HEALTH_BATCH_SUFFIX = "]}"
+internal fun healthBatchPayload(batch: List<Pair<PendingCommand, String>>) =
+  batch.joinToString(",", HEALTH_BATCH_PREFIX, HEALTH_BATCH_SUFFIX) { it.second }
+
 internal fun healthCommandBatches(commands:List<Pair<PendingCommand,String>>,maxCommands:Int=12,maxBytes:Int=350_000):List<List<Pair<PendingCommand,String>>>{
-  val batches=mutableListOf<MutableList<Pair<PendingCommand,String>>>();var bytes=0
-  for(command in commands){val size=command.second.toByteArray(StandardCharsets.UTF_8).size+1;if(batches.isEmpty()||batches.last().size>=maxCommands||bytes+size>maxBytes){batches.add(mutableListOf());bytes=0};batches.last().add(command);bytes+=size}
+  val batches = mutableListOf<MutableList<Pair<PendingCommand, String>>>()
+  val overhead = HEALTH_BATCH_PREFIX.length + HEALTH_BATCH_SUFFIX.length
+  var bytes = overhead
+  for (command in commands) {
+    val size = command.second.toByteArray(StandardCharsets.UTF_8).size
+    // Commands left out of batching continue through the ordinary single-upload path.
+    if (overhead + size > maxBytes) continue
+    if (batches.isEmpty() || batches.last().size >= maxCommands || bytes + 1 + size > maxBytes) {
+      batches.add(mutableListOf())
+      bytes = overhead
+    }
+    if (batches.last().isNotEmpty()) bytes++
+    batches.last().add(command)
+    bytes += size
+  }
   return batches
 }
 

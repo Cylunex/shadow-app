@@ -154,7 +154,7 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
                 val key = query to path
                 val cached = pages[key]
                 if (cached == null && reads >= TRADE_SCAN_LIMIT) break
-                val page = cached ?: readLatest(path, query).also { reads++ }
+                val page = cached ?: readLatest.readActive(path, query).also { reads++ }
                 val records = page.getJSONArray("records")
                 val batch = List(records.length()) { index ->
                     val row = records.getJSONObject(index)
@@ -410,13 +410,11 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
     val deny by rememberUpdatedState(onDenied)
     var attempt by remember(path) { mutableIntStateOf(0) }
     var value by remember(path) { mutableStateOf<JSONObject?>(null) }
-    var error by remember(path, attempt) { mutableStateOf<String?>(null) }
-    var loading by remember(path, attempt) { mutableStateOf(true) }
+    var error by remember(path, attempt, revision) { mutableStateOf<String?>(null) }
+    var loading by remember(path, attempt, revision) { mutableStateOf(true) }
     LaunchedEffect(path, attempt, revision) {
-        loading = true
-        error = null
         try {
-            value = currentRead(path, "")
+            value = currentRead.readActive(path, "")
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {

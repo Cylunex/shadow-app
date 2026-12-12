@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.shadow.bot.ApiFailure
@@ -20,6 +22,10 @@ import org.robolectric.annotation.GraphicsMode
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.coroutines.suspendCoroutine
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -74,6 +80,35 @@ class FoliantResearchTest {
             assertEquals(2, summary.matching("waiting").size)
             assertEquals(1, summary.matching("clear").size)
         }
+    }
+
+    @Test fun cancelledLedgerReadsCannotReplaceARevisionOrEndItsRefresh() {
+        val revision = mutableIntStateOf(0)
+        val pending = mutableListOf<Continuation<JSONObject>>()
+        var denied = false
+        ui.setContent { BotTheme {
+            FoliantReadPage("decision-loop", { _, _ -> suspendCoroutine { pending.add(it) } },
+                onDenied = { denied = true }, revision = revision.intValue,
+                header = { _, ready -> Text(if (ready) "可刷新" else "读取中") },
+            ) { data, _, _ -> Text(data.getString("title")) }
+        } }
+        ui.runOnIdle { assertEquals(1, pending.size); revision.intValue++ }
+        ui.runOnIdle { assertEquals(2, pending.size); revision.intValue++ }
+        ui.runOnIdle {
+            assertEquals(3, pending.size)
+            pending[0].resumeWithException(ApiFailure(403, "旧请求已失效"))
+        }
+        ui.onNodeWithText("读取中").assertExists()
+        ui.onNodeWithText("旧请求已失效").assertDoesNotExist()
+        ui.runOnIdle {
+            assertFalse(denied)
+            pending[2].resume(JSONObject().put("title", "新结算记录"))
+        }
+        ui.onNodeWithText("新结算记录").assertExists()
+        ui.runOnIdle { pending[1].resume(JSONObject().put("title", "旧结算记录")) }
+        ui.onNodeWithText("可刷新").assertExists()
+        ui.onNodeWithText("新结算记录").assertExists()
+        ui.onNodeWithText("旧结算记录").assertDoesNotExist()
     }
 
     @Test fun overviewOpensAvailableResearchTabsAndReturnsWithoutStackingThem() {

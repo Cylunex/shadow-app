@@ -22,18 +22,21 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 
-@Composable internal fun PrivateHistoryCalendar(page: ReviewPage, date: LocalDate, today: LocalDate,
-    changeDate: (LocalDate) -> Unit, openRecord: (DayRecordTarget) -> Unit) {
+@Composable internal fun PrivateHistoryMonth(date: LocalDate, today: LocalDate, changeDate: (LocalDate) -> Unit) {
     val month = YearMonth.from(date)
-    var selected by rememberSaveable(month.toString()) { mutableStateOf<String?>(null) }
-    var visible by rememberSaveable(month.toString(), selected) { mutableIntStateOf(20) }
-    val byDay = remember(page.rows) { page.rows.groupBy { it.getString("occurred_on") } }
-    val truncated = page.info.optBoolean("truncated")
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = { changeDate(date.minusMonths(1)) }) { Text("上个月") }
         Text("${month.year} 年 ${month.monthValue} 月", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
         TextButton(onClick = { changeDate(minOf(date.plusMonths(1),today)) }, enabled = month < YearMonth.from(today)) { Text("下个月") }
     }
+}
+
+@Composable internal fun PrivateHistoryCalendar(page: ReviewPage, date: LocalDate, today: LocalDate, openRecord: (DayRecordTarget) -> Unit) {
+    val month = YearMonth.from(date)
+    var selected by rememberSaveable(month.toString()) { mutableStateOf<String?>(null) }
+    var visible by rememberSaveable(month.toString(), selected) { mutableIntStateOf(20) }
+    val byDay = remember(page.rows) { page.rows.groupBy { it.getString("occurred_on") } }
+    val truncated = page.info.optBoolean("truncated")
     val count = page.info.getInt("total_count")
     Text("共 $count 次 · 有记录 ${page.info.getInt("recorded_days")} 天", style = MaterialTheme.typography.titleMedium)
     val days = remember(byDay) { byDay.keys.filter { day ->

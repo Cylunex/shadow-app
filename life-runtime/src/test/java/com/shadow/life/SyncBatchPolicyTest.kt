@@ -22,4 +22,17 @@ class SyncBatchPolicyTest {
     val batches=healthCommandBatches(listOf(command("cmd_1",60),command("cmd_2",60),command("cmd_3",20)),maxCommands=40,maxBytes=100)
     assertEquals(listOf(listOf("cmd_1"),listOf("cmd_2","cmd_3")),batches.map{batch->batch.map{it.first.commandId}})
   }
+
+  @Test fun `batch byte budget includes UTF8 JSON envelope and commas`() {
+    val first = command("a").first to """{"name":"运动"}"""
+    val second = command("b").first to """{"id":2}"""
+    val commands = listOf(first, second)
+    val payload = healthBatchPayload(commands)
+    assertEquals("""{"commands":[{"name":"运动"},{"id":2}]}""", payload)
+    val exact = payload.toByteArray(Charsets.UTF_8).size
+    assertEquals(listOf(commands), healthCommandBatches(commands, maxBytes = exact))
+    assertEquals(listOf(listOf(first), listOf(second)), healthCommandBatches(commands, maxBytes = exact - 1))
+    val large = command("c").first to """{"name":"${"测".repeat(50)}"}"""
+    assertEquals(listOf(commands), healthCommandBatches(listOf(first, large, second), maxBytes = exact))
+  }
 }

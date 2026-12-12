@@ -11,6 +11,9 @@ data class QueueStatusRow(
 )
 data class QueueFailureRow(val source:String,val reason:String,val count:Int)
 data class CommittedCommandRow(val commandId:String,val accountId:String,val subjectId:String,val capability:String,val state:String,val createdAt:Long,val receiptBody:String)
+private const val CAPTURE_CAPABILITIES =
+  "'life.ingest_activity','life.capture_screenshot','life.register_recording','life.restore_activities','life.restore_recording','life.restore_screenshot'"
+
 @Dao interface CommandDao{
   @Query("select * from pending_commands where accountId=:account and subjectId=:subject and capability='life.record_meal' and encryptionVersion=1 and state in ('pending','uploading','unknown','blocked','failed','committed') order by createdAt desc limit 500")
   fun observeMeals(account:String,subject:String):Flow<List<PendingCommand>>
@@ -22,11 +25,11 @@ data class CommittedCommandRow(val commandId:String,val accountId:String,val sub
   fun observeOrderAttachments(account:String,subject:String):Flow<List<PendingAttachment>>
 
 
-  @Query("delete from pending_commands where accountId=:account and subjectId=:subject and state='committed' and createdAt<:before and capability in ('life.ingest_activity','life.register_recording','life.capture_screenshot','life.restore_activities','life.restore_recording')")suspend fun pruneCommittedCaptures(account:String,subject:String,before:Long):Int
+  @Query("delete from pending_commands where accountId=:account and subjectId=:subject and state='committed' and createdAt<:before and capability in ($CAPTURE_CAPABILITIES)")suspend fun pruneCommittedCaptures(account:String,subject:String,before:Long):Int
 
-  @Query("select * from pending_commands where accountId=:account and subjectId=:subject and state in ('pending','uploading','unknown','blocked','failed') and capability in ('life.ingest_activity','life.capture_screenshot','life.register_recording','life.restore_activities','life.restore_recording') order by createdAt desc limit 100")suspend fun localCaptures(account:String,subject:String):List<PendingCommand>
-  @Query("select * from pending_commands where accountId=:account and subjectId=:subject and state='pending' and encryptionVersion=1 and (:includeCaptures or capability not in ('life.ingest_activity','life.capture_screenshot','life.register_recording','life.restore_activities','life.restore_recording')) and (:includeHealthConnect or capability not in ('health.ingest_batch','health.set_source_state')) order by case when capability='life.set_capture_policy' then 0 when capability='life.capture_screenshot' and substr(commandId,1,10)='cmd_order_' then 1 else 2 end,createdAt limit :limit")suspend fun readyCommands(account:String,subject:String,includeCaptures:Boolean,limit:Int,includeHealthConnect:Boolean=true):List<PendingCommand>
-  @Query("select * from pending_commands where accountId=:account and subjectId=:subject and state in ('uploading','unknown') and encryptionVersion=1 and (:includeCaptures or capability not in ('life.ingest_activity','life.capture_screenshot','life.register_recording','life.restore_activities','life.restore_recording')) order by createdAt,commandId limit :limit")suspend fun commandsAwaitingReceipt(account:String,subject:String,includeCaptures:Boolean,limit:Int):List<PendingCommand>
+  @Query("select * from pending_commands where accountId=:account and subjectId=:subject and state in ('pending','uploading','unknown','blocked','failed') and capability in ($CAPTURE_CAPABILITIES) order by createdAt desc limit 100")suspend fun localCaptures(account:String,subject:String):List<PendingCommand>
+  @Query("select * from pending_commands where accountId=:account and subjectId=:subject and state='pending' and encryptionVersion=1 and (:includeCaptures or capability not in ($CAPTURE_CAPABILITIES)) and (:includeHealthConnect or capability not in ('health.ingest_batch','health.set_source_state')) order by case when capability='life.set_capture_policy' then 0 when capability='life.capture_screenshot' and substr(commandId,1,10)='cmd_order_' then 1 else 2 end,createdAt limit :limit")suspend fun readyCommands(account:String,subject:String,includeCaptures:Boolean,limit:Int,includeHealthConnect:Boolean=true):List<PendingCommand>
+  @Query("select * from pending_commands where accountId=:account and subjectId=:subject and state in ('uploading','unknown') and encryptionVersion=1 and (:includeCaptures or capability not in ($CAPTURE_CAPABILITIES)) order by createdAt,commandId limit :limit")suspend fun commandsAwaitingReceipt(account:String,subject:String,includeCaptures:Boolean,limit:Int):List<PendingCommand>
   @Query("select * from pending_attachments where accountId=:account and subjectId=:subject and state in ('pending','uploading','unknown') and encryptionVersion=1 and (:includeCaptures or captureMetadata='') order by createdAt limit :limit")suspend fun readyAttachments(account:String,subject:String,includeCaptures:Boolean,limit:Int):List<PendingAttachment>
 
   @Query("select * from health_sync_rounds where accountId=:account and subjectId=:subject")suspend fun healthRound(account:String,subject:String):HealthSyncRoundRow?
@@ -63,7 +66,7 @@ data class CommittedCommandRow(val commandId:String,val accountId:String,val sub
       when substr(commandId,1,12)='cmd_samsung_' then 'samsung'
       when substr(commandId,1,10)='cmd_scale_' then 'scale'
       when substr(commandId,1,7)='cmd_hc_' then 'health_connect'
-      when capability in ('life.ingest_activity','life.capture_screenshot','life.register_recording','life.restore_activities','life.restore_recording') then 'capture'
+      when capability in ($CAPTURE_CAPABILITIES) then 'capture'
       when capability like 'money.%' or capability='life.record_purchase' then 'money'
       else 'record'
     end as source,failureReason as reason from pending_commands
@@ -80,6 +83,14 @@ data class CommittedCommandRow(val commandId:String,val accountId:String,val sub
   @Query("select * from pending_commands where accountId=:account and subjectId=:subject and encryptionVersion=0")suspend fun legacyCommands(account:String,subject:String):List<PendingCommand>
   @Query("update pending_commands set body=:body,encryptionVersion=1,state='pending' where commandId=:id")suspend fun secureCommand(id:String,body:String)
   @Query("update pending_commands set state=:state,attempts=attempts+1,failureReason='' where commandId=:id")suspend fun mark(id:String,state:String)
+  // A later item or local notification can fail after an earlier receipt has already committed.
+  @Query("""update pending_commands set state='unknown' where accountId=:account and subjectId=:subject
+    and state='uploading' and commandId in (:ids)""")
+  suspend fun deferUploads(account:String,subject:String,ids:List<String>):Int
+  @Query("""update pending_commands set state='pending',attempts=max(attempts-1,0)
+    where accountId=:account and subjectId=:subject and capability='health.ingest_raw'
+    and state='uploading' and commandId in (:ids)""")
+  suspend fun restoreUnsupportedBatch(account:String,subject:String,ids:List<String>):Int
   @Query("update pending_commands set state=:state,failureReason=:reason where commandId=:id")suspend fun setCommandState(id:String,state:String,reason:String="")
   @Query("update pending_commands set state='committed',receiptBody=:receipt,failureReason='' where commandId=:id")suspend fun commitCommand(id:String,receipt:String)
   @Query("update pending_commands set state='unknown',attempts=0,failureReason='' where accountId=:account and subjectId=:subject and state in ('blocked','failed') and encryptionVersion=1")suspend fun retryCommands(account:String,subject:String):Int

@@ -330,16 +330,18 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         val request = Request.Builder().url(endpoint("artifact-content/${encode(artifact.id)}?entryId=${encode(entryId)}")).build()
         client.newCall(authorized(request)).readResponse { response ->
             if (!response.isSuccessful) throw ApiFailure(response.code, "成果暂不可用，请返回事项刷新。")
-            val output = java.io.ByteArrayOutputStream()
+            val bytes = ByteArray(artifact.size.toInt())
             response.body!!.byteStream().use { input ->
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val count = input.read(buffer); if (count < 0) break
-                    require(output.size().toLong() + count <= artifact.size) { "成果大小不匹配。" }
-                    output.write(buffer, 0, count)
+                var offset = 0
+                while (offset < bytes.size) {
+                    val count = input.read(bytes, offset, bytes.size - offset)
+                    require(count > 0) { "成果大小不匹配。" }
+                    offset += count
                 }
+                require(input.read() == -1) { "成果大小不匹配。" }
             }
-            output.toByteArray().also { require(it.size.toLong() == artifact.size && sha256(it) == artifact.sha256) { "成果校验失败，请重试。" } }
+            require(sha256(bytes) == artifact.sha256) { "成果校验失败，请重试。" }
+            bytes
         }
     }
     override suspend fun events(after: Long): Events = request("events?after=$after").let {

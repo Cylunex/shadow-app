@@ -42,7 +42,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-private class OverviewAuthorization(val explanation: String) : Exception(explanation)
+internal fun Exception.overviewAccessError(): String? {
+    val status = when (this) {
+        is ApiFailure -> this.status
+        is LifeHttpFailure -> this.status
+        else -> return null
+    }
+    return if (status == 401 || status == 403) message?.takeIf { it.isNotBlank() } ?: "当前账号无法读取，请检查登录状态。" else null
+}
 
 internal data class OverviewRow(
     val title: String, val subtitle: String, val fields: List<Pair<String, String>> = emptyList(),
@@ -75,12 +82,7 @@ internal data class OverviewRow(
     }
     val result = current.value
     val failure = current.failure
-    val grantMessage = when (failure) {
-        is OverviewAuthorization -> failure.explanation
-        is com.shadow.bot.ApiFailure -> failure.message.takeIf { failure.status in setOf(401, 403) }
-        is LifeHttpFailure -> failure.message.takeIf { failure.status == 403 }
-        else -> null
-    }
+    val grantMessage = failure?.overviewAccessError()
     Column(Modifier.fillMaxWidth()) {
         if (result != null) status()
         when {
@@ -233,7 +235,7 @@ internal data class OverviewRow(
         else OverviewReading(row)
     }) {
         val (generation, scope) = FoliantClient.activeGrant(context)
-            ?: throw OverviewAuthorization("登录 Shadow 后可查看投资账本。")
+            ?: throw ApiFailure(401, "登录 Shadow 后可查看投资账本。")
         val origin = if (module != null) Destination.Module(module) else if (query.isEmpty()) Destination.Ecosystem else Destination.OverviewSearch
         fun more(title: String, section: String) = OverviewRow(title, "", actionOnly = true) {
             vm.navigate(Destination.InvestmentSearch(section, query, scope, origin))
@@ -260,7 +262,7 @@ internal data class OverviewRow(
             val funds = if (reader.features?.contains("funds") == true) {
                 try { holdings(reader.read("funds", ""), fund = true) }
                 catch (cancel: CancellationException) { throw cancel }
-                catch (error: ApiFailure) { if (error.status == 401) throw error else emptyList() }
+                catch (error: ApiFailure) { if (error.overviewAccessError() != null) throw error else emptyList() }
                 catch (_: Exception) { emptyList() }
             } else emptyList()
             stocks + funds

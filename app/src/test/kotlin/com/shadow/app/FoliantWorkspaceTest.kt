@@ -460,6 +460,19 @@ class FoliantWorkspaceTest {
         assertTrue(complete.marketNotes.any { it.contains("盈亏覆盖 1/3 只") })
     }
 
+    @Test fun sameDayQuoteCoverageDoesNotCountAnUndisclosedProfitAsZero() {
+        val data = JSONObject("""{"holdings":[
+            {"valuation_basis":"quote","quote_as_of":"2026-12-02T07:00:00Z","mv":200,"today_pnl":0},
+            {"valuation_basis":"quote","quote_as_of":"2026-12-02T14:55:00+08:00","mv":150,"today_pnl":null}]}""")
+        val partial = data.stockValuation()
+        assertEquals(0.toBigDecimal(), partial.dailyPnl)
+        assertTrue(partial.marketNotes.any { it.contains("盈亏覆盖 1/2 只") })
+        data.getJSONArray("holdings").getJSONObject(1).put("today_pnl", 2)
+        val complete = data.stockValuation()
+        assertEquals(2.toBigDecimal(), complete.dailyPnl)
+        assertFalse(complete.marketNotes.any { it.contains("盈亏覆盖") })
+    }
+
     @Test fun newAssetResponsesDistinguishSecuritiesOnlyAndUseCurrentValuations() {
         val combined = JSONObject("""{"currency":"CNY","total":"225.00","total_scope":"securities_only","components":[
             {"kind":"stocks","amount":"150"},{"kind":"funds","amount":"75"},{"kind":"cash","amount":null}]}""")

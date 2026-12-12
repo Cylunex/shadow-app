@@ -7,6 +7,7 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +17,23 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
+
+// All queue instances run in the same app process. Sweep a directory only before its
+// first writer starts, so even a long-running recording import cannot be mistaken for debris.
+private object AttachmentStaging {
+  private val opened = mutableSetOf<File>()
+  private val temporaryName = Regex("life-stage-[0-9]+[.]encrypting")
+
+  @Synchronized fun create(directory: File): File {
+    val root = directory.canonicalFile
+    if (opened.add(root)) {
+      root.listFiles { _, name -> temporaryName.matches(name) }?.forEach { file ->
+        if (Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) file.delete()
+      }
+    }
+    return File.createTempFile("life-stage-", ".encrypting", root)
+  }
+}
 
 class OfflineQueue(private val database:ShadowDatabase,private val crypto:QueueCrypto=QueueCrypto()) {
   private val receiptCache=linkedMapOf<String,CachedReceipt>()
@@ -39,41 +57,68 @@ class OfflineQueue(private val database:ShadowDatabase,private val crypto:QueueC
   }
 
   suspend fun enqueueAttachment(session:ProductSession,id:String,commandId:String,mediaType:String,capturedOn:String,displayName:String,input:InputStream,file:File,captureMetadata:String=""):Long{
-    if(database.commands().attachment(id)!=null)return 0
-    file.parentFile?.mkdirs()
-    val temporary=File(file.parentFile,"${file.name}.encrypting")
+    val dao=database.commands()
+    suspend fun alreadyQueued():Boolean {
+      dao.attachment(id)?.let {
+        check(it.accountId==session.accountId && it.subjectId==session.subjectId && it.commandId==commandId) { "附件编号与已有任务冲突。" }
+        return true
+      }
+      val command=dao.command(commandId) ?: return false
+      check(command.accountId==session.accountId && command.subjectId==session.subjectId) { "附件任务不属于当前生活账号。" }
+      return true
+    }
+    if(alreadyQueued())return 0
+    val directory=requireNotNull(file.absoluteFile.parentFile)
+    directory.mkdirs()
+    val temporary=AttachmentStaging.create(directory)
     var moved=false
     try{
-      crypto.encryptAttachment(session.accountId,session.subjectId,id,input,temporary.outputStream())
-      Files.move(temporary.toPath(),file.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING)
-      moved=true
-      val inserted=database.commands().enqueueAttachment(PendingAttachment(id,session.accountId,session.subjectId,commandId,file.absolutePath,mediaType,encryptionVersion=1,capturedOn=capturedOn,displayName=displayName.take(300),captureMetadata=if(captureMetadata.isBlank())"" else crypto.encryptLocal(session.accountId,session.subjectId,id,captureMetadata)))
-      if(inserted<0)file.delete()
-      return inserted
+      temporary.outputStream().use { crypto.encryptAttachment(session.accountId,session.subjectId,id,input,it) }
+      val metadata=if(captureMetadata.isBlank())"" else crypto.encryptLocal(session.accountId,session.subjectId,id,captureMetadata)
+      val row=PendingAttachment(id,session.accountId,session.subjectId,commandId,file.absolutePath,mediaType,
+        encryptionVersion=1,capturedOn=capturedOn,displayName=displayName.take(300),captureMetadata=metadata)
+      // A concurrent restore can finish or advance to a command while the stream is being encrypted.
+      return database.withTransaction {
+        if(alreadyQueued())return@withTransaction 0L
+        check(!dao.hasAttachmentFile(row.localPath)) { "附件文件已被其他任务使用。" }
+        val inserted=dao.enqueueAttachment(row)
+        check(inserted>0L) { "任务已关联其他附件。" }
+        Files.move(temporary.toPath(),file.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING)
+        moved=true
+        inserted
+      }
     }catch(error:Throwable){
-      temporary.delete()
-      if(moved)file.delete()
+      if(moved)removeUnreferencedFiles(listOf(file))
       throw error
+    }finally{
+      temporary.delete()
     }
   }
 
   suspend fun enqueueAttachmentBatch(session:ProductSession,attachments:List<CaptureAttachment>,verify:()->Unit) {
+    val published=mutableListOf<File>()
     try {
       database.withTransaction {
         for (attachment in attachments) {
           verify()
           check(enqueueAttachment(session,attachment.id,"cmd_${attachment.id}","image/jpeg",
             attachment.capturedOn,attachment.title,attachment.bytes.inputStream(),attachment.file,attachment.metadata)>0L)
+          published+=attachment.file
         }
         verify()
       }
     } catch (error:Throwable) {
-      withContext(NonCancellable) {
-        for (attachment in attachments) {
-          if (database.commands().attachment(attachment.id)==null) attachment.file.delete()
-        }
-      }
+      removeUnreferencedFiles(published)
       throw error
+    }
+  }
+
+  private suspend fun removeUnreferencedFiles(files:List<File>) {
+    if(files.isEmpty())return
+    withContext(NonCancellable) {
+      database.withTransaction {
+        for(file in files)if(!database.commands().hasAttachmentFile(file.absolutePath))file.delete()
+      }
     }
   }
 

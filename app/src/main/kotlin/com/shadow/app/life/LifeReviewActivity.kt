@@ -70,6 +70,7 @@ class LifeReviewActivity : ComponentActivity() {
                         verticalArrangement=Arrangement.spacedBy(14.dp)) {
                         if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                         if (model.error != null) JournalError(requireNotNull(model.error),model::reload)
+                        if (owner != null && model.edit == null) ReviewNavigation(model)
                         if (owner != null && (model.page != null || model.edit != null || model.receipt != null)) {
                             val store=remember(owner) { LifeReviewStore(application as ShadowApp,owner) }
                             val receipt=model.receipt
@@ -139,12 +140,36 @@ class LifeReviewActivity : ComponentActivity() {
     }
 }
 
+@Composable private fun ReviewNavigation(model: LifeReviewModel) {
+    val section = model.section
+    if (model.id == null || section == LifeReviewSection.Intervals) {
+        when (section) {
+            LifeReviewSection.Reviews -> ReviewFilters(model.domain, model.on, model::filterReviews)
+            LifeReviewSection.Labs -> model.metric?.let { SectionHeading("同项历次结果 · $it") }
+            LifeReviewSection.Private -> PrivateHistoryMonth(model.date, LocalDate.now(model.zone), model::selectDay)
+            LifeReviewSection.Episodes -> Unit
+            else -> JournalDateSelector(model.date, model::selectDay, step = section == LifeReviewSection.Recovery)
+        }
+        if (section == LifeReviewSection.Weekly) {
+            val start = reviewMonday(model.date)
+            SectionHeading("$start 至 ${start.plusDays(6)}")
+            Row {
+                TextButton(onClick = { model.selectDay(start.minusWeeks(1)) }) { Text("上一周") }
+                TextButton(onClick = { model.selectDay(start.plusWeeks(1)) }) { Text("下一周") }
+            }
+        } else if (section == LifeReviewSection.Wellness) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (n in listOf(7,30,90)) com.shadow.app.ShadowFilterChip(n == model.days, { model.window(n) }, { Text("$n 天") })
+            }
+        }
+    }
+    if (model.page == null && model.paginated) TextButton(onClick = { model.paginate(null) }) { Text("回到第一页") }
+}
+
 @Composable private fun ReviewContent(model: LifeReviewModel, page: ReviewPage, store: LifeReviewStore,
     open:(LifeReviewSection,String?,LocalDate?)->Unit,occurrence:(AgendaBill)->Unit,report:(String,Int,Int)->Unit,similar:(String,String?)->Unit,meals:(LocalDate)->Unit,project:(DayRecordTarget)->Unit) {
     val section=model.section; val detail=model.id!=null
     val row=page.rows.firstOrNull()
-    if (!detail && section in listOf(LifeReviewSection.Weekly,LifeReviewSection.Recovery,LifeReviewSection.Wellness,LifeReviewSection.Evening) || section==LifeReviewSection.Intervals)
-        JournalDateSelector(model.date,model::selectDay,step=section==LifeReviewSection.Recovery)
     val create = when (section) {
         LifeReviewSection.Reviews -> ReviewEdit.Review to "生成一份复盘"
         LifeReviewSection.Intervals -> ReviewEdit.Event to "新增间隔事项"
@@ -155,16 +180,12 @@ class LifeReviewActivity : ComponentActivity() {
     val addAction: (@Composable () -> Unit)? = create?.let { (edit, label) -> {
         Button(onClick = { model.begin(edit) }) { Text(label) }
     } }
-    if (!detail) {
-        if (section == LifeReviewSection.Labs) model.metric?.let { SectionHeading("同项历次结果 · $it") }
-        if (page.rows.isNotEmpty()) addAction?.invoke()
-    }
+    if (!detail && page.rows.isNotEmpty()) addAction?.invoke()
     when (section) {
         LifeReviewSection.Reviews -> if (!detail) {
             LifeShortcutGroup("近期回顾", listOf(LifeShortcut(Mark.Health, "比较饮食、睡眠与训练") {
                 open(LifeReviewSection.Wellness, null, model.date)
             }, LifeShortcut(Mark.Life, "查看每周行动") { open(LifeReviewSection.Weekly, null, model.date) }))
-            ReviewFilters(model.domain, model.on, model::filterReviews)
             for (r in page.rows) ReviewRow("${r.getString("from_on")} 至 ${r.getString("to_on")}",
                 "${domainLabels(r)} · 第 ${r.getInt("revision")} 版 · ${r.getString("time_zone")}") { open(section,r.getString("id"),null) }
         } else row?.let { snapshot ->
@@ -175,17 +196,11 @@ class LifeReviewActivity : ComponentActivity() {
             OutlinedButton(onClick={model.begin(ReviewEdit.Review,snapshot)}) { Text("用最新记录重算") }
         }
         LifeReviewSection.Wellness -> {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (n in listOf(7,30,90)) com.shadow.app.ShadowFilterChip(n == model.days, { if (n != model.days) model.window(n) }, { Text("$n 天") })
-            }
             WellnessComparison(page.info.getJSONObject("current"),page.info.getJSONObject("previous"))
             WellnessDayEvidence(page.info,model.date,meals,project)
             limitations(page.info).forEach { Text(it,style=MaterialTheme.typography.bodySmall) }
         }
         LifeReviewSection.Weekly -> {
-            val start=reviewMonday(model.date)
-            SectionHeading("$start 至 ${start.plusDays(6)}")
-            Row { TextButton(onClick={model.selectDay(start.minusWeeks(1))}) { Text("上一周") }; TextButton(onClick={model.selectDay(start.plusWeeks(1))}) { Text("下一周") } }
             Text(row?.getString("statement") ?: "这一周还没有约定。")
             row?.let { Text(if (it.optString("state")=="archived") "已归档" else outcome(it.reviewText("goal_outcome"))) }
             if (row?.optString("state")!="archived") Button(onClick={model.begin(ReviewEdit.Week,row)}) { Text(if (row==null) "写下本周行动" else "更新行动与结果") }
@@ -275,7 +290,7 @@ class LifeReviewActivity : ComponentActivity() {
                 LifeShortcut(Mark.Health, "不适记录") { open(LifeReviewSection.Episodes, null, model.date) },
             ))
         }
-        LifeReviewSection.Private -> PrivateHistoryCalendar(page,model.date,LocalDate.now(model.zone),model::selectDay,project)
+        LifeReviewSection.Private -> PrivateHistoryCalendar(page,model.date,LocalDate.now(model.zone),project)
     }
     if (!detail && page.rows.isEmpty() && section !in listOf(LifeReviewSection.Wellness,LifeReviewSection.Weekly,LifeReviewSection.Private)) {
         val emptyTitle = when (section) {

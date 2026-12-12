@@ -161,7 +161,7 @@ internal class RecentReading<T> {
             } catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) {
                 ensureActive()
-                if (error is ApiFailure && error.status in setOf(401, 403)) value = null
+                if (error.overviewAccessError() != null) value = null
                 failure = error
             }
         }

@@ -106,7 +106,6 @@ class MainActivity : ComponentActivity() {
                 else model.shareError("请分享可收录的文字，最多 ${PersonalLibraryFile.maxBody} 字。")
                 return
             }
-            if (incoming.action in listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE, Intent.ACTION_PROCESS_TEXT)) model.dismissShare()
             @Suppress("DEPRECATION")
             val files: List<Uri> = when (incoming.action) {
                 Intent.ACTION_SEND -> listOfNotNull(incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
@@ -114,8 +113,9 @@ class MainActivity : ComponentActivity() {
                 else -> emptyList()
             }
             val key = if (incoming.action == Intent.ACTION_PROCESS_TEXT) Intent.EXTRA_PROCESS_TEXT else Intent.EXTRA_TEXT
-            SharedText.read(if (files.isNotEmpty()) Intent.ACTION_SEND else incoming.action, if (files.isNotEmpty()) "text/plain" else incoming.type, incoming.getCharSequenceExtra(key))?.let(model::receiveShare)
-            if (files.isNotEmpty()) model.receiveFiles(files)
+            val text = SharedText.read(if (files.isNotEmpty()) Intent.ACTION_SEND else incoming.action,
+                if (files.isNotEmpty()) "text/plain" else incoming.type, incoming.getCharSequenceExtra(key))
+            if (text != null || files.isNotEmpty()) model.receiveShare(text, files)
             incoming.removeExtra(key)
             incoming.removeExtra(Intent.EXTRA_STREAM)
         } catch (_: Exception) { model.shareError("无法接收这段文字，请分享不超过 4000 字的纯文本。") }

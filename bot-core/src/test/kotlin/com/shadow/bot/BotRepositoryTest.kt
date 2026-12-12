@@ -504,6 +504,153 @@ class BotRepositoryTest {
         api.failWork = true; api.cursor++
         repo.poll(); assertNull(repo.state.value.workDetail); assertNull(repo.state.value.artifactText)
     }
+    @Test fun droppingArtifactGrantsWithdrawsTextAndExportEvenWhenTheNextSnapshotFails() = runBlocking<Unit> {
+        val delegate = Api()
+        var withdrawn = false
+        val api = object : ProductApi by delegate {
+            override suspend fun handshake(): Handshake {
+                val hello = delegate.handshake()
+                return hello.copy(capabilities = if (withdrawn) hello.capabilities - "artifactText"
+                    else hello.capabilities + "artifactDownload")
+            }
+        }
+        val repo = BotRepository(api, Store(), initialEntry = "losna")
+        val artifact = Artifact("artifact", "report.txt", 6, "text/plain", true, "a".repeat(64), true)
+        delegate.detail = delegate.detail.copy(artifacts = listOf(artifact))
+        repo.refresh()
+        repo.openWork("work-one", artifact.id)
+        assertNotNull(repo.state.value.artifactText)
+        assertTrue("artifactDownload" in repo.state.value.capabilities)
+        withdrawn = true
+        delegate.beforeSnapshot = { throw IOException("offline") }
+        repo.refresh()
+        assertNull(repo.state.value.artifactText)
+        assertFalse("artifactDownload" in repo.state.value.capabilities)
+        assertFalse("artifactText" in repo.state.value.capabilities)
+        assertEquals(delegate.detail, repo.state.value.workDetail)
+    }
+
+    @Test fun removingAPreviewFromAnAvailableWorkWithdrawsOnlyThePreview() = runBlocking<Unit> {
+        val api = Api()
+        val repo = BotRepository(api, Store(), initialEntry = "losna")
+        val artifact = Artifact("artifact", "report.txt", 6, "text/plain", true)
+        api.detail = api.detail.copy(artifacts = listOf(artifact))
+        repo.refresh()
+        repo.openWork("work-one", artifact.id)
+        assertEquals("report", repo.state.value.artifactText?.text)
+        api.detail = api.detail.copy(artifacts = listOf(artifact.copy(textPreview = false)))
+        repo.refresh()
+        assertNull(repo.state.value.artifactText)
+        assertEquals(api.detail, repo.state.value.workDetail)
+        api.detail = api.detail.copy(artifacts = emptyList())
+        repo.refresh()
+        assertNull(repo.state.value.error)
+        assertEquals(api.detail, repo.state.value.workDetail)
+    }
+
+    @Test fun replacedArtifactCannotKeepTheOldTextAfterATemporaryReadFailure() = runBlocking<Unit> {
+        val api = Api()
+        val repo = BotRepository(api, Store(), initialEntry = "losna")
+        val artifact = Artifact("artifact", "report.txt", 6, "text/plain", true, "a".repeat(64))
+        api.detail = api.detail.copy(artifacts = listOf(artifact))
+        repo.refresh()
+        repo.openWork("work-one", artifact.id)
+        api.artifactError = IOException("interrupted")
+        repo.refresh()
+        assertEquals("report", repo.state.value.artifactText?.text)
+        api.detail = api.detail.copy(artifacts = listOf(artifact.copy(sha256 = "b".repeat(64))))
+        repo.refresh()
+        assertNull(repo.state.value.artifactText)
+        assertEquals(api.detail, repo.state.value.workDetail)
+        api.artifactError = null
+        repo.refresh()
+        assertEquals("report", repo.state.value.artifactText?.text)
+    }
+
+    @Test fun cancelledOrUnwritableSharesNeverCommitASelection() = runBlocking<Unit> {
+        val api = Api()
+        val repo = BotRepository(api, Store(), initialEntry = "losna")
+        repo.refresh()
+        val release = CompletableDeferred<Unit>()
+        api.beforeContext = { release.await() }
+        api.contexts.add(context("anchor"))
+        val start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED
+        val reading = async(start = start) { repo.openMessageContext(MessageRef("anchor", "user")) }
+        var requested = true
+        var writes = 0
+        val selecting = async(start = start) {
+            repo.select("doll", stillRequested = { requested }, beforeSelect = { writes++; true }) { fail("cancelled") }
+        }
+        requested = false
+        release.complete(Unit)
+        reading.await()
+        selecting.await()
+        assertEquals(0, writes)
+        repo.select("doll", beforeSelect = { writes++; false }) { fail("failed write") }
+        assertEquals(1, writes)
+        assertEquals("losna", repo.state.value.selected)
+        repo.select("doll", beforeSelect = { writes++; true }) { assertEquals("doll", repo.state.value.selected) }
+        assertEquals(2, writes)
+    }
+
+    @Test fun queueingBehindAContactSwitchDoesNotConsumeChatOrWorkDrafts() = runBlocking<Unit> {
+        val api = Api()
+        val store = Store()
+        val repo = BotRepository(api, store, initialEntry = "losna")
+        store.saved = store.saved.copy(drafts = mapOf("losna" to "chat"), workDrafts = mapOf("work-one" to "resume"))
+        repo.refresh()
+        repo.openWork("work-one")
+        val release = CompletableDeferred<Unit>()
+        api.beforeContext = { release.await() }
+        api.contexts.add(context("anchor"))
+        val start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED
+        val reading = async(start = start) { repo.openMessageContext(MessageRef("anchor", "user")) }
+        val switch = async(start = start) { repo.select("doll") }
+        val send = async(start = start) { repo.send("chat") }
+        val resume = async(start = start) { repo.submitWork("work.resume", "resume") }
+        release.complete(Unit)
+        reading.await()
+        switch.await()
+        assertFalse(send.await())
+        assertFalse(resume.await())
+        assertTrue(api.commands.isEmpty())
+        assertTrue(store.saved.pending.isEmpty())
+        assertEquals("chat", store.saved.drafts["losna"])
+        assertEquals("resume", store.saved.workDrafts["work-one"])
+    }
+
+    @Test fun workVersionChangedDuringDraftFlushRequiresAnotherExplicitAction() = runBlocking<Unit> {
+        val api = Api()
+        val store = Store()
+        val repo = BotRepository(api, store, initialEntry = "losna")
+        repo.refresh()
+        repo.openWork("work-one")
+        val displayed = api.detail.work
+        api.detail = api.detail.copy(work = displayed.copy(version = displayed.version + 1))
+        repo.refresh()
+        assertFalse(repo.submitWork("work.cancel", "", displayed))
+        assertTrue(store.saved.pending.isEmpty())
+        assertTrue(api.commands.isEmpty())
+        assertTrue(repo.submitWork("work.cancel", "", api.detail.work))
+        assertEquals(displayed.version + 1, api.commands.values.single().expectedVersion)
+    }
+
+    @Test fun lostWorkReceiptCannotCreateASecondPendingCommandForTheSameWork() = runBlocking<Unit> {
+        val api = Api()
+        val store = Store()
+        val repo = BotRepository(api, store, initialEntry = "losna")
+        repo.refresh()
+        repo.openWork("work-one")
+        api.loseResponse = true
+        assertTrue(repo.submitWork("work.resume", "first"))
+        val pending = store.saved.pending.single()
+        assertFalse(repo.submitWork("work.resume", "second"))
+        assertEquals(listOf(pending), store.saved.pending)
+        repo.retry(pending.id)
+        assertEquals(1, api.commands.size)
+        assertTrue(store.saved.pending.isEmpty())
+    }
+
     @Test fun legacyPendingMessagesUpgradeWithoutChangingIdsOrInventingWorkTargets() {
         val legacy = """{"version":1,"pending":[{"id":"old-id","entryId":"doll","text":"hello","createdAt":1}]}"""
         val decoded = StateCodec.decode(legacy)
@@ -711,6 +858,71 @@ class BotRepositoryTest {
             queued.await()
             assertEquals(if (switchContact) 2 else 1, api.pages.size)
             assertEquals(if (switchContact) "before" else "next", repo.state.value.historyCursor)
+        }
+    }
+
+    @Test fun overviewWorkSearchDropsRevokedDataAndDoesNotContinueToOtherContacts() = runBlocking<Unit> {
+        val api = Api()
+        val store = Store()
+        val repo = BotRepository(api, store)
+        repo.refresh()
+        api.workError = ApiFailure(401, "expired")
+        val failure = runCatching { repo.overviewWorks("notes") }.exceptionOrNull()
+        assertEquals(401, (failure as? ApiFailure)?.status)
+        assertEquals(1, api.workRequests.size)
+        assertTrue(repo.state.value.needsLogin)
+        assertNull(store.cache)
+    }
+
+    @Test fun closedAssistantPagesStillApplyAnAccessWithdrawalOnlyToTheirOwnConnection() = runBlocking<Unit> {
+        for (page in listOf("work", "commitment", "agenda", "growth", "browser", "memories", "memory")) {
+            for (switchAccount in listOf(false, true)) {
+                val api = Api().apply { resourceGrants = setOf("agenda") }
+                val store = Store()
+                val repo = BotRepository(api, store, initialEntry = "losna")
+                repo.refresh()
+                val prior = store.cache
+                assertNotNull(prior)
+                fun denied(): Nothing {
+                    if (switchAccount) store.saved = store.saved.copy(session = store.saved.session!!.copy(id = "other"))
+                    throw ApiFailure(401, "expired")
+                }
+                when (page) {
+                    "work" -> {
+                        repo.beginWorks()
+                        api.beforeWorks = { repo.clearWorks(close = true); denied() }
+                        repo.loadWorks()
+                    }
+                    "commitment" -> {
+                        repo.beginCommitments()
+                        api.beforeCommitments = { repo.clearCommitments(close = true); denied() }
+                        repo.loadCommitments()
+                    }
+                    "agenda" -> {
+                        repo.clearAgenda("losna")
+                        api.beforeAgenda = { repo.clearAgenda(); denied() }
+                        repo.loadAgenda("losna")
+                    }
+                    "growth" -> {
+                        repo.beginGrowth()
+                        api.beforeGrowth = { repo.clearGrowth(close = true); denied() }
+                        repo.loadGrowth()
+                    }
+                    "browser" -> {
+                        repo.beginBrowser()
+                        repo.loadBrowser()
+                        api.beforeBrowser = { repo.clearBrowser(close = true); denied() }
+                        repo.inspectBrowser(browserSession())
+                    }
+                    else -> {
+                        repo.beginMemories()
+                        api.beforeMemories = { repo.clearMemories(close = true); denied() }
+                        if (page == "memory") repo.inspectMemory("item") else repo.loadMemories()
+                    }
+                }
+                assertEquals(page, !switchAccount, repo.state.value.needsLogin)
+                assertEquals(page, if (switchAccount) prior else null, store.cache)
+            }
         }
     }
 

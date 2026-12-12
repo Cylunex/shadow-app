@@ -88,11 +88,17 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
             finally { if (request == browserRequest) mutable.value = mutable.value.copy(browser = mutable.value.browser.copy(loading = false)) }
         }
     }
+    // Closing a page invalidates its data, but access failures still belong to the connection.
+    // The enclosing operation checks the session again before withdrawing any state.
+    private fun Exception.propagateAccessFailure() {
+        if (this is ApiFailure && (status == 401 || status == 403)) throw this
+    }
+
     private suspend fun browserFailure(error: Exception, request: Long, mutation: Boolean = false) {
+        error.propagateAccessFailure()
         if (!currentSession() || request != browserRequest) return
         mutable.value = mutable.value.copy(browser = mutable.value.browser.copy(view = null, sessions = emptyList(), loaded = false, loading = false,
             error = if (mutation) "未能确认操作结果。请重新查看页面核对，不要重复点击。" else "页面暂不可用或已变化，请重新读取接手列表。"))
-        if (error is ApiFailure && error.status in setOf(401, 403)) throw error
         if (error is ApiFailure && error.status == 409) refreshLocked()
     }
     suspend fun inspectBrowser(session: BrowserSession) {
@@ -175,11 +181,11 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
                 else mutable.value = mutable.value.copy(commitments = old.copy(page = if (more) page.copy(items = (old.page!!.items + page.items).distinctBy { it.id }) else page, error = null))
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
+                error.propagateAccessFailure()
                 if (!currentSession() || request != commitmentRequest || entry != mutable.value.selected) return@operation
                 // Withdraw controls when the current authority cannot be verified.
                 mutable.value = mutable.value.copy(commitments = mutable.value.commitments.copy(page = null,
                     error = if (error is ApiFailure) error.message else "暂时无法读取持续事项，请重试。"))
-                if (error is ApiFailure && error.status in setOf(401, 403)) throw error
                 if (error is ApiFailure && error.status == 409) refreshLocked()
             } finally {
                 if (request == commitmentRequest) mutable.value = mutable.value.copy(commitments = mutable.value.commitments.copy(loading = false))
@@ -212,8 +218,8 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
+                error.propagateAccessFailure()
                 if (!currentSession() || !current()) return@operation
-                if (error is ApiFailure && error.status in setOf(401, 403)) throw error
                 mutable.value = mutable.value.copy(agenda = AgendaState(entryId, error = "暂时无法读取今日安排，请重试。"))
             } finally {
                 if (request == agendaRequest && mutable.value.agenda.loading)
@@ -252,12 +258,12 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
                 else mutable.value = mutable.value.copy(growth = old.copy(page = page, error = null))
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
+                error.propagateAccessFailure()
                 if (!currentSession() || request != growthRequest || entry != mutable.value.selected) return@operation
                 // Daily habits can expire without a Product event. Do not show an
                 // unverified old habit as current when its refresh cannot complete.
                 mutable.value = mutable.value.copy(growth = mutable.value.growth.copy(page = null,
                     error = if (error is ApiFailure) error.message else "暂时无法读取成长手记，请重试。"))
-                if (error is ApiFailure && error.status in setOf(401, 403)) throw error
                 if (error is ApiFailure && error.status == 409) refreshLocked()
             } finally {
                 if (request == growthRequest) mutable.value = mutable.value.copy(growth = mutable.value.growth.copy(loading = false))
@@ -282,8 +288,10 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         val epoch = memoryEpoch
         val rows = mutableListOf<Work>()
         for (role in initial.roles.filterNot { it.archived }) {
-            val page = api.workPage(role.id, query, "", limit = 3)
-            check(currentSession() && generation == version && memoryEpoch == epoch && !mutable.value.needsLogin &&
+            val page = guardedTransfer { api.workPage(role.id, query, "", limit = 3) }
+            val latest = mutable.value
+            check(generation == version && memoryEpoch == epoch && "workBrowse" in latest.capabilities &&
+                latest.roles.any { it.id == role.id && it.conversationId == role.conversationId && !it.archived } &&
                 page.generation == version && page.epoch == epoch && role.id == page.entryId && page.query == query &&
                 page.status.isEmpty() && page.items.all { it.entryId == role.id })
             rows.addAll(page.items)
@@ -314,8 +322,8 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
                     revision = page.revision, total = page.total, loaded = true, error = null))
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
+                error.propagateAccessFailure()
                 if (!currentSession() || request != workRequest || entry != mutable.value.selected) return@operation
-                if (error is ApiFailure && error.status in setOf(401, 403)) throw error
                 if (error is ApiFailure && error.status == 409) {
                     clearWorks()
                     mutable.value = mutable.value.copy(workBrowser = mutable.value.workBrowser.copy(error = "事项已更新，请重新读取。"))
@@ -353,8 +361,8 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
                     mutable.value = mutable.value.copy(memoryBrowser = mutable.value.memoryBrowser.copy(detail = detail, error = null))
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
+                error.propagateAccessFailure()
                 if (!currentSession() || request != memoryRequest || detailRequest != memoryDetailRequest) return@operation
-                if (error is ApiFailure && error.status in setOf(401, 403)) throw error
                 if (error is ApiFailure && error.status in setOf(404, 409)) {
                     clearMemories()
                     mutable.value = mutable.value.copy(memoryBrowser = mutable.value.memoryBrowser.copy(error = "记忆已更新，请重新读取。"))
@@ -394,8 +402,8 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
                     detail = mutable.value.memoryBrowser.detail?.takeIf { detail -> legacy.any { it.id == detail.item.id && it.version == detail.item.version } }, error = null))
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
+                error.propagateAccessFailure()
                 if (!currentSession() || request != memoryRequest) return@operation
-                if (error is ApiFailure && error.status in setOf(401, 403)) throw error
                 if (error is ApiFailure && error.status == 409) {
                     clearMemories()
                     mutable.value = mutable.value.copy(memoryBrowser = mutable.value.memoryBrowser.copy(error = "记忆已更新，请重新读取。"))
@@ -528,10 +536,18 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         if (generation != hello.generation || memoryEpoch != hello.memoryEpoch || "workBrowse" !in hello.capabilities) clearWorks()
         if (generation != hello.generation || memoryEpoch != hello.memoryEpoch || "memories" !in hello.capabilities ||
             ("memoryBrowse" in mutable.value.capabilities) != ("memoryBrowse" in hello.capabilities)) clearMemories()
-        if (boundSession?.gateway != null && mutable.value.capabilities != hello.capabilities) {
-            if ("workDetails" !in hello.capabilities) clearWorkLocked()
-            mutable.value = mutable.value.copy(capabilities = hello.capabilities,
-                works = if ("work" in hello.capabilities) mutable.value.works else emptyList())
+        if ("workDetails" !in hello.capabilities) clearWorkLocked()
+        else if ("artifactText" !in hello.capabilities) {
+            openArtifactId = null
+            mutable.value = mutable.value.copy(artifactText = null)
+        }
+        if (mutable.value.capabilities != hello.capabilities) {
+            // Apply withdrawals before the next network read. Don't grant new native tools
+            // until the matching inbox or snapshot has been checked.
+            val available = if (boundSession?.gateway != null) hello.capabilities
+                else mutable.value.capabilities.intersect(hello.capabilities)
+            mutable.value = mutable.value.copy(capabilities = available,
+                works = if (boundSession?.gateway == null || "work" in available) mutable.value.works else emptyList())
         }
         if (generation != null && generation != hello.generation) {
             clearMessageContext()
@@ -654,12 +670,14 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         boundSession?.let(store::clearCacheFor)
     }
     suspend fun refresh(silent: Boolean = false) = operation(silent = silent && mutable.value.connected) { refreshLocked() }
-    suspend fun select(entryId: String?, stillRequested: () -> Boolean = { true }, onSelected: () -> Unit = {}) = operation {
+    suspend fun select(entryId: String?, stillRequested: () -> Boolean = { true },
+        beforeSelect: (BotState) -> Boolean = { true }, onSelected: () -> Unit = {}) = operation {
         if (!stillRequested()) return@operation
-        if (entryId != mutable.value.selected) {
-            require(entryId == null || mutable.value.roles.any { it.id == entryId })
-            changeEntry(entryId)
+        require(entryId == null || entryId == mutable.value.selected || mutable.value.roles.any { it.id == entryId }) {
+            "这位伙伴已不可用，请重新选择。"
         }
+        if (!beforeSelect(mutable.value)) return@operation
+        if (entryId != mutable.value.selected) changeEntry(entryId)
         onSelected()
         refreshLocked()
     }
@@ -817,7 +835,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
     suspend fun copyAttachment(attachment: Attachment, entryId: String, output: java.io.OutputStream) =
         guardedTransfer { api.copyAttachment(attachment, entryId, output) }
     suspend fun attachmentContent(attachment: Attachment, entryId: String) = guardedTransfer { api.attachmentContent(attachment, entryId) }
-    // File transfers can run alongside the inbox. Serialize only a resulting access withdrawal.
+    // Independent reads can run alongside the inbox. Serialize only a resulting access withdrawal.
     private suspend fun <T> guardedTransfer(block: suspend () -> T): T {
         check(currentSession() && !mutable.value.needsLogin) { "助手连接已变化，请重新读取。" }
         return try {
@@ -831,8 +849,11 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         onQueued: () -> Unit = {}): Boolean {
         var queued = false
         val entryId = mutable.value.selected
+        val conversation = mutable.value.roles.find { it.id == entryId }?.conversationId
         operation {
             requireNotNull(entryId)
+            if (mutable.value.selected != entryId || mutable.value.needsLogin ||
+                mutable.value.roles.find { it.id == entryId }?.conversationId != conversation) return@operation
             require(boundSession?.gateway == null || "chat" in mutable.value.capabilities) { "当前网关未开放消息发送。" }
             require((text.isNotBlank() || attachments.isNotEmpty() || resource != null) && text.length <= 4000) { "请填写消息或添加内容，文字最多 4000 字。" }
             require(resource == null || "nativeResources" in mutable.value.capabilities) { "当前助手服务尚未支持项目卡片。" }
@@ -888,11 +909,22 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
                 mutable.value = mutable.value.copy(workDetail = null, artifactText = null)
             throw error
         }
+        val artifact = openArtifactId?.let { requested ->
+            detail.artifacts.find { it.id == requested && it.textPreview }
+        }
+        if (artifact == null) {
+            openArtifactId = null
+            mutable.value = mutable.value.copy(workDetail = detail, artifactText = null)
+            return
+        }
+        // A transient failure may keep an identical preview, never text from a replaced file.
+        val previous = mutable.value
+        val unchanged = previous.workDetail?.artifacts?.contains(artifact) == true
+        mutable.value = previous.copy(workDetail = detail, artifactText = previous.artifactText?.takeIf {
+            unchanged && it.id == artifact.id && it.workId == id
+        })
         val preview = try {
-            openArtifactId?.let { artifactId ->
-                require(detail.artifacts.any { it.id == artifactId && it.textPreview }) { "此成果已无法预览。" }
-                api.artifact(artifactId, entryId).also { check(it.workId == id && it.id == artifactId) }
-            }
+            api.artifact(artifact.id, entryId).also { check(it.workId == id && it.id == artifact.id) }
         } catch (error: Exception) {
             if (error is ApiFailure && error.status in setOf(401, 403, 404, 410))
                 mutable.value = mutable.value.copy(workDetail = detail, artifactText = null)
@@ -950,11 +982,14 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         }
         return queued
     }
-    suspend fun submitWork(action: String, text: String): Boolean {
-        val detail = mutable.value.workDetail
+    suspend fun submitWork(action: String, text: String, expected: Work? = mutable.value.workDetail?.work): Boolean {
         var queued = false
         operation {
-            requireNotNull(detail) { "请先读取事项当前状态。" }
+            val detail = mutable.value.workDetail ?: return@operation
+            if (detail.work.entryId != mutable.value.selected || mutable.value.needsLogin) return@operation
+            require(expected != null && expected.id == detail.work.id && expected.entryId == detail.work.entryId &&
+                expected.version == detail.work.version) { "事项已更新，请核对后再操作。" }
+            require(mutable.value.pending.none { it.workId == detail.work.id }) { "请先核对这项工作的待发操作。" }
             require(action in detail.allowedActions) { "当前状态不支持该操作。" }
             require(action == "work.cancel" || text.isNotBlank() && text.length <= 4000) { "请填写 1–4000 字的补充要求。" }
             require(mutable.value.pending.size < 20) { "请先处理已有待发记录。" }

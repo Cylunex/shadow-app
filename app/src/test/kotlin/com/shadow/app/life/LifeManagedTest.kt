@@ -3,10 +3,13 @@ package com.shadow.app.life
 import android.os.Looper
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
 import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -92,6 +95,36 @@ class LifeManagedTest {
             Thread.sleep(10)
         } while (System.nanoTime() < deadline)
         fail("缺少 $label " + compose.onRoot().printToString())
+    }
+
+    @Test fun itemDraftSurvivesRepeatedOpenAndCanResumeAfterAccountCheckFails() {
+        val owner = testLifeSession(app, "draft-retry")
+        val saved = SavedStateHandle(mapOf("collection" to LifeCollection.Items.name, "owner" to owner.accountId,
+            "subject" to owner.subjectId, "generation" to owner.generation))
+        val model = LifeManagedModel(app, saved)
+        fun await(condition: () -> Boolean) = compose.waitUntil(8_000) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+            condition()
+        }
+        try {
+            model.foreground()
+            await { model.ready && !model.busy }
+            model.field("name", "尚未保存的书桌")
+            val command = requireNotNull(saved.get<String>("cmd"))
+            model.begin(ManagedEdit.Item)
+            assertFalse(model.busy)
+            app.sessions.save(owner.copy(subjectId = "another-subject"))
+            model.save()
+            await { model.owner == null && model.error != null }
+            assertFalse(model.busy)
+            assertFalse(model.ready)
+            app.sessions.save(owner)
+            model.foreground()
+            await { model.ready && !model.busy }
+            assertNull(model.error)
+            assertEquals(command, saved.get<String>("cmd"))
+            assertEquals("尚未保存的书桌", model.fields["name"])
+        } finally { model.viewModelScope.cancel() }
     }
 
     @Test fun creatingAnItemSurvivesRecreationAndFollowsOnlyItsVerifiedServerId() {

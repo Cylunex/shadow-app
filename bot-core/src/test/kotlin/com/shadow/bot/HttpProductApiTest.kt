@@ -152,6 +152,23 @@ class HttpProductApiTest {
             try { api.artifactContent(empty, "losna"); fail("withdrawn") } catch (error: ApiFailure) { assertEquals(404, error.status) }
         }
     }
+    @Test fun chunkedArtifactMustFillTheDeclaredSizeExactlyAndMatchItsDigest() = runBlocking<Unit> {
+        MockWebServer().use { server ->
+            val api = HttpProductApi.fixture(server.url("/dsh/"))
+            val text = "abc".repeat(10_000)
+            val bytes = text.toByteArray()
+            val hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            val file = Artifact("report", "report.txt", bytes.size.toLong(), "text/plain", true, hash, true)
+            server.enqueue(MockResponse().setChunkedBody(text, 379))
+            assertArrayEquals(bytes, api.artifactContent(file, "losna"))
+            for (body in listOf(text.dropLast(1), text + "x", text.dropLast(1) + "x")) {
+                server.enqueue(MockResponse().setChunkedBody(body, 379))
+                try { api.artifactContent(file, "losna"); fail("mismatched file") }
+                catch (_: IllegalArgumentException) { }
+            }
+        }
+    }
+
     @Test fun contextEncodesAnchorAndDirectionWithoutChangingMessageIdentity() = runBlocking<Unit> {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"generation":"host","entryId":"doll","epoch":7,"anchor":{"id":"a+/中文","role":"user"},"before":null,"after":"next","items":[{"id":"a+/中文","role":"user","text":"上下文","at":3}]}"""))

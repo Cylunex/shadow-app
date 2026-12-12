@@ -54,12 +54,11 @@ internal class LifeReviewModel(app: Application, private val saved: SavedStateHa
         private set
 
     fun filterReviews(key: String?, day: String?) {
-        if (key == domain && day == on) return
+        if (edit != null || key == domain && day == on) return
         domain = key
         on = day
         saved["domain"] = key
         saved["on"] = day
-        page = null
         paginate(null)
     }
 
@@ -85,22 +84,33 @@ internal class LifeReviewModel(app: Application, private val saved: SavedStateHa
                     page = archivePage(session); busy = false
                 }
             } catch (cancel: CancellationException) { throw cancel }
-            catch (e: Exception) { fail(e) }
+            catch (e: Exception) { if (isActive) fail(e) }
         }
     }
     private suspend fun archivePage(session: ProductSession) = LifeReviewStore(life,session).page(section,date,zone,cursor,id,days,metric,saved.get<String>("unit"),domain,on)
     private fun fail(e: Exception) { error = e.localizedMessage ?: "操作未完成，请重试。"; busy = false }
-    fun selectDay(day: LocalDate) { date=day; saved["date"]=day.toString(); paginate(null) }
-    fun window(n: Int) { days=n; saved["days"]=n; paginate(null) }
-    fun filter(name: String?, unit: String?) { saved["metric"]=name; saved["unit"]=unit; paginate(null) }
+    fun selectDay(day: LocalDate) {
+        if (edit != null || date == day) return
+        date = day
+        saved["date"] = day.toString()
+        paginate(null)
+    }
+    fun window(n: Int) {
+        if (edit != null || n == days) return
+        days = n
+        saved["days"] = n
+        paginate(null)
+    }
     fun paginate(next: String?) {
-        if (section == LifeReviewSection.Reviews && next != cursor) page = null
+        if (edit != null) return
+        // Rows (including editable IDs and revisions) belong only to the previous query.
+        page = null
         cursor=next; saved["cursor"]=next; reload()
     }
     val paginated get() = cursor != null
 
     fun begin(mode: ReviewEdit, base: JSONObject? = null) {
-        if (busy || edit != null || owner == null) return
+        if (busy || edit != null || owner == null || page == null) return
         reused = false
         edit = mode; saved["edit"]=mode.name
         val value = reviewDraft(mode,base,date,zone)
@@ -148,8 +158,7 @@ internal class LifeReviewModel(app: Application, private val saved: SavedStateHa
                         cursor = null
                         saved.remove<String>("cursor")
                         reused = true
-                        page = ReviewPage(listOf(existing))
-                        discard()
+                        showConfirmed(ReviewPage(listOf(existing)))
                         return@launch
                     }
                 }
@@ -167,10 +176,19 @@ internal class LifeReviewModel(app: Application, private val saved: SavedStateHa
         work=viewModelScope.launch { try { queue.retry(session,command); observe(session) }
             catch (cancel: CancellationException) { throw cancel } catch (e: Exception) { fail(e) } }
     }
-    fun discard() {
+    private fun resetEditor() {
         observation?.cancel()
         edit=null; draft=null; receipt=null
-        listOf("draft","envelope","command","edit").forEach { saved.remove<String>(it) }
+        listOf("draft","initialDraft","envelope","command","edit").forEach { saved.remove<String>(it) }
+    }
+    private fun showConfirmed(result: ReviewPage) {
+        resetEditor()
+        page = result
+        error = null
+        busy = false
+    }
+    fun discard() {
+        resetEditor()
         reload()
     }
     fun openSaved() {
@@ -198,8 +216,9 @@ internal class LifeReviewModel(app: Application, private val saved: SavedStateHa
                 val newId=when(mode) { ReviewEdit.Morning,ReviewEdit.Week,ReviewEdit.Rest -> null; ReviewEdit.Occurrence -> commit.parent; else -> commit.id }
                 var position: String? = null
                 val visited=mutableSetOf<String>()
+                var checked: ReviewPage
                 while (true) {
-                    val checked=store.page(section,newDate,zone,position,newId,days)
+                    checked=store.page(section,newDate,zone,position,newId,days)
                     if(mode==ReviewEdit.Rest){
                         check(checked.rows.any{it.getString("date")==newDate.toString() && it.optInt("rest_revision")>=commit.revision}) { "休息标记已保存，暂未读到对应修订。" }
                         break
@@ -214,11 +233,10 @@ internal class LifeReviewModel(app: Application, private val saved: SavedStateHa
                     check(mode==ReviewEdit.Occurrence && position!=null && visited.add(position)) { "记录已保存，暂未读到对应修订，可重试回读。" }
                 }
                 life.checkLifeAccount(session)
-                if (newId != id) page = null
                 id=newId; saved["record"]=newId
                 date=newDate; saved["date"]=newDate.toString()
                 cursor=position; saved["cursor"]=position
-                discard()
+                showConfirmed(checked)
             } catch (cancel: CancellationException) { throw cancel } catch (e: Exception) { fail(e) }
         }
     }

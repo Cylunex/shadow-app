@@ -57,7 +57,8 @@ class LifeSessionWorkflowTest {
         val page=ReviewPage(listOf(entry("habit_feb29",day.toString(),true),entry("habit_feb28","2024-02-28",false)),info=info)
         var target:DayRecordTarget?=null
         compose.setContent { BotTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
-            PrivateHistoryCalendar(page,day,day,{}, { target=it })
+            PrivateHistoryMonth(day,day,{})
+            PrivateHistoryCalendar(page,day,day) { target=it }
         } } }
         compose.onNodeWithContentDescription("2024-02-29，无").performScrollTo().performClick()
         compose.onNodeWithText("明确记录无").performScrollTo().performClick()

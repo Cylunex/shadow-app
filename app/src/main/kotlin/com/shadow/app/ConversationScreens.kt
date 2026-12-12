@@ -90,7 +90,7 @@ import kotlinx.coroutines.launch
         }
     }
     Column(Modifier.fillMaxSize()) {
-        if (state.sharedText != null || state.sharedUris.isNotEmpty() || state.sharedResource != null) Surface(color = Mark.Assistant.wash) {
+        if (state.hasShare) Surface(color = Mark.Assistant.wash) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
                 Text(when {
                     state.sharedResource != null -> "选择伙伴，将卡片加入草稿"
@@ -104,7 +104,7 @@ import kotlinx.coroutines.launch
                 Row {
                     if (state.systemShare && state.sharedText != null ) {
                         val mixed = state.sharedUris.isNotEmpty()
-                        TextButton(onClick = { vm.collectSharedText(mixed) }) { Text(if (mixed) "仅保存文字" else "存入我的资料") }
+                        TextButton(enabled = !state.connecting, onClick = { vm.collectSharedText(mixed) }) { Text(if (mixed) "仅保存文字" else "存入我的资料") }
                     }
                     TextButton(onClick = vm::dismissShare) { Text("取消") }
                 }

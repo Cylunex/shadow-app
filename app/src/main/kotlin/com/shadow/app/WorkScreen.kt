@@ -144,11 +144,19 @@ import com.shadow.bot.BotState
     Text(text, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+internal data class WorkArtifactTarget(val entry: String, val workId: String, val artifact: com.shadow.bot.Artifact) {
+    fun matches(bot: BotState): Boolean {
+        val detail = bot.workDetail ?: return false
+        return !bot.needsLogin && bot.selected == entry && detail.work.entryId == entry && detail.work.id == workId &&
+            "artifactDownload" in bot.capabilities && artifact.downloadable && artifact in detail.artifacts
+    }
+}
+
 @Composable internal fun WorkDetailScreen(state: ScreenState, vm: BotViewModel) {
-    var saving by remember { mutableStateOf<com.shadow.bot.Artifact?>(null) }
+    var saving by rememberSaveable { mutableStateOf<String?>(null) }
     val save = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val artifact = saving; saving = null
-        if (uri != null && artifact != null) vm.exportArtifact(artifact, uri)
+        vm.finishArtifactSave(saving, uri)
+        saving = null
     }
     val detail = state.bot.workDetail?.takeIf { it.work.id == state.viewedWorkId }
     if (detail == null) {
@@ -203,8 +211,9 @@ import com.shadow.bot.BotState
                         if (canPreview || !canExport) Text(if (canPreview) "查看内容" else "在工作台查看",
                             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (canExport) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TextButton(onClick = { saving = artifact; save.launch(artifact.name) }) { Text("保存") }
-                            TextButton(onClick = { vm.exportArtifact(artifact) }) { Text("分享") }
+                            val target = WorkArtifactTarget(work.entryId, work.id, artifact)
+                            TextButton(onClick = { saving = vm.prepareArtifactSave(target); save.launch(artifact.name) }) { Text("保存") }
+                            TextButton(onClick = { vm.exportArtifact(target) }) { Text("分享") }
                         }
                     }
                     if (canPreview) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "查看成果")

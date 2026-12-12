@@ -89,7 +89,7 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
 
     fun foreground() {
         check?.cancel()
-        if (mode == null) error = null
+        if (mode == null || owner == null) error = null
         check = viewModelScope.launch {
             try {
                 requireNotNull(collection) { "管理入口无效。" }
@@ -137,7 +137,8 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
             catch (e: Exception) {
                 if (session == owner) {
                     if (!withContext(Dispatchers.IO) { runCatching { life.checkLifeAccount(session) }.isSuccess }) {
-                        owner = null; row = null; ready = false
+                        observation?.cancel()
+                        owner = null; row = null; ready = false; busy = false
                     }
                     error = describe(e)
                 }
@@ -177,6 +178,7 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
     private fun newCommand() = journalCommandId(UUID.randomUUID().toString()).also { saved["cmd"] = it }
 
     fun begin(edit: ManagedEdit, selected: JSONObject? = null) {
+        if (mode != null) return
         perform { session ->
             checkPreservation(session, edit, selected)
             openEditor(edit, row, selected, session)

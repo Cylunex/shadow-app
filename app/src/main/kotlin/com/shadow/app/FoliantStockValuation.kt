@@ -62,7 +62,7 @@ internal fun JSONObject.stockValuation(): StockValuation {
                     else -> "报价时间未提供"
                 })
                 if (quoted.size < count) add("报价 ${quoted.size}/$count 只")
-                if (quoteDays.size > 1 && dailyValues.isNotEmpty()) {
+                if (dailyValues.isNotEmpty() && dailyValues.size < quoted.size) {
                     add("${shortDay(newestQuoteDay)} 盈亏覆盖 ${dailyValues.size}/$count 只")
                 }
             }

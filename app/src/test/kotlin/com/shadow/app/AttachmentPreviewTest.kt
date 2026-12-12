@@ -38,6 +38,21 @@ import org.robolectric.annotation.Config
 class AttachmentPreviewTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun artifactPickerRejectsReplacementWithdrawalAndMismatchedWorkOrContact() {
+        val artifact = com.shadow.bot.Artifact("item", "成果.txt", 30, "text/plain", true, "a".repeat(64), true)
+        val target = WorkArtifactTarget("one", "work", artifact)
+        val work = com.shadow.bot.Work("work", "one", "任务", "done", "", "", 1)
+        val detail = com.shadow.bot.WorkDetail(work, emptyList(), emptyList(), listOf(artifact), emptySet(), false, false)
+        val bot = BotState(selected = "one", workDetail = detail, capabilities = setOf("artifactDownload"))
+        assertTrue(target.matches(bot))
+        assertFalse(target.matches(bot.copy(selected = "two")))
+        assertFalse(target.matches(bot.copy(needsLogin = true)))
+        assertFalse(target.matches(bot.copy(capabilities = emptySet())))
+        assertFalse(target.matches(bot.copy(workDetail = detail.copy(work = work.copy(id = "other")))))
+        assertFalse(target.matches(bot.copy(workDetail = detail.copy(artifacts = emptyList()))))
+        assertFalse(target.matches(bot.copy(workDetail = detail.copy(artifacts = listOf(artifact.copy(sha256 = "b".repeat(64)))))))
+    }
+
     @Test fun saveCanFinishOnReturnToChatButNotAfterWithdrawalOrSwitchingContacts() = runBlocking<Unit> {
         val data = ByteArray(150_000) { it.toByte() }
         val attachment = Attachment("saved-doc", "附件.txt", "text/plain", data.size.toLong(), "a".repeat(64), "assetv_doc")

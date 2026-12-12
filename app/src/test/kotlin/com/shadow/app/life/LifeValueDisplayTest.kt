@@ -7,12 +7,15 @@ import android.net.Uri
 import android.os.Looper
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
 import com.shadow.app.TestLifeMasterKeys
 import com.shadow.app.appearancePreferences
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -21,6 +24,7 @@ import java.time.Duration
 import java.time.LocalDate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONArray
 import org.json.JSONObject
@@ -68,6 +72,95 @@ class LifeValueDisplayTest {
             val owner = testLifeSession(app, "value-fixture").copy(apiBase = base)
             app.sessions.save(owner)
             run(owner)
+        }
+    }
+
+    @Test fun weeklyReadFailureKeepsNavigationButNeverEditsLastWeeksRecord() {
+        val week = AtomicReference<LocalDate?>(day)
+        withLife({ uri ->
+            when (uri.path) {
+                "/api/planning/agenda" -> JSONObject().put("items", JSONArray())
+                "/api/agent/foundation/intentions" -> week.get()?.let { monday ->
+                    val row = JSONObject().put("key", "wellness.week.$monday").put("scope", "health").put("kind", "goal")
+                        .put("id", "intention_week_${monday.dayOfMonth}").put("revision", 1).put("state", "active")
+                        .put("statement", "行动 $monday")
+                    JSONObject().put("items", JSONArray().put(row)).put("has_more", false)
+                        .put("truncation", JSONObject().put("truncated", false))
+                }
+                else -> null
+            }
+        }) { owner ->
+            ActivityScenario.launch<LifeReviewActivity>(LifeReviewActivity.intent(app, owner, LifeReviewSection.Weekly, date = day)).use {
+                waitForText("行动 $day")
+                week.set(null)
+                ui.onNodeWithText("下一周").performClick()
+                waitForText("这条生活记录已不存在。")
+                ui.onNodeWithText("行动 $day").assertDoesNotExist()
+                ui.onNodeWithText("更新行动与结果").assertDoesNotExist()
+                ui.onNodeWithText("上一周").assertHasClickAction()
+                week.set(day.plusWeeks(1))
+                ui.onNodeWithText("重新读取").performClick()
+                waitForText("行动 ${day.plusWeeks(1)}")
+                ui.onNodeWithText("更新行动与结果").performScrollTo().performClick()
+                waitForText("${day.plusWeeks(1)} 起的一周")
+                ui.onNodeWithText("行动 ${day.plusWeeks(1)}").assertExists()
+            }
+        }
+    }
+
+    @Test
+    @Config(instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
+        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    fun savedLabOpensOnceAndReloadsByIdOutsideTheOriginalMetricFilter() {
+        val requests = AtomicInteger()
+        val resultId = "labobs_new"
+        withLife({ uri ->
+            when {
+                uri.path != "/api/health/lab-results" -> null
+                uri.getQueryParameter("id") == resultId -> {
+                    requests.incrementAndGet()
+                    if (uri.getQueryParameter("raw_name") != null || uri.getQueryParameter("unit") != null) null
+                    else JSONObject("""{"items":[{"id":"$resultId","revision":1,"raw_name":"新指标"}]}""")
+                }
+                uri.getQueryParameter("raw_name") == "旧指标" -> JSONObject().put("items", JSONArray())
+                else -> null
+            }
+        }) { owner ->
+            val saved = SavedStateHandle(mapOf("section" to LifeReviewSection.Labs.name, "metric" to "旧指标", "unit" to "mg",
+                "owner" to owner.accountId, "subject" to owner.subjectId, "generation" to owner.generation))
+            val model = LifeReviewModel(app, saved)
+            fun await(condition: () -> Boolean) = ui.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+                condition()
+            }
+            try {
+                model.reload()
+                await { !model.busy && model.page != null }
+                model.begin(ReviewEdit.Lab)
+                await { !model.busy }
+                model.change { it.put("report_id", "library_test").put("report_revision", 1).put("raw_name", "新指标").put("value", "阴性") }
+                model.save()
+                model.save()
+                await { model.receipt != null && !model.busy }
+                val command = requireNotNull(model.receipt).commandId
+                val ack = JSONObject().put("protocol", "shadow.execution-result").put("status", "committed")
+                    .put("command_id", command).put("capability", ReviewEdit.Lab.capability)
+                    .put("actual_values", JSONObject().put("id", resultId).put("revision", 1))
+                    .put("resources", JSONArray().put(JSONObject().put("type", ReviewEdit.Lab.resource).put("id", resultId).put("revision", 1)))
+                runBlocking { app.queue.commit(requireNotNull(app.database.commands().command(command)), ack.toString()) }
+                await { model.receipt?.status == JournalStatus.COMMITTED }
+                model.openSaved()
+                model.openSaved()
+                await { !model.busy }
+                assertNull(model.error)
+                assertEquals(resultId, model.id)
+                assertEquals(1, requests.get())
+                assertEquals("新指标", model.page?.rows?.single()?.getString("raw_name"))
+                model.reload()
+                await { !model.busy }
+                assertNull(model.error)
+                assertEquals(2, requests.get())
+            } finally { model.viewModelScope.cancel() }
         }
     }
 

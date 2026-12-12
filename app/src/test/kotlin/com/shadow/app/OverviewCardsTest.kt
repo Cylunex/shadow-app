@@ -55,6 +55,27 @@ class OverviewCardsTest {
         }
     }
 
+    @Test fun revokedOverviewDataCannotReturnDuringRetryButTemporaryFailuresKeepIt() = runBlocking {
+        for (status in listOf(401, 403, 503)) {
+            val reading = RecentReading<String>()
+            reading.load(this) { "prior" }
+            yield()
+            reading.invalidate()
+            reading.load(this) { throw com.shadow.app.life.LifeHttpFailure(status, "failure") }
+            yield()
+            val retained = if (status == 503) "prior" else null
+            assertEquals(retained, reading.value)
+            val response = CompletableDeferred<String>()
+            reading.load(this) { response.await() }
+            yield()
+            assertNull(reading.failure)
+            assertEquals(retained, reading.value)
+            response.complete("latest")
+            yield()
+            assertEquals("latest", reading.value)
+        }
+    }
+
     @Test fun migrationPreservesTheOrderOfExistingCardsWhileOptingInToTheScale() {
         assertEquals(listOf(Scale, Steps, Spending, Portfolio), indicatorOrder(null))
         val old = "Workload,Portfolio,Steps,Steps"

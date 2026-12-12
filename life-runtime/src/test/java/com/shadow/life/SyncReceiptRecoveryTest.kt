@@ -3,6 +3,7 @@ package com.shadow.life
 import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -73,6 +74,77 @@ class SyncReceiptRecoveryTest {
       assertEquals(listOf(command.commandId, "manual"), samsungOnly.map { it.commandId })
       assertEquals(listOf("batch", "source", command.commandId, "manual"),
         dao.readyCommands("account", "subject", true, 4).map { it.commandId })
+    } finally {
+      database.close()
+    }
+  }
+
+  @Test fun `paused captures do not crowd out manual uploads or keep the worker awake`() = runBlocking {
+    val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ShadowDatabase::class.java).build()
+    try {
+      val dao = database.commands()
+      val captures = CaptureLocalSettings.commands.mapIndexed { index, capability ->
+        command.copy(commandId = "capture-$index", capability = capability, createdAt = 1)
+      }
+      for (capture in captures) {
+        dao.enqueue(capture)
+        dao.enqueue(capture.copy(commandId = "unknown-${capture.commandId}", state = "unknown"))
+      }
+      dao.enqueue(command.copy(commandId = "manual", capability = "life.record_meal", createdAt = 2))
+      assertEquals(listOf("manual"), dao.readyCommands("account", "subject", false, 1).map { it.commandId })
+      dao.commitCommand("manual", "receipt")
+      assertEquals(0, dao.readyCommands("account", "subject", false, 1).size)
+      assertEquals(0, dao.commandsAwaitingReceipt("account", "subject", false, 1).size)
+      assertEquals(captures.size, dao.readyCommands("account", "subject", true, 20).size)
+      assertEquals(captures.size, dao.commandsAwaitingReceipt("account", "subject", true, 20).size)
+      assertEquals(captures.size * 2, dao.localCaptures("account", "subject").size)
+
+      val screenshot = captures.single { it.capability == "life.restore_screenshot" }
+      dao.setCommandState(screenshot.commandId, "failed", "transport")
+      assertEquals(QueueFailureRow("capture", "transport", 1), dao.observeFailures("account", "subject").first().single())
+      dao.commitCommand(screenshot.commandId, "receipt")
+      assertEquals(1, dao.pruneCommittedCaptures("account", "subject", 3))
+      assertEquals("committed", dao.command("manual")?.state)
+    } finally {
+      database.close()
+    }
+  }
+
+  @Test fun `batch recovery preserves receipts rejections and explicit retries`() = runBlocking {
+    val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ShadowDatabase::class.java).build()
+    try {
+      val dao = database.commands()
+      val ids = listOf("accepted", "rejected", "retry", "waiting", "another")
+      for (id in ids) {
+        dao.enqueue(command.copy(commandId = id, state = "uploading", attempts = 2,
+          subjectId = if (id == "another") "other" else "subject"))
+      }
+      dao.commitCommand("accepted", "verified")
+      dao.setCommandState("rejected", "blocked", "conflict")
+      dao.setCommandState("retry", "pending")
+      assertEquals(1, dao.deferUploads("account", "subject", ids))
+      assertEquals(0, dao.deferUploads("account", "subject", ids))
+      assertEquals(listOf("committed", "blocked", "pending", "unknown", "uploading"), ids.map { dao.command(it)?.state })
+      assertEquals("verified", dao.command("accepted")?.receiptBody)
+      assertEquals("conflict", dao.command("rejected")?.failureReason)
+      assertEquals(2, dao.command("waiting")?.attempts)
+    } finally {
+      database.close()
+    }
+  }
+
+  @Test fun `unsupported batch can fall back once without spending two attempts`() = runBlocking {
+    val database = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ShadowDatabase::class.java).build()
+    try {
+      val dao = database.commands()
+      dao.enqueue(command.copy(attempts = 6))
+      val id = command.commandId
+      dao.mark(id, "uploading")
+      assertEquals(1, dao.restoreUnsupportedBatch("account", "subject", listOf(id)))
+      assertEquals(0, dao.restoreUnsupportedBatch("account", "subject", listOf(id)))
+      assertEquals(6, dao.readyCommands("account", "subject", true, 1).single().attempts)
+      dao.mark(id, "uploading")
+      assertEquals(7, dao.commandsAwaitingReceipt("account", "subject", true, 1).single().attempts)
     } finally {
       database.close()
     }

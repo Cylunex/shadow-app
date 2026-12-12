@@ -41,7 +41,7 @@ internal class LifeReviewStore(private val app: ShadowApp, private val owner: Pr
         val reply = when (section) {
             LifeReviewSection.Reviews -> get(if (detail) "/api/life/reviews?limit=1$exact" else reviewListPath(domain, on, offset))
             LifeReviewSection.Labs -> get("/api/health/lab-results?limit=$limit&offset=$offset$exact" +
-                (metric?.let { "&raw_name=${Uri.encode(it)}&unit=${Uri.encode(unit.orEmpty())}" } ?: ""))
+                (metric?.takeUnless { detail }?.let { "&raw_name=${Uri.encode(it)}&unit=${Uri.encode(unit.orEmpty())}" } ?: ""))
             LifeReviewSection.Episodes -> get("/api/health/episodes?limit=$limit&offset=$offset$exact")
             LifeReviewSection.Intervals -> {
                 val params = if (detail) "&event_id=$id&offset=$offset&history_limit=30" else cursor?.let { "&after_id=${reviewId(it)}" }.orEmpty()
