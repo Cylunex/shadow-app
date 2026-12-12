@@ -35,12 +35,25 @@ enum class DomainRecordsResultDtoItemsEntryEntryType(val wireValue: String) {
 }
 
 @Serializable
+enum class DomainRecordsResultDtoItemsEntryLibraryPreviewReadingStateState(val wireValue: String) {
+  @SerialName("active") Active("active"),
+  @SerialName("completed") Completed("completed")
+}
+
+@Serializable
+data class DomainRecordsResultDtoItemsEntryLibraryPreviewReadingState(
+  @SerialName("state") val state: DomainRecordsResultDtoItemsEntryLibraryPreviewReadingStateState,
+  @SerialName("progress") val progress: Double
+)
+
+@Serializable
 data class DomainRecordsResultDtoItemsEntryLibraryPreview(
   @SerialName("item_type") val itemType: String,
   @SerialName("created_at") val createdAt: String,
   @SerialName("source") val source: String?,
   @SerialName("excerpt") val excerpt: String?,
-  @SerialName("image_version_id") val imageVersionId: String?
+  @SerialName("image_version_id") val imageVersionId: String?,
+  @SerialName("reading_state") val readingState: DomainRecordsResultDtoItemsEntryLibraryPreviewReadingState? = null
 )
 
 @Serializable
@@ -105,7 +118,8 @@ enum class PlanningAgendaResultDtoItemsEntryTargetKind(val wireValue: String) {
 data class PlanningAgendaResultDtoItemsEntryTarget(
   @SerialName("kind") val kind: PlanningAgendaResultDtoItemsEntryTargetKind,
   @SerialName("id") val id: String,
-  @SerialName("project_id") val projectId: String?
+  @SerialName("project_id") val projectId: String?,
+  @SerialName("original_due_on") val originalDueOn: String? = null
 )
 
 @Serializable
@@ -2595,6 +2609,12 @@ enum class MealPlanningResultDtoShoppingListsEntryItemsEntryState(val wireValue:
 }
 
 @Serializable
+data class MealPlanningResultDtoShoppingListsEntryItemsEntryStockCheck(
+  @SerialName("available") val available: String,
+  @SerialName("missing") val missing: String
+)
+
+@Serializable
 data class MealPlanningResultDtoShoppingListsEntryItemsEntry(
   @SerialName("id") val id: String,
   @SerialName("name") val name: String,
@@ -2603,7 +2623,8 @@ data class MealPlanningResultDtoShoppingListsEntryItemsEntry(
   @SerialName("source_entry_ids") val sourceEntryIds: List<String>,
   @SerialName("state") val state: MealPlanningResultDtoShoppingListsEntryItemsEntryState,
   @SerialName("purchase_item_id") val purchaseItemId: String?,
-  @SerialName("revision") val revision: Long
+  @SerialName("revision") val revision: Long,
+  @SerialName("stock_check") val stockCheck: MealPlanningResultDtoShoppingListsEntryItemsEntryStockCheck? = null
 )
 
 @Serializable
@@ -2616,7 +2637,9 @@ data class MealPlanningResultDtoShoppingListsEntry(
   @SerialName("revision") val revision: Long,
   @SerialName("created_at") val createdAt: String,
   @SerialName("updated_at") val updatedAt: String,
-  @SerialName("items") val items: List<MealPlanningResultDtoShoppingListsEntryItemsEntry>
+  @SerialName("items") val items: List<MealPlanningResultDtoShoppingListsEntryItemsEntry>,
+  @SerialName("required_on") val requiredOn: String? = null,
+  @SerialName("shortfall_on") val shortfallOn: String? = null
 )
 
 @Serializable
