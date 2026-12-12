@@ -33,7 +33,7 @@ sealed interface Destination {
     data class InvestmentSearch(val section: String, val query: String, val ledger: String, val origin: Destination = OverviewSearch) : Destination {
         init { require(section in setOf("stocks", "funds", "trades")) }
     }
-    data class Module(val module: ShadowModule) : Destination
+    data class Module(val module: ShadowModule, val fromSearch: Boolean = false) : Destination
     data object Ecosystem : Destination
     data object OverviewSearch : Destination
     data object Profile : Destination
@@ -1069,14 +1069,41 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     fun dismissShare() { mutable.value = mutable.value.copy(sharedText = null, sharedUris = emptyList(), sharedResource = null, systemShare = false) }
     internal val features by lazy { moduleFeatures(getApplication()) }
     internal val overviewSessionKey get() = attachedSession?.id.orEmpty()
-    internal suspend fun overviewWorks(query: String) = checkNotNull(repository).overviewWorks(query)
-    internal fun openOverviewWork(work: Work) {
+    internal suspend fun overviewWorks(query: String, partner: BotRole?) = checkNotNull(repository).overviewWorks(query, partner)
+    internal fun openOverviewWorks(partner: BotRole, query: String, work: Work? = null) {
+        if (work != null && work.entryId != partner.id) return
+        withAssistantPartner(partner) { repo, bot, origin ->
+            if ("workBrowse" !in bot.capabilities) shareError("当前助手服务未提供事项搜索。")
+            else if (work != null && "workDetails" in bot.capabilities) openWork(work.id)
+            else {
+                repo.beginWorks(query)
+                mutable.value = mutable.value.copy(bot = repo.state.value, toolOrigin = origin)
+                navigate(Destination.Progress)
+            }
+        }
+    }
+
+    // Switching contacts resets browser requests during refresh. Open the tool only after
+    // that refresh, and only for the last tap still on the original screen.
+    private fun withAssistantPartner(partner: BotRole, open: (BotRepository, BotState, Destination) -> Unit) {
         val repo = repository ?: return
-        val epoch = navigationEpoch
+        val origin = mutable.value.destination
+        val epoch = ++navigationEpoch
+        fun requested() = repository === repo && epoch == navigationEpoch &&
+            !mutable.value.connecting && mutable.value.destination == origin
+        fun available(bot: BotState) = bot.connected && !bot.offline && !bot.needsLogin && bot.syncIssue == null &&
+            bot.roles.any { !it.archived && it.id == partner.id && it.conversationId == partner.conversationId }
         viewModelScope.launch {
-            repo.select(work.entryId)
-            if (repository === repo && epoch == navigationEpoch && (mutable.value.destination in setOf(Destination.Ecosystem, Destination.OverviewSearch) || mutable.value.destination is Destination.Module) &&
-                repo.state.value.selected == work.entryId && !repo.state.value.needsLogin) openWork(work.id)
+            repo.select(partner.id, stillRequested = ::requested, beforeSelect = { bot ->
+                require(available(bot)) { "伙伴或连接已变化，请重新选择。" }
+                true
+            })
+            if (!requested()) return@launch
+            val bot = repo.state.value
+            mutable.value = mutable.value.copy(bot = bot)
+            if (bot.error != null || bot.needsLogin) return@launch
+            if (available(bot) && bot.selected == partner.id) open(repo, bot, origin)
+            else shareError("伙伴或连接已变化，请重新选择。")
         }
     }
     internal fun openProjectMessage(message: ProjectMessage) = fromProjectActivity(message.entryId, "messageContext") {
@@ -1155,19 +1182,13 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     }
 
     internal fun openAssistantTool(entry: String, key: String) {
-        val repo = repository ?: return
-        val origin = mutable.value.destination
+        val partner = mutable.value.bot.roles.find { it.id == entry } ?: return
         val tool = assistantTools.getValue(key)
-        val epoch = ++navigationEpoch
-        viewModelScope.launch {
-            repo.select(entry, stillRequested = { repository === repo && navigationEpoch == epoch && !mutable.value.connecting }) {
-                val bot = repo.state.value
-                if (bot.connected && !bot.needsLogin && !bot.offline && bot.syncIssue == null &&
-                    bot.selected == entry && (tool.second in bot.capabilities || key == "work" && !mutable.value.directGateway)) {
-                    mutable.value = mutable.value.copy(bot = bot, toolOrigin = origin)
-                    navigate(tool.first)
-                } else shareError("助手连接已变化，请重新打开。")
-            }
+        withAssistantPartner(partner) { _, bot, origin ->
+            if (tool.second in bot.capabilities || key == "work" && !mutable.value.directGateway) {
+                mutable.value = mutable.value.copy(toolOrigin = origin)
+                navigate(tool.first)
+            } else shareError("助手连接已变化，请重新打开。")
         }
     }
 
@@ -1194,8 +1215,10 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 return
             }
         }
-        if (destination == Destination.OverviewSearch && (current.destination.isHomeTab || current.destination is Destination.Module))
-            mutable.value = mutable.value.copy(searchOrigin = current.destination as? Destination.Module ?: Destination.Ecosystem)
+        // Returning from a result must not replace the original search entry point.
+        if (destination == Destination.OverviewSearch && (current.destination == Destination.Ecosystem ||
+                current.destination is Destination.Module && !current.destination.fromSearch))
+            mutable.value = mutable.value.copy(searchOrigin = current.destination)
         if (destination == Destination.Conversations && current.destination.clearsChatSelection)
             mutable.value = mutable.value.copy(contactsOrigin = if (current.destination.isHomeTab) Destination.Ecosystem else current.destination)
         if (destination == Destination.Chat) mutable.value = mutable.value.copy(toolOrigin = Destination.Chat)

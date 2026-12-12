@@ -33,6 +33,58 @@ class ModuleNavigationTest {
 
     private fun tab(name: String) = compose.onNode(hasText(name) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
 
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun moduleSearchResultReturnsToTheQueryThenToTheOriginalTab() {
+        val vm = BotViewModel(compose.activity.application)
+        compose.runOnIdle { vm.navigate(Destination.Module(ShadowModule.Health)) }
+        compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
+        tab("趋势").performClick()
+        compose.onNodeWithContentDescription("搜索功能和记录").performClick()
+        val functions = tab("功能")
+        functions.performClick().assertIsSelected()
+        val input = compose.onNodeWithContentDescription("搜索功能或模块")
+        input.performTextInput("投资")
+        compose.onNodeWithText("持仓 · 研究").assertIsDisplayed()
+        compose.onNodeWithText("生活记录").assertDoesNotExist()
+        compose.captureUiPage("narrow-function-search")
+        repeat(2) { pass ->
+            compose.onNodeWithText("持仓 · 研究").performClick()
+            tab("组合").assertIsSelected()
+            if (pass == 0) compose.onNodeWithContentDescription("返回搜索结果").performClick()
+            else compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            input.assertTextContains("投资").assertIsNotFocused()
+            functions.assertIsSelected()
+        }
+        compose.onNodeWithContentDescription("返回").performClick()
+        tab("趋势").assertIsSelected()
+        compose.onNodeWithContentDescription("返回概览").performClick()
+        compose.onNodeWithText("今日概览").assertIsDisplayed()
+    }
+
+    @Test fun lifeFiltersAreVisibleAndDoNotApplyToOtherScopes() {
+        val vm = BotViewModel(compose.activity.application)
+        compose.runOnIdle { vm.navigate(Destination.OverviewSearch) }
+        compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
+        fun scope(label: String) = tab(label)
+        compose.onNodeWithText("全部日期").performClick()
+        compose.onNodeWithText("近七天").performClick()
+        scope("生活").assertIsSelected()
+        compose.onNodeWithContentDescription("搜索生活记录").performTextInput("退款")
+        compose.onNodeWithText("功能与模块").assertDoesNotExist()
+        scope("功能").performClick()
+        compose.onNodeWithText("近七天").assertDoesNotExist()
+        compose.onNodeWithText("记录退款").assertIsDisplayed()
+        scope("生活").performClick()
+        compose.onNodeWithText("近七天").assertIsDisplayed()
+        compose.onNodeWithContentDescription("搜索生活记录").assertTextContains("退款")
+        scope("全部").performClick()
+        compose.onNodeWithText("记录退款").assertIsDisplayed()
+        compose.onNodeWithText("全部日期").assertIsDisplayed()
+        scope("事项").assertIsDisplayed().performClick()
+        compose.onNodeWithText("连接助手后可搜索事项。").assertIsDisplayed()
+        compose.onNodeWithContentDescription("搜索助手事项").assertTextContains("退款")
+    }
+
     @Test fun darkIsTheDefaultAndExistingAppearanceChoicesTakePrecedence() {
         val context = compose.activity
         val prefs = appearancePreferences(context)

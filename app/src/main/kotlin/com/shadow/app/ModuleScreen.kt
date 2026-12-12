@@ -9,6 +9,7 @@ import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
@@ -80,15 +81,18 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
     var active by rememberSaveable(module) { mutableIntStateOf(0) }
     val colors = MaterialTheme.colorScheme
     val accent = shadowAccent(module.ordinal)
+    val fromSearch = (state.destination as? Destination.Module)?.fromSearch == true
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp).heightIn(min = 64.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.navigate(Destination.Ecosystem) }) { Icon(Icons.Outlined.Home, "返回概览") }
+            if (fromSearch) IconButton(onClick = search) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回搜索结果") }
+            else IconButton(onClick = { vm.navigate(Destination.Ecosystem) }) { Icon(Icons.Outlined.Home, "返回概览") }
             Text(module.title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
             if (module != ShadowModule.Assistant && LocalDensity.current.fontScale <= 1.35f) {
                 IconButton(onClick = { vm.enterAssistant() }) { MarkIcon(Mark.Assistant, Modifier.size(24.dp).semantics { contentDescription = "打开助手" }) }
             }
-            IconButton(onClick = search) { Icon(Icons.Outlined.Search, "搜索功能和记录") }
+            if (fromSearch) IconButton(onClick = { vm.navigate(Destination.Ecosystem) }) { Icon(Icons.Outlined.Home, "返回概览") }
+            else IconButton(onClick = search) { Icon(Icons.Outlined.Search, "搜索功能和记录") }
             ModuleSwitchButton(launcher.pick)
         }
         Box(Modifier.weight(1f)) {
@@ -222,13 +226,13 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
             item("works") {
                 ShadowCard {
                     Text("助手事项", style = MaterialTheme.typography.titleMedium)
-                    AssistantOverview("", vm, roles.map { it.id }, state)
+                    AssistantOverview("", vm, state)
                 }
             }
         if (module == ShadowModule.Investment && (top || active == 3) && FoliantClient.configured) item("trades") {
             ShadowCard {
                 Text("最近成交", style = MaterialTheme.typography.titleMedium)
-                InvestmentOverview("", vm, revision = retry, module = module)
+                InvestmentOverview("", vm, revision = retry, origin = state.destination)
             }
         }
         if (app != null && owner != null) {

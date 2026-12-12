@@ -861,6 +861,18 @@ class BotRepositoryTest {
         }
     }
 
+    @Test fun scopedWorkSearchReachesLaterPartnersAndRejectsReplacedConversations() = runBlocking<Unit> {
+        val api = Api()
+        val repo = BotRepository(api, Store())
+        repo.refresh()
+        val second = repo.state.value.roles.single { it.id == "doll" }
+        val hit = Work("report", "doll", "notes", "waiting", "", "")
+        api.workPages.add(workPage(query = "notes").copy(entryId = "doll", items = listOf(hit)))
+        assertEquals(listOf(hit), repo.overviewWorks("notes", second))
+        assertTrue(runCatching { repo.overviewWorks("notes", second.copy(conversationId = "replaced")) }.isFailure)
+        assertEquals(1, api.workRequests.size)
+    }
+
     @Test fun overviewWorkSearchDropsRevokedDataAndDoesNotContinueToOtherContacts() = runBlocking<Unit> {
         val api = Api()
         val store = Store()

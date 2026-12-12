@@ -29,6 +29,12 @@ class LifeCardReturnTest {
     private val card = ResourceRef("life.weightTrend", "30d", "a".repeat(64))
     private val app get() = RuntimeEnvironment.getApplication()
 
+    @Test fun lifeRoundTripRetainsTheModuleSearchBackRoute() {
+        val module = Destination.Module(ShadowModule.Money, fromSearch = true)
+        val ticket = LifeReturn.launch(ScreenState(destination = module), null, direct = false)
+        assertEquals(module, LifeReturn.read(ticket.bundle())?.back)
+    }
+
     @Test fun directCardRetainsItsContactAndSearchAnchorAcrossSavedState() {
         val anchor = MessageRef("message_one", "user")
         val bot = BotState(selected = "a", searchQuery = "午餐", messageContext = MessageContextPage("host", "a", 1, anchor, emptyList(), null, null))

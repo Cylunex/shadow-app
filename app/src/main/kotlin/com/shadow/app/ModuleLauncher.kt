@@ -232,15 +232,19 @@ internal class ModuleLauncher(
     }
 }
 
-@Composable internal fun FunctionResults(query: String, launcher: ModuleLauncher, navigate: (Destination) -> Unit) {
+@Composable internal fun FunctionResults(query: String, launcher: ModuleLauncher, navigate: (Destination) -> Unit,
+    dedicated: Boolean = false) {
     val results = remember(query, launcher.features) { launcher.features.values.matchingFunctions(query) }
     val modules = ShadowModule.entries.filter { query in it.title }
-    var expanded by remember(query) { mutableStateOf(false) }
-    if (results.isEmpty() && modules.isEmpty()) return
+    var expanded by rememberSaveable(query) { mutableStateOf(false) }
+    if (results.isEmpty() && modules.isEmpty()) {
+        if (dedicated) ShadowEmptyState(Mark.More, "没有匹配的功能，试试其他关键词。")
+        return
+    }
     ShadowCard(padding = 16.dp) {
         Text("功能与模块", style = MaterialTheme.typography.titleLarge)
         modules.forEach { module ->
-            ShadowRow(module.mark, module.title, module.subtitle, open = { navigate(Destination.Module(module)) })
+            ShadowRow(module.mark, module.title, module.subtitle, open = { navigate(Destination.Module(module, fromSearch = true)) })
         }
         Column {
             for (hit in if (expanded) results else results.take(4)) {

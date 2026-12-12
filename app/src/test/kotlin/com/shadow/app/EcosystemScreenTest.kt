@@ -35,6 +35,84 @@ import org.robolectric.annotation.GraphicsMode
 class EcosystemScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun scopedAssistantResultsLoadAfterPartnerRefreshAndReturnToTheRightSearch() {
+        val roles = listOf(BotRole("a", "first", "甲"), BotRole("b", "second", "乙"))
+        val calls = mutableListOf<Triple<String, String, Int>>()
+        val api = java.lang.reflect.Proxy.newProxyInstance(ProductApi::class.java.classLoader,
+            arrayOf(ProductApi::class.java)) { _, method, args ->
+            when (method.name) {
+                "handshake" -> Handshake("test", roles, setOf("workBrowse"))
+                "snapshot" -> Snapshot("test", roles.single { it.id == args[0] }.conversationId, emptyList(), emptyList(), 1)
+                "workPage" -> {
+                    val entry = args[0] as String
+                    val query = args[1] as String
+                    val limit = args[5] as Int
+                    calls.add(Triple(entry, query, limit))
+                    val items = (1..minOf(limit, 4)).map {
+                        Work("$entry$it", entry, "$entry 事项 $it", "waiting", "", "")
+                    }
+                    WorkPage("test", 0, entry, query, "", "r", items, if (limit < 4) "next" else null, 4)
+                }
+                else -> error(method.name)
+            }
+        } as ProductApi
+        val repo = BotRepository(api, object : StateStore {
+            override fun read() = SavedState()
+            override fun write(state: SavedState) = Unit
+        })
+        kotlinx.coroutines.runBlocking { repo.refresh() }
+        val vm = BotViewModel(compose.activity.application)
+        BotViewModel::class.java.getDeclaredField("repository").apply { isAccessible = true }.set(vm, repo)
+        compose.runOnIdle { vm.navigate(Destination.OverviewSearch) }
+        compose.setContent { BotTheme {
+            BotScreen(vm.state.collectAsState().value.copy(bot = repo.state.collectAsState().value), vm)
+        } }
+        compose.onNodeWithText("事项").performClick()
+        compose.onNodeWithContentDescription("搜索助手事项").performTextInput("复盘")
+        compose.onNodeWithText("全部伙伴").performClick()
+        compose.onNodeWithText("乙").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("b 事项 1").assertIsDisplayed()
+        compose.onNodeWithText("a 事项 1").assertDoesNotExist()
+        compose.onNodeWithText("查看全部事项结果").performScrollTo().performClick()
+        compose.waitUntil(5_000) {
+            compose.waitForIdle()
+            repo.state.value.workBrowser.loaded || !repo.state.value.busy && repo.state.value.error != null
+        }
+        assertTrue(repo.state.value.workBrowser.loaded)
+        compose.onNodeWithContentDescription("搜索全部事项").assertTextContains("复盘")
+        assertEquals(Triple("b", "复盘", 50), calls.last())
+        assertEquals(4, repo.state.value.workBrowser.items.size)
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithContentDescription("搜索助手事项").assertTextContains("复盘")
+        compose.onNodeWithText("全部伙伴").assertDoesNotExist()
+        compose.onNode(hasText("乙") and hasClickAction()).assertIsDisplayed()
+
+        // A selection queued behind a refresh must not steal a newer tap.
+        compose.runOnIdle {
+            vm.openOverviewWorks(roles.first(), "first")
+            vm.openOverviewWorks(roles.last(), "second")
+        }
+        compose.waitUntil(5_000) {
+            compose.waitForIdle()
+            repo.state.value.workBrowser.run { loaded && query == "second" }
+        }
+        assertEquals("b", repo.state.value.selected)
+        assertEquals(Triple("b", "second", 50), calls.last())
+        compose.runOnIdle {
+            vm.navigate(Destination.OverviewSearch)
+            vm.openOverviewWorks(roles.first(), "stale")
+            vm.navigate(Destination.Ecosystem)
+        }
+        compose.waitUntil(5_000) {
+            compose.waitForIdle()
+            !repo.state.value.busy && repo.state.value.selected == null
+        }
+        assertEquals(Destination.Ecosystem, vm.state.value.destination)
+        assertFalse(calls.any { it.second == "stale" })
+    }
+
     @Test fun interruptingADomainReadClearsProgressAndAllowsAReadAfterReconnect() {
         val readable = mutableStateOf(true)
         val response = CompletableDeferred<String>()

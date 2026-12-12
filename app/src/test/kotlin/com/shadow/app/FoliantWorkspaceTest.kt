@@ -53,6 +53,49 @@ class FoliantWorkspaceTest {
     }
     private fun back() = ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
 
+    @Test fun investmentSearchKeepsVerifiedMatchesWhenOtherSectionsFailAndOffersRetry() = kotlinx.coroutines.runBlocking {
+        val grant = FoliantGrant("test", "ledger")
+        var retried = false
+        var target: Destination? = null
+        val rows = investmentOverviewRows("证券", Destination.OverviewSearch, grant, { target = it }, { retried = true }) { path, q ->
+            when (path) {
+                "portfolio" -> JSONObject(portfolio)
+                "trades" -> { assertEquals("证券", q); throw java.io.IOException("offline") }
+                "funds" -> throw ApiFailure(503, "retry")
+                else -> error(path)
+            }
+        }
+        assertEquals(listOf("证券甲", "证券乙", "基金持仓读取失败，点击重试", "成交记录读取失败，点击重试"), rows.map { it.title })
+        rows.first().open()
+        assertEquals(Destination.InvestmentHolding("111111", "ledger", Destination.OverviewSearch), target)
+        rows[2].open()
+        assertTrue(retried)
+    }
+
+    @Test fun investmentSearchRejectsAllRowsOnWithdrawalAndDoesNotProbeUnknownViews() = kotlinx.coroutines.runBlocking {
+        val grant = FoliantGrant("test", "ledger")
+        suspend fun search(read: FoliantRead) = investmentOverviewRows("证券", Destination.OverviewSearch, grant, {}, {}, read)
+        for (status in listOf(401, 403)) {
+            val denial = runCatching {
+                search { path, _ -> when (path) {
+                    "portfolio" -> JSONObject(portfolio)
+                    "trades" -> JSONObject("""{"records":[]}""")
+                    "funds" -> throw ApiFailure(status, "denied")
+                    else -> error(path)
+                } }
+            }.exceptionOrNull()
+            assertEquals(status, (denial as? ApiFailure)?.status)
+        }
+        val calls = mutableSetOf<String>()
+        val results = search { path, _ ->
+            calls += path
+            if (path == "portfolio") JSONObject("""{"holdings":[]}""")
+            else JSONObject("""{"records":[{"id":5,"name":"证券甲"}]}""")
+        }
+        assertEquals(setOf("portfolio", "trades"), calls)
+        assertEquals("证券甲", results.single().title)
+    }
+
     @Test fun combinedOverviewKeepsMissingCashSeparateFromTheKnownSum() {
         val read: FoliantRead = { path, _ -> when (path) {
             "portfolio" -> JSONObject(portfolio).apply { getJSONArray("mobile_views").put("combined-assets") }

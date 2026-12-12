@@ -24,6 +24,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -40,6 +44,8 @@ import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 internal fun Exception.overviewAccessError(): String? {
@@ -220,54 +226,53 @@ internal data class OverviewRow(
     }
 }
 
-@Composable internal fun InvestmentOverview(query: String, vm: BotViewModel, revision: Int = 0, module: ShadowModule? = null) {
+@Composable internal fun InvestmentOverview(query: String, vm: BotViewModel, revision: Int = 0, origin: Destination = Destination.Ecosystem) {
     val context = LocalContext.current
     val identityRevision by FoliantClient.identityChanges.collectAsState()
     val ledgerRevision by FoliantClient.ledgerRevision.collectAsState()
     val source = identityRevision to ledgerRevision
-    val retained = if (query.isEmpty() && module == null) vm.directTradeSummary(source) else null
-    SourceRows(query, source to module, "投资", if (query.isEmpty()) "暂无成交记录" else "没有匹配的持仓或成交",
+    var retry by remember(query, source) { mutableIntStateOf(0) }
+    val retained = if (query.isEmpty() && origin == Destination.Ecosystem) vm.directTradeSummary(source) else null
+    SourceRows(query, source to origin, "投资", if (query.isEmpty()) "暂无成交记录" else "没有匹配的持仓或成交",
         retained = retained, scope = if (retained != null) vm.viewModelScope else null,
-        refresh = false, revision = revision, inset = query.isEmpty(), render = { row: OverviewRow ->
+        refresh = false, revision = revision + retry, inset = query.isEmpty(), render = { row: OverviewRow ->
         if (query.isEmpty() && !row.actionOnly) ShadowRow(Mark.Investment, row.title, listOf(row.subtitle, row.fields.first().second)
             .filter(String::isNotBlank).joinToString(" · "),
             row.fields.last().second, open = row.open)
         else OverviewReading(row)
     }) {
-        val (generation, scope) = FoliantClient.activeGrant(context)
+        val grant = FoliantClient.activeGrant(context)
             ?: throw ApiFailure(401, "登录 Shadow 后可查看投资账本。")
-        val origin = if (module != null) Destination.Module(module) else if (query.isEmpty()) Destination.Ecosystem else Destination.OverviewSearch
-        fun more(title: String, section: String) = OverviewRow(title, "", actionOnly = true) {
-            vm.navigate(Destination.InvestmentSearch(section, query, scope, origin))
+        investmentOverviewRows(query, origin, grant, vm::navigate, { retry++ }) { path, filter ->
+            FoliantClient.read(context, path, grant.generation, filter)
         }
-        fun holdings(data: JSONObject, fund: Boolean): List<OverviewRow> {
-            val holdings = data.optJSONArray("holdings") ?: return emptyList()
-            val matches = (0 until holdings.length()).asSequence().mapNotNull { index ->
-                val row = holdings.optJSONObject(index) ?: return@mapNotNull null
-                val code = row.folioText("code") ?: return@mapNotNull null
-                val name = row.folioText("name") ?: code
-                if (!name.contains(query, true) && !code.contains(query, true)) return@mapNotNull null
-                OverviewRow(name, "${if (fund) "基金持仓" else "股票持仓"} · $code",
-                    listOf("持仓数量" to row.folioNumber(if (fund) "shares" else "quantity").investmentText(),
-                        "单位成本（元）" to row.folioNumber(if (fund) "cost_nav" else "cost_price").investmentText())) {
-                    vm.navigate(Destination.InvestmentHolding(code, scope, Destination.OverviewSearch, fund))
-                }
-            }.take(4).toList()
-            return matches.take(3) + listOfNotNull(if (matches.size > 3)
-                more(if (fund) "查看全部基金持仓结果" else "查看全部股票持仓结果", if (fund) "funds" else "stocks") else null)
-        }
-        val summary = if (query.isEmpty()) emptyList() else {
-            val reader = FoliantBrowseReader { path, filter -> FoliantClient.read(context, path, generation, filter) }
-            val stocks = holdings(reader.read("portfolio", ""), fund = false)
-            val funds = if (reader.features?.contains("funds") == true) {
-                try { holdings(reader.read("funds", ""), fund = true) }
-                catch (cancel: CancellationException) { throw cancel }
-                catch (error: ApiFailure) { if (error.overviewAccessError() != null) throw error else emptyList() }
-                catch (_: Exception) { emptyList() }
-            } else emptyList()
-            stocks + funds
-        }
-        val page = FoliantClient.read(context, "trades", generation, query)
+    }
+}
+
+internal suspend fun investmentOverviewRows(query: String, origin: Destination, grant: FoliantGrant,
+    navigate: (Destination) -> Unit, retry: () -> Unit, read: FoliantRead): List<OverviewRow> {
+    val scope = grant.ledger
+    fun more(title: String, section: String) = OverviewRow(title, "", actionOnly = true) {
+        navigate(Destination.InvestmentSearch(section, query, scope, origin))
+    }
+    fun holdings(data: JSONObject, fund: Boolean): List<OverviewRow> {
+        val holdings = data.getJSONArray("holdings")
+        val matches = (0 until holdings.length()).asSequence().mapNotNull { index ->
+            val row = holdings.optJSONObject(index) ?: return@mapNotNull null
+            val code = row.folioText("code") ?: return@mapNotNull null
+            val name = row.folioText("name") ?: code
+            if (!name.contains(query, true) && !code.contains(query, true)) return@mapNotNull null
+            OverviewRow(name, "${if (fund) "基金持仓" else "股票持仓"} · $code",
+                listOf("持仓数量" to row.folioNumber(if (fund) "shares" else "quantity").investmentText(),
+                    "单位成本（元）" to row.folioNumber(if (fund) "cost_nav" else "cost_price").investmentText())) {
+                navigate(Destination.InvestmentHolding(code, scope, origin, fund))
+            }
+        }.take(4).toList()
+        return matches.take(3) + listOfNotNull(if (matches.size > 3)
+            more(if (fund) "查看全部基金持仓结果" else "查看全部股票持仓结果", if (fund) "funds" else "stocks") else null)
+    }
+    suspend fun trades(): List<OverviewRow> {
+        val page = read.readActive("trades", query)
         val trades = page.getJSONArray("records")
         val limit = if (query.isEmpty()) 1 else 3
         val matches = (0 until trades.length()).asSequence().mapNotNull { i ->
@@ -277,7 +282,7 @@ internal data class OverviewRow(
             val trade = TradeTime.parse(row.folioText("trade_time"))
             OverviewRow(row.folioText("name") ?: row.folioText("code") ?: "成交记录", listOfNotNull(row.folioText("code"), row.folioText("trade_type")).joinToString(" · "),
                 listOf("成交时间" to trade.overviewTime(), "成交金额" to (row.folioNumber("amount")?.let { it.moneyText() + " 元" } ?: "未提供"))) {
-                vm.navigate(target)
+                navigate(target)
             }
         }.take(limit + 1).toList()
         val moreTrades = when {
@@ -285,85 +290,175 @@ internal data class OverviewRow(
             matches.size > limit || page.folioText("next_cursor") != null -> more("查看全部成交结果", "trades")
             else -> null
         }
-        summary + matches.take(limit) + listOfNotNull(moreTrades)
+        return matches.take(limit) + listOfNotNull(moreTrades)
+    }
+    if (query.isEmpty()) return trades()
+
+    // A missing section is not a negative match. A revoked grant invalidates the entire result.
+    suspend fun section(label: String, load: suspend () -> List<OverviewRow>): List<OverviewRow> = try {
+        load()
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (error: Exception) {
+        if (error.overviewAccessError() != null) throw error
+        listOf(OverviewRow("${label}读取失败，点击重试", "", actionOnly = true, open = retry))
+    }
+    return coroutineScope {
+        val tradeRows = async { section("成交记录") { trades() } }
+        val reader = FoliantBrowseReader(grant.mobileViews, read)
+        val stocks = section("股票持仓") { holdings(reader.read("portfolio", ""), fund = false) }
+        val funds = if (reader.features?.contains("funds") == true)
+            section("基金持仓") { holdings(reader.read("funds", ""), fund = true) } else emptyList()
+        stocks + funds + tradeRows.await()
     }
 }
 
-@Composable internal fun AssistantOverview(query: String, vm: BotViewModel, roles: List<String>, state: ScreenState) {
-    SourceRows(query, vm.overviewSessionKey to roles, "助手", if (query.isEmpty()) "暂无助手事项" else "没有找到相关事项",
+@Composable internal fun AssistantOverview(query: String, vm: BotViewModel, state: ScreenState, search: Boolean = false) {
+    val roles = state.bot.roles.filterNot { it.archived }
+    var chosen by rememberSaveable { mutableStateOf("") }
+    val partner = if (chosen.isEmpty()) roles.singleOrNull() else roles.find { it.id == chosen }
+    if (search && (roles.size > 1 || chosen.isNotEmpty())) {
+        BrowseMenu(partner?.name ?: if (chosen.isEmpty()) "全部伙伴" else "重新选择伙伴",
+            listOf("全部伙伴") + roles.map { it.name }, partner != null) {
+            chosen = roles.getOrNull(it - 1)?.id.orEmpty()
+        }
+        if (chosen.isNotEmpty() && partner == null) {
+            DataCaption("原伙伴已不可用，请重新选择。")
+            return
+        }
+    }
+    val source = listOf(vm.overviewSessionKey, roles.map { Triple(it.id, it.conversationId, it.name) },
+        partner?.id, state.bot.projectDirectory?.epoch)
+    SourceRows(query, source, "助手", if (query.isEmpty()) "暂无助手事项" else "没有找到相关事项",
         refresh = query.isEmpty(), render = { row: OverviewRow -> OverviewReading(row) }) {
-        vm.overviewWorks(query).map { work ->
-            val partner = state.bot.roles.firstOrNull { it.id == work.entryId }?.name.orEmpty()
-            OverviewRow(work.goal, partner,
-                listOf("进展" to if (work.paused) "已暂停" else workState(work.state))) { vm.openOverviewWork(work) }
+        val works = vm.overviewWorks(query, partner)
+        val rows = works.map { work ->
+            val owner = roles.first { it.id == work.entryId }
+            OverviewRow(work.goal, owner.name,
+                listOf("进展" to if (work.paused) "已暂停" else workState(work.state))) { vm.openOverviewWorks(owner, query, work) }
+        }
+        if (!search || works.size < 3) rows
+        else if (partner != null) rows + OverviewRow("查看全部事项结果", "", actionOnly = true) {
+            vm.openOverviewWorks(partner, query)
+        } else {
+            val owner = roles.first { it.id == works.last().entryId }
+            rows + OverviewRow("查看${owner.name}的全部匹配事项", "", actionOnly = true) {
+                vm.openOverviewWorks(owner, query)
+            }
+        }
+    }
+}
+
+private enum class SearchScope(val label: String, val hint: String) {
+    All("全部", "搜索记录或事项"),
+    Functions("功能", "搜索功能或模块"),
+    Life("生活", "搜索生活记录"),
+    Notes("笔记", "搜索笔记标题或正文"),
+    Investment("投资", "搜索证券名称或代码"),
+    Work("事项", "搜索助手事项"),
+}
+
+@Composable internal fun OverviewSearchScreen(state: ScreenState, vm: BotViewModel) {
+    var input by rememberSaveable { mutableStateOf("") }
+    val query = input.trim()
+    val launcher = moduleLauncher(state, vm) {}
+    var scope by rememberSaveable { mutableStateOf(SearchScope.All) }
+    var period by rememberSaveable { mutableStateOf(BrowsePeriod.All) }
+    var domain by rememberSaveable { mutableStateOf("") }
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+    val day by rememberOverviewDay(resumed)
+    val all = scope == SearchScope.All
+    // Life filters stay with Life. Other scopes never submit a term to unrelated services.
+    val filter = if (scope == SearchScope.Life) LifeBrowseFilter(true, domain, period, day)
+        else LifeBrowseFilter(true, "", BrowsePeriod.All, day)
+    val list = key(query, scope, filter) { rememberLazyListState() }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        ShadowSearchBar(input, { input = it.take(120) }, scope.hint, Modifier.padding(horizontal = 20.dp), autofocus = input.isEmpty())
+        ShadowTabs(remember { SearchScope.entries.associate { it.name to it.label } }, scope.name,
+            { scope = SearchScope.valueOf(it) }, Modifier.padding(top = 4.dp))
+        LazyColumn(state = list, contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (scope == SearchScope.Functions || all && query.isNotEmpty()) item("functions") {
+                FunctionResults(query, launcher, vm::navigate, dedicated = !all)
+            }
+            if (all || scope == SearchScope.Life) item("life") {
+                LifeSearchCard(query, filter, state, vm, launcher, resumed) { category, range ->
+                    if (category != filter.domain || range != filter.period) {
+                        domain = category
+                        period = range
+                        scope = SearchScope.Life
+                    }
+                }
+            }
+            if (query.isEmpty() && all) item("suggestions") {
+                ShadowCard(padding = 16.dp) {
+                    Text("常用查找", style = MaterialTheme.typography.titleLarge)
+                    for (id in listOf("finance/Prices", "invest/settlement", "agenda"))
+                        FeatureRow(launcher, launcher.features.getValue(id), showModule = true)
+                }
+            }
+            if (scope == SearchScope.Notes || all && query.isNotEmpty()) item("notes") {
+                if (query.isNotEmpty()) LocalLibraryOverview(query, vm)
+                else ShadowCard { FeatureRow(launcher, launcher.features.getValue("notes")) }
+            }
+            if (scope == SearchScope.Investment || all && query.isNotEmpty()) item("investment") {
+                val directory = state.bot.projectDirectory
+                val gateway = directory?.projects?.firstOrNull { it.id == "foliant" && (it.preview != null || directory.projectActivity) }
+                when {
+                    FoliantClient.configured -> ShadowCard {
+                        Text(if (query.isEmpty()) "最近成交" else "持仓与成交", style = MaterialTheme.typography.titleLarge)
+                        InvestmentOverview(query, vm, origin = Destination.OverviewSearch)
+                    }
+                    gateway != null && state.assistantOnline -> ShadowCard {
+                        ShadowRow(Mark.Investment, gateway.preview ?: "投资项目", "当前助手连接支持浏览项目记录",
+                            open = { vm.navigate(Destination.Project(gateway.id, origin = Destination.OverviewSearch)) })
+                    }
+                    !all -> ShadowEmptyState(Mark.Investment, "当前未配置投资搜索。")
+                }
+            }
+            if (scope == SearchScope.Work || all && query.isNotEmpty()) item("works") {
+                when {
+                    state.assistantOnline && "workBrowse" in state.bot.capabilities -> ShadowCard {
+                        Text("助手事项", style = MaterialTheme.typography.titleLarge)
+                        AssistantOverview(query, vm, state, search = true)
+                    }
+                    !all -> ShadowEmptyState(Mark.Assistant, when {
+                        state.connecting -> "正在连接助手…"
+                        state.assistantOnline -> "当前助手服务未提供事项搜索。"
+                        else -> "连接助手后可搜索事项。"
+                    }) {
+                        if (!state.connecting) TextButton(onClick = { launcher.open("settings") }) { Text("连接设置") }
+                    }
+                }
+            }
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun OverviewSearchScreen(state: ScreenState, vm: BotViewModel) {
-    var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-    val query = input.trim()
-    val launcher = moduleLauncher(state, vm) {}
-    var period by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(BrowsePeriod.All) }
-    var domain by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-    val filter = LifeBrowseFilter(true, domain, period)
-    val narrowed = period != BrowsePeriod.All || domain.isNotEmpty()
-    val stateOfList = key(query, filter) { androidx.compose.foundation.lazy.rememberLazyListState() }
-    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp)) {
-        ShadowSearchBar(input, { input = it.take(120) }, "搜索记录或事项", autofocus = input.isEmpty())
-        androidx.compose.foundation.lazy.LazyColumn(state = stateOfList,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (query.isNotEmpty() && !narrowed) item { FunctionResults(query, launcher, vm::navigate) }
-            item {
-                ShadowCard(padding = 16.dp) {
-                    Text(if (query.isBlank() && !narrowed) "按日期和分类查找" else "生活记录", style = MaterialTheme.typography.titleLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        BrowseMenu(browseDomains.getValue(domain), browseDomains.values.toList(), domain.isNotEmpty()) {
-                            domain = browseDomains.keys.elementAt(it)
-                        }
-                        BrowseMenu(period.title, BrowsePeriod.entries.map { it.title }, period != BrowsePeriod.All) {
-                            period = BrowsePeriod.entries[it]
-                        }
-                        if (narrowed) TextButton(onClick = { period = BrowsePeriod.All; domain = "" }) { Text("重置") }
-                    }
-                    if (query.isNotEmpty() || narrowed) {
-                        val app = LocalContext.current.applicationContext as? ShadowApp
-                        val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-                        var retry by remember { mutableIntStateOf(0) }
-                        val owner by activeOverviewOwner(app, lifecycle.isAtLeast(Lifecycle.State.RESUMED), retry)
-                        LocalLifeOverview(query, vm, state, owner, { retry++ }, searchFilter = filter) {
-                            DataCaption("连接生活账号后可搜索")
-                        }
-                    } else ShadowRow(Mark.Calendar, "记录月历", "按日期浏览，回看往年同日", open = { launcher.open("calendar") })
-                }
+@Composable private fun LifeSearchCard(query: String, filter: LifeBrowseFilter, state: ScreenState, vm: BotViewModel,
+    launcher: ModuleLauncher, resumed: Boolean, select: (String, BrowsePeriod) -> Unit) {
+    val narrowed = filter.period != BrowsePeriod.All || filter.domain.isNotEmpty()
+    ShadowCard(padding = 16.dp) {
+        Text(if (query.isBlank() && !narrowed) "按日期和分类查找" else "生活记录", style = MaterialTheme.typography.titleLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            BrowseMenu(browseDomains.getValue(filter.domain), browseDomains.values.toList(), filter.domain.isNotEmpty()) {
+                select(browseDomains.keys.elementAt(it), filter.period)
             }
-            if (query.isEmpty() && !narrowed) item {
-                ShadowCard(padding = 16.dp) {
-                    Text("常用查找", style = MaterialTheme.typography.titleLarge)
-                    for (id in listOf("finance/Prices", "invest/settlement", "agenda")) FeatureRow(launcher, launcher.features.getValue(id), showModule = true)
-                }
-                DataCaption("输入关键词查找功能、笔记、生活记录、持仓、成交和助手事项。")
+            BrowseMenu(filter.period.title, BrowsePeriod.entries.map { it.title }, filter.period != BrowsePeriod.All) {
+                select(filter.domain, BrowsePeriod.entries[it])
             }
-            if (query.isNotEmpty() && !narrowed) {
-                item { LocalLibraryOverview(query, vm) }
-                if (FoliantClient.configured) item { ShadowCard { Text("持仓与成交", style = MaterialTheme.typography.titleLarge)
-                    InvestmentOverview(query, vm) } }
-                val bot = state.bot
-                val directory = bot.projectDirectory
-                val gateway = directory?.projects?.firstOrNull { it.id == "foliant" && (it.preview != null || directory.projectActivity) }
-                if (!FoliantClient.configured && gateway != null && state.assistantOnline) item {
-                    ShadowCard {
-                        ShadowRow(Mark.Investment, gateway.preview ?: "投资项目", "当前助手连接支持浏览项目记录",
-                            open = { vm.navigate(Destination.Project(gateway.id, origin = Destination.OverviewSearch)) })
-                    }
-                }
-                if (state.assistantOnline && "workBrowse" in bot.capabilities)
-                    item { ShadowCard { Text("助手事项", style = MaterialTheme.typography.titleLarge)
-                        AssistantOverview(query, vm, bot.roles.filterNot { it.archived }.map { it.id }, state) } }
-            }
+            if (narrowed) TextButton(onClick = { select("", BrowsePeriod.All) }) { Text("重置") }
         }
+        if (query.isNotEmpty() || narrowed) {
+            val app = LocalContext.current.applicationContext as? ShadowApp
+            var retry by remember { mutableIntStateOf(0) }
+            val owner by activeOverviewOwner(app, resumed, retry)
+            LocalLifeOverview(query, vm, state, owner, { retry++ }, day = filter.today, searchFilter = filter) {
+                DataCaption("连接生活账号后可搜索")
+            }
+        } else ShadowRow(Mark.Calendar, "记录月历", "按日期浏览，回看往年同日", open = { launcher.open("calendar") })
     }
 }
 

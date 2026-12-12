@@ -170,12 +170,13 @@ class MainActivity : ComponentActivity() {
     val overviewPages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val projectBrowser = rememberProjectBrowseMemory(state)
     val activity = androidx.activity.compose.LocalActivity.current as? MainActivity
+    val returningToSearch = (state.destination as? Destination.Module)?.fromSearch == true
     val startSearch: () -> Unit = {
-        overviewPages.removeState("search-" + vm.overviewSessionKey)
+        if (!returningToSearch) overviewPages.removeState("search-" + vm.overviewSessionKey)
         vm.navigate(Destination.OverviewSearch)
     }
     if (activity != null && (state.destination == Destination.Ecosystem || state.destination is Destination.Module)) {
-        DisposableEffect(activity, vm, overviewPages) {
+        DisposableEffect(activity, vm, overviewPages, returningToSearch) {
             activity.searchShortcut = startSearch
             onDispose { activity.searchShortcut = null }
         }
@@ -198,7 +199,8 @@ class MainActivity : ComponentActivity() {
         Destination.Investments -> state.investmentOrigin
         Destination.OverviewSearch -> state.searchOrigin
         Destination.Conversations -> state.contactsOrigin
-        is Destination.Module, Destination.Profile -> Destination.Ecosystem
+        is Destination.Module -> if (destination.fromSearch) Destination.OverviewSearch else Destination.Ecosystem
+        Destination.Profile -> Destination.Ecosystem
         Destination.Settings -> state.settingsOrigin
         Destination.MessageContext -> state.messageContextOrigin
         Destination.WorkDetail -> state.workOrigin
@@ -339,6 +341,8 @@ class MainActivity : ComponentActivity() {
     }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()) {
             if (state.connecting) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "正在连接助手" })
+            else if (state.bot.busy && (state.destination == Destination.OverviewSearch || state.destination is Destination.Module))
+                LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "正在同步助手" })
             val error = state.notice ?: state.bot.error.takeUnless { state.destination == Destination.Library }
             val retry: (() -> Unit)? = if (state.notice == null || state.bot.needsLogin) ({
                 if (state.bot.needsLogin) vm.navigate(Destination.Settings) else vm.refresh()

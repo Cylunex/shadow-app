@@ -116,9 +116,9 @@ internal data class ModuleFeature(
     private fun rank(term: String, path: FeatureLocation): Int? = when {
         term.isEmpty() -> null
         names.any { it.equals(term, true) } -> 0
-        keywords.any { it.equals(term, true) } -> 1
-        names.any { it.contains(term, true) } -> 2
-        term == path.module.title || term == path.tab -> 3
+        names.any { it.contains(term, true) } -> 1
+        term == path.module.title || term == path.tab -> 2
+        keywords.any { it.equals(term, true) } -> 3
         keywords.any { it.contains(term, true) } || path.label.contains(term) -> 4
         else -> null
     }
@@ -164,7 +164,7 @@ internal fun moduleFeatures(context: Context): Map<String, ModuleFeature> {
     val groups = context.assets.open("life-personal-records.json").bufferedReader().use { personalGroups(it.readText()) }
     val pages = lifeFeatures(groups).associateBy { it.key }
     val extra = listOf(
-        ModuleFeature("today", "生活首页", Mark.Life, "今天 生活概览"),
+        ModuleFeature("today", "生活首页", Mark.Life, "今天 生活概览 Life"),
         ModuleFeature("features", "生活功能目录", Mark.More, "所有功能"),
         ModuleFeature("timeline", "生活时间线", Mark.Book, "日记 历史"),
         ModuleFeature("weigh", "记体重", Mark.Scale, "称重 体脂 手动输入"),
@@ -173,7 +173,7 @@ internal fun moduleFeatures(context: Context): Map<String, ModuleFeature> {
         ModuleFeature("notes", "本机笔记", Mark.Library, "资料库 本地笔记 收藏"),
         ModuleFeature("note/new", "记笔记", Mark.Quick, "新建笔记 随手记"),
         ModuleFeature("sites", "站点收藏", Mark.Travel, "网址 网站 书签"),
-        ModuleFeature("invest/overview", "投资组合", Mark.Investment, "总资产 股票 资产构成 收益 盈亏"),
+        ModuleFeature("invest/overview", "投资组合", Mark.Investment, "总资产 股票 资产构成 收益 盈亏 Foliant"),
         ModuleFeature("invest/stocks", "股票持仓", Mark.Investment, "证券"),
         ModuleFeature("invest/funds", "基金持仓", Mark.Stack, "净值"),
         ModuleFeature("invest/plans", "基金定投", Mark.Calendar, "定投计划 定投回执 确认份额"),
@@ -186,7 +186,7 @@ internal fun moduleFeatures(context: Context): Map<String, ModuleFeature> {
         ModuleFeature("invest/research", "选股复盘", Mark.Investment, "研究 股票 回测 TOP5 TOP15 沪深300 超额收益"),
         ModuleFeature("invest/weekly", "周度对照", Mark.Calendar, "研究 周报 贡献 归因"),
         ModuleFeature("agenda", "今日安排", Mark.Calendar, "日程 提醒 定时跟进 工作台"),
-        ModuleFeature("chat", "打开对话", Mark.Assistant, "聊天"),
+        ModuleFeature("chat", "打开对话", Mark.Assistant, "聊天 Losna"),
         ModuleFeature("roles", "我的伙伴", Mark.Profile, "助手列表"),
         ModuleFeature("work", "事项与成果", Mark.CheckList, "任务"),
         ModuleFeature("memory", "共享记忆", Mark.Library),

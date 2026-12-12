@@ -28,6 +28,9 @@ class ModuleCatalogTest {
         }
         assertEquals(emptySet<String>(), actions.values.groupBy { it.title }.filterValues { it.size > 1 }.keys)
         assertEquals("entry/Refund", actions.values.matchingFunctions("记录退款").first().feature.key)
+        assertEquals("entry/Refund", actions.values.matchingFunctions("退款").first().feature.key)
+        for ((name, key) in mapOf("投资" to "invest/overview", "foliant" to "invest/overview", "Life" to "today", "LOSNA" to "chat"))
+            assertEquals(name, key, actions.values.matchingFunctions(name).first().feature.key)
         assertTrue(actions.values.matchingFunctions("退款").map { it.feature.key }.containsAll(listOf("entry/Refund", "after")))
         assertTrue(actions.values.matchingFunctions("健康 睡觉").any { it.feature.key == "insights/sleep" })
         assertTrue(actions.values.matchingFunctions("称重").any { it.feature.key == "weigh" })

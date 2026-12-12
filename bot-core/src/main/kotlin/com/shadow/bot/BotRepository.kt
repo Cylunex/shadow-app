@@ -280,14 +280,18 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         clearWorks()
         mutable.value = mutable.value.copy(workBrowser = WorkBrowserState(active = true, query = query.trim(), status = status))
     }
-    suspend fun overviewWorks(query: String): List<Work> {
+    suspend fun overviewWorks(query: String, partner: BotRole? = null): List<Work> {
         require(query == query.trim() && query.length <= 120)
         val initial = mutable.value
         check(currentSession() && initial.connected && !initial.needsLogin && "workBrowse" in initial.capabilities)
         val version = generation
         val epoch = memoryEpoch
         val rows = mutableListOf<Work>()
-        for (role in initial.roles.filterNot { it.archived }) {
+        val roles = initial.roles.filterNot { it.archived }
+        val requested = if (partner == null) roles else listOf(roles.single {
+            it.id == partner.id && it.conversationId == partner.conversationId
+        })
+        for (role in requested) {
             val page = guardedTransfer { api.workPage(role.id, query, "", limit = 3) }
             val latest = mutable.value
             check(generation == version && memoryEpoch == epoch && "workBrowse" in latest.capabilities &&
