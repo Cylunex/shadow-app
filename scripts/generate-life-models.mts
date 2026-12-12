@@ -124,6 +124,7 @@ const models: [string, string][] = [
   ["health.get_record", "HealthRecordResultDto"],
   ["health.release_history", "HealthReleaseHistoryResultDto"],
   ["health.daily", "HealthDailyResultDto"],
+  ["health.week", "HealthWeekResultDto"],
   ["health.sleep_insights", "HealthSleepInsightsResultDto"],
 ];
 for (const [name, type] of models) {

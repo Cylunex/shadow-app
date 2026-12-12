@@ -20,10 +20,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.background
 import kotlinx.coroutines.withContext
@@ -37,12 +33,19 @@ internal data class HomeLine(
 )
 internal data class HomePoint(val date:LocalDate,val value:Double?,val failed:Boolean=false)
 internal data class HomeCard(val summary:String,val lines:List<HomeLine> = emptyList(),val error:Boolean=false,
-    val history:List<HomePoint> = emptyList(),val unit:String="",val authorized:Boolean=true, val cachedAt: Long? = null, val metrics: List<Pair<String,String>> = emptyList(), val stepGoal: Double? = null)
+    val history:List<HomePoint> = emptyList(),val unit:String="",val authorized:Boolean=true, val cachedAt: Long? = null, val metrics: List<Pair<String,String>> = emptyList(), val stepGoal: Double? = null,
+    val dueCount:Int=0, val loadDue:(suspend (Int)->List<HomeLine>)?=null)
 private val denied=HomeCard("当前账号未获此分类的读取权限。",authorized=false)
 private fun record(text: String, domain: String, kind: String, id: String,
     readings: List<Pair<String, String>> = emptyList(), caption: String? = null): HomeLine {
     val target = DayRecordTarget(domain, kind, id, null)
     return HomeLine(text, target.takeIf { it.path != null }, readings = readings, caption = caption)
+}
+
+internal fun mergeDueLines(loaded:List<HomeLine>,more:List<HomeLine>,total:Int):List<HomeLine>{
+    val merged=loaded+more
+    check(more.isNotEmpty() && merged.size<=total && merged.mapNotNull{it.target?.id}.distinct().size==merged.size)
+    return merged
 }
 
 internal fun homeTodayCards(data:JSONObject,day:LocalDate):Map<HomeSection,HomeCard>{
@@ -60,7 +63,7 @@ internal fun homeTodayCards(data:JSONObject,day:LocalDate):Map<HomeSection,HomeC
     val due = money?.getJSONArray("due_items")?.mealRows().orEmpty().map { bill ->
         val amount = bill.mealText("amount")?.let { value -> bill.mealText("currency")?.let { lifeMoneyText(value, it) } }
         record(bill.getString("title"), "finance", "recurring_occurrence", bill.getString("id"),
-            listOfNotNull("到期日" to bill.getString("due_on"), amount?.let { "应付金额" to it }))
+            listOfNotNull("到期日" to (bill.mealText("effective_due_on") ?: bill.getString("due_on")), amount?.let { "应付金额" to it }))
     }
     val totals=money?.getJSONArray("totals")?.mealRows().orEmpty().map{r->
         val currency=r.getString("currency")
@@ -73,12 +76,18 @@ internal fun homeTodayCards(data:JSONObject,day:LocalDate):Map<HomeSection,HomeC
         travel?.let { "到访" to "${it.getInt("visits")} 次" }, library?.let { "新增资料" to "${it.getInt("captured")} 项" })
     val balances = money?.getJSONArray("totals")?.mealRows().orEmpty().flatMap { row ->
         val currency = row.getString("currency")
-        listOf("净支出" to "${row.getString("net_spending").decimalText()} $currency", "收入" to "${row.getString("income").decimalText()} $currency")
+        listOfNotNull("净支出" to "${row.getString("net_spending").decimalText()} $currency",
+            "收入" to "${row.getString("income").decimalText()} $currency",
+            row.mealText("gross_expense")?.let{"支出原额" to "${it.decimalText()} $currency"},
+            row.mealText("refund")?.let{"退款" to "${it.decimalText()} $currency"})
     }
     return mapOf(
         HomeSection.Summary to HomeCard(lines.joinToString(" · ").ifBlank{"没有已授权的概览分类。"},trips,metrics=counts),
         HomeSection.Money to (money?.let{HomeCard(if(totals.isEmpty())"当天没有收支记录。" else totals.joinToString("；"){it.text},metrics=balances)} ?: denied),
-        HomeSection.Agenda to (money?.let{HomeCard(if(due.isEmpty())"截至这天没有到期待办。" else "截至这天的到期期次",due)} ?: denied),
+        HomeSection.Agenda to (money?.let{
+            val total=it.optInt("due_count",due.size)
+            HomeCard(if(total==0)"截至这天没有到期待办。" else "截至这天到期 $total 项",due,dueCount=total)
+        } ?: denied),
         HomeSection.Travel to (travel?.let{HomeCard("当天到访 "+it.getInt("visits")+" 次 · 在途旅程 "+trips.size+" 个",trips,
             metrics = listOf("实际到访" to "${it.getInt("visits")} 次", "在途旅程" to "${trips.size} 个"))} ?: denied),
         HomeSection.TravelMap to (travel?.let{HomeCard("所选日有 "+it.getInt("visits")+" 次实际到访。",trips)} ?: denied),
@@ -194,7 +203,17 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
     }
     val today=setOf(HomeSection.Summary,HomeSection.Money,HomeSection.Agenda,HomeSection.Travel,HomeSection.TravelMap,HomeSection.Library,HomeSection.Devices,HomeSection.Meals)
     request(today){
-        val cards=homeTodayCards(read("/api/today?date="+day+"&time_zone="+Uri.encode(zone.id)),day).toMutableMap()
+        val todayPath="/api/today?date="+day+"&time_zone="+Uri.encode(zone.id)
+        val cards=homeTodayCards(read(todayPath),day).toMutableMap()
+        val agenda=cards.getValue(HomeSection.Agenda)
+        if(agenda.dueCount>agenda.lines.size){
+            cards[HomeSection.Agenda]=agenda.copy(loadDue={offset->
+                val raw=readLifeApi(app,owner,"$todayPath&domains=money&due_offset=$offset"){it.readLifeJson()}
+                val page=homeTodayCards(raw,day).getValue(HomeSection.Agenda)
+                check(page.dueCount==agenda.dueCount && page.lines.isNotEmpty())
+                page.lines
+            })
+        }
         this.publish(cards.toMap())
         if(expanded.any{it in setOf(HomeSection.Money,HomeSection.Library)}){
             try {
@@ -226,19 +245,16 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
         this.publish(base)
         val historySections=setOf(HomeSection.Health,HomeSection.Sleep,HomeSection.Activity).intersect(expanded)
         if(historySections.isEmpty())base else {
-            val gate=Semaphore(3)
-            val days=(6 downTo 0).map{offset->async {
-                val date=day.minusDays(offset.toLong())
-                try{val data=if(offset==0)current else gate.withPermit{daily(date)}
-                    Triple(date,data?.getJSONObject("result"),false)
-                }catch(c:CancellationException){throw c}catch(_:Exception){Triple(date,null,true)}
-            }}.awaitAll()
+            val known=InsightDay(day,current?.getJSONObject("result"))
+            val days=try{readInsightWeek(day,::read,known)}
+            catch(c:CancellationException){throw c}
+            catch(_:Exception){(6L downTo 0L).map{if(it==0L)known else InsightDay(day.minusDays(it),null,"读取失败")}}
             base.mapValues{(section,card)->
                 if(section !in historySections || (if(section==HomeSection.Sleep)"sleep_minutes" else "steps") in settings.hidden)card else {
                     val sleep=section==HomeSection.Sleep
-                    val points=days.map{(date,result,failed)->
+                    val points=days.map{(date,result,failure)->
                         val v=if(sleep)result?.optJSONObject("sleep")?.mealText("total_day_minutes") else result?.optJSONObject("activity")?.mealText("steps")
-                        HomePoint(date,v?.toDoubleOrNull(),failed)
+                        HomePoint(date,v?.toDoubleOrNull(),failure!=null)
                     }
                     card.copy(history=points,unit=if(sleep)"分钟" else "步")
                 }
@@ -314,7 +330,12 @@ internal fun journalMealsHomeCard(state: LifeJournalState): HomeCard? {
                     else Text(data.summary, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                     if (!tile.compact && data.history.isNotEmpty()) HomeWeek(data.history, data.unit)
                     if (!tile.compact) {
-                        val lines = data.lines.take(6)
+                        var loaded by remember(data){mutableStateOf(data.lines)}
+                        var limit by remember(data){mutableIntStateOf(6)}
+                        var loading by remember(data){mutableStateOf(false)}
+                        var failed by remember(data){mutableStateOf(false)}
+                        val scope=rememberCoroutineScope()
+                        val lines=loaded.take(limit)
                         if (lines.isNotEmpty()) HorizontalDivider(color = colors.outlineVariant)
                         lines.forEach { row ->
                             val target = row.target
@@ -332,6 +353,25 @@ internal fun journalMealsHomeCard(state: LifeJournalState): HomeCard? {
                                     color = colors.surfaceContainerLow, content = readings)
                             } else if (target == null) Text(row.text, style = MaterialTheme.typography.bodySmall)
                             else TextButton(onClick = { open(target) }) { Text(row.text) }
+                        }
+                        if(tile.section==HomeSection.Agenda && lines.size<data.dueCount){
+                            when {
+                                failed->JournalError("列表读取失败或到期事项有变化，请重新读取。",retry)
+                                lines.size<loaded.size->TextButton(onClick={limit=loaded.size}){Text("显示已加载的 ${loaded.size} 项")}
+                                data.cachedAt!=null->DataCaption("缓存中仅有 ${lines.size} 项，联网刷新后可继续。")
+                                data.loadDue!=null->TextButton(enabled=!loading,onClick={
+                                    loading=true
+                                    scope.launch {
+                                        try {
+                                            val more=data.loadDue.invoke(loaded.size)
+                                            loaded=mergeDueLines(loaded,more,data.dueCount)
+                                            limit=loaded.size
+                                        }catch(c:CancellationException){throw c}
+                                        catch(_:Exception){failed=true}
+                                        finally{loading=false}
+                                    }
+                                }){Text(if(loading)"正在读取…" else "继续查看到期账单（${lines.size}/${data.dueCount}）")}
+                            }
                         }
                     }
                 }

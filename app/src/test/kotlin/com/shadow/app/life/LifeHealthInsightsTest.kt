@@ -12,6 +12,34 @@ import java.time.LocalDate
 @RunWith(RobolectricTestRunner::class) @Config(sdk=[34])
 class LifeHealthInsightsTest {
     private val day=LocalDate.parse("2026-11-30")
+    @Test fun weekUsesOneReadAndKeepsMissingDaysDistinctFromZero()=kotlinx.coroutines.runBlocking {
+        val row=JSONObject().put("occurred_on",day.toString()).put("result",JSONObject()
+            .put("sleep",JSONObject.NULL).put("activity",JSONObject().put("steps",0)))
+        val rows=JSONArray().put(row)
+        val data=JSONObject().put("to",day.toString()).put("days",rows)
+        val paths=mutableListOf<String>()
+        val week=readInsightWeek(day,{path->paths.add(path);data})
+        assertEquals(listOf("/api/health/week?to=$day"),paths)
+        assertEquals(7,week.size)
+        assertNull(week.first().data)
+        assertEquals(0,week.last().data!!.getJSONObject("activity").getInt("steps"))
+        assertTrue(runCatching{parseInsightWeek(day.plusDays(1),data)}.isFailure)
+        rows.put(row)
+        assertTrue(runCatching{parseInsightWeek(day,data)}.isFailure)
+        rows.remove(1)
+        row.put("occurred_on",day.minusDays(7).toString())
+        assertTrue(runCatching{parseInsightWeek(day,data)}.isFailure)
+    }
+    @Test fun onlyMissingEndpointFallsBackToIndividualDays()=kotlinx.coroutines.runBlocking {
+        var reads=0
+        val denied=runCatching{readInsightWeek(day,{reads++;throw LifeHttpFailure(403,"无权限")})}
+        assertTrue(denied.isFailure)
+        assertEquals(1,reads)
+        reads=0
+        val week=readInsightWeek(day,{reads++;throw LifeHttpFailure(404,"缺少汇总")},InsightDay(day,null))
+        assertEquals(7,reads)
+        assertTrue(week.all{it.data==null && it.error==null})
+    }
     private fun row(i:Int,v:String,unit:String,field:String?=null)=JSONObject().put("id","sample_test_$i")
         .put("occurred_on",day.toString()).put("value",v).put("unit",unit).put("source_kind","samsung").put("original_field",field)
     private fun trend(key:String,vararg points:JSONObject)=insightTrend(key,JSONObject().put("metric_key",key)

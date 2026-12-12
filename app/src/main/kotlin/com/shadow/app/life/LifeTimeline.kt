@@ -245,7 +245,8 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     val result by produceState<Result<JSONObject>?>(null, day, zone, revision) {
         value = try {
             val row = assistantPost(app, session, "/api/life/daily-record-check",
-                JSONObject().put("date", day.toString()).put("time_zone", zone.id))
+                JSONObject().put("date", day.toString()).put("time_zone", zone.id)
+                    .put("expectations", JSONObject().put("minimum_meal_records", 0)))
             check(row.optString("date") == day.toString() && row.optString("time_zone") == zone.id)
             Result.success(row)
         } catch (cancel: CancellationException) { throw cancel }
@@ -261,6 +262,9 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                     "流水" to ("money" to "entries"), "健康记录" to ("health" to "facts")).mapNotNull { (label, path) ->
                     row.optJSONObject(path.first)?.optInt(path.second, -1)?.takeIf { it >= 0 }?.let { label to it.toString() }
                 })
+                if (row.optJSONObject("meals")?.optString("diary_state") == "complete") {
+                    DataCaption("当天饮食已确认记全")
+                }
                 val messages = row.optJSONArray("actionable_messages")
                 for (i in 0 until (messages?.length() ?: 0)) messages?.optString(i)?.takeIf { it.isNotBlank() }?.let { DataCaption(it) }
                 com.shadow.app.localTimestampLabel(row.optString("as_of"), zone)?.let { DataCaption("核查时间 $it") }

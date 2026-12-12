@@ -3,6 +3,7 @@ package com.shadow.app.life
 import android.net.Uri
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -87,6 +88,45 @@ internal fun nutrientSummary(key:String,r:JSONObject):String {
     return "$name  $total · 有值 ${r.getInt("known_items")} 项，含估算 ${r.getInt("estimated_items")} 项"
 }
 internal data class InsightDay(val date:LocalDate,val data:JSONObject?,val error:String?=null)
+
+internal fun parseInsightWeek(end:LocalDate,raw:JSONObject):List<InsightDay>{
+    require(raw.getString("to")==end.toString())
+    val days=(6L downTo 0L).map{end.minusDays(it)}
+    val results=mutableMapOf<LocalDate,JSONObject>()
+    val rows=raw.getJSONArray("days")
+    require(rows.length()<=7)
+    for(index in 0 until rows.length()){
+        val row=rows.getJSONObject(index)
+        val day=LocalDate.parse(row.getString("occurred_on"))
+        require(day in days && day !in results)
+        val result=row.getJSONObject("result")
+        for(key in listOf("activity","sleep"))require(result.has(key) && (result.isNull(key) || result.optJSONObject(key)!=null))
+        results[day]=result
+    }
+    return days.map{InsightDay(it,results[it])}
+}
+
+internal suspend fun readInsightWeek(end:LocalDate,read:suspend (String)->JSONObject,knownEnd:InsightDay?=null):List<InsightDay>{
+    try {
+        return parseInsightWeek(end,read("/api/health/week?to=$end"))
+    }catch(e:LifeHttpFailure){if(e.status!=404)throw e}
+    // Servers released before the weekly endpoint only expose day summaries.
+    return coroutineScope {
+        val gate=kotlinx.coroutines.sync.Semaphore(3)
+        (6L downTo 0L).map {offset->async {
+            val date=end.minusDays(offset)
+            if(knownEnd?.date==date)return@async knownEnd
+            try {
+                val raw=gate.withPermit{read("/api/health/daily/$date")}
+                require(raw.getString("occurred_on")==date.toString())
+                InsightDay(date,raw.getJSONObject("result"))
+            }catch(c:kotlinx.coroutines.CancellationException){throw c}
+            catch(e:LifeHttpFailure){if(e.status==404) InsightDay(date,null) else throw e}
+            catch(e:Exception){InsightDay(date,null,e.message ?: "读取失败")}
+        }}.awaitAll()
+    }
+}
+
 internal class LifeInsightStore(private val app:ShadowApp,private val owner:ProductSession) {
     private suspend fun get(path:String)=readLifeApi(app,owner,path){it.readLifeJson()}
     suspend fun trend(key:String,day:LocalDate,days:Int):InsightTrend {
@@ -102,18 +142,7 @@ internal class LifeInsightStore(private val app:ShadowApp,private val owner:Prod
         val direct=all.getValue(key)
         return if(direct.series.isNotEmpty() || pair==null)direct else deriveTrend(key,all.getValue(pair.first),all.getValue(pair.second))
     }
-    suspend fun week(end:LocalDate)=coroutineScope {
-        (6L downTo 0L).map {offset->async {
-            val date=end.minusDays(offset)
-            try {
-                val raw=get("/api/health/daily/$date")
-                require(raw.getString("occurred_on")==date.toString())
-                InsightDay(date,raw.getJSONObject("result"))
-            }catch(c:kotlinx.coroutines.CancellationException){throw c}
-            catch(e:LifeHttpFailure){if(e.status==404) InsightDay(date,null) else throw e}
-            catch(e:Exception){InsightDay(date,null,e.message ?: "读取失败")}
-        }}.awaitAll().also{app.checkLifeAccount(owner)}
-    }
+    suspend fun week(end:LocalDate)=readInsightWeek(end,::get).also{app.checkLifeAccount(owner)}
     suspend fun sleep(day:LocalDate,days:Int)=get("/api/health/sleep-insights?to=$day&days=$days").also{require(it.getString("to")==day.toString())}
     suspend fun diet(day:LocalDate,days:Int,zone:ZoneId)=get("/api/life/diet-review?to=$day&days=$days&time_zone=${Uri.encode(zone.id)}").also{
         require(it.getJSONObject("wellness").getJSONObject("current").getString("to")==day.toString() && it.getString("time_zone")==zone.id)

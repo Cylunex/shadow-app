@@ -26,6 +26,17 @@ class LifeHomeCardsTest {
         assertTrue(cards.getValue(HomeSection.Library).summary.contains("0 项"))
         assertTrue(runCatching{homeTodayCards(data,date.plusDays(1))}.isFailure)
     }
+    @Test fun agendaUsesEffectiveDateAndReportsFullCountBeforeLoadingMore(){
+        val data=JSONObject("""{"date":"2026-11-30","domains":{"money":{"entries":2,"totals":[{"currency":"CNY","gross_expense":"100.00","refund":"20.00","net_spending":"80.00","income":"0"}],"due_count":25,"due_items":[{"id":"occurrence_bill_1","due_on":"2026-10-31","effective_due_on":"2026-11-30","title":"月费"}]}}}""")
+        val cards=homeTodayCards(data,date)
+        val agenda=cards.getValue(HomeSection.Agenda)
+        assertEquals(25,agenda.dueCount)
+        assertEquals("2026-11-30",agenda.lines.single().readings.toMap()["到期日"])
+        assertEquals("20 CNY",cards.getValue(HomeSection.Money).metrics.toMap()["退款"])
+        val rows=(1..25).map{HomeLine("账单",DayRecordTarget("finance","recurring_occurrence","occurrence_bill_$it",null))}
+        assertEquals(rows,mergeDueLines(rows.take(20),rows.drop(20),agenda.dueCount))
+        assertTrue(runCatching{mergeDueLines(rows.take(20),rows.takeLast(6),26)}.isFailure)
+    }
     @Test fun actualSleepAndNapOpenTheirOwnIdWithZeroStepsKept(){
         val d=JSONObject("""{"occurred_on":"2026-11-30","result":{"facts":[{"kind":"measurement","id":"measure_fixture","key":"weight","value":"61.499999","unit":"kg"}],"activity":{"steps":0,"active_minutes":null},"workouts":[{"session_type":"strength_training","id":"workout_fixture","duration_minutes":20}],"sleep":{"id":"sleep_original","total_minutes":360,"total_day_minutes":400,"naps":[{"id":"sleep_fixture_nap","total_minutes":40}]}}}""")
         val cards=homeHealthCards(d,date)

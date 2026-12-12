@@ -279,6 +279,7 @@ enum class LifeTodayResultDtoDomainsMoneyDueItemsEntryState(val wireValue: Strin
 data class LifeTodayResultDtoDomainsMoneyDueItemsEntry(
   @SerialName("id") val id: String,
   @SerialName("due_on") val dueOn: String,
+  @SerialName("effective_due_on") val effectiveDueOn: String? = null,
   @SerialName("state") val state: LifeTodayResultDtoDomainsMoneyDueItemsEntryState,
   @SerialName("title") val title: String,
   @SerialName("amount") val amount: String?,
@@ -289,6 +290,7 @@ data class LifeTodayResultDtoDomainsMoneyDueItemsEntry(
 data class LifeTodayResultDtoDomainsMoney(
   @SerialName("entries") val entries: Long,
   @SerialName("totals") val totals: List<LifeTodayResultDtoDomainsMoneyTotalsEntry>,
+  @SerialName("due_count") val dueCount: Long? = null,
   @SerialName("due_items") val dueItems: List<LifeTodayResultDtoDomainsMoneyDueItemsEntry>,
   @SerialName("freshness") val freshness: String?
 )
@@ -367,6 +369,7 @@ data class LifeTimelineResultDtoItemsEntry(
   @SerialName("id") val id: String,
   @SerialName("happened_at") val happenedAt: String,
   @SerialName("happened_on") val happenedOn: String? = null,
+  @SerialName("has_exact_time") val hasExactTime: Boolean? = null,
   @SerialName("title") val title: String,
   @SerialName("amount") val amount: String? = null,
   @SerialName("currency") val currency: String? = null,
@@ -427,6 +430,7 @@ data class LifeDayResultDtoItemsEntry(
   @SerialName("id") val id: String,
   @SerialName("happened_at") val happenedAt: String,
   @SerialName("happened_on") val happenedOn: String? = null,
+  @SerialName("has_exact_time") val hasExactTime: Boolean? = null,
   @SerialName("title") val title: String,
   @SerialName("amount") val amount: String? = null,
   @SerialName("currency") val currency: String? = null,
@@ -475,6 +479,7 @@ data class LifeMemoriesResultDtoItemsEntry(
   @SerialName("id") val id: String,
   @SerialName("happened_at") val happenedAt: String,
   @SerialName("happened_on") val happenedOn: String? = null,
+  @SerialName("has_exact_time") val hasExactTime: Boolean? = null,
   @SerialName("title") val title: String,
   @SerialName("amount") val amount: String? = null,
   @SerialName("currency") val currency: String? = null,
@@ -3030,6 +3035,29 @@ data class ProjectDirectoryResultDto(
 )
 
 @Serializable
+enum class LibraryItemResultDtoOrderScreenshotRecognition(val wireValue: String) {
+  @SerialName("received") Received("received"),
+  @SerialName("saved") Saved("saved"),
+  @SerialName("unavailable") Unavailable("unavailable"),
+  @SerialName("queued") Queued("queued"),
+  @SerialName("running") Running("running"),
+  @SerialName("completed") Completed("completed"),
+  @SerialName("failed") Failed("failed")
+}
+
+@Serializable
+data class LibraryItemResultDtoOrderScreenshot(
+  @SerialName("order_id") val orderId: String,
+  @SerialName("batch_id") val batchId: String?,
+  @SerialName("part") val part: Long?,
+  @SerialName("parts") val parts: Long?,
+  @SerialName("received_at") val receivedAt: String,
+  @SerialName("recognition") val recognition: LibraryItemResultDtoOrderScreenshotRecognition,
+  @SerialName("recognition_started_at") val recognitionStartedAt: String?,
+  @SerialName("recognized_at") val recognizedAt: String?
+)
+
+@Serializable
 data class LibraryItemResultDtoPaymentObservationPriceCheckDiscountComponentsEntry(
   @SerialName("label") val label: String,
   @SerialName("amount") val amount: String
@@ -3265,6 +3293,7 @@ data class LibraryItemResultDtoLegacyLinksEntry(
 
 @Serializable
 data class LibraryItemResultDto(
+  @SerialName("order_screenshot") val orderScreenshot: LibraryItemResultDtoOrderScreenshot? = null,
   @SerialName("payment_observation") val paymentObservation: LibraryItemResultDtoPaymentObservation? = null,
   @SerialName("item") val item: LibraryItemResultDtoItem,
   @SerialName("revisions") val revisions: List<LibraryItemResultDtoRevisionsEntry>,
@@ -3947,12 +3976,36 @@ data class ActivitySourceResultDto(
 )
 
 @Serializable
+enum class CaptureWorkspaceResultDtoImageMaterialsEntryOrderScreenshotRecognition(val wireValue: String) {
+  @SerialName("received") Received("received"),
+  @SerialName("saved") Saved("saved"),
+  @SerialName("unavailable") Unavailable("unavailable"),
+  @SerialName("queued") Queued("queued"),
+  @SerialName("running") Running("running"),
+  @SerialName("completed") Completed("completed"),
+  @SerialName("failed") Failed("failed")
+}
+
+@Serializable
+data class CaptureWorkspaceResultDtoImageMaterialsEntryOrderScreenshot(
+  @SerialName("order_id") val orderId: String,
+  @SerialName("batch_id") val batchId: String?,
+  @SerialName("part") val part: Long?,
+  @SerialName("parts") val parts: Long?,
+  @SerialName("received_at") val receivedAt: String,
+  @SerialName("recognition") val recognition: CaptureWorkspaceResultDtoImageMaterialsEntryOrderScreenshotRecognition,
+  @SerialName("recognition_started_at") val recognitionStartedAt: String?,
+  @SerialName("recognized_at") val recognizedAt: String?
+)
+
+@Serializable
 data class CaptureWorkspaceResultDtoImageMaterialsEntry(
   @SerialName("item_id") val itemId: String,
   @SerialName("source_id") val sourceId: String,
   @SerialName("title") val title: String,
   @SerialName("captured_at") val capturedAt: String?,
-  @SerialName("captured_on") val capturedOn: String?
+  @SerialName("captured_on") val capturedOn: String?,
+  @SerialName("order_screenshot") val orderScreenshot: CaptureWorkspaceResultDtoImageMaterialsEntryOrderScreenshot? = null
 )
 
 @Serializable
@@ -5422,6 +5475,122 @@ data class HealthDailyResultDto(
   @SerialName("source_set_hash") val sourceSetHash: String,
   @SerialName("revision") val revision: Long,
   @SerialName("updated_at") val updatedAt: String
+)
+
+@Serializable
+data class HealthWeekResultDtoDaysEntryResultSleepWindow(
+  @SerialName("started_at") val startedAt: String?,
+  @SerialName("ended_at") val endedAt: String?,
+  @SerialName("time_zone") val timeZone: String?
+)
+
+@Serializable
+data class HealthWeekResultDtoDaysEntryResultSleepNapsEntry(
+  @SerialName("id") val id: String,
+  @SerialName("total_minutes") val totalMinutes: Long,
+  @SerialName("deep_minutes") val deepMinutes: Long?,
+  @SerialName("light_minutes") val lightMinutes: Long?,
+  @SerialName("rem_minutes") val remMinutes: Long?,
+  @SerialName("awake_minutes") val awakeMinutes: Long?,
+  @SerialName("source_type") val sourceType: String,
+  @SerialName("instance_key") val instanceKey: String?,
+  @SerialName("raw_id") val rawId: String?
+)
+
+@Serializable
+data class HealthWeekResultDtoDaysEntryResultSleepSourcesEntry(
+  @SerialName("session_id") val sessionId: String,
+  @SerialName("source_type") val sourceType: String,
+  @SerialName("instance_key") val instanceKey: String?,
+  @SerialName("raw_id") val rawId: String?
+)
+
+@Serializable
+data class HealthWeekResultDtoDaysEntryResultSleep(
+  @SerialName("id") val id: String,
+  @SerialName("total_minutes") val totalMinutes: Long,
+  @SerialName("deep_minutes") val deepMinutes: Long?,
+  @SerialName("light_minutes") val lightMinutes: Long?,
+  @SerialName("rem_minutes") val remMinutes: Long?,
+  @SerialName("awake_minutes") val awakeMinutes: Long?,
+  @SerialName("source_type") val sourceType: String,
+  @SerialName("instance_key") val instanceKey: String?,
+  @SerialName("raw_id") val rawId: String?,
+  @SerialName("window") val window: HealthWeekResultDtoDaysEntryResultSleepWindow? = null,
+  @SerialName("selection_policy") val selectionPolicy: String,
+  @SerialName("total_day_minutes") val totalDayMinutes: Long,
+  @SerialName("naps") val naps: List<HealthWeekResultDtoDaysEntryResultSleepNapsEntry>,
+  @SerialName("sources") val sources: List<HealthWeekResultDtoDaysEntryResultSleepSourcesEntry>
+)
+
+@Serializable
+data class HealthWeekResultDtoDaysEntryResultActivityStepsReconciliation(
+  @SerialName("steps") val steps: Long?,
+  @SerialName("selected_origin") val selectedOrigin: String?,
+  @SerialName("policy") val policy: String,
+  @SerialName("day_attribution") val dayAttribution: String
+)
+
+@Serializable
+enum class HealthWeekResultDtoDaysEntryResultActivityCaloriesSource(val wireValue: String) {
+  @SerialName("device_summary") DeviceSummary("device_summary"),
+  @SerialName("workout_sum") WorkoutSum("workout_sum"),
+  @SerialName("equal") Equal("equal")
+}
+
+@Serializable
+data class HealthWeekResultDtoDaysEntryResultActivity(
+  @SerialName("steps") val steps: Long?,
+  @SerialName("steps_reconciliation") val stepsReconciliation: HealthWeekResultDtoDaysEntryResultActivityStepsReconciliation,
+  @SerialName("active_minutes") val activeMinutes: Long?,
+  @SerialName("device_summary_calories_kcal") val deviceSummaryCaloriesKcal: String?,
+  @SerialName("workout_sum_calories_kcal") val workoutSumCaloriesKcal: String?,
+  @SerialName("calories_kcal") val caloriesKcal: String?,
+  @SerialName("calories_source") val caloriesSource: HealthWeekResultDtoDaysEntryResultActivityCaloriesSource?
+)
+
+@Serializable
+enum class HealthWeekResultDtoDaysEntryResultFactsEntryKind(val wireValue: String) {
+  @SerialName("observation") Observation("observation"),
+  @SerialName("measurement") Measurement("measurement")
+}
+
+@Serializable
+data class HealthWeekResultDtoDaysEntryResultFactsEntry(
+  @SerialName("kind") val kind: HealthWeekResultDtoDaysEntryResultFactsEntryKind,
+  @SerialName("id") val id: String,
+  @SerialName("key") val key: String,
+  @SerialName("value") val value: String,
+  @SerialName("unit") val unit: String
+)
+
+@Serializable
+data class HealthWeekResultDtoDaysEntryResultWorkoutsEntry(
+  @SerialName("id") val id: String,
+  @SerialName("session_type") val sessionType: String,
+  @SerialName("duration_minutes") val durationMinutes: Long?,
+  @SerialName("distance_km") val distanceKm: String?,
+  @SerialName("calories_kcal") val caloriesKcal: String?
+)
+
+@Serializable
+data class HealthWeekResultDtoDaysEntryResult(
+  @SerialName("sleep") val sleep: HealthWeekResultDtoDaysEntryResultSleep?,
+  @SerialName("activity") val activity: HealthWeekResultDtoDaysEntryResultActivity?,
+  @SerialName("facts") val facts: List<HealthWeekResultDtoDaysEntryResultFactsEntry>? = null,
+  @SerialName("workouts") val workouts: List<HealthWeekResultDtoDaysEntryResultWorkoutsEntry>? = null
+)
+
+@Serializable
+data class HealthWeekResultDtoDaysEntry(
+  @SerialName("occurred_on") val occurredOn: String,
+  @SerialName("result") val result: HealthWeekResultDtoDaysEntryResult
+)
+
+@Serializable
+data class HealthWeekResultDto(
+  @SerialName("to") val to: String,
+  @SerialName("days") val days: List<HealthWeekResultDtoDaysEntry>
 )
 
 @Serializable

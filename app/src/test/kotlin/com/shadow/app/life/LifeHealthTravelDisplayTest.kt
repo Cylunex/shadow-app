@@ -80,9 +80,25 @@ class LifeHealthTravelDisplayTest {
         }
     }
 
+    private fun week(uri:Uri,dayResult:(String)->JSONObject):JSONObject {
+        val end=LocalDate.parse(uri.getQueryParameter("to"))
+        if(uri.path=="/api/health/sleep-insights"){
+            val days=requireNotNull(uri.getQueryParameter("days")).toLong()
+            return JSONObject().put("to",end.toString()).put("from",end.minusDays(days-1).toString()).put("nights",0)
+        }
+        require(uri.path=="/api/health/week")
+        val rows=JSONArray()
+        for(offset in 6L downTo 0L) {
+            val date=end.minusDays(offset).toString()
+            val result=dayResult(date).put("sleep",JSONObject.NULL)
+            if(offset!=0L)result.remove("workouts")
+            rows.put(JSONObject().put("occurred_on",date).put("result",result))
+        }
+        return JSONObject().put("to",end.toString()).put("days",rows)
+    }
+
     @Test fun openHealthInsightsClearsThePreviousAccountAfterADifferentLogin() = serve({ uri ->
-        JSONObject().put("occurred_on", uri.lastPathSegment)
-            .put("result", JSONObject().put("activity", JSONObject().put("steps", 7843)))
+        week(uri){JSONObject().put("activity", JSONObject().put("steps", 7843))}
     }) { owner ->
         ActivityScenario.launch<LifeHealthInsightsActivity>(LifeHealthInsightsActivity.intent(app,owner,"activity",day)).use {
             await("近七天 · 步数")
@@ -96,20 +112,21 @@ class LifeHealthTravelDisplayTest {
     }
 
     @Test fun activityWeekSelectsOneDayAndKeepsZeroDistinctFromMissingReadings() = serve({ uri ->
-        val queried = uri.lastPathSegment!!
-        val values = when (queried) {
-            day.toString() -> JSONObject().put("steps", 6842).put("active_minutes", 42).put("calories_kcal", 183)
-            day.minusDays(1).toString() -> JSONObject().put("steps", 0)
-            day.minusDays(2).toString() -> JSONObject().put("steps", JSONObject.NULL)
-            else -> JSONObject().put("steps", 5100)
+        week(uri){queried ->
+            val values = when (queried) {
+                day.toString() -> JSONObject().put("steps", 6842).put("active_minutes", 42).put("calories_kcal", 183)
+                day.minusDays(1).toString() -> JSONObject().put("steps", 0)
+                day.minusDays(2).toString() -> JSONObject().put("steps", JSONObject.NULL)
+                else -> JSONObject().put("steps", 5100)
+            }
+            val result = JSONObject().put("activity", values)
+            if (queried == day.toString()) {
+                val workout = JSONObject().put("id", "workout_home").put("session_type","strength_training")
+                    .put("duration_minutes", 32).put("distance_km","1.20").put("calories_kcal","85")
+                result.put("workouts", JSONArray().put(workout))
+            }
+            result
         }
-        val result = JSONObject().put("activity", values)
-        if (queried == day.toString()) {
-            val workout = JSONObject().put("id", "workout_home").put("session_type","strength_training")
-                .put("duration_minutes", 32).put("distance_km","1.20").put("calories_kcal","85")
-            result.put("workouts", JSONArray().put(workout))
-        }
-        JSONObject().put("occurred_on", queried).put("result", result)
     }) { owner ->
         ActivityScenario.launch<LifeHealthInsightsActivity>(LifeHealthInsightsActivity.intent(app,owner,"activity",day)).use { scenario ->
             await("近七天 · 步数")
