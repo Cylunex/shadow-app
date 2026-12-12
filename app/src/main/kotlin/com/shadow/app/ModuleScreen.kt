@@ -146,6 +146,8 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
     val connected = state.bot.connected && !state.bot.offline && !state.bot.needsLogin && !state.connecting && state.bot.syncIssue == null
     val roles = if (connected) state.bot.roles.filterNot { it.archived } else emptyList()
     val functions = tab.keys.mapNotNull(launcher.features::get)
+    var directoryOpen by rememberSaveable(module) { mutableStateOf(false) }
+    if (directoryOpen) FeatureDirectorySheet(module, launcher) { directoryOpen = false }
     val needsAccount = shown.isNotEmpty() && checked != null && owner == null
     val connectInHero = top && needsAccount && module != ShadowModule.Library && checked?.result?.isSuccess == true
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
@@ -195,10 +197,18 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
                     retry = { retry++ })
             }
             item("shortcuts") {
-                ShortcutGrid(launcher.shortcuts(layout.shortcuts, compact = true))
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("快捷入口", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                        DirectoryButton({ directoryOpen = true }, module)
+                    }
+                    ShortcutGrid(launcher.shortcuts(layout.shortcuts, compact = true))
+                }
             }
         }
-        if (!top) item("features") { ModuleActions(tab.title, functions, launcher) }
+        if (!top) item("features") {
+            ModuleActions(tab.title, functions, launcher) { DirectoryButton({ directoryOpen = true }, module) }
+        }
         if (needsAccount && !connectInHero) item("account") {
             ShadowCard(padding = 14.dp) {
                 if (checked?.result?.isFailure == true) JournalError("暂时无法读取生活账号。") { retry++ }
@@ -235,17 +245,24 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
                 LifeUpcoming(app, owner, day, launch, preview = { launcher.open("upcoming") })
             }
             if (module == ShadowModule.Food && top) item("meals") {
-                ModuleMeals(app, owner, day, resumed, retry, { retry++ }) { meal ->
+                ModuleMeals(app, owner, day, resumed, retry, { retry++ }, record = { type ->
+                    launch(LifeMealItemsActivity.intent(context, owner.accountId, owner.subjectId, owner.generation, day)
+                        .putExtra("initialType", type))
+                }) { meal ->
                     launch(LifeWorkspaceActivity.mealIntent(context, day, meal.id, owner))
                 }
             }
-            for (section in shown) item(section.name) {
-                HomeDomainCard(HomeTile(section, true), cards[section], open = { record ->
-                    if (record == null) launcher.open(domainLinks.getValue(section))
-                    else if (record.domain == "library" && record.kind == "library_item")
-                        launch(LifeReferenceActivity.forAccount(context, record.id, owner.accountId, owner.subjectId))
-                    else launch(LifeDayDetailActivity.intent(context, owner, record))
-                }, retry = { retry++ })
+            // Meal count and energy are already in the hero, with individual meals directly below.
+            for (section in shown) {
+                if (top && section == HomeSection.Meals) continue
+                item(section.name) {
+                    HomeDomainCard(HomeTile(section, true), cards[section], open = { record ->
+                        if (record == null) launcher.open(domainLinks.getValue(section))
+                        else if (record.domain == "library" && record.kind == "library_item")
+                            launch(LifeReferenceActivity.forAccount(context, record.id, owner.accountId, owner.subjectId))
+                        else launch(LifeDayDetailActivity.intent(context, owner, record))
+                    }, retry = { retry++ })
+                }
             }
         }
         if (top) item("features") { ModuleActions(module.title + "功能", functions, launcher) }
@@ -314,9 +331,13 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
     }
 }
 
-@Composable private fun ModuleActions(title: String, functions: List<ModuleFeature>, launcher: ModuleLauncher) {
+@Composable private fun ModuleActions(title: String, functions: List<ModuleFeature>, launcher: ModuleLauncher,
+    action: (@Composable () -> Unit)? = null) {
     ShadowCard(padding = 16.dp) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            action?.invoke()
+        }
         Column {
             functions.forEachIndexed { index, feature ->
                 if (index > 0) ShadowRowDivider()
@@ -327,7 +348,7 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
 }
 
 @Composable private fun ModuleMeals(app: ShadowApp, owner: ProductSession, day: LocalDate, resumed: Boolean,
-    revision: Int, retry: () -> Unit, open: (JournalMeal) -> Unit) {
+    revision: Int, retry: () -> Unit, record: (String) -> Unit, open: (JournalMeal) -> Unit) {
     val result by key(owner, day) {
         produceState<Result<LifeBrowseSnapshot<List<JournalMeal>>>?>(null, resumed, revision) {
             if (resumed) value = try { Result.success(AndroidLifeJournalStore(app).meals(owner, day)) }
@@ -343,10 +364,9 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
             meals == null -> JournalError("餐食读取失败", retry)
             else -> {
                 LifeOfflineLabel(meals.cachedAt)
-                if (meals.value.isEmpty()) DataCaption("今天还没有记录餐食")
-                for (meal in meals.value) ShadowRow(Mark.Meal, mealLabels[meal.mealType] ?: "餐食",
-                    meal.foods.take(4).joinToString("、") { it.name }, mealEnergy(meal.foods)?.first.orEmpty(),
-                    open = { open(meal) })
+                key(owner, day) {
+                    MealIntakeOverview(meals.value, record.takeIf { meals.cachedAt == null }, open)
+                }
             }
         }
     }

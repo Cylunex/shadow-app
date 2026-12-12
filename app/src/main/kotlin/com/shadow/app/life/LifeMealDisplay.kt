@@ -50,13 +50,18 @@ internal fun JSONObject.mealFoodForDisplay() = JournalFood(
 private fun JournalFood.metric(key: String): BigDecimal? =
     nutrients.firstOrNull { it.first == nutrientFields[key] }?.second?.toBigDecimalOrNull()
 
+internal fun JournalFood.consumedNutrient(key: String): BigDecimal? {
+    val fraction = if (nutrients.any { it.first == nutrientFields["consumed_fraction"] })
+        metric("consumed_fraction")?.takeIf { it >= BigDecimal.ZERO && it <= BigDecimal.ONE } ?: return null
+    else BigDecimal.ONE
+    return metric(key)?.takeIf { it.signum() >= 0 }?.multiply(fraction)
+}
+
 internal fun mealEnergy(foods: List<JournalFood>): Pair<String,String>? {
-    val known = foods.mapNotNull { food ->
-        food.metric("energy_kcal")?.let { it * (food.metric("consumed_fraction") ?: BigDecimal.ONE) }
-    }
+    val known = foods.mapNotNull { it.consumedNutrient("energy_kcal") }
     if (known.isEmpty()) return null
     val amount = known.fold(BigDecimal.ZERO, BigDecimal::add).setScale(0, java.math.RoundingMode.HALF_UP).toPlainString()
-    val estimated = foods.count { it.estimated && it.metric("energy_kcal") != null }
+    val estimated = foods.count { it.estimated && it.consumedNutrient("energy_kcal") != null }
     return "$amount 千卡" to listOfNotNull("按食用比例 · ${known.size}/${foods.size} 项有能量记录",
         "其中 $estimated 项估算".takeIf { estimated > 0 }).joinToString(" · ")
 }

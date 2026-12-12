@@ -34,7 +34,7 @@ internal val moduleLayouts = mapOf(
         tab("概况", Mark.Overview, "cash import import-rules personal/3/4"),
         tab("流水", Mark.List, "browse/Money entry/Purchase entry/Refund after finance/Foreign personal/3/0 personal/3/1 personal/3/2"),
         tab("规划", Mark.Calendar, "finance/Overview finance/Budgets finance/Recurring finance/Occurrences finance/Wishes finance/Cards finance/Consumables"),
-        tab("统计", Mark.Investment, "finance/Stats finance/Prices personal/3/3")),
+        tab("统计", Mark.Investment, "finance/Stats finance/Overview finance/Prices personal/3/3")),
     ShadowModule.Health to layout("insights/sleep weight training devices",
         tab("今日", Mark.Health, "weigh entry/Measurement insights/activity devices scale metric-settings"),
         tab("趋势", Mark.Investment, "weight insights/body insights/sleep review/Wellness browse/Health"),
@@ -42,7 +42,7 @@ internal val moduleLayouts = mapOf(
         tab("档案", Mark.Document, "insights/labs review/Labs review/Episodes review/Recovery review/Private personal/5/0 personal/5/1 personal/5/2 personal/5/3 personal/6/0 personal/6/1")),
     ShadowModule.Food to layout("meal-templates kitchen/plans kitchen/lists dining/menu",
         tab("餐食", Mark.Meal, "meal meals meal-templates"),
-        tab("营养", Mark.Health, "insights/diet dining/prefs review/Wellness"),
+        tab("营养", Mark.Health, "insights/diet meals dining/prefs review/Wellness"),
         tab("厨房", Mark.List, "kitchen/plans kitchen/lists kitchen/lots kitchen/recipes"),
         tab("菜品", Mark.Life, "dining/menu dining/stats personal/9/0 personal/9/1 personal/9/2")),
     ShadowModule.Investment to layout("invest/stocks invest/funds invest/plans invest/trades",
@@ -77,15 +77,19 @@ internal val moduleLayouts = mapOf(
         tab("伙伴", Mark.Profile, "roles persona settings")),
 )
 
+internal data class FeatureLocation(val module: ShadowModule, val tab: String) {
+    fun matches(scope: ShadowModule?, page: String?) =
+        (scope == null || module == scope) && (page == null || tab == page)
+    val label = if (tab == module.title) tab else "${module.title} · $tab"
+}
+
 internal data class ModuleFeature(
     val key: String, val title: String, val mark: Mark, val words: String = "", val life: LifeFeature? = null,
 ) {
-    val module get() = moduleLayouts.entries.first { (_, layout) -> layout.tabs.any { key in it.keys } }.key
-    val location get(): String {
-        val parent = module
-        val tab = moduleLayouts.getValue(parent).tabs.first { key in it.keys }
-        return if (tab.title == parent.title) parent.title else "${parent.title} · ${tab.title}"
+    val locations = moduleLayouts.flatMap { (module, layout) ->
+        layout.tabs.filter { key in it.keys }.map { tab -> FeatureLocation(module, tab.title) }
     }
+    val location get() = locations.first().label
     val shortTitle get() = when (key) {
         "finance/Foreign" -> "外币分摊"
         "personal/2/2" -> "写旅记"
@@ -108,6 +112,8 @@ private val featureNames = mapOf(
 )
 private val aliases = mapOf(
     "entry/Refund" to "退钱 退费 退款入账", "import" to "导入账单 支付宝 微信", "training" to "健身 锻炼",
+    "insights/body" to "身体指标 血压 心率 血糖 血氧 体温",
+    "kitchen/recipes" to "菜谱 配方", "meal" to "记饮食 早餐 加餐",
     "insights/sleep" to "睡觉", "devices" to "健康同步", "travel" to "出行", "after" to "换货",
     "finance/Recurring" to "月付识别 订阅 周期费用", "review/Intervals" to "间隔提醒 天数",
     "review/Reviews" to "复盘对照 历史修订 上一期 历史版本",
@@ -132,7 +138,7 @@ internal fun moduleFeatures(context: Context): Map<String, ModuleFeature> {
         ModuleFeature("features", "生活功能目录", Mark.More, "所有功能"),
         ModuleFeature("timeline", "生活时间线", Mark.Book, "日记 历史"),
         ModuleFeature("weigh", "记体重", Mark.Scale, "称重 体脂 手动输入"),
-        ModuleFeature("meals", "饮食记录", Mark.Meal, "当天餐食"),
+        ModuleFeature("meals", "饮食记录", Mark.Meal, "当天餐食 当日营养 蛋白质 碳水 脂肪"),
         ModuleFeature("map", "旅行地图", Mark.Map, "足迹 到访"),
         ModuleFeature("notes", "本机笔记", Mark.Library, "资料库 本地笔记 收藏"),
         ModuleFeature("note/new", "记笔记", Mark.Quick, "新建笔记 随手记"),
@@ -203,12 +209,50 @@ internal fun moduleFeatures(context: Context): Map<String, ModuleFeature> {
     }
 }
 
-internal fun Collection<ModuleFeature>.matchingFunctions(query: String): List<ModuleFeature> {
-    if (query.isBlank()) return emptyList()
-    val parts = query.trim().split(Regex("\\s+"))
-    return filter { f ->
-        val source = listOf(f.title, f.shortTitle, f.words, f.location, f.life?.title, f.life?.group, f.life?.words)
-            .filterNotNull().joinToString(" ")
-        parts.all { source.contains(it, ignoreCase = true) }
-    }.sortedBy { if (it.title == query) 0 else if (it.title.contains(query, true)) 1 else 2 }
+private val featureSeparators = Regex("[\\s·/／>›]+")
+
+internal data class FeatureHit(val feature: ModuleFeature, val location: FeatureLocation, val score: Int)
+
+// Match a complete path, so a shortcut shared by two modules can never borrow a tab from the other.
+internal fun Collection<ModuleFeature>.directoryMatches(
+    query: String, module: ShadowModule? = null, tab: String? = null,
+): List<FeatureHit> {
+    val parts = query.split(featureSeparators).filter(String::isNotBlank)
+    if (parts.isEmpty()) {
+        if (query.isNotBlank()) return emptyList()
+        return mapNotNull { feature ->
+            val location = feature.locations.firstOrNull { it.matches(module, tab) } ?: return@mapNotNull null
+            FeatureHit(feature, location, 0)
+        }
+    }
+    return mapNotNull { feature ->
+        val names = listOfNotNull(feature.title, feature.shortTitle, feature.life?.title)
+        val words = listOfNotNull(feature.words, feature.life?.group, feature.life?.words)
+            .flatMap { it.split(' ') }.filter(String::isNotBlank)
+        feature.locations.mapNotNull path@{ path ->
+            if (!path.matches(module, tab)) return@path null
+            fun rank(term: String): Int? = when {
+                term.isEmpty() -> null
+                names.any { it.equals(term, true) } -> 0
+                words.any { it.equals(term, true) } -> 1
+                names.any { it.contains(term, true) } -> 2
+                term == path.module.title || term == path.tab -> 3
+                words.any { it.contains(term, true) } || path.label.contains(term) -> 4
+                else -> null
+            }
+            var score = 0
+            for (term in parts) {
+                // “投资 · 研究 · 选股” and “投资研究选股” both work. Prefer an intact title like “投资组合”.
+                val rest = term.removePrefix(path.module.title)
+                val leaf = rest.removePrefix(path.tab)
+                val scoped = if (term != rest) rank(rest) else null
+                val nested = if (rest != leaf) rank(leaf) else null
+                score += rank(term) ?: (scoped ?: nested)?.plus(1) ?: return@path null
+            }
+            FeatureHit(feature, path, score)
+        }.minByOrNull { it.score }
+    }.sortedBy { it.score }
 }
+
+internal fun Collection<ModuleFeature>.matchingFunctions(query: String): List<FeatureHit> =
+    if (query.isBlank()) emptyList() else directoryMatches(query)

@@ -39,6 +39,26 @@ class LifeHealthStatusTest {
         assertEquals(ShadowTone.Orange, HealthStatus.Excess.tone)
     }
 
+    @Test fun showOnlyReferenceLinesInsideTheMeasuredAxisWithMatchingUnits() {
+        val weight = preferences.scale("weight")!!
+        assertEquals(listOf(55.0, 70.0), weight.chartBoundaries("kg", 54.0, 71.0))
+        assertEquals(listOf(70.0), weight.chartBoundaries("KG", 65.0, 71.0))
+        assertTrue(weight.chartBoundaries("lb", 40.0, 90.0).isEmpty())
+        assertTrue(weight.chartBoundaries("kg", 65.0, 65.0).isEmpty())
+        assertTrue(weight.chartBoundaries("kg", 61.0, 67.0).isEmpty())
+        assertEquals(listOf(5000.0), preferences.scale("steps")!!.chartBoundaries("步", 10.0, 5500.0))
+    }
+
+    @Test fun matchOnlyEnabledBodyMetricsAndAcceptCommonNames() {
+        assertEquals(bodyMetrics, matchingBodyMetrics(bodyMetrics, " "))
+        assertEquals(listOf("blood_pressure_systolic", "blood_pressure_diastolic"),
+            matchingBodyMetrics(bodyMetrics, "血压").keys.toList())
+        assertEquals("blood_pressure_systolic", matchingBodyMetrics(bodyMetrics, "高压").keys.single())
+        assertEquals("blood_glucose", matchingBodyMetrics(bodyMetrics, "血糖").keys.single())
+        assertEquals("bmi", matchingBodyMetrics(bodyMetrics, " Bmi ").keys.single())
+        assertTrue(matchingBodyMetrics(bodyMetrics - "spo2", "血氧").isEmpty())
+    }
+
     @Test fun noAssessmentWithoutMatchingReferenceAndFiniteValue() {
         assertNull(defaults.status("weight", 150.0, "kg"))
         assertNull(preferences.status("weight", 123.0, "lb"))

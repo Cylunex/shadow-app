@@ -45,3 +45,9 @@ private fun healthReadingLabel(reading: String, metric: String): String {
     val value = reading.substringBefore(' ')
     return value.healthNumberText(metric) + reading.substring(value.length)
 }
+
+// Keep the observed axis intact. A distant goal must not flatten the measured variation.
+internal fun HealthScale.chartBoundaries(unit: String, min: Double, max: Double): List<Double> {
+    if (!unit.equals(range.unit, ignoreCase = true) || min >= max) return emptyList()
+    return listOfNotNull(range.low, range.high).distinct().filter { it > min && it < max }
+}

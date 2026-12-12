@@ -148,16 +148,15 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable internal fun LedgerOverview(body: JSONObject, period: YearMonth, selected: String?, selectCurrency: (String) -> Unit,
-    daily: Boolean, selectDaily: (Boolean) -> Unit, openLedger: (String, String?, LocalDate?) -> Unit,
+    daily: Boolean, selectDaily: (Boolean) -> Unit, openLedger: (LedgerFilter) -> Unit,
     tools: @Composable () -> Unit, navigation: @Composable () -> Unit) {
     val byCurrency = body.reviewRows("totals").associateBy { it.getString("currency") }
     val monthLabel = "${period.year} 年 ${period.monthValue} 月"
     val currency = selected?.takeIf { it in byCurrency } ?: byCurrency.keys.firstOrNull()
     val total = currency?.let(byCurrency::get)
     val days = body.reviewRows("days").filter { currency != null && it.reviewText("currency") == currency }.sortedBy { it.getString("on") }
-    val categories = body.reviewRows("categories").filter { currency != null && it.reviewText("currency") == currency }
-        .sortedByDescending { it.decimal("gross_expense") }
-    val showModes = categories.isNotEmpty() && days.isNotEmpty()
+    val categories = remember(body, total) { total?.let { ledgerCategories(body, it) } }
+    val showModes = !categories?.rows.isNullOrEmpty() && days.isNotEmpty()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item("month") { Box(Modifier.padding(top = 20.dp)) { tools() } }
@@ -174,6 +173,9 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
                     ValueFacts(facts.mapNotNull { (label, key) ->
                         total.reviewText(key)?.let { label to ledgerAmount(it, currency, symbol = false) }
                     }) { label -> ledgerTone(label)?.ink }
+                    if (categories != null) LedgerExpenseSummary(categories,
+                        openAll = { openLedger(LedgerFilter(period, currency, expensesOnly = true)) },
+                        openCategory = { openLedger(LedgerFilter(period, currency, category = it)) })
                 }
             }
         }
@@ -194,15 +196,13 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
                 HorizontalDivider(thickness = .5.dp)
             }
         }
-        if (days.isNotEmpty() && (daily || categories.isEmpty())) {
+        if (days.isNotEmpty() && (daily || categories?.rows.isNullOrEmpty())) {
             if (!showModes) item { Text("逐日净支出 · $currency", style = MaterialTheme.typography.titleMedium) }
-            item("calendar") { LedgerDayBreakdown(days, currency) { day -> openLedger(currency, null, day) } }
-        } else if (categories.isNotEmpty()) {
+            item("calendar") { LedgerDayBreakdown(days, currency) { day -> openLedger(LedgerFilter(period, currency, day = day)) } }
+        } else if (categories != null && categories.rows.isNotEmpty()) {
             if (!showModes) item { Text("分类支出 · $currency", style = MaterialTheme.typography.titleMedium) }
-            items(categories) { row ->
-                ValueEntry(row.reviewText("category") ?: "未分类", ledgerAmount(row.getString("gross_expense"), currency),
-                    fraction = valueFraction(row.decimal("gross_expense"), total.decimal("gross_expense")),
-                    open = { openLedger(currency, row.reviewText("category").orEmpty(), null) })
+            items(categories.rows) { row ->
+                LedgerCategoryRow(row, categories, currency) { openLedger(LedgerFilter(period, currency, category = row.key)) }
             }
         }
     }

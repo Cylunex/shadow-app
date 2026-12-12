@@ -1,5 +1,19 @@
 # Shadow App 实现记录
 
+## 2026-12-12 功能目录与数据页
+
+[手机入口与使用方式](personal-workspace.md)覆盖九个模块、快捷操作和三个数据页。以下是本次界面调整用到的项目参考。
+
+| 使用场景 | 项目参考 | Shadow 中的处理 |
+| --- | --- | --- |
+| 先看重点，再找常用操作 | [Home Assistant 的概览和收藏](https://www.home-assistant.io/dashboards/dashboards/)、[Index Launcher 的收藏与索引](https://github.com/idan/indexlauncher) | 保留首页卡片顺序，前两排下方放用户固定的操作。模块主卡下方有四个快捷入口和完整目录。 |
+| 想得起用途，不记得入口 | [Kvaesitso 的搜索入口](https://kvaesitso.mm20.de/) | 按模块、分页和别名匹配功能。目录检索保持本地，跨来源记录仍用全局放大镜。共用功能可以从多个路径找到，固定时按唯一键去重。 |
+| 从趋势定位原记录 | [Gadgetbridge 的多指标图表](https://gadgetbridge.org/basics/features/activities/)、[openScale 的测量与趋势](https://github.com/oliexdev/openScale) | 分组检索可见指标。沿用个人参考范围及状态色，避免远离读数的参考值压扁趋势。排序后保留测量下标，同日同值也能区分。 |
+| 按餐次核对摄入 | [OpenNutriTracker 的四餐日记](https://github.com/simonoppowa/OpenNutriTracker#features)、[Food You 的饮食与营养记录](https://github.com/maksimowiczm/FoodYou) | 选餐次同步筛选记录和营养合计。食用比例只折算一次，缺失项、估算项随汇总标注。 |
+| 从支出构成查明细 | [Cashew 的支出汇总](https://cashewapp.web.app/faq.html)、[Actual 的交易筛选](https://actualbudget.org/docs/transactions/filters/) | 分类和全部支出入口保留月份、币种及支出类型。数据未对齐时不显示完整构成条。 |
+
+回归可运行 `:app:testDebugUnitTest`。`FeatureDirectoryTest`、`ModuleNavigationTest`、`LifeHealthMetricPickerTest`、`LifeMealOverviewTest` 和 `LifeFinanceCategoriesTest` 均使用本地示例，支持 `-PbotScreenshots=<本地目录>`。
+
 ## 2026-12-12 首页与跨模块浏览
 
 - 首页默认固定记收支、记一餐、训练计划和基金定投，保留本机已保存的顺序和空列表。独立的「快记」仍提供手动记体重和新建笔记。

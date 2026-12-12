@@ -117,6 +117,23 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
     val largeType = LocalDensity.current.fontScale > 1.3f
     val showLifeRecords = owner != null || life?.preview != null
     val showInvestmentRecords = FoliantClient.configured || foliant?.preview != null
+    fun LazyListScope.quickActionsRow() {
+        item(key = "services") {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("快捷操作", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    TextButton(onClick = { sheet = "quick" }, colors = ButtonDefaults.textButtonColors(
+                        contentColor = if (shadowDark) shadowAccent(9) else MaterialTheme.colorScheme.primary)) {
+                        Icon(Icons.Outlined.Add, "快速新增", Modifier.size(18.dp))
+                        Text("快记")
+                    }
+                    TextButton(onClick = { sheet = "cards" }) { Text("编辑首页", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+                if (shortcuts.isEmpty()) OutlinedButton(onClick = { sheet = "pins" }) { Text("查找并固定常用功能") }
+                else ShortcutGrid(shortcuts)
+            }
+        }
+    }
     val overviewItems: LazyListScope.() -> Unit = {
         item(key = "header") {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -135,7 +152,10 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
                 ShadowRow(Mark.Life, "连接生活账号", "查看饮食、健康和日常收支", open = { workspace(LifeWorkspacePage.Today) })
             }
         }
-        for (row in indicatorRows(availableIndicators)) {
+        val rows = indicatorRows(availableIndicators)
+        // Keep the first two rows together and shortcuts within reach even with a full portfolio card.
+        for ((index, row) in rows.withIndex()) {
+            if (index == 2) quickActionsRow()
             item(key = row.joinToString("-") { it.name }) {
                 val assets = if (row.singleOrNull() == Indicator.Portfolio) readings[Indicator.Portfolio]?.assets else null
                 if (row.singleOrNull() == Indicator.Scale) {
@@ -158,25 +178,12 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
                 }
             }
         }
+        if (rows.size <= 2) quickActionsRow()
         if (!state.connecting && (state.bot.offline || ownerResult != null && owner == null)) item(key = "local-tools") {
             ShadowCard(padding = 14.dp) {
                 DataCaption("本机可用")
                 ShadowRow(Mark.Library, "本地笔记与资料库", "断网也能查看和编辑", titleMaxLines = 2,
                     open = { vm.navigate(Destination.Library) })
-            }
-        }
-        item(key = "services") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("快捷操作", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    TextButton(onClick = { sheet = "quick" }) {
-                        Icon(Icons.Outlined.Add, "快速新增", Modifier.size(18.dp))
-                        Text("快记")
-                    }
-                    TextButton(onClick = { sheet = "cards" }) { Text("编辑首页", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                }
-                if (shortcuts.isEmpty()) OutlinedButton(onClick = { sheet = "pins" }) { Text("查找并固定常用功能") }
-                else ShortcutGrid(shortcuts)
             }
         }
         if (showLifeRecords || showInvestmentRecords) item(key = "recent") {

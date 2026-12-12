@@ -112,14 +112,13 @@ private val editorTabs = linkedMapOf("cards" to "首页卡片", "pins" to "快�
         }
     }
     val results = remember(launcher.features, query, module) {
-        val all = launcher.features.values
-        (if (query.isBlank()) all else all.matchingFunctions(query)).filter { module == null || module == it.module }
+        launcher.features.values.directoryMatches(query, module)
     }
     key(query, module) {
         LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
             if (results.isEmpty()) item { DataCaption("没有匹配的功能，试试其他关键词或模块。") }
-            items(results, key = { it.key }) { feature ->
-                AddRow(feature.title, feature.mark, feature.key in launcher.pins, feature.location) {
+            items(results, key = { it.feature.key }) { (feature, location) ->
+                AddRow(feature.title, feature.mark, feature.key in launcher.pins, location.label) {
                     launcher.toggle(feature.key)
                 }
             }

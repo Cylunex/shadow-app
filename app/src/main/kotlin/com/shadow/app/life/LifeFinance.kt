@@ -8,7 +8,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 
 internal enum class LifeFinanceSection(val title:String,val kind:String?=null,val table:String?=null) {
-    Overview("账本规划"), Budgets("预算","budget","budgets"), Recurring("订阅与周期计划","recurring_plan","recurring_plans"),
+    Overview("月度账本"), Budgets("预算","budget","budgets"), Recurring("订阅与周期计划","recurring_plan","recurring_plans"),
     Occurrences("周期期次","recurring_occurrence","occurrences"), Wishes("心愿清单","spending_intent","spending_intents"),
     Cards("服务次卡","service_card","items"), Consumables("耗材","use_cycle","use_cycles"), Prices("常购比价"), Stats("消费统计"), Foreign("外币与分摊")
 }

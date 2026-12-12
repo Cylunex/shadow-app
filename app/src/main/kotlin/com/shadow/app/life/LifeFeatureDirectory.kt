@@ -51,6 +51,7 @@ internal fun lifeFeatures(groups:List<PersonalGroup>):List<LifeFeature> = buildL
         else->"健康 记录 趋势 对照"
     },"review/${section.name}"){c,s,d->LifeReviewActivity.intent(c,s,section,date=d)}
     for(section in LifeFinanceSection.entries) addPage("财务",section.title,when(section){
+        LifeFinanceSection.Overview->"账本规划 月度收支 账单 分类支出 支出占比 支出构成 支出明细"
         LifeFinanceSection.Cards->"会员 卡券 兑付 核销";LifeFinanceSection.Foreign->"原币 汇率 外币 分摊 结算"
         LifeFinanceSection.Stats->"消费统计 排名 商户 分类 订单";LifeFinanceSection.Recurring,LifeFinanceSection.Occurrences->"订阅 续费 周期 到期 待办"
         LifeFinanceSection.Prices->"历史 单价 规格 同款 价格 原单 中位价 常购价";else->"账本 消费 规划"

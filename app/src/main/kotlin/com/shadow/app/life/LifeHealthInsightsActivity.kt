@@ -36,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -184,6 +185,16 @@ class LifeHealthInsightsActivity:ComponentActivity() {
     val keys = labels.keys.toList()
     val selectedIndex = keys.indexOf(selected)
     val state = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = if (selectedIndex <= 1) 0 else selectedIndex)
+    // The picker can jump directly to a chip that is far outside the current viewport.
+    LaunchedEffect(selectedIndex) {
+        val layout = state.layoutInfo
+        if (selectedIndex >= 0 && layout.visibleItemsInfo.none {
+                it.index == selectedIndex && it.offset >= layout.viewportStartOffset &&
+                    it.offset + it.size <= layout.viewportEndOffset
+            }) {
+            state.scrollToItem(selectedIndex)
+        }
+    }
     LazyRow(Modifier.fillMaxWidth(), state = state, contentPadding = PaddingValues(horizontal = inset),
         horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         items(keys, key = { it }) { id ->
@@ -198,7 +209,8 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
 @Composable internal fun InsightChart(values: List<Pair<LocalDate, Double>>, daily: Boolean = false,
     ink: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary, selected: LocalDate? = null,
     dateRange: ClosedRange<LocalDate>? = null, valueUnit: String = "",
-    settings: HomeHealthSettings? = null, metric: String = "") {
+    settings: HomeHealthSettings? = null, metric: String = "",
+    inspectedActions: (@Composable (sourceIndex: Int) -> Unit)? = null) {
     if (values.isEmpty()) return
     val first = dateRange?.start ?: values.minOf { it.first }
     val last = dateRange?.endInclusive ?: values.maxOf { it.first }
@@ -208,7 +220,13 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
     val surface = MaterialTheme.colorScheme.surface
     val rule = MaterialTheme.colorScheme.outlineVariant
     val haptics = LocalHapticFeedback.current
-    val observed = remember(values) { values.sortedBy { it.first } }
+    // Keep the source index, including for two identical readings on the same date.
+    val sourceIndices = remember(values) { values.indices.sortedBy { values[it].first } }
+    val observed = remember(values) { sourceIndices.map { values[it] } }
+    val limits = remember(metric, settings, valueUnit, low, high) {
+        settings?.scale(metric)?.chartBoundaries(valueUnit, low, high).orEmpty()
+    }
+    val referenceInk = ShadowTone.Green.ink
     val statuses = remember(observed, metric, settings, valueUnit) {
         val scale = settings?.scale(metric)
         observed.map { scale?.status(it.second, valueUnit) }
@@ -229,9 +247,10 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
             } else if (span == 0L) .5f else elapsed.toFloat() / span
         }
     }
-    var inspected by remember(observed, selected) { mutableStateOf<Int?>(null) }
-    val activeIndex = inspected ?: observed.indexOfLast { it.first == selected }
-    val inspectedPoint = observed.getOrNull(activeIndex)?.takeIf { inspected != null || statuses[activeIndex] != null }
+    var inspected by remember(values, selected, metric, valueUnit) { mutableStateOf<Int?>(null) }
+    val focused = inspected
+    val activeIndex = focused ?: observed.indexOfLast { it.first == selected }
+    val inspectedPoint = observed.getOrNull(activeIndex)?.takeIf { focused != null || statuses[activeIndex] != null }
     fun number(value: Double) = if (metric.isEmpty()) insightNumber(value)
         else value.toString().healthNumberText(metric, settings, valueUnit)
     val reading = inspectedPoint?.let { (day, value) ->
@@ -248,7 +267,7 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
         val fraction = (x / width.coerceAtLeast(1)).coerceIn(0f, 1f)
         return positions.indices.minBy { kotlin.math.abs(positions[it] - fraction) }
     }
-    val input = Modifier.pointerInput(observed, first, last, haptics) {
+    val input = Modifier.pointerInput(values, first, last, haptics, selected, metric, valueUnit, daily) {
         detectTapGestures { position ->
             val index = if (daily) {
                 val span = last.toEpochDay() - first.toEpochDay()
@@ -257,7 +276,7 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
             } else nearest(position.x, size.width)
             if (index == inspected) inspected = null else inspect(index)
         }
-    }.pointerInput(observed, first, last, haptics) {
+    }.pointerInput(values, first, last, haptics, selected, metric, valueUnit, daily) {
         detectHorizontalDragGestures(onDragStart = { inspect(nearest(it.x, size.width)) }) { change, _ ->
             change.consume()
             inspect(nearest(change.position.x, size.width))
@@ -285,9 +304,20 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
                     drawLine(rule, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx())
                     drawLine(rule, Offset(0f,size.height), Offset(size.width,size.height), 1.dp.toPx())
                 }
-                val pts = observed.mapIndexed { index, (_, value) -> Offset(
-                    positions[index] * size.width,
-                    if (high == low) size.height / 2 else ((high - value) / (high - low) * size.height).toFloat()) }
+                fun y(value: Double) = if (high == low) size.height / 2
+                    else ((high - value) / (high - low) * size.height).toFloat()
+                if (limits.isNotEmpty()) {
+                    val dashes = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
+                    for (limit in limits) {
+                        drawLine(referenceInk, Offset(0f, y(limit)), Offset(size.width, y(limit)),
+                            strokeWidth = 1.dp.toPx(), pathEffect = dashes)
+                    }
+                }
+                val pts = observed.mapIndexed { index, (_, value) -> Offset(positions[index] * size.width, y(value)) }
+                if (focused != null) {
+                    val x = pts[focused].x
+                    drawLine(rule, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                }
                 pts.zipWithNext().forEachIndexed { index, (a, b) ->
                     if (!daily || observed[index].first.plusDays(1) == observed[index + 1].first) {
                         val line = if (colors[index] == colors[index + 1]) colors[index] else muted
@@ -308,6 +338,13 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
             else DataCaption("点按或滑动图表查看读数")
         }
     }
+    if (limits.isNotEmpty()) {
+        val bounds = limits.joinToString("、") {
+            it.toBigDecimal().round(java.math.MathContext(12)).stripTrailingZeros().toPlainString()
+        }
+        Text("参考虚线 · $bounds $valueUnit", color = referenceInk, style = MaterialTheme.typography.labelMedium)
+    }
+    if (focused != null) inspectedActions?.invoke(sourceIndices[focused])
     HealthStatusLegend(statuses)
 }
 @Composable private fun BodyTrends(store:LifeInsightStore,prefs:HomeHealthSettings,day:LocalDate,revision:Int,record:(String)->Unit,configure:(String?,String?)->Unit){
@@ -315,9 +352,8 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
     var chosen by rememberSaveable{mutableStateOf("weight")}
     var days by rememberSaveable{mutableIntStateOf(30)}
     val metric=chosen.takeIf{it in visible} ?: visible.keys.firstOrNull()
-    TextButton(modifier = Modifier.padding(start = 12.dp), onClick={configure(null,null)}){Text("选择显示指标与参考范围")}
+    BodyMetricPicker(visible, metric, configure = { configure(null, null) }) { chosen = it }
     if(metric==null){Text("当前已隐藏全部身体指标。");return}
-    InsightChoices(visible,metric){chosen=it}
     InsightWindow(days,listOf(7,30,90)){days=it}
     InsightRead(Triple(metric,day,days),{store.trend(metric,day,days)},revision){trend->
         val strips=trend.series.filter{it.key !in prefs.hidden && it.points.isNotEmpty()}
@@ -342,7 +378,15 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
                             color = status?.ink ?: MaterialTheme.colorScheme.onSurface)
                         DataCaption("最近一次 · ${latest.day} · 本期 ${p.size} 次测量")
                         if (status != null) prefs.reference(series.key)?.let { DataCaption(it.description()) }
-                        InsightChart(p.map { it.day to it.value }, ink = ShadowTone.Purple.ink, valueUnit = series.unit, settings = prefs, metric = series.key)
+                        InsightChart(p.map { it.day to it.value }, ink = ShadowTone.Purple.ink, valueUnit = series.unit,
+                            settings = prefs, metric = series.key) { index ->
+                            val point = p[index]
+                            DataCaption(measurementTime(point.day, point.time, ZoneId.systemDefault()))
+                            TextButton(onClick = { record(point.id) }) { Text("查看原测量") }
+                            point.otherId?.let { id ->
+                                TextButton(onClick = { record(id) }) { Text("查看另一项原测量") }
+                            }
+                        }
                         val stats = listOf("平均" to p.map { it.value }.average(), "最低" to p.minOf { it.value }, "最高" to p.maxOf { it.value })
                         LifeMetricGrid(stats.map { (label, value) -> label to reading(value) },
                             itemColors = stats.map { (_, value) -> prefs.status(series.key, value, series.unit)?.ink })

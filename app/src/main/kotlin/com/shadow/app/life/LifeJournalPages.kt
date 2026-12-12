@@ -141,7 +141,8 @@ private fun Double.weightText(settings: HomeHealthSettings?) = toString().health
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun MealDayOverview(state: LifeJournalState, record: () -> Unit, onQuick: ((LifeQuickAction) -> Unit)?) {
-    val energy = remember(state.meals) { mealEnergy(state.meals.flatMap(JournalMeal::foods)) }
+    val foods = remember(state.meals) { state.meals.flatMap(JournalMeal::foods) }
+    val energy = remember(foods) { mealEnergy(foods) }
     ShadowCard(padding = 16.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MarkTile(Mark.Meal)
@@ -152,6 +153,7 @@ private fun Double.weightText(settings: HomeHealthSettings?) = toString().health
             ValueFacts(metrics) { if (it == "已知摄入能量") Mark.Meal.ink else null }
             if (energy != null) DataCaption(energy.second)
             else DataCaption("已记录的菜品缺少能量数据。")
+            MealMacros(foods)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = record) { Text("记一餐") }

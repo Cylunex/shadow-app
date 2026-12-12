@@ -70,6 +70,32 @@ class ModuleNavigationTest {
         }
     }
 
+    @Test fun moduleDirectoryFiltersAllTabsAndPinsWithoutLeavingCurrentTab() {
+        val vm = BotViewModel(compose.activity.application)
+        compose.runOnIdle { vm.navigate(Destination.Module(ShadowModule.Investment)) }
+        compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
+        tab("基金").performClick()
+        compose.onNodeWithText("全部功能").performClick()
+        val search = compose.onNodeWithContentDescription("搜索投资功能")
+        search.performTextInput("投资研究选股")
+        compose.onNodeWithText("投资 · 研究").assertIsDisplayed()
+        compose.onNodeWithContentDescription("固定到首页选股复盘").performClick()
+        compose.onNodeWithContentDescription("从首页移除选股复盘").assertIsDisplayed()
+        compose.onNodeWithContentDescription("关闭功能目录").performClick()
+        tab("基金").assertIsSelected()
+        compose.onNodeWithContentDescription("返回概览").performClick()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("选股复盘"))
+        compose.onNodeWithText("选股复盘").assertHasClickAction()
+        compose.onNodeWithText("模块").performClick()
+        compose.onNodeWithText("全部功能").performClick()
+        compose.onNodeWithContentDescription("搜索功能").performTextInput("采集设备同步")
+        compose.onNodeWithText("采集 · 来源").assertIsDisplayed()
+        compose.onNodeWithContentDescription("清除搜索").performClick()
+        compose.onNodeWithContentDescription("搜索功能").performTextInput("本机笔记")
+        compose.onAllNodesWithText("本机笔记").onLast().performClick()
+        compose.runOnIdle { assertEquals(Destination.Library, vm.state.value.destination) }
+    }
+
     @Test fun homeEditorReordersPinsAndAddsFunctionsWithoutLeavingTheSheet() {
         val vm = BotViewModel(compose.activity.application)
         val prefs = compose.activity.getSharedPreferences("shadow_overview_layout", 0)

@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +69,7 @@ internal class ModuleLauncher(
     var pins by remember(prefs) { mutableStateOf(read("pins", defaultPins.joinToString(","))) }
     var recent by remember(prefs) { mutableStateOf(read("recent")) }
     var picker by remember { mutableStateOf(false) }
+    var directoryOpen by rememberSaveable { mutableStateOf(false) }
     var tool by remember(state.bot.roles, state.bot.projectDirectory, state.bot.connected) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val launch = rememberLifeIntentLauncher(vm, state)
@@ -131,9 +133,11 @@ internal class ModuleLauncher(
         pins = keys.distinct().filter(features::containsKey)
         prefs.edit { putString("pins", pins.joinToString(",")) }
     }, open = ::open, pick = { picker = true })
+    if (directoryOpen) FeatureDirectorySheet(null, launcher) { directoryOpen = false }
     if (picker) ModuleSheet({ picker = false }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("切换模块", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            DirectoryButton({ picker = false; directoryOpen = true })
             IconButton(onClick = { picker = false; search() }) { Icon(Icons.Outlined.Search, "搜索功能和记录") }
         }
         val active = (state.destination as? Destination.Module)?.module
@@ -206,16 +210,17 @@ internal class ModuleLauncher(
     }
 }
 
-@Composable internal fun FeatureRow(launcher: ModuleLauncher, feature: ModuleFeature, showModule: Boolean = false) {
+@Composable internal fun FeatureRow(launcher: ModuleLauncher, feature: ModuleFeature, showModule: Boolean = false,
+    location: String = feature.location, beforeOpen: () -> Unit = {}) {
     val pinned = feature.key in launcher.pins
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).clip(MaterialTheme.shapes.medium).clickable(role = Role.Button) { launcher.open(feature.key) }
+        Row(Modifier.weight(1f).clip(MaterialTheme.shapes.medium).clickable(role = Role.Button) { beforeOpen(); launcher.open(feature.key) }
             .heightIn(min = 56.dp).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MarkTile(feature.mark, 36.dp)
             Column(Modifier.weight(1f)) {
                 Text(feature.title, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                if (showModule) DataCaption(feature.location)
+                if (showModule) DataCaption(location)
             }
         }
         IconButton(onClick = { launcher.toggle(feature.key) }, modifier = Modifier.semantics {
@@ -238,7 +243,9 @@ internal class ModuleLauncher(
             ShadowRow(module.mark, module.title, module.subtitle, open = { navigate(Destination.Module(module)) })
         }
         Column {
-            for (feature in if (expanded) results else results.take(4)) FeatureRow(launcher, feature, showModule = true)
+            for (hit in if (expanded) results else results.take(4)) {
+                FeatureRow(launcher, hit.feature, showModule = true, location = hit.location.label)
+            }
         }
         if (results.size > 4) TextButton(onClick = { expanded = !expanded }) {
             Text(if (expanded) "收起功能" else "查看全部 ${results.size} 个功能")
