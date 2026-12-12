@@ -22,6 +22,32 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class JournalViewModelTest {
+    @Test fun firstReadUsesTheRequestedDayOnlyForTheIntendedOwnerAndKeepsRestoredSelection() {
+        val requested = LocalDate.now().minusDays(15)
+        val restored = requested.plusDays(1)
+        val app = RuntimeEnvironment.getApplication()
+        fun firstRead(owner: ProductSession, restoredDay: LocalDate? = null): List<LocalDate> {
+            val intent = LifeWorkspaceActivity.mealsOn(app, requested, owner)
+            val extras = requireNotNull(intent.extras)
+            val args = SavedStateHandle(extras.keySet().associateWith { extras.getString(it) })
+            if (restoredDay != null) args["life-day"] = restoredDay.toString()
+            val store = DirectCommitStore()
+            val vm = LifeJournalViewModel(app, store, args)
+            try {
+                vm.onForeground()
+                until { !vm.state.value.loading }
+                return store.requestedDays
+            } finally {
+                vm.viewModelScope.cancel()
+            }
+        }
+        val owner = DirectCommitStore().owner
+        assertEquals(listOf(requested, requested), firstRead(owner))
+        assertEquals(listOf(restored, restored), firstRead(owner, restored))
+        assertFalse(requested in firstRead(owner.copy(accountId = "other")))
+        assertFalse(requested in firstRead(owner.copy(subjectId = "other")))
+    }
+
     @Test fun rereadsDateAfterFastCommitAndClearsPreviousOwnerBeforeLoadingNewAccount() {
         val day = LocalDate.parse("2026-01-27")
         val store = DirectCommitStore()
@@ -66,8 +92,13 @@ class JournalViewModelTest {
             check(ownerRead.await(5, TimeUnit.SECONDS))
             return owner
         }
-        override suspend fun meals(session: ProductSession, date: LocalDate) = LifeBrowseSnapshot(emptyList<JournalMeal>())
+        val requestedDays = mutableListOf<LocalDate>()
+        override suspend fun meals(session: ProductSession, date: LocalDate): LifeBrowseSnapshot<List<JournalMeal>> {
+            requestedDays.add(date)
+            return LifeBrowseSnapshot(emptyList())
+        }
         override suspend fun weights(session: ProductSession, date: LocalDate): LifeBrowseSnapshot<WeightHistory> {
+            requestedDays.add(date)
             val points = if (session.accountId == "first" && receipts.value.isNotEmpty())
                 listOf(JournalWeight("sample_01", date, 65.0)) else emptyList()
             return LifeBrowseSnapshot(WeightHistory(points, points, false, 0))

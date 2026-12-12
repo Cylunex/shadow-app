@@ -7,8 +7,17 @@ import java.time.LocalDate
 
 internal data class LifeFeature(val group:String,val title:String,val words:String,val key:String,
     val route:(Context,ProductSession,LocalDate)->Intent) {
-    fun matches(query:String)=query.trim().split(Regex("\\s+")).all { term -> "$group $title $words".contains(term,true) }
+    val searchText = "$group $title $words"
 }
+
+private val termSeparator = Regex("\\s+")
+
+internal fun List<LifeFeature>.matchingLifeFeatures(query: String): List<LifeFeature> {
+    if (query.isBlank()) return this
+    val terms = query.trim().split(termSeparator)
+    return filter { feature -> terms.all { feature.searchText.contains(it, ignoreCase = true) } }
+}
+
 internal fun lifeFeatures(groups:List<PersonalGroup>):List<LifeFeature> = buildList {
     fun addPage(group:String,title:String,words:String,key:String,route:(Context,ProductSession,LocalDate)->Intent){
         add(LifeFeature(group,title,words,key,route))

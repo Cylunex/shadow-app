@@ -60,7 +60,7 @@ internal fun rememberLifeIntentLauncher(vm: BotViewModel, state: ScreenState, di
     val context = LocalContext.current
     return { intent ->
         val bot = state.bot
-        if (bot.connected && !bot.needsLogin && !bot.offline && bot.syncIssue == null && !state.connecting &&
+        if (state.assistantOnline &&
             "lifeSource" in bot.capabilities && bot.projectDirectory?.nativeResources == true &&
             (!state.directGateway || "chat" in bot.capabilities)) {
             intent.putExtra(LifeWorkspaceActivity.GATEWAY_SESSION, vm.activeGatewayId)

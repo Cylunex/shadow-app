@@ -33,7 +33,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.shadow.bot.ApiFailure
 import com.shadow.app.life.*
-import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import java.time.LocalDate
 import java.time.ZoneId
@@ -61,10 +60,11 @@ internal data class OverviewRow(
     val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     var retry by remember { mutableIntStateOf(0) }
     val current = retained ?: remember(query, source) { RecentReading<List<T>>() }
-    var refreshed by remember(current) { mutableIntStateOf(0) }
-    LaunchedEffect(query, source, retry, resumed, revision) {
+    var refreshed by remember(current) { mutableIntStateOf(revision) }
+    LaunchedEffect(current, retry, resumed, revision) {
         if (!resumed) return@LaunchedEffect
-        if (revision != refreshed) {
+        // Retained summaries are invalidated by the view model, even when scrolled off screen.
+        if (retained == null && revision != refreshed) {
             current.invalidate()
             refreshed = revision
         }
@@ -120,7 +120,11 @@ internal data class OverviewRow(
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun LocalLifeOverview(query: String, vm: BotViewModel, state: ScreenState, day: LocalDate = LocalDate.now(), refresh: Boolean = true, revision: Int = 0, searchFilter: LifeBrowseFilter? = null, fallback: @Composable () -> Unit) {
+@Composable internal fun LocalLifeOverview(
+    query: String, vm: BotViewModel, state: ScreenState, ownerResult: OverviewOwner?, retryOwner: () -> Unit,
+    day: LocalDate = LocalDate.now(), revision: Int = 0, searchFilter: LifeBrowseFilter? = null,
+    fallback: @Composable () -> Unit,
+) {
     val context = LocalContext.current
     val app = context.applicationContext as? ShadowApp
     if (app == null) { fallback(); return }
@@ -134,25 +138,12 @@ internal data class OverviewRow(
         }
         launch.value(intent)
     }
-    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-    val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
-    var ownerRevision by remember { mutableIntStateOf(0) }
-    WatchLifeBrowseOwner(app) { ownerRevision++ }
-    var owner by remember(ownerRevision) { mutableStateOf<ProductSession?>(null) }
-    var checked by remember(ownerRevision) { mutableStateOf(false) }
-    var failed by remember(ownerRevision) { mutableStateOf(false) }
-    LaunchedEffect(ownerRevision, resumed, revision) {
-        if (!resumed) return@LaunchedEffect
-        val account = withContext(Dispatchers.IO) { runCatching { app.sessions.active() } }
-        owner = account.getOrNull()
-        failed = account.isFailure
-        checked = true
-    }
-    val current = owner
+    val current = ownerResult?.result?.getOrNull()
     if (current == null) {
-        if (failed) com.shadow.app.life.JournalError("暂时无法读取本机生活账号。") { ownerRevision++ }
-        else if (checked && com.shadow.life.BuildConfig.SHADOW_OIDC_ISSUER.isNotBlank()) Text("连接生活账号后可查看记录。")
-        else if (checked) fallback()
+        if (ownerResult == null) return
+        if (ownerResult.result.isFailure) JournalError("暂时无法读取本机生活账号。", retryOwner)
+        else if (com.shadow.life.BuildConfig.SHADOW_OIDC_ISSUER.isNotBlank()) Text("连接生活账号后可查看记录。")
+        else fallback()
         return
     }
     val identity = libraryOwnerKey(current, current.apiBase) to searchFilter
@@ -164,7 +155,7 @@ internal data class OverviewRow(
         status = {
             if (searchFilter == null && recentDay != day) DataCaption(recentDay.toString())
             LifeOfflineLabel(cachedAt)
-        }, refresh = refresh, revision = revision, empty = {
+        }, refresh = false, revision = revision, empty = {
             Text(emptyLabel)
             if (searchFilter == null && cachedAt == null) {
                 val entries = listOf(
@@ -227,14 +218,15 @@ internal data class OverviewRow(
     }
 }
 
-@Composable internal fun InvestmentOverview(query: String, vm: BotViewModel, refresh: Boolean = true, revision: Int = 0, module: ShadowModule? = null) {
+@Composable internal fun InvestmentOverview(query: String, vm: BotViewModel, revision: Int = 0, module: ShadowModule? = null) {
     val context = LocalContext.current
-    val store = remember(context) { SecureStateStore(context) }
     val identityRevision by FoliantClient.identityChanges.collectAsState()
     val ledgerRevision by FoliantClient.ledgerRevision.collectAsState()
     val source = identityRevision to ledgerRevision
-    SourceRows(query, store to source, "投资", if (query.isEmpty()) "暂无成交记录" else "没有匹配的持仓或成交", retained = if (query.isEmpty() && module == null) vm.directTradeSummary(source) else null,
-        scope = if (query.isEmpty()) vm.viewModelScope else null, refresh = refresh, revision = revision, inset = query.isEmpty(), render = { row: OverviewRow ->
+    val retained = if (query.isEmpty() && module == null) vm.directTradeSummary(source) else null
+    SourceRows(query, source to module, "投资", if (query.isEmpty()) "暂无成交记录" else "没有匹配的持仓或成交",
+        retained = retained, scope = if (retained != null) vm.viewModelScope else null,
+        refresh = false, revision = revision, inset = query.isEmpty(), render = { row: OverviewRow ->
         if (query.isEmpty() && !row.actionOnly) ShadowRow(Mark.Investment, row.title, listOf(row.subtitle, row.fields.first().second)
             .filter(String::isNotBlank).joinToString(" · "),
             row.fields.last().second, open = row.open)
@@ -247,7 +239,9 @@ internal data class OverviewRow(
             vm.navigate(Destination.InvestmentSearch(section, query, scope, origin))
         }
         fun holdings(data: JSONObject, fund: Boolean): List<OverviewRow> {
-            val matches = data.folioRows("holdings").mapNotNull { row ->
+            val holdings = data.optJSONArray("holdings") ?: return emptyList()
+            val matches = (0 until holdings.length()).asSequence().mapNotNull { index ->
+                val row = holdings.optJSONObject(index) ?: return@mapNotNull null
                 val code = row.folioText("code") ?: return@mapNotNull null
                 val name = row.folioText("name") ?: code
                 if (!name.contains(query, true) && !code.contains(query, true)) return@mapNotNull null
@@ -256,7 +250,7 @@ internal data class OverviewRow(
                         "单位成本（元）" to row.folioNumber(if (fund) "cost_nav" else "cost_price").investmentText())) {
                     vm.navigate(Destination.InvestmentHolding(code, scope, Destination.OverviewSearch, fund))
                 }
-            }
+            }.take(4).toList()
             return matches.take(3) + listOfNotNull(if (matches.size > 3)
                 more(if (fund) "查看全部基金持仓结果" else "查看全部股票持仓结果", if (fund) "funds" else "stocks") else null)
         }
@@ -332,8 +326,14 @@ internal data class OverviewRow(
                         }
                         if (narrowed) TextButton(onClick = { period = BrowsePeriod.All; domain = "" }) { Text("重置") }
                     }
-                    if (query.isNotEmpty() || narrowed) LocalLifeOverview(query, vm, state, refresh = false, searchFilter = filter) {
-                        DataCaption("连接生活账号后可搜索")
+                    if (query.isNotEmpty() || narrowed) {
+                        val app = LocalContext.current.applicationContext as? ShadowApp
+                        val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+                        var retry by remember { mutableIntStateOf(0) }
+                        val owner by activeOverviewOwner(app, lifecycle.isAtLeast(Lifecycle.State.RESUMED), retry)
+                        LocalLifeOverview(query, vm, state, owner, { retry++ }, searchFilter = filter) {
+                            DataCaption("连接生活账号后可搜索")
+                        }
                     } else ShadowRow(Mark.Calendar, "记录月历", "按日期浏览，回看往年同日", open = { launcher.open("calendar") })
                 }
             }
@@ -347,18 +347,17 @@ internal data class OverviewRow(
             if (query.isNotEmpty() && !narrowed) {
                 item { LocalLibraryOverview(query, vm) }
                 if (FoliantClient.configured) item { ShadowCard { Text("持仓与成交", style = MaterialTheme.typography.titleLarge)
-                    InvestmentOverview(query, vm, refresh = false) } }
+                    InvestmentOverview(query, vm) } }
                 val bot = state.bot
                 val directory = bot.projectDirectory
                 val gateway = directory?.projects?.firstOrNull { it.id == "foliant" && (it.preview != null || directory.projectActivity) }
-                if (!FoliantClient.configured && gateway != null && bot.connected && !state.connecting && !bot.needsLogin &&
-                    !bot.offline && bot.syncIssue == null) item {
+                if (!FoliantClient.configured && gateway != null && state.assistantOnline) item {
                     ShadowCard {
                         ShadowRow(Mark.Investment, gateway.preview ?: "投资项目", "当前助手连接支持浏览项目记录",
                             open = { vm.navigate(Destination.Project(gateway.id, origin = Destination.OverviewSearch)) })
                     }
                 }
-                if (bot.connected && !bot.needsLogin && !bot.offline && bot.syncIssue == null && !state.connecting && "workBrowse" in bot.capabilities)
+                if (state.assistantOnline && "workBrowse" in bot.capabilities)
                     item { ShadowCard { Text("助手事项", style = MaterialTheme.typography.titleLarge)
                         AssistantOverview(query, vm, bot.roles.filterNot { it.archived }.map { it.id }, state) } }
             }

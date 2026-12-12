@@ -3,11 +3,14 @@ package com.shadow.app.life
 import android.net.Uri
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -21,7 +24,10 @@ internal val bodyMetrics=linkedMapOf(
     "temperature" to "体温","spo2" to "血氧","blood_glucose" to "血糖","lab_value" to "检验指标","fitness_value" to "体能测试")
 private val providerMetrics=mapOf("heart_rate_daily_min" to "全天最低心率","heart_rate_daily_max" to "全天最高心率","skin_temperature" to "皮肤温度",
     "skin_temperature_min" to "最低皮肤温度","skin_temperature_max" to "最高皮肤温度","spo2_min" to "最低血氧","spo2_max" to "最高血氧")
-internal data class InsightPoint(val day:LocalDate,val value:Double,val text:String,val id:String,val source:String,val time:String?=null,val otherId:String?=null)
+internal data class InsightPoint(val day:LocalDate,val value:Double,val text:String,val id:String,val source:String,val time:String?=null,val otherId:String?=null) {
+    val instant = time?.let { runCatching { Instant.parse(it) }.getOrNull() }
+}
+private val measurementOrder = compareBy(InsightPoint::day, InsightPoint::instant)
 internal data class InsightSeries(val key:String,val label:String,val unit:String,val points:List<InsightPoint>)
 internal data class InsightTrend(val series:List<InsightSeries>,val truncated:Boolean)
 internal fun providerMetricKey(key: String, field: String?): String = when {
@@ -34,11 +40,12 @@ internal fun providerMetricKey(key: String, field: String?): String = when {
 }
 internal fun insightTrend(key:String,raw:JSONObject):InsightTrend {
     require(key in bodyMetrics && raw.getString("metric_key")==key)
+    val separateFields = key == "lab_value" || key == "fitness_value"
     val parts=raw.reviewRows("points").groupBy {
         val field=it.reviewText("original_field")
         val variant=providerMetricKey(key, field)
         // Lab and fitness values can describe different analytes or tests even with a matching unit.
-        Triple(variant,if(key in setOf("lab_value","fitness_value")) field ?: it.getString("id") else null,it.getString("unit"))
+        Triple(variant,if(separateFields) field ?: it.getString("id") else null,it.getString("unit"))
     }
     val series=parts.map { (part,rows)->
         val (variant,field,unit)=part
@@ -47,7 +54,7 @@ internal fun insightTrend(key:String,raw:JSONObject):InsightTrend {
             val number=r.getString("value")
             InsightPoint(LocalDate.parse(r.getString("occurred_on")),number.toDouble().also{require(it.isFinite())},number.healthNumberText(key),
                 reviewId(r.getString("id")),r.getString("source_kind"),r.reviewText("occurred_at"))
-        }.sortedBy{it.day}
+        }.sortedWith(measurementOrder)
         InsightSeries(variant,if(field==null || field==points.singleOrNull()?.id) label else "$label · $field",unit,points)
     }
     return InsightTrend(series,raw.getJSONObject("coverage").getBoolean("truncated"))
@@ -56,22 +63,26 @@ internal fun insightTrend(key:String,raw:JSONObject):InsightTrend {
 private val derivedSources=mapOf("fat_mass" to ("weight" to "body_fat"),"lean_mass" to ("weight" to "body_fat"),
     "muscle_rate" to ("muscle_mass" to "weight"),"body_water_rate" to ("body_water" to "weight"))
 internal fun deriveTrend(key:String,left:InsightTrend,right:InsightTrend):InsightTrend {
-    val mass=key in setOf("fat_mass","lean_mass")
+    val mass=key == "fat_mass" || key == "lean_mass"
     val unit=if(mass)"kg" else "%"
     val inputUnit=if(mass)"%" else "kg"
     val leftDays=left.series.filter{it.unit.equals("kg",true)}.flatMap{it.points}.groupBy{it.day}
     val rightDays=right.series.filter{it.unit.equals(inputUnit,true)}.flatMap{it.points}.groupBy{it.day}
     val calculated=leftDays.flatMap { (day,rows)->
         val partners=rightDays[day].orEmpty()
+        if (partners.isEmpty()) return@flatMap emptyList()
+        // A day alone identifies a pair only when both sides have exactly one reading.
+        val single = if (rows.size == 1) partners.singleOrNull() else null
+        val counts = if (single == null) rows.groupingBy { it.instant }.eachCount() else emptyMap()
+        val byTime = if (single == null) partners.groupBy { it.instant } else emptyMap()
         rows.mapNotNull { a->
-            val b=if(a.time!=null)partners.singleOrNull{it.time==a.time} ?: partners.singleOrNull()?.takeIf{rows.size==1}
-                else partners.singleOrNull()?.takeIf{rows.size==1}
+            val b = single ?: a.instant?.takeIf { counts[it] == 1 }?.let { byTime[it]?.singleOrNull() }
             if(b==null || a.value<=0 || b.value<=0 || mass && b.value>100)return@mapNotNull null
             val v=when(key){"fat_mass"->a.value*b.value/100;"lean_mass"->a.value*(1-b.value/100);else->a.value/b.value*100}
             val text=v.toString().healthNumberText()
             InsightPoint(day,v,text,a.id,"同日测量推算",a.time,b.id)
         }
-    }.sortedBy{it.day}
+    }.sortedWith(measurementOrder)
     return InsightTrend(if(calculated.isEmpty())emptyList() else listOf(InsightSeries(key,bodyMetrics.getValue(key),unit,calculated)),left.truncated || right.truncated)
 }
 internal fun asleepMinutes(source:JSONObject):Int?{
@@ -130,7 +141,7 @@ internal suspend fun readInsightWeek(end:LocalDate,read:suspend (String)->JSONOb
 
 internal class LifeInsightStore(private val app:ShadowApp,private val owner:ProductSession) {
     private suspend fun get(path:String)=readLifeApi(app,owner,path){it.readLifeJson()}
-    suspend fun trend(key:String,day:LocalDate,days:Int):InsightTrend {
+    suspend fun trend(key:String,day:LocalDate,days:Int):InsightTrend = withContext(Dispatchers.Default) {
         require(key in bodyMetrics && days in setOf(7,30,90))
         suspend fun trends(keys:List<String>):Map<String,InsightTrend>{
             val range="from=${day.minusDays(days-1L)}&to=$day&limit=1000"
@@ -141,7 +152,7 @@ internal class LifeInsightStore(private val app:ShadowApp,private val owner:Prod
         val pair=derivedSources[key]
         val all=trends(listOfNotNull(key,pair?.first,pair?.second))
         val direct=all.getValue(key)
-        return if(direct.series.isNotEmpty() || pair==null)direct else deriveTrend(key,all.getValue(pair.first),all.getValue(pair.second))
+        if(direct.series.isNotEmpty() || pair==null)direct else deriveTrend(key,all.getValue(pair.first),all.getValue(pair.second))
     }
     suspend fun week(end:LocalDate)=readInsightWeek(end,::get).also{app.checkLifeAccount(owner)}
     suspend fun sleep(day:LocalDate,days:Int)=get("/api/health/sleep-insights?to=$day&days=$days").also{require(it.getString("to")==day.toString())}

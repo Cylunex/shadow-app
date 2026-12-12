@@ -178,10 +178,6 @@ internal fun trainingFact(id: String, response: JSONObject): JSONObject {
     check(response.getString("kind") == "workout_session" && fact.getString("id") == id && fact.optBoolean("effective",true)) { "未找到这次有效训练。" }
     return fact
 }
-internal fun trainingSetText(set: JSONObject): String {
-    val output = if (set.has("reps")) "${set.getInt("reps")} 次" else "${set.getInt("seconds")} 秒"
-    return set.mealText("load_kg")?.let { "$output · 每只 ${it} kg" } ?: output
-}
 
 internal fun trainingWithExtras(base: JSONObject, draft: JSONObject): JSONObject {
     val extras = draft.optJSONArray("extra")?.mealRows().orEmpty()

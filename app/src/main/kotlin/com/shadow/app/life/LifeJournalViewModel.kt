@@ -161,6 +161,19 @@ internal class LifeJournalViewModel internal constructor(
     private fun sameOwner(owner: ProductSession) =
         session?.accountId == owner.accountId && session?.generation == owner.generation && session?.subjectId == owner.subjectId
 
+    // Activity extras are available in SavedStateHandle before the first composition handles the link.
+    private fun initialDay(active: ProductSession?): LocalDate {
+        val current = mutable.value.date
+        if (active == null || saved.contains("life-day")) return current
+        val day = saved.get<String>(LifeWorkspaceActivity.DATE) ?: return current
+        val account = saved.get<String>(LifeWorkspaceActivity.OWNER)
+        val subject = saved.get<String>(LifeWorkspaceActivity.SUBJECT)
+        if (account != null && account != active.accountId || subject != null && subject != active.subjectId) return current
+        val requested = runCatching { LocalDate.parse(day) }.getOrNull() ?: return current
+        saved["life-day"] = requested.toString()
+        return requested
+    }
+
     private fun bind(active: ProductSession?) {
         if (active != null && sameOwner(active) && statusJob?.isActive == true) return
         if (active == null || !sameOwner(active)) {
@@ -169,7 +182,7 @@ internal class LifeJournalViewModel internal constructor(
         }
         session = active
         statusJob?.cancel()
-        mutable.value = LifeJournalState(date = mutable.value.date, accountId = active?.accountId,
+        mutable.value = LifeJournalState(date = initialDay(active), accountId = active?.accountId,
             accountName = active?.displayName, subjectId = active?.subjectId, sessionGeneration = active?.generation)
         if (active == null) return
         statusJob = viewModelScope.launch {

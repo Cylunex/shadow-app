@@ -1,6 +1,5 @@
 package com.shadow.app
 
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -70,7 +69,7 @@ internal class ProjectBrowseMemory {
     val visible = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     val bot = state.bot
     val catalog = bot.projectDirectory.takeUnless { state.connecting || bot.needsLogin }
-    val readable = visible && bot.connected && !bot.offline && bot.syncIssue == null
+    val readable = visible && state.assistantOnline
     val directory = catalog.takeIf { readable }
     val route = state.destination as? Destination.Project
     val picking = state.destination == Destination.ResourcePicker || route?.picking == true
@@ -155,10 +154,13 @@ internal class RecentReading<T> {
         job = scope.launch {
             failure = null
             try {
-                value = read()
+                val result = read()
+                ensureActive()
+                value = result
                 loadedAt = android.os.SystemClock.elapsedRealtime()
             } catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) {
+                ensureActive()
                 if (error is ApiFailure && error.status in setOf(401, 403)) value = null
                 failure = error
             }

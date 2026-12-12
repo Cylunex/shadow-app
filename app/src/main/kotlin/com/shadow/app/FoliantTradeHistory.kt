@@ -10,7 +10,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -50,6 +49,7 @@ internal fun BigDecimal?.investmentText(): String {
 
 private val tradingZone = ZoneId.of("Asia/Shanghai")
 private val timeText = DateTimeFormatter.ofPattern("HH:mm:ss")
+private const val TRADE_SCAN_LIMIT = 6
 
 internal data class TradeTime(val day: String, val time: String) {
     fun overviewTime(today: LocalDate = LocalDate.now(tradingZone), fallback: String = day): String {
@@ -125,28 +125,36 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
     val list = rememberLazyListState()
     var anchor by rememberSaveable(filters) { mutableIntStateOf(-1) }
     var offset by rememberSaveable(filters) { mutableIntStateOf(0) }
-    var depth by rememberSaveable(filters) { mutableIntStateOf(1) }
+    var savedPages by rememberSaveable(filters) { mutableIntStateOf(0) }
     var loaded by remember(filters) { mutableIntStateOf(0) }
-    var rows by remember(filters) { mutableStateOf(emptyList<DatedTrade>()) }
+    val rows = remember(filters) { mutableStateListOf<DatedTrade>() }
+    val ids = remember(filters) { mutableSetOf<Long>() }
     var next by remember(filters) { mutableStateOf<String?>(null) }
     var busy by remember(filters) { mutableStateOf(true) }
     var error by remember(filters) { mutableStateOf<String?>(null) }
-    var retry by remember(filters) { mutableIntStateOf(0) }
+    var request by remember(filters) { mutableIntStateOf(0) }
     var refreshing by remember(filters) { mutableStateOf(false) }
     val seen = remember(filters) { mutableSetOf<String>() }
-    LaunchedEffect(filters, depth, retry) {
+    LaunchedEffect(filters, request) {
         busy = true
         error = null
         try {
-            var found = loaded > 0
-            var scanned = 0
-            val pageBudget = if (serverFilters) maxOf(1, depth - loaded) else 6
-            while (scanned < pageBudget && loaded < depth && (loaded == 0 || next != null)) {
+            // A single local filter request may skip several pages. Restore the actual
+            // cursor depth from cache without lifting the network limit on a cold start.
+            val restoring = loaded < savedPages
+            val target = when {
+                restoring -> savedPages
+                serverFilters -> loaded + 1
+                else -> loaded + TRADE_SCAN_LIMIT
+            }
+            var reads = 0
+            while (loaded < target && (loaded == 0 || next != null)) {
                 val cursor = next
                 val path = filters.path(cursor)
                 val key = query to path
-                val page = pages[key] ?: readLatest(path, query)
-                scanned++
+                val cached = pages[key]
+                if (cached == null && reads >= TRADE_SCAN_LIMIT) break
+                val page = cached ?: readLatest(path, query).also { reads++ }
                 val records = page.getJSONArray("records")
                 val batch = List(records.length()) { index ->
                     val row = records.getJSONObject(index)
@@ -156,35 +164,36 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
                 }
                 val after = if (page.isNull("next_cursor")) null else page.getString("next_cursor")
                 check(after == null || foliantTradeCursor.matches(after) && after != cursor && after !in seen) { "成交分页已变化，请刷新。" }
-                val matches = if (serverFilters) batch else batch.filter { trade ->
-                    (direction == TradeDirection.ALL || direction.label == trade.side) &&
-                        (start == null || trade.date != null && trade.date in start..today)
-                }
                 pages[key] = page
-                if (!found) {
-                    if (matches.isNotEmpty() || after == null) rows = matches.distinctBy(DatedTrade::id)
-                } else rows = (rows + matches).distinctBy(DatedTrade::id)
+                if (loaded == 0) {
+                    rows.clear()
+                    ids.clear()
+                }
+                val additions = batch.filter { trade ->
+                    val matches = serverFilters || (direction == TradeDirection.ALL || direction.label == trade.side) &&
+                        (start == null || trade.date != null && trade.date in start..today)
+                    matches && ids.add(trade.id)
+                }
+                rows.addAll(additions)
                 cursor?.let(seen::add)
                 // The server sorts by actual trade time, newest first.
                 val olderThanPeriod = !serverFilters && start != null && batch.any { it.date != null && it.date < start }
                 next = after.takeUnless { olderThanPeriod }
-                if (serverFilters || matches.isNotEmpty() || next == null) {
-                    if (!found && matches.isEmpty()) rows = emptyList()
-                    found = true
-                    loaded++
+                loaded++
+                if (!restoring || next == null) {
+                    savedPages = loaded
+                    if (additions.isNotEmpty()) break
                 }
-            }
-            if (!serverFilters && scanned == pageBudget && next != null && loaded < depth) {
-                if (!found) rows = emptyList()
-                loaded = depth
             }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
             if (failure is ApiFailure && failure.status in setOf(401, 403)) {
-                rows = emptyList()
+                rows.clear()
+                ids.clear()
                 seen.clear()
                 loaded = 0
+                savedPages = 0
                 next = null
                 pages.clear()
                 deny(failure)
@@ -197,11 +206,12 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
             }
         }
     }
-    val byDay = remember(rows) { rows.groupBy { it.stamp.day } }
+    val byDay = remember(rows.toList()) { rows.groupBy { it.stamp.day } }
+    val lastDay = remember(byDay) { byDay.keys.lastOrNull() }
     val windowWidth = LocalWindowInfo.current.containerSize.width
     val stacked = with(LocalDensity.current) { (windowWidth.toDp() - 32.dp) / fontScale < 280.dp }
     LaunchedEffect(filters, byDay, busy, error) {
-        if (!busy && error == null && anchor >= 0) {
+        if (!busy && error == null && loaded >= savedPages && anchor >= 0) {
             val recordCount = if (daily) byDay[expanded]?.size ?: 0 else rows.size
             val target = anchor.coerceAtMost(recordCount + byDay.size)
             snapshotFlow { list.layoutInfo.totalItemsCount }.first { it > target }
@@ -215,10 +225,10 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
             seen.clear()
             loaded = 0
             next = null
-            depth = 1
+            savedPages = 0
             busy = true
             refreshing = true
-            retry++
+            request++
         }
     }
     val tradeItems: LazyListScope.() -> Unit = {
@@ -233,7 +243,7 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
                 }
                 if (error != null) {
                     Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { busy = true; retry++ }) { Text("重试") }
+                    TextButton(onClick = { busy = true; request++ }) { Text("重试") }
                 }
                 if (busy && loaded == 0 && !refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (!daily && !stacked && rows.isNotEmpty()) TradeTableHeader()
@@ -243,7 +253,7 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
             item(key = "day/$day") {
                 if (daily) {
                     DailyTradeTotals(day, batch, expanded == day, includeNet = direction == TradeDirection.ALL,
-                        canHaveMore = next != null && day == byDay.keys.lastOrNull()) {
+                        canHaveMore = next != null && day == lastDay) {
                         expanded = if (expanded == day) null else day
                     }
                     if (expanded == day && !stacked) TradeTableHeader()
@@ -270,7 +280,7 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
                 busy || error != null -> Unit
                 next != null -> {
                     if (rows.isEmpty()) Text("已读记录中没有匹配的成交。")
-                    OutlinedButton(onClick = { busy = true; depth = loaded + 1 }) { Text("更多成交") }
+                    OutlinedButton(onClick = { busy = true; request++ }) { Text("更多成交") }
                 }
                 rows.isEmpty() -> ShadowEmptyState(Mark.Investment,
                     if (query.isBlank() && start == null && direction == TradeDirection.ALL) "暂无成交记录" else "没有匹配的成交记录")

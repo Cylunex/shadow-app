@@ -35,11 +35,8 @@ import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import java.time.Duration
 import java.time.LocalDate
-import java.time.ZonedDateTime
 
 private val domainLinks = mapOf(
     HomeSection.Money to "browse/Money", HomeSection.Agenda to "finance/Occurrences",
@@ -77,13 +74,7 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
     val app = LocalContext.current.applicationContext as? ShadowApp
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
-    val day by produceState(LocalDate.now(), resumed) {
-        while (resumed) {
-            val now = ZonedDateTime.now()
-            value = now.toLocalDate()
-            delay(Duration.between(now, value.plusDays(1).atStartOfDay(now.zone)).toMillis().coerceAtLeast(1))
-        }
-    }
+    val day by rememberOverviewDay(resumed)
     val layout = moduleLayouts.getValue(module)
     val pages = rememberSaveableStateHolder()
     var active by rememberSaveable(module) { mutableIntStateOf(0) }
@@ -122,7 +113,7 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
     val top = active == 0
     val tab = layout.tabs[active]
     var retry by remember { mutableIntStateOf(0) }
-    val checked by activeOverviewOwner(app, resumed, retry)
+    val checked by activeOverviewOwner(app.takeIf { shown.isNotEmpty() }, resumed, retry)
     val owner = checked?.result?.getOrNull()
     val cards = remember(day, owner, shown, retry) { mutableStateMapOf<HomeSection, HomeCard>() }
     LaunchedEffect(app, owner, resumed, day, retry, active, checked?.revision) {
@@ -143,7 +134,7 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
         if (module == ShadowModule.Library && top && resumed)
             value = withContext(Dispatchers.IO) { runCatching { PersonalLibraryStore(SecureStateStore(context)).notes() } }
     }
-    val connected = state.bot.connected && !state.bot.offline && !state.bot.needsLogin && !state.connecting && state.bot.syncIssue == null
+    val connected = state.assistantOnline
     val roles = if (connected) state.bot.roles.filterNot { it.archived } else emptyList()
     val functions = tab.keys.mapNotNull(launcher.features::get)
     var directoryOpen by rememberSaveable(module) { mutableStateOf(false) }
@@ -237,7 +228,7 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
         if (module == ShadowModule.Investment && (top || active == 3) && FoliantClient.configured) item("trades") {
             ShadowCard {
                 Text("最近成交", style = MaterialTheme.typography.titleMedium)
-                InvestmentOverview("", vm, refresh = false, revision = retry, module = module)
+                InvestmentOverview("", vm, revision = retry, module = module)
             }
         }
         if (app != null && owner != null) {

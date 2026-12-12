@@ -336,8 +336,8 @@ class LifeWorkspaceActivity : ComponentActivity() {
     companion object {
         internal const val PAGE = "com.shadow.app.life.PAGE"
         internal const val DATE = "com.shadow.app.life.DATE"
-        private const val OWNER = "com.shadow.app.life.OWNER"
-        private const val SUBJECT = "com.shadow.app.life.SUBJECT"
+        internal const val OWNER = "com.shadow.app.life.OWNER"
+        internal const val SUBJECT = "com.shadow.app.life.SUBJECT"
         private const val MEAL = "com.shadow.app.life.MEAL"
         private const val EDIT_LAYOUT = "com.shadow.app.life.EDIT_LAYOUT"
         internal const val CALENDAR = "com.shadow.app.life.CALENDAR"

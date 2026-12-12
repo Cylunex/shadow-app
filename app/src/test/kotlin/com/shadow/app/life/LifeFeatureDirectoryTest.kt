@@ -33,7 +33,10 @@ class LifeFeatureDirectoryTest {
             assertEquals(item.title,groups[group].actions[action].title)
             assertEquals(owner.accountId,target.getStringExtra("owner"));assertEquals(owner.generation,target.getLongExtra("generation",-1))
         }
-        assertTrue(index.any{it.key=="finance/Foreign" && it.matches("汇率 分摊")})
+        assertSame(index, index.matchingLifeFeatures("  "))
+        assertTrue(index.matchingLifeFeatures("  汇率  分摊 ").any { it.key == "finance/Foreign" })
+        assertTrue(index.matchingLifeFeatures("账单\tcSv").any { it.key == "import" })
+        assertTrue(index.matchingLifeFeatures("汇率 睡觉").isEmpty())
         val day = LocalDate.parse("2026-01-13")
         val recipes = index.single { it.key == "kitchen/recipes" }.route(app, owner, day)
         assertEquals("recipes", recipes.getStringExtra("tab"))

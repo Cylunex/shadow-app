@@ -47,22 +47,35 @@ internal fun JSONObject.mealFoodForDisplay() = JournalFood(
     mealText("evidence_note")
 )
 
-private fun JournalFood.metric(key: String): BigDecimal? =
-    nutrients.firstOrNull { it.first == nutrientFields[key] }?.second?.toBigDecimalOrNull()
+private fun JournalFood.metric(key: String): String? {
+    val label = nutrientFields[key] ?: return null
+    return nutrients.firstOrNull { it.first == label }?.second
+}
 
-internal fun JournalFood.consumedNutrient(key: String): BigDecimal? {
-    val fraction = if (nutrients.any { it.first == nutrientFields["consumed_fraction"] })
-        metric("consumed_fraction")?.takeIf { it >= BigDecimal.ZERO && it <= BigDecimal.ONE } ?: return null
-    else BigDecimal.ONE
-    return metric(key)?.takeIf { it.signum() >= 0 }?.multiply(fraction)
+internal data class NutrientTotal(val amount: BigDecimal, val known: Int, val estimated: Int)
+
+internal fun consumedTotal(foods: List<JournalFood>, key: String): NutrientTotal? {
+    var total = BigDecimal.ZERO
+    var known = 0
+    var estimated = 0
+    for (food in foods) {
+        val amount = food.metric(key)?.toBigDecimalOrNull()?.takeIf { it.signum() >= 0 } ?: continue
+        val fraction = food.metric("consumed_fraction")
+        if (fraction == null) total += amount
+        else {
+            val share = fraction.toBigDecimalOrNull()?.takeIf { it >= BigDecimal.ZERO && it <= BigDecimal.ONE } ?: continue
+            total += amount * share
+        }
+        known++
+        if (food.estimated) estimated++
+    }
+    return if (known == 0) null else NutrientTotal(total, known, estimated)
 }
 
 internal fun mealEnergy(foods: List<JournalFood>): Pair<String,String>? {
-    val known = foods.mapNotNull { it.consumedNutrient("energy_kcal") }
-    if (known.isEmpty()) return null
-    val amount = known.fold(BigDecimal.ZERO, BigDecimal::add).setScale(0, java.math.RoundingMode.HALF_UP).toPlainString()
-    val estimated = foods.count { it.estimated && it.consumedNutrient("energy_kcal") != null }
-    return "$amount 千卡" to listOfNotNull("按食用比例 · ${known.size}/${foods.size} 项有能量记录",
+    val (total, known, estimated) = consumedTotal(foods, "energy_kcal") ?: return null
+    val amount = total.setScale(0, java.math.RoundingMode.HALF_UP).toPlainString()
+    return "$amount 千卡" to listOfNotNull("按食用比例 · $known/${foods.size} 项有能量记录",
         "其中 $estimated 项估算".takeIf { estimated > 0 }).joinToString(" · ")
 }
 
@@ -84,7 +97,7 @@ internal fun MealSnapshot.recordedTime(viewerZone: ZoneId = ZoneId.systemDefault
                 SelectionContainer(Modifier.weight(1f)) { Text(food.name, style = MaterialTheme.typography.titleMedium) }
                 if (portion.isNotBlank()) Text(portion, Modifier.widthIn(max = 112.dp), style = MaterialTheme.typography.titleMedium)
             }
-            val portionFraction = food.metric("consumed_fraction")
+            val portionFraction = food.metric("consumed_fraction")?.toBigDecimalOrNull()
             portionFraction?.let { fraction ->
                 Text("食用 ${fraction.movePointRight(2).stripTrailingZeros().toPlainString()}%",style = MaterialTheme.typography.labelLarge)
                 ValueBar(valueFraction(fraction,BigDecimal.ONE), Mark.Meal)

@@ -105,6 +105,20 @@ class LifeInsightAxesTest {
         ui.onAllNodes(hasText("0")).assertCountEquals(0)
     }
 
+    @Test fun selectingBetweenSameDayMeasurementsKeepsClosestSourceAtBothEdgesAndInside() {
+        ui.setContent {
+            MaterialTheme {
+                Box(Modifier.width(300.dp)) {
+                    InsightChart(listOf(day to 10.0, day to 20.0, day to 30.0))
+                }
+            }
+        }
+        for ((fraction, value) in listOf(.01f to 10, .41f to 20, .99f to 30)) {
+            plot(3).performTouchInput { click(percentOffset(fraction, .5f)) }
+            ui.onNodeWithText("11月30日 · $value").assertIsDisplayed()
+        }
+    }
+
     @Test fun lowPointUsesMatchingLegendAndAnnouncesItsAssessmentOnSelection() {
         ui.setContent { MaterialTheme(colorScheme = lightColorScheme(primary = ink)) {
             Column(Modifier.width(300.dp)) {

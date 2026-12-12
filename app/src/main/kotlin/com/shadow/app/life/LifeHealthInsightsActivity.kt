@@ -212,10 +212,8 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
     settings: HomeHealthSettings? = null, metric: String = "",
     inspectedActions: (@Composable (sourceIndex: Int) -> Unit)? = null) {
     if (values.isEmpty()) return
-    val first = dateRange?.start ?: values.minOf { it.first }
-    val last = dateRange?.endInclusive ?: values.maxOf { it.first }
-    val low = values.minOf { it.second }
-    val high = values.maxOf { it.second }
+    val low = remember(values) { values.minOf { it.second } }
+    val high = remember(values) { values.maxOf { it.second } }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val surface = MaterialTheme.colorScheme.surface
     val rule = MaterialTheme.colorScheme.outlineVariant
@@ -223,6 +221,8 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
     // Keep the source index, including for two identical readings on the same date.
     val sourceIndices = remember(values) { values.indices.sortedBy { values[it].first } }
     val observed = remember(values) { sourceIndices.map { values[it] } }
+    val first = dateRange?.start ?: observed.first().first
+    val last = dateRange?.endInclusive ?: observed.last().first
     val limits = remember(metric, settings, valueUnit, low, high) {
         settings?.scale(metric)?.chartBoundaries(valueUnit, low, high).orEmpty()
     }
@@ -233,23 +233,23 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
     }
     val dark = shadowDark
     val colors = remember(statuses, dark, ink) { statuses.map { it?.tone?.inkFor(dark) ?: ink } }
-    val groups = remember(observed) { observed.groupBy { it.first } }
-    val hasRepeatedDays = !daily && groups.values.any { it.size > 1 }
-    val positions = remember(observed, first, last, hasRepeatedDays) {
+    val positions = remember(observed, first, last, daily) {
+        val counts = if (daily) emptyMap() else observed.groupingBy { it.first }.eachCount()
+        val hasRepeatedDays = !daily && counts.size < observed.size
         val span = last.toEpochDay() - first.toEpochDay()
-        val indices = mutableMapOf<LocalDate, Int>()
-        observed.map { (day, _) ->
+        var position = 0
+        FloatArray(observed.size) { index ->
+            val day = observed[index].first
             val elapsed = day.toEpochDay() - first.toEpochDay()
             if (hasRepeatedDays) {
-                val position = indices.getOrDefault(day, 0)
-                indices[day] = position + 1
-                ((elapsed + (position + .5) / groups.getValue(day).size) / (span + 1)).toFloat()
+                position = if (index > 0 && observed[index - 1].first == day) position + 1 else 0
+                ((elapsed + (position + .5) / counts.getValue(day)) / (span + 1)).toFloat()
             } else if (span == 0L) .5f else elapsed.toFloat() / span
         }
     }
     var inspected by remember(values, selected, metric, valueUnit) { mutableStateOf<Int?>(null) }
     val focused = inspected
-    val activeIndex = focused ?: observed.indexOfLast { it.first == selected }
+    val activeIndex = focused ?: if (selected == null) -1 else observed.indexOfLast { it.first == selected }
     val inspectedPoint = observed.getOrNull(activeIndex)?.takeIf { focused != null || statuses[activeIndex] != null }
     fun number(value: Double) = if (metric.isEmpty()) insightNumber(value)
         else value.toString().healthNumberText(metric, settings, valueUnit)
@@ -265,7 +265,15 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
     }
     fun nearest(x: Float, width: Int): Int {
         val fraction = (x / width.coerceAtLeast(1)).coerceIn(0f, 1f)
-        return positions.indices.minBy { kotlin.math.abs(positions[it] - fraction) }
+        val match = positions.binarySearch(fraction)
+        if (match >= 0) return match
+        val next = -match - 1
+        return when {
+            next == 0 -> 0
+            next == positions.size -> positions.lastIndex
+            fraction - positions[next - 1] <= positions[next] - fraction -> next - 1
+            else -> next
+        }
     }
     val input = Modifier.pointerInput(values, first, last, haptics, selected, metric, valueUnit, daily) {
         detectTapGestures { position ->
@@ -313,18 +321,22 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
                             strokeWidth = 1.dp.toPx(), pathEffect = dashes)
                     }
                 }
-                val pts = observed.mapIndexed { index, (_, value) -> Offset(positions[index] * size.width, y(value)) }
+                fun point(index: Int) = Offset(positions[index] * size.width, y(observed[index].second))
                 if (focused != null) {
-                    val x = pts[focused].x
+                    val x = positions[focused] * size.width
                     drawLine(rule, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
                 }
-                pts.zipWithNext().forEachIndexed { index, (a, b) ->
-                    if (!daily || observed[index].first.plusDays(1) == observed[index + 1].first) {
-                        val line = if (colors[index] == colors[index + 1]) colors[index] else muted
+                var a = point(0)
+                for (index in 1 until observed.size) {
+                    val b = point(index)
+                    if (!daily || observed[index].first.toEpochDay() - observed[index - 1].first.toEpochDay() == 1L) {
+                        val line = if (colors[index - 1] == colors[index]) colors[index] else muted
                         drawLine(line, a, b, 2.dp.toPx())
                     }
+                    a = b
                 }
-                pts.forEachIndexed { i, point ->
+                for (i in observed.indices) {
+                    val point = point(i)
                     val active = i == activeIndex
                     drawCircle(colors[i],if (active) 4.5.dp.toPx() else if (statuses[i] != null) 3.5.dp.toPx() else 2.5.dp.toPx(),point)
                     if (active) drawCircle(surface,2.dp.toPx(),point)

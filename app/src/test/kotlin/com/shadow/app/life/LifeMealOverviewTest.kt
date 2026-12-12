@@ -55,6 +55,17 @@ class LifeMealOverviewTest {
         assertNull(mealEnergy(listOf(food("无效", "energy_kcal" to "100", "consumed_fraction" to "bad"))))
     }
 
+    @Test fun energyCountsOnlyValidEstimatesAndRoundsOnceAfterSumming() {
+        val servings = listOf(
+            food("半份", "energy_kcal" to "11", "consumed_fraction" to "0.5").copy(estimated = true),
+            food("全份", "energy_kcal" to "5.5"),
+            food("零份", "energy_kcal" to "4", "consumed_fraction" to "0"),
+            food("比例错误", "energy_kcal" to "30", "consumed_fraction" to "2").copy(estimated = true),
+            food("未知").copy(estimated = true)
+        )
+        assertEquals("11 千卡" to "按食用比例 · 3/5 项有能量记录 · 其中 1 项估算", mealEnergy(servings))
+    }
+
     private val recorded = mutableListOf<String>()
     private val opened = mutableListOf<String>()
     private val current = mutableStateOf(meals)

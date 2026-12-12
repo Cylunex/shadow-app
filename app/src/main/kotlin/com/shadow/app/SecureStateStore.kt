@@ -18,6 +18,13 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+// Existing session, private data and legacy draft files all start with a 12-byte IV.
+internal fun decryptStoredBytes(bytes: ByteArray, key: SecretKey): ByteArray {
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))
+    return cipher.doFinal(bytes, 12, bytes.size - 12)
+}
+
 /** One encrypted, atomic file; no plaintext cookies, message cache or backup copy. */
 class SecureStateStore(context: Context) : StateStore {
     private val app = context.applicationContext
@@ -37,9 +44,7 @@ class SecureStateStore(context: Context) : StateStore {
         if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return SavedState()
         val bytes = file.readFully()
         require(bytes.size > 28) { "本地会话文件损坏，请保留原文件后恢复。" }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
-        return StateCodec.decode(String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8))
+        return StateCodec.decode(String(decryptStoredBytes(bytes, key()), Charsets.UTF_8))
     }
     override fun write(state: SavedState) = synchronized(sessionLock) {
         writeEncrypted(file, StateCodec.encode(state).toByteArray(Charsets.UTF_8))
@@ -61,9 +66,17 @@ class SecureStateStore(context: Context) : StateStore {
     private fun writeEncrypted(target: AtomicFile, plaintext: ByteArray, keyAlias: String = alias) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key(keyAlias))
-        val bytes = cipher.iv + cipher.doFinal(plaintext)
+        val iv = cipher.iv
+        val bytes = cipher.doFinal(plaintext)
         val stream = target.startWrite()
-        try { stream.write(bytes); target.finishWrite(stream) } catch (error: Exception) { target.failWrite(stream); throw error }
+        try {
+            stream.write(iv)
+            stream.write(bytes)
+            target.finishWrite(stream)
+        } catch (error: Exception) {
+            target.failWrite(stream)
+            throw error
+        }
     }
     fun readPrivate(name: String): String? = synchronized(sessionLock) {
         val keyAlias = privateKeyAlias(name)
@@ -71,9 +84,7 @@ class SecureStateStore(context: Context) : StateStore {
         if (!target.baseFile.exists() && !File(target.baseFile.path + ".bak").exists()) return null
         val bytes = target.readFully()
         require(bytes.size >= 28) { "本地文件损坏。" }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(keyAlias), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
-        return String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
+        return String(decryptStoredBytes(bytes, key(keyAlias)), Charsets.UTF_8)
     }
     fun writePrivate(name: String, text: String) = synchronized(sessionLock) {
         val keyAlias = privateKeyAlias(name)
@@ -153,17 +164,10 @@ class SecureStateStore(context: Context) : StateStore {
         if (file.exists()) encryptedStream(file).openFileInput() else readDraftFile(id).inputStream()
     }
 
-    @Synchronized fun saveDraftFile(id: String, bytes: ByteArray) {
-        require(bytes.size in 1..20 * 1024 * 1024)
-        draftsDirectory.mkdirs()
-        writeEncrypted(draftFile(id), bytes)
-    }
-    @Synchronized fun readDraftFile(id: String): ByteArray {
+    @Synchronized private fun readDraftFile(id: String): ByteArray {
         val bytes = draftFile(id).readFully()
         require(bytes.size in 29..20 * 1024 * 1024 + 28)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
-        return cipher.doFinal(bytes.copyOfRange(12, bytes.size))
+        return decryptStoredBytes(bytes, key())
     }
     @Synchronized fun removeDraftFile(id: String) { draftFile(id).delete(); streamFile(id).delete() }
     @Synchronized fun pruneDraftFiles() {

@@ -6,6 +6,12 @@ import com.shadow.app.life.HealthStatus
 import com.shadow.app.life.HomeCard
 import com.shadow.app.life.HomeSection
 import com.shadow.app.life.homeTodayCards
+import com.shadow.bot.BotState
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -18,6 +24,37 @@ import java.time.ZoneId
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class OverviewCardsTest {
+    @Test fun assistantRequiresALiveConnectionWithoutSyncErrors() {
+        val bot = BotState(connected = true)
+        assertTrue(ScreenState(bot).assistantOnline)
+        assertFalse(ScreenState(bot, connecting = true).assistantOnline)
+        assertFalse(ScreenState().assistantOnline)
+        assertFalse(ScreenState(bot.copy(needsLogin = true)).assistantOnline)
+        assertFalse(ScreenState(bot.copy(offline = true)).assistantOnline)
+        assertFalse(ScreenState(bot.copy(syncIssue = "暂不可用")).assistantOnline)
+    }
+
+    @Test fun cancelledSummaryCannotOverwriteNewerDataOrErrors() = runBlocking {
+        for (lateFailure in listOf(false, true)) {
+            val summary = RecentReading<String>()
+            val pending = CompletableDeferred<Unit>()
+            summary.load(this) {
+                withContext(NonCancellable) { pending.await() }
+                if (lateFailure) error("old failure")
+                "old"
+            }
+            yield()
+            summary.invalidate()
+            summary.load(this) { "current" }
+            yield()
+            assertEquals("current", summary.value)
+            pending.complete(Unit)
+            yield()
+            assertEquals("current", summary.value)
+            assertNull(summary.failure)
+        }
+    }
+
     @Test fun migrationPreservesTheOrderOfExistingCardsWhileOptingInToTheScale() {
         assertEquals(listOf(Scale, Steps, Spending, Portfolio), indicatorOrder(null))
         val old = "Workload,Portfolio,Steps,Steps"

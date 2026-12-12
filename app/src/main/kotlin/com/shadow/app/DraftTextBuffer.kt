@@ -1,6 +1,5 @@
 package com.shadow.app
 
-import com.shadow.bot.SavedState
 import com.shadow.bot.Session
 import com.shadow.bot.StateStore
 import com.shadow.bot.sameConnection

@@ -83,12 +83,17 @@ internal data class FeatureLocation(val module: ShadowModule, val tab: String) {
     val label = if (tab == module.title) tab else "${module.title} · $tab"
 }
 
+private val locationsByKey = buildMap<String, MutableList<FeatureLocation>> {
+    for ((module, layout) in moduleLayouts) for (tab in layout.tabs) {
+        val location = FeatureLocation(module, tab.title)
+        for (key in tab.keys) getOrPut(key) { mutableListOf() }.add(location)
+    }
+}
+
 internal data class ModuleFeature(
     val key: String, val title: String, val mark: Mark, val words: String = "", val life: LifeFeature? = null,
 ) {
-    val locations = moduleLayouts.flatMap { (module, layout) ->
-        layout.tabs.filter { key in it.keys }.map { tab -> FeatureLocation(module, tab.title) }
-    }
+    val locations: List<FeatureLocation> = locationsByKey[key].orEmpty()
     val location get() = locations.first().label
     val shortTitle get() = when (key) {
         "finance/Foreign" -> "外币分摊"
@@ -100,6 +105,31 @@ internal data class ModuleFeature(
         "work" -> "助手事项"
         "capture/recordings" -> "查看录音"
         else -> title
+    }
+
+    private val names = listOfNotNull(title, shortTitle, life?.title).distinct()
+    private val keywords by lazy {
+        listOfNotNull(words, life?.group, life?.words)
+            .flatMap { it.split(' ') }.filter(String::isNotBlank).distinct()
+    }
+
+    private fun rank(term: String, path: FeatureLocation): Int? = when {
+        term.isEmpty() -> null
+        names.any { it.equals(term, true) } -> 0
+        keywords.any { it.equals(term, true) } -> 1
+        names.any { it.contains(term, true) } -> 2
+        term == path.module.title || term == path.tab -> 3
+        keywords.any { it.contains(term, true) } || path.label.contains(term) -> 4
+        else -> null
+    }
+
+    fun pathScore(term: String, path: FeatureLocation): Int? {
+        // Try an intact name such as 投资组合 before stripping the module and tab in 投资研究选股.
+        rank(term, path)?.let { return it }
+        val rest = term.removePrefix(path.module.title)
+        if (rest != term) rank(rest, path)?.let { return it + 1 }
+        val leaf = rest.removePrefix(path.tab)
+        return if (leaf != rest) rank(leaf, path)?.plus(1) else null
     }
 }
 
@@ -226,31 +256,14 @@ internal fun Collection<ModuleFeature>.directoryMatches(
         }
     }
     return mapNotNull { feature ->
-        val names = listOfNotNull(feature.title, feature.shortTitle, feature.life?.title)
-        val words = listOfNotNull(feature.words, feature.life?.group, feature.life?.words)
-            .flatMap { it.split(' ') }.filter(String::isNotBlank)
-        feature.locations.mapNotNull path@{ path ->
-            if (!path.matches(module, tab)) return@path null
-            fun rank(term: String): Int? = when {
-                term.isEmpty() -> null
-                names.any { it.equals(term, true) } -> 0
-                words.any { it.equals(term, true) } -> 1
-                names.any { it.contains(term, true) } -> 2
-                term == path.module.title || term == path.tab -> 3
-                words.any { it.contains(term, true) } || path.label.contains(term) -> 4
-                else -> null
-            }
+        var best: FeatureHit? = null
+        paths@ for (path in feature.locations) {
+            if (!path.matches(module, tab)) continue
             var score = 0
-            for (term in parts) {
-                // “投资 · 研究 · 选股” and “投资研究选股” both work. Prefer an intact title like “投资组合”.
-                val rest = term.removePrefix(path.module.title)
-                val leaf = rest.removePrefix(path.tab)
-                val scoped = if (term != rest) rank(rest) else null
-                val nested = if (rest != leaf) rank(leaf) else null
-                score += rank(term) ?: (scoped ?: nested)?.plus(1) ?: return@path null
-            }
-            FeatureHit(feature, path, score)
-        }.minByOrNull { it.score }
+            for (term in parts) score += feature.pathScore(term, path) ?: continue@paths
+            if (best == null || score < best.score) best = FeatureHit(feature, path, score)
+        }
+        best
     }.sortedBy { it.score }
 }
 

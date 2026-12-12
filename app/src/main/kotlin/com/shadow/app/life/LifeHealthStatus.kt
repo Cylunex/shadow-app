@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -68,7 +69,7 @@ internal fun energyStatus(status: String): HealthStatus? = when (status) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun HealthStatusLegend(statuses: List<HealthStatus?>) {
-    val visible = statuses.filterNotNull().distinct().sorted()
+    val visible = remember(statuses) { statuses.filterNotNull().distinct().sorted() }
     if (visible.isNotEmpty()) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             visible.forEach { HealthStatusTag(it) }

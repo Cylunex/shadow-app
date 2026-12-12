@@ -60,6 +60,36 @@ class LifeHealthInsightsTest {
         assertTrue(deriveTrend("lean_mass",weight,trend("body_fat",row(2,"20","%"),row(3,"21","%"))).series.isEmpty())
         assertTrue(deriveTrend("fat_mass",trend("weight",row(4,"160","lb")),body).series.isEmpty())
     }
+    @Test fun latestReadingUsesMeasurementTimeAcrossOffsetsAndKeepsTiesStable() {
+        val readings = trend("weight",
+            row(1, "72", "kg").put("occurred_at", "2026-11-30T10:00:00Z"),
+            row(2, "71", "kg").put("occurred_at", "2026-11-30T12:00:00+08:00"),
+            row(3, "70", "kg").put("occurred_at", "2026-11-30T04:00:00Z"),
+            row(4, "69", "kg")
+        ).series.single().points
+        assertEquals(listOf(69.0, 71.0, 70.0, 72.0), readings.map { it.value })
+    }
+    @Test fun derivedMeasurementsRequireUniquePairsOnBothSidesOfARepeatedDay() {
+        val first = "2026-11-30T04:00:00Z"
+        val second = "2026-11-30T10:00:00Z"
+        val third = "2026-11-30T12:00:00Z"
+        val weights = trend("weight",
+            row(1, "70", "kg").put("occurred_at", first),
+            row(2, "71", "kg").put("occurred_at", first),
+            row(3, "72", "kg").put("occurred_at", second),
+            row(4, "75", "kg").put("occurred_at", third),
+            row(5, "80", "kg"))
+        val fractions = trend("body_fat",
+            row(6, "20", "%").put("occurred_at", first),
+            row(7, "20", "%").put("occurred_at", second),
+            row(8, "21", "%").put("occurred_at", second),
+            row(9, "20", "%").put("occurred_at", "2026-11-30T20:00:00+08:00"),
+            row(10, "30", "%"))
+        val point = deriveTrend("fat_mass", weights, fractions).series.single().points.single()
+        assertEquals("sample_test_4", point.id)
+        assertEquals("sample_test_9", point.otherId)
+        assertEquals("15", point.text)
+    }
     @Test fun measurementLabelsRoundWithoutChangingTrendValuesOrSmallReadings() {
         val weight = trend("weight", row(1, "68.399989", "kg")).series.single().points.single()
         assertEquals("68.4", weight.text)

@@ -74,7 +74,7 @@ internal class ModuleLauncher(
     val scope = rememberCoroutineScope()
     val launch = rememberLifeIntentLauncher(vm, state)
     val bot = state.bot
-    val connected = bot.connected && !state.connecting && !bot.needsLogin && !bot.offline && bot.syncIssue == null
+    val connected = state.assistantOnline
     val directory = bot.projectDirectory?.takeIf { connected }
     val projects = directory?.projects.orEmpty().filter {
         it.id in activeMobileProjects && (it.preview != null || directory?.nativeResources == true && it.weightTrend || directory?.projectActivity == true)

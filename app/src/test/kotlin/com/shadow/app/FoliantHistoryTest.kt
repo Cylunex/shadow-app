@@ -238,6 +238,54 @@ class FoliantHistoryTest {
         ui.onNodeWithText("示例股票 10").assertDoesNotExist()
     }
 
+    @Test fun sparseLocalFilterRestoresBeyondSixPagesAndBoundsUncachedReads() {
+        val pages = mutableMapOf<Pair<String, String>, JSONObject>()
+        var selected by mutableStateOf<Long?>(null)
+        var reads = 0
+        val read: FoliantRead = { path, _ ->
+            reads++
+            val index = path.substringAfterLast('.', "0").toInt()
+            val row = trade(20 - index)
+            if (index == 6) row.put("trade_type", "卖出")
+            JSONObject().put("records", JSONArray().put(row))
+                .put("next_cursor", if (index < 6) "v1.123.${index + 1}" else JSONObject.NULL)
+        }
+        ui.setContent { BotTheme {
+            val holder = rememberSaveableStateHolder()
+            if (selected == null) holder.SaveableStateProvider("trades") {
+                FoliantTradesBrowser("000001", read, { selected = it }, { fail(it.message) }, pages)
+            }
+        } }
+        ui.onNodeWithText("全部方向").performClick()
+        ui.onNode(hasText("卖出") and hasAnyAncestor(isPopup())).performClick()
+        ui.onNodeWithText("更多成交").performScrollTo().performClick()
+        ui.onNodeWithText("示例股票 14").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(14L, selected); selected = null }
+        ui.onNodeWithText("示例股票 14").assertIsDisplayed().performClick()
+        ui.runOnIdle {
+            assertEquals(7, reads)
+            pages.clear()
+            selected = null
+        }
+        ui.onNodeWithText("更多成交").performScrollTo().performClick()
+        ui.onNodeWithText("示例股票 14").assertExists()
+        assertEquals(14, reads)
+    }
+
+    @Test fun repeatedTradeIdsDoNotDoubleCountOrStopTheLocalScan() {
+        ui.setContent { BotTheme {
+            FoliantTradesBrowser("", { path, _ ->
+                val index = path.substringAfterLast('.', "0").toInt()
+                val row = trade(if (index < 2) 21 else 20)
+                JSONObject().put("records", JSONArray().put(row).put(row))
+                    .put("next_cursor", if (index < 2) "v1.123.${index + 1}" else JSONObject.NULL)
+            }, {}, { fail(it.message) })
+        } }
+        ui.onNodeWithText("更多成交").performScrollTo().performClick()
+        ui.onNodeWithText("买入 2 笔 · 1,625.3 元").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("更多成交").assertDoesNotExist()
+    }
+
     @Test fun valueHistoryUsesSnapshotDatesAndSeparatesCostProfitFromChangesInMarketValue() {
         fun point(day: String, value: String, cost: String?, change: Int) = JSONObject()
             .put("snap_date", day).put("total_mv", value).put("total_cost", cost ?: JSONObject.NULL)

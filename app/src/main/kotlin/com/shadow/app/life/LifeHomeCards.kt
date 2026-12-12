@@ -227,13 +227,15 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
                 page.lines
             })
         }
-        this.publish(cards.toMap())
-        if(expanded.any{it in setOf(HomeSection.Money,HomeSection.Library)}){
+        val details = listOf(HomeSection.Money to "money", HomeSection.Library to "library")
+            .filter { (section, _) -> section in shown && section in expanded && cards.getValue(section).authorized }
+        if (details.isNotEmpty()) {
+            this.publish(cards.toMap())
             try {
                 val days=readDaySlice(read(dayPath(day,zone,null).replace("view=events","view=facts")),day,zone)
-                for((section,domain) in listOf(HomeSection.Money to "money",HomeSection.Library to "library")){
+                for ((section, domain) in details) {
+                    if (domain !in days.domains) continue
                     val card=cards.getValue(section)
-                    if(section !in expanded || !card.authorized || domain !in days.domains)continue
                     val entries=days.items.mapNotNull{row->
                         val target=row.detail ?: row.libraryId?.let{DayRecordTarget("library","library_item",it,null)}
                         target?.takeIf{it.domain==domain}?.let{HomeLine(listOfNotNull(row.title,row.amount).joinToString(" · "),it)}
@@ -241,8 +243,9 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
                     cards[section]=card.copy(lines=card.lines+entries)
                 }
             }catch(c:CancellationException){throw c}catch(e:Exception){
-                for(section in listOf(HomeSection.Money,HomeSection.Library).filter(expanded::contains)){
-                    val card=cards.getValue(section);if(card.authorized)cards[section]=card.copy(lines=card.lines+HomeLine("原记录暂未能读取。"))
+                for ((section, _) in details) {
+                    val card = cards.getValue(section)
+                    cards[section] = card.copy(lines = card.lines + HomeLine("原记录暂未能读取。"))
                 }
             }
         }
@@ -255,15 +258,18 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
         val current=daily(day)
         val settings=withContext(Dispatchers.IO){HomeHealthPreferences(app,owner).read()}
         val base=current?.let{homeHealthCards(it,day,settings)} ?: health.associateWith{HomeCard("当天尚无健康汇总。")}
-        this.publish(base)
-        val historySections=setOf(HomeSection.Health,HomeSection.Sleep,HomeSection.Activity).intersect(expanded)
+        val historySections = setOf(HomeSection.Health, HomeSection.Sleep, HomeSection.Activity).filter { section ->
+            val metric = if (section == HomeSection.Sleep) "sleep_minutes" else "steps"
+            section in shown && section in expanded && metric !in settings.hidden
+        }
         if(historySections.isEmpty())base else {
+            this.publish(base)
             val known=InsightDay(day,current?.getJSONObject("result"))
             val days=try{readInsightWeek(day,::read,known)}
             catch(c:CancellationException){throw c}
             catch(_:Exception){(6L downTo 0L).map{if(it==0L)known else InsightDay(day.minusDays(it),null,"读取失败")}}
             base.mapValues{(section,card)->
-                if(section !in historySections || (if(section==HomeSection.Sleep)"sleep_minutes" else "steps") in settings.hidden)card else {
+                if(section !in historySections)card else {
                     val sleep=section==HomeSection.Sleep
                     val points=days.map{(date,result,failure)->
                         val v=if(sleep)result?.optJSONObject("sleep")?.mealText("total_day_minutes") else result?.optJSONObject("activity")?.mealText("steps")

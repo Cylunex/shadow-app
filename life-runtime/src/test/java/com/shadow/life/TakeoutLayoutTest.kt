@@ -16,6 +16,14 @@ class TakeoutLayoutTest {
   assertFalse(takeoutViewportUnchanged(old,next.map{if(it.y>200)it.copy(text="其他内容${it.y}")else it},1400))
   assertFalse(takeoutViewportUnchanged(old.take(2),next.take(2),1400))
  }
+ @Test fun stationaryBodyCountsDistinctNormalizedAnchorsAndChecksAllCopies(){
+  val old=listOf(b(300,"合成 商品甲"),b(460,"合成商品甲"),b(600,"合成商品乙"),b(800,"合成商品丙"),b(950,"原页面文字"))
+  val next=listOf(b(472,"合成商品甲",220),b(600,"合成商品乙"),b(800,"合成商品丙"),b(900,"新页面文字"))
+  assertTrue(takeoutViewportUnchanged(old,next,1400))
+  assertFalse(takeoutViewportUnchanged(old,next+b(960,"另一行文字"),1400))
+  assertFalse(takeoutViewportUnchanged(old,next.drop(1),1400))
+  assertFalse(takeoutViewportUnchanged(old.take(3),old.take(3),1400))
+ }
  @Test fun finalShortScrollAlignsWithoutUsingFixedHeader(){
   val old=listOf(b(60,"订单详情"),b(700,"合成商品甲"),b(850,"合成商品乙"),b(1000,"价格明细"))
   val next=listOf(old.first())+old.drop(1).map{it.copy(y=it.y-80)}
@@ -33,6 +41,31 @@ class TakeoutLayoutTest {
   assertNull(takeoutScrollOffset(listOf(b(700,"唯一商品")),listOf(b(300,"唯一商品")),1400))
   assertNull(takeoutScrollOffset(listOf(b(700,"旧订单甲"),b(800,"旧订单乙")),listOf(b(300,"新订单甲"),b(400,"新订单乙")),1400))
  }
+ @Test fun tiedScrollGroupsUseFirstObservedShiftAndUpperMedian(){
+  val old=listOf(b(850,"合成商品甲"),b(820,"合成商品乙"),b(640,"合成商品丙"),b(710,"合成商品丁"))
+  val shifts=listOf(400,412,100,112)
+  val next=old.mapIndexed{i,box->box.copy(y=box.y-shifts[i])}
+  assertEquals(412,takeoutScrollOffset(old,next,1400))
+  assertEquals(112,takeoutScrollOffset(old.reversed(),next,1400))
+ }
+ @Test fun repeatedProductVotesKeepTheirWeightButNeedAnIndependentLabel(){
+  val repeated=List(120){b(800,"重复商品")}
+  val next=listOf(b(500,"重复商品"),b(495,"重复商品"),b(490,"重复商品"))
+  assertNull(takeoutScrollOffset(repeated,next,1400))
+  assertEquals(305,takeoutScrollOffset(repeated+b(900,"合成商品乙"),next+b(590,"合成商品乙"),1400))
+  val copies=List(120){b(500,"重复商品")}
+  assertEquals(300,takeoutScrollOffset(repeated+b(900,"合成商品乙"),copies+b(588,"合成商品乙"),1400))
+  assertNull(takeoutScrollOffset(repeated+b(900,"合成商品乙"),copies+b(587,"合成商品乙"),1400))
+ }
+ @Test fun scrollAlignmentKeepsHorizontalAndVerticalBounds(){
+  val old=listOf(b(900,"合成商品甲"),b(980,"合成商品乙"))
+  fun offset(shift:Int,x:Int)=takeoutScrollOffset(old,old.map{it.copy(y=it.y-shift,x=x)},1000)
+  assertEquals(24,offset(24,219))
+  assertEquals(800,offset(800,219))
+  assertNull(offset(23,219))
+  assertNull(offset(801,219))
+  assertNull(offset(400,220))
+ }
  @Test fun requiresAnOrderPageAndKeepsIncompleteOrdersVisible(){
   assertFalse(isTakeoutPage(listOf(b(10,"订单列表"),b(50,"闪购"))))
   assertTrue(isTakeoutPage(listOf(b(10,"订单已送到指定位置"),b(50,"闪购"),b(100,"×1"),b(120,"实付¥19.98"))))
@@ -43,6 +76,13 @@ class TakeoutLayoutTest {
   assertTrue(isTakeoutDetailText("订单已送到\n指定位置\n× 1\n实付 ¥19.98",true))
   assertTrue(isTakeoutDetailText("订单详情\n合成商品\nx1\n￥23.26",true))
   assertFalse(isTakeoutDetailText("订单详情\nx1\n￥23.26"))
+ }
+ @Test fun meituanRequiresBrandOutsideDedicatedAppAndRejectsOrderList(){
+  val detail=listOf(b(100,"订单详情"),b(200,"×1"),b(300,"实付￥24"))
+  assertTrue(isNativeOrderPage("com.sankuai.meituan.takeoutnew",detail))
+  assertFalse(isNativeOrderPage("com.sankuai.meituan",detail))
+  assertTrue(isNativeOrderPage("com.sankuai.meituan",detail+b(90,"美 团快送")))
+  assertFalse(isNativeOrderPage("com.sankuai.meituan.takeoutnew",detail+b(90,"全部 订单")))
  }
  @Test fun acceptsMiddleAndFooterOfAnOrderWithoutItsTitle(){
   assertTrue(isTakeoutDetailText("打包费 ¥2\n配送费 实付¥0\n价格明细\n实付¥19.98",true))

@@ -157,7 +157,7 @@ internal fun attachmentMark(mediaType: String) = if (mediaType.startsWith("image
                 val bitmap = decoded?.getOrNull()
                 if (bitmap == null) BusyMark(Mark.Photo, 28.dp)
                 else {
-                    Image(bitmap, attachment.name, Modifier.fillMaxSize().then(rememberPreviewZoom(preview)),
+                    Image(bitmap, attachment.name, Modifier.fillMaxSize().previewZoom(preview),
                         contentScale = ContentScale.Fit)
                 }
             }
@@ -166,9 +166,9 @@ internal fun attachmentMark(mediaType: String) = if (mediaType.startsWith("image
     }
 }
 
-@Composable internal fun rememberPreviewZoom(content: Any): Modifier {
+@Composable internal fun Modifier.previewZoom(content: Any): Modifier {
     var viewport by remember { mutableStateOf(IntSize.Zero) }
-    val measured = Modifier.clipToBounds().onSizeChanged { viewport = it }
+    val measured = clipToBounds().onSizeChanged { viewport = it }
     return key(content) {
         var zoom by remember { mutableFloatStateOf(1f) }
         var pan by remember { mutableStateOf(Offset.Zero) }

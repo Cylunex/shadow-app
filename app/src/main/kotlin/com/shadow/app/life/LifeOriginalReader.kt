@@ -1,6 +1,6 @@
 package com.shadow.app.life
 
-import com.shadow.app.rememberPreviewZoom
+import com.shadow.app.previewZoom
 import com.shadow.app.fileTypeTitle
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
@@ -206,7 +206,7 @@ private fun renderOriginal(file: OriginalFile, mime: String, page: Int): Origina
                     Box(Modifier.weight(1f).fillMaxWidth().clip(MaterialTheme.shapes.medium)
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                         Image(current.bitmap.asImageBitmap(), "原件第 ${renderedPage + 1} 页",
-                            Modifier.fillMaxSize().then(rememberPreviewZoom(current)))
+                            Modifier.fillMaxSize().previewZoom(current))
                     }
                     if (page != renderedPage) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (asset.mime == "application/pdf" && onReadPage != null) Row {

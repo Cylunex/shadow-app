@@ -47,7 +47,7 @@ import java.time.LocalDate
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val directory = state.bot.projectDirectory
     val allowed = directory?.nativeResources == true && directory.projects.any { it.provides(ref) } && ref.supportsLifeCard(state.bot.capabilities)
-    val online = state.bot.connected && !state.connecting && !state.bot.needsLogin && !state.bot.offline && state.bot.syncIssue == null
+    val online = state.assistantOnline
     val readable = allowed && online && lifecycle.isAtLeast(Lifecycle.State.STARTED)
     var revision by remember(ref) { mutableIntStateOf(0) }
     val result = readDomainData(directory, ref, revision, readable) { vm.readResource(requireNotNull(directory), ref) }

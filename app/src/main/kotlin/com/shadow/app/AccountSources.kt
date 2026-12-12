@@ -58,7 +58,7 @@ import kotlinx.coroutines.withContext
         catch (_: Exception) { "暂不可用" }
     }
     val bot = state.bot
-    val directory = bot.projectDirectory?.takeIf { bot.connected && !state.connecting && !bot.offline && !bot.needsLogin && bot.syncIssue == null }
+    val directory = bot.projectDirectory?.takeIf { state.assistantOnline }
     val gateway = directory?.projects?.find { it.id == "foliant" && (it.preview != null || directory.projectActivity) }
         ?.takeUnless { FoliantClient.configured }
     var confirming by remember { mutableStateOf(false) }
@@ -77,7 +77,7 @@ import kotlinx.coroutines.withContext
             state.bot.connected -> "已连接"
             state.baseUrl.isBlank() -> "服务未配置"
             else -> "待连接"
-        }, statusActive = bot.connected && !bot.needsLogin && !bot.offline && bot.syncIssue == null && !state.connecting,
+        }, statusActive = state.assistantOnline,
             open = { if (state.baseUrl.isNotBlank() || !shadowAccountConfigured) vm.navigate(Destination.Settings) else vm.enterAssistant() })
         if (state.baseUrl.isNotEmpty() || lifeStatus == "已连接" || foliantConnected) {
             ShadowRowDivider()

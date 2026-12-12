@@ -237,8 +237,14 @@ let mobileHandler;
 if (process.argv[4] === 'mobile') {
   store.put('outbox', { id: 'mobile-reply', person: 'owner', entryId: 'losna', sourceIds: [], state: 'sent', epoch: 0, text: 'synthetic spoken reply', sentAt: Date.now() });
   const { installAdmin } = await moduleAt('src/admin.js');
+  const admit = req => {
+    if (req.headers.authorization !== 'Bearer synthetic-owner') return { rejection: 401 };
+    // Consume only the fixture owner credential. Losna validates device tokens itself.
+    delete req.headers.authorization;
+    return { peer: { principal: { kind: 'owner' } } };
+  };
   installAdmin({ webServer: { register: route => { mobileHandler = route.handler; return () => {}; }, tapIndex: () => () => {} },
-    connection: { requestRejection: req => { if (req.headers.authorization === 'Bearer synthetic-owner') { delete req.headers.authorization; return null; } return 401; } } }, runtime, {});
+    connection: { admit, requestRejection: req => admit(req).rejection ?? null } }, runtime, {});
 }
 const server = createServer(async (req, res) => {
   try {

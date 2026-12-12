@@ -112,7 +112,7 @@ internal val BotState.currentBrowserPage: BrowserView?
                         when {
                             bitmap != null -> Box(Modifier.fillMaxWidth().clip(shape).border(shadowCardBorder(), shape)) {
                                 Image(bitmap, "读取时的浏览器页面",
-                                    Modifier.fillMaxWidth().then(rememberPreviewZoom(bitmap)), contentScale = ContentScale.FillWidth)
+                                    Modifier.fillMaxWidth().previewZoom(bitmap), contentScale = ContentScale.FillWidth)
                             }
                             complete -> Text("截图未能显示，可重新查看页面。")
                             else -> LinearProgressIndicator(Modifier.fillMaxWidth())

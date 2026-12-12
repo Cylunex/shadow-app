@@ -80,7 +80,10 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
     val artifactOrigin: Destination = Destination.WorkDetail,
     val searchOrigin: Destination = Destination.Ecosystem, val toolOrigin: Destination = Destination.Chat,
     val contactsOrigin: Destination = Destination.Ecosystem, val investmentStart: String = "overview",
-    val agendaCommitmentId: String? = null, val librarySites: Boolean = false)
+    val agendaCommitmentId: String? = null, val librarySites: Boolean = false) {
+    val assistantOnline: Boolean
+        get() = bot.connected && !connecting && !bot.needsLogin && !bot.offline && bot.syncIssue == null
+}
 
 class BotViewModel(application: Application, private val savedNavigation: SavedStateHandle = SavedStateHandle()) : AndroidViewModel(application) {
     private val lifeResultKey = "life.workspace.return"
@@ -325,7 +328,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 ticket.project?.let { id ->
                     val current=state.value
                     val directory=requireNotNull(current.bot.projectDirectory)
-                    check(current.bot.connected && !current.connecting && !current.bot.offline && !current.bot.needsLogin && current.bot.syncIssue==null)
+                    check(current.assistantOnline)
                     check(directory.nativeResources && directory.projects.any { it.id==id && (it.preview!=null || it.weightTrend) })
                     val epoch=navigationEpoch
                     val owner=matchedLifeOwner(directory)

@@ -85,7 +85,7 @@ internal suspend fun novelTextBlocks(text: String): List<IntRange> {
     if ("novelReader" !in state.bot.capabilities || !directory.nativeResources || ref.kind != "novel.book" ||
         directory.projects.none { it.provides(ref) }) return
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-    val online = state.bot.connected && !state.connecting && !state.bot.needsLogin && !state.bot.offline && state.bot.syncIssue == null
+    val online = state.assistantOnline
     key(directory.connectionId, directory.generation, directory.epoch, ref.id) {
         var open by rememberSaveable { mutableStateOf(false) }
         FilledTonalButton(onClick = { open = true }, enabled = online) { Text("阅读章节") }

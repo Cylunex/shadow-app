@@ -31,6 +31,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
@@ -61,6 +62,15 @@ import kotlinx.coroutines.delay
 
 internal data class Shortcut(val title: String, val mark: Mark, val open: () -> Unit)
 
+@Composable internal fun rememberOverviewDay(resumed: Boolean): State<LocalDate> =
+    produceState(remember { LocalDate.now() }, resumed) {
+        while (resumed) {
+            val now = ZonedDateTime.now()
+            value = now.toLocalDate()
+            delay(Duration.between(now, value.plusDays(1).atStartOfDay(now.zone)).toMillis().coerceAtLeast(1))
+        }
+    }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun OverviewHome(
     state: ScreenState, vm: BotViewModel, directory: ProjectDirectory?,
@@ -70,13 +80,7 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
     val app = context.applicationContext as? ShadowApp
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
-    val day by produceState(LocalDate.now(), resumed) {
-        while (resumed) {
-            val now = ZonedDateTime.now()
-            value = now.toLocalDate()
-            delay(Duration.between(now, value.plusDays(1).atStartOfDay(now.zone)).toMillis().coerceAtLeast(1))
-        }
-    }
+    val day by rememberOverviewDay(resumed)
     var retry by remember { mutableIntStateOf(0) }
     var recentRefresh by remember { mutableIntStateOf(0) }
     var pullPending by remember { mutableStateOf(false) }
@@ -191,14 +195,14 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
                 Text("最近记录", style = MaterialTheme.typography.titleLarge)
                 if (showLifeRecords) {
                     DataCaption("生活")
-                    LocalLifeOverview("", vm, state, day, refresh = false, revision = recentRefresh) {
+                    LocalLifeOverview("", vm, state, ownerResult, { retry++ }, day, revision = recentRefresh) {
                         if (life?.preview != null) RecentProjectRecord(directory, life, vm, recentRefresh)
                     }
                 }
                 if (showInvestmentRecords) {
                     if (showLifeRecords) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     DataCaption("投资")
-                    if (FoliantClient.configured) InvestmentOverview("", vm, refresh = false, revision = recentRefresh)
+                    if (FoliantClient.configured) InvestmentOverview("", vm, revision = recentRefresh)
                     else if (foliant?.preview != null) {
                         ShadowRow(Mark.Investment, foliant.preview.orEmpty(), "来自助手连接", open = ::investments)
                         RecentProjectRecord(directory, foliant, vm, recentRefresh)
@@ -351,9 +355,10 @@ private fun Reading.tileNote(kind: Indicator): String =
     val transition = rememberInfiniteTransition(label = "读取占位")
     val opacity by transition.animateFloat(.62f, 1f,
         infiniteRepeatable(tween(950), RepeatMode.Reverse), label = "占位透明度")
-    Column(Modifier.fillMaxWidth().semantics { contentDescription = "正在读取" }.padding(vertical = 6.dp),
+    Column(Modifier.fillMaxWidth().semantics { contentDescription = "正在读取" }
+        .graphicsLayer { alpha = opacity }.padding(vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Spacer(Modifier.fillMaxWidth(.48f).height(15.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = opacity), CircleShape))
-        Spacer(Modifier.fillMaxWidth(.31f).height(9.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = opacity), CircleShape))
+        Spacer(Modifier.fillMaxWidth(.48f).height(15.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape))
+        Spacer(Modifier.fillMaxWidth(.31f).height(9.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape))
     }
 }

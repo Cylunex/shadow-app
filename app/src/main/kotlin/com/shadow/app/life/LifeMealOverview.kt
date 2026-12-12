@@ -14,26 +14,16 @@ import com.shadow.app.Mark
 import com.shadow.app.MetricGrid
 import com.shadow.app.ShadowRow
 import com.shadow.app.ShadowRowDivider
-import java.math.BigDecimal
 import java.math.RoundingMode
 
 internal data class MealMacro(val label: String, val grams: String, val known: Int, val estimated: Boolean)
 
 internal fun mealMacros(foods: List<JournalFood>): List<MealMacro> =
     listOf("protein_g" to "蛋白质", "carb_g" to "碳水", "fat_g" to "脂肪").mapNotNull { (key, label) ->
-        var total = BigDecimal.ZERO
-        var known = 0
-        var estimated = false
-        for (food in foods) {
-            val grams = food.consumedNutrient(key) ?: continue
-            known++
-            total += grams
-            estimated = estimated || food.estimated
-        }
-        if (known == 0) return@mapNotNull null
+        val (total, known, estimated) = consumedTotal(foods, key) ?: return@mapNotNull null
         val rounded = total.setScale(1, RoundingMode.HALF_UP)
         val display = if (total.signum() > 0 && rounded.signum() == 0) "<0.1" else rounded.stripTrailingZeros().toPlainString()
-        MealMacro(label, display, known, estimated)
+        MealMacro(label, display, known, estimated > 0)
     }
 
 @Composable internal fun MealMacros(foods: List<JournalFood>) {
@@ -118,7 +108,7 @@ private val dailySlots = listOf("breakfast", "lunch", "dinner", "snack")
         val detail = meal.foods.joinToString("、", limit = 4, truncated = "…") { it.name }.ifBlank {
             meal.note?.takeIf { it.isNotBlank() } ?: if (meal.photos.isNotEmpty()) "仅保存了图片" else "查看餐食详情"
         }
-        val energy = mealEnergy(meal.foods)?.first
+        val energy = remember(meal.foods) { mealEnergy(meal.foods)?.first }
         val stacked = LocalDensity.current.fontScale > 1.2f
         val note = if (stacked && energy != null) "$detail · 已知 $energy" else detail
         ShadowRow(Mark.Meal, title, note, if (stacked) "" else energy.orEmpty(), titleMaxLines = 2, open = { open(meal) })

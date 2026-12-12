@@ -17,15 +17,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
-import java.net.InetAddress
-import java.net.ServerSocket
-import java.net.SocketException
 import java.time.Duration
 import java.time.LocalDate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -65,23 +61,13 @@ class LifeValueDisplayTest {
     }
 
     private fun withLife(response: (Uri) -> JSONObject?, run: (ProductSession) -> Unit) {
-        ServerSocket(0,8,InetAddress.getByName("127.0.0.1")).use { server ->
-            val owner = testLifeSession(app,"value-fixture").copy(apiBase = "http://127.0.0.1:${server.localPort}")
+        withLifeTestServer({ path ->
+            val body = response(Uri.parse(path))
+            if (body == null) 404 to "" else 200 to body.toString()
+        }) { base ->
+            val owner = testLifeSession(app, "value-fixture").copy(apiBase = base)
             app.sessions.save(owner)
-            val worker = thread(isDaemon=true) {
-                try { while (!server.isClosed) server.accept().use { client ->
-                    val reader = client.getInputStream().bufferedReader()
-                    val uri = Uri.parse(reader.readLine().substringAfter(' ').substringBefore(' '))
-                    while (!reader.readLine().isNullOrEmpty()) Unit
-                    val body = response(uri)
-                    val bytes = body?.toString().orEmpty().toByteArray()
-                    client.getOutputStream().apply {
-                        write("HTTP/1.1 ${if (body == null) "404 Not Found" else "200 OK"}\r\nConnection: close\r\nContent-Length: ${bytes.size}\r\n\r\n".toByteArray())
-                        write(bytes)
-                    }
-                } } catch (e: SocketException) { if (!server.isClosed) throw e }
-            }
-            try { run(owner) } finally { server.close(); worker.join(2000) }
+            run(owner)
         }
     }
 
@@ -671,14 +657,20 @@ class LifeValueDisplayTest {
             "items":[{"name":"小碗面","quantity":"1","unit":"碗","energy_kcal":"80","consumed_fraction":"0.5"}]}
         """)
         lateinit var offline: ProductSession
+        val mealDates = java.util.concurrent.CopyOnWriteArrayList<String?>()
         withLife({ uri -> when(uri.path) {
-            "/api/meals" -> JSONObject().put("items",if (uri.getQueryParameter("occurred_on") == day.toString()) JSONArray().put(row) else JSONArray())
+            "/api/meals" -> {
+                val requested = uri.getQueryParameter("occurred_on")
+                mealDates.add(requested)
+                JSONObject().put("items", if (requested == day.toString()) JSONArray().put(row) else JSONArray())
+            }
             "/api/health/trend" -> JSONObject().put("metric_key","weight").put("points",JSONArray())
             else -> null
         } }) { owner ->
             offline = owner
             ActivityScenario.launch<LifeWorkspaceActivity>(LifeWorkspaceActivity.mealsOn(app,day,owner)).use { scene ->
                 waitForText("小碗面")
+                assertEquals(listOf(day.toString()), mealDates)
                 ui.onNodeWithText("小碗面").performClick()
                 waitForText("40 千卡")
                 ui.onNodeWithText("按食用比例 · 1/1 项有能量记录").assertIsDisplayed()

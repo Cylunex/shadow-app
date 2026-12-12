@@ -35,7 +35,7 @@ class AttachmentPreviewTest {
         lateinit var marker: LayoutCoordinates
         compose.setContent {
             Box(Modifier.size(180.dp).testTag("preview")) {
-                Box(Modifier.fillMaxSize().then(rememberPreviewZoom(page.intValue)), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxSize().previewZoom(page.intValue), contentAlignment = Alignment.Center) {
                     Box(Modifier.size(4.dp).onGloballyPositioned { marker = it })
                 }
             }

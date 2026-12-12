@@ -1,6 +1,10 @@
 package com.shadow.app.life
 
 import android.content.Context
+import com.shadow.app.TestLifeEncryptedPreferences
+import com.shadow.app.TestLifeMasterKeys
+import com.shadow.life.ShadowApp
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -10,11 +14,51 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.time.LocalDate
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[34])
 class LifeHomeCardsTest {
     private val date=LocalDate.parse("2026-11-30")
+
+    @Test
+    @Config(application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
+        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    fun compactCardsPublishOnceAndSkipHiddenOrUnauthorizedDetails() {
+        val app = RuntimeEnvironment.getApplication() as ShadowApp
+        val paths = CopyOnWriteArrayList<String>()
+        withLifeTestServer({ path ->
+            paths.add(path.substringBefore('?'))
+            when {
+                path.startsWith("/api/today?") -> 200 to """{"date":"$date","domains":{"meals":{"count":1}}}"""
+                path == "/api/health/daily/$date" -> 200 to """{"occurred_on":"$date",
+                    "result":{"facts":[],"workouts":[],"activity":{"steps":300}}}"""
+                else -> 404 to "{}"
+            }
+        }) { server ->
+            val owner = testLifeSession(app, "home-cards").copy(apiBase = server)
+            app.sessions.save(owner)
+            val shown = setOf(HomeSection.Meals, HomeSection.Money, HomeSection.Activity)
+            fun load(expanded: Set<HomeSection>) = runBlocking {
+                val updates = mutableListOf<Map<HomeSection, HomeCard>>()
+                paths.clear()
+                loadHomeCards(app, owner, date, shown, expanded) { updates.add(it) }
+                assertEquals(listOf("/api/health/daily/$date", "/api/today"), paths.sorted())
+                assertEquals(2, updates.size)
+                val cards = updates.flatMap { it.entries }.associate { it.toPair() }
+                assertEquals("1 餐", cards.getValue(HomeSection.Meals).metrics.first().second)
+                assertFalse(cards.getValue(HomeSection.Money).authorized)
+                cards.getValue(HomeSection.Activity)
+            }
+            assertEquals("300 步", load(emptySet()).summary)
+            val settings = HomeHealthPreferences(app, owner)
+            settings.update("steps", settings.read(), false, null)
+            val hidden = load(shown)
+            assertTrue(hidden.metrics.isEmpty())
+            assertTrue(hidden.history.isEmpty())
+        }
+    }
+
     @Test fun originalCurrenciesAndDueSourceAreIndependentOfDeniedDomains(){
         val data=JSONObject("""{"date":"2026-11-30","domains":{"money":{"entries":2,"totals":[{"currency":"USD","net_spending":"1.36","income":"0"},{"currency":"CNY","net_spending":"11.50","income":"4"}],"due_items":[{"id":"occurrence_bill_1","due_on":"2026-11-29","title":"月费","amount":"6.00","currency":"CNY"}]},"travel":{"visits":0,"current_trips":[{"id":"trip_original","title":"出差","starts_on":"2026-11-28","ends_on":"2026-11-30"}]},"library":{"captured":0}}}""")
         val cards=homeTodayCards(data,date)

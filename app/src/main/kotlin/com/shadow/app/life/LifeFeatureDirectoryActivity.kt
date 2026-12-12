@@ -119,7 +119,7 @@ class LifeFeatureDirectoryActivity:ComponentActivity(){
     var input by rememberSaveable {mutableStateOf("")}
     var expanded by rememberSaveable {mutableStateOf("")}
     val query=input.trim()
-    val matching=remember(services,query){services.filter{it.matches(query)}}
+    val matching = remember(services, query) { services.matchingLifeFeatures(query) }
     val featured = remember(matching, query) {
         query.takeIf(String::isNotEmpty)?.let { term ->
             matching.firstOrNull { it.title.equals(term, ignoreCase = true) }
