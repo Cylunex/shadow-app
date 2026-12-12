@@ -454,6 +454,12 @@ data class LifeDayResultDtoItemsEntry(
 )
 
 @Serializable
+data class LifeDayResultDtoMonthDaysEntry(
+  @SerialName("date") val date: String,
+  @SerialName("total") val total: Long
+)
+
+@Serializable
 data class LifeDayResultDto(
   @SerialName("date") val date: String,
   @SerialName("time_zone") val timeZone: String,
@@ -461,7 +467,8 @@ data class LifeDayResultDto(
   @SerialName("items") val items: List<LifeDayResultDtoItemsEntry>,
   @SerialName("total") val total: Long,
   @SerialName("next_cursor") val nextCursor: String?,
-  @SerialName("as_of") val asOf: String
+  @SerialName("as_of") val asOf: String,
+  @SerialName("month_days") val monthDays: List<LifeDayResultDtoMonthDaysEntry>? = null
 )
 
 @Serializable
@@ -503,12 +510,19 @@ data class LifeMemoriesResultDtoItemsEntry(
 )
 
 @Serializable
+data class LifeMemoriesResultDtoDaysEntry(
+  @SerialName("date") val date: String,
+  @SerialName("total") val total: Long
+)
+
+@Serializable
 data class LifeMemoriesResultDto(
   @SerialName("date") val date: String,
   @SerialName("time_zone") val timeZone: String,
   @SerialName("authorized_domains") val authorizedDomains: List<LifeMemoriesResultDtoAuthorizedDomainsEntry>,
   @SerialName("items") val items: List<LifeMemoriesResultDtoItemsEntry>,
-  @SerialName("as_of") val asOf: String
+  @SerialName("as_of") val asOf: String,
+  @SerialName("days") val days: List<LifeMemoriesResultDtoDaysEntry>? = null
 )
 
 @Serializable
@@ -1044,7 +1058,8 @@ data class LifeProjectsResultDtoItemsEntry(
 @Serializable
 data class LifeProjectsResultDto(
   @SerialName("items") val items: List<LifeProjectsResultDtoItemsEntry>,
-  @SerialName("as_of") val asOf: String
+  @SerialName("as_of") val asOf: String,
+  @SerialName("next_offset") val nextOffset: Long? = null
 )
 
 @Serializable
