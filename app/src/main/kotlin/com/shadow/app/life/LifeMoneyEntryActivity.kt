@@ -264,10 +264,9 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                 item {
                     ShadowTextField(draft.category, { draft.category = it }, Modifier.fillMaxWidth(), enabled = enabled,
                         singleLine = true, label = { Text("分类（选填）") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
-                    val suggestions = recentCategories.ifEmpty {
-                        if (draft.type == "income") listOf("工资", "奖金", "报销")
+                    val defaults = if (draft.type == "income") listOf("工资", "奖金", "报销")
                         else listOf("餐饮", "交通", "购物", "居住")
-                    }
+                    val suggestions = (recentCategories + defaults).distinct().take(5)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (category in suggestions) {
                             ShadowFilterChip(selected = draft.category == category, onClick = { draft.category = category },
@@ -318,7 +317,7 @@ class LifeMoneyEntryActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun LifeCurrencyDialog(currency: String, dismiss: () -> Unit, applyCurrency: (String) -> Unit) {
+@Composable internal fun LifeCurrencyDialog(currency: String, dismiss: () -> Unit, applyCurrency: (String) -> Unit) {
     var value by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(currency) }
     val valid = remember(value) { isLifeCurrency(value) }
     AlertDialog(onDismissRequest = { dismiss() }, title = { Text("原币币种") }, text = {

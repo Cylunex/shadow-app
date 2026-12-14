@@ -121,7 +121,7 @@ import java.util.UUID
             }
         } else item {
             ShadowTextField(value = kg, onValueChange = {
-                if (it.length <= 25) { edit(); kg = it } else inputError = "公斤数最多 18 位整数和 6 位小数。"
+                if (it.length <= 25) { edit(); kg = normalizeLifeAmountInput(it) } else inputError = "公斤数最多 18 位整数和 6 位小数。"
             },
                 modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = editable,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

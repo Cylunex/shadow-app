@@ -212,12 +212,12 @@ private fun sleepDurationReading(record: JSONObject) =
 @Composable internal fun DietPeriodRead(store:LifeInsightStore,day:LocalDate,zone:ZoneId,diary:@Composable (DietDiaryBase,()->Unit)->Unit,revision:Int=0,settings:HomeHealthSettings?=null,meal:(String)->Unit){
     var days by rememberSaveable{mutableIntStateOf(7)}
     var refresh by remember {mutableIntStateOf(0)}
+    InsightWindow(days, listOf(1,7,30)) { days = it }
     InsightRead(Triple(day,days,zone),{store.diet(day,days,zone)},revision + refresh){r->
         val wellness=r.getJSONObject("wellness")
         val curr=wellness.getJSONObject("current");val nutrients=curr.getJSONObject("nutrients")
         val weight=r.optJSONObject("weight")
         LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(start=20.dp, end=20.dp, bottom=18.dp)){
-            item { InsightWindow(days, listOf(1,7,30), inset = 0.dp) { days = it } }
             item {
                 ShadowCard(padding = 14.dp) {
                     val from = curr.getString("from")
@@ -326,6 +326,7 @@ private fun sleepDurationReading(record: JSONObject) =
     var offset by rememberSaveable(report){mutableIntStateOf(0)}
     TextButton(onClick=manage){Text("录入及更正体检指标")}
     if(report!=null)TextButton(onClick={report=null}){Text("返回报告列表")}
+    if(offset>0)TextButton(onClick={offset=(offset-40).coerceAtLeast(0)}){Text("上一页")}
     InsightRead(report to offset,{store.labs(report,offset)},revision){raw->
         val rows=raw.reviewRows("items")
         LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(bottom=18.dp)){
@@ -337,7 +338,6 @@ private fun sleepDurationReading(record: JSONObject) =
                 LabReading(row, "${row.getString("tested_on")} · 第 ${row.getInt("page")} 页", index < rows.lastIndex) { open(row.getString("id")) }
             }
             item{Row{
-                if(offset>0)TextButton(onClick={offset=(offset-40).coerceAtLeast(0)}){Text("上一页")}
                 raw.reviewText("next_offset")?.let{next->TextButton(onClick={offset=next.toInt()}){Text("下一页")}}
             }}
         }

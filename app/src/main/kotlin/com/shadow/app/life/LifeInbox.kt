@@ -168,7 +168,7 @@ internal class AndroidLifeNoticeStore(private val app: ShadowApp) : LifeNoticeSt
         require(until == null || action == NoticeAction.Snooze && until > Instant.now())
         if (action == NoticeAction.Snooze) input.put("snoozed_until", (until ?: Instant.now().plusSeconds(3600)).toString())
         val id = enqueue(owner, readKey(owner, item), "notifications.update", input)
-        if (action != NoticeAction.Unread) app.getSystemService(NotificationManager::class.java).cancel(item.hashCode())
+        if (action != NoticeAction.Unread) app.getSystemService(NotificationManager::class.java).cancel(com.shadow.life.NotificationSyncScheduler.reminderTag(owner.accountId, item), 0)
         return id
     }
 

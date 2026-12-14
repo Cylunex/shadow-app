@@ -174,7 +174,7 @@ internal fun LifeWorkspaceContent(
         val weightSettings = if (showWeight &&
             !wrongOwner && !state.verifyingOwner && state.accountId != null && state.subjectId != null && state.sessionGeneration != null)
             rememberHealthSettings(DeviceOwner(state.accountId, state.sessionGeneration, state.subjectId), homeVisible to homeRevision) else null
-        LaunchedEffect(onHome,homeVisible,homeRevision,state.accountId,state.subjectId,state.sessionGeneration,state.date,activeTiles,expandedTiles) {
+        LaunchedEffect(onHome,homeVisible,homeRevision,state.journalRevision,state.accountId,state.subjectId,state.sessionGeneration,state.date,activeTiles,expandedTiles) {
             if(!onHome || !homeVisible || homeApp==null)return@LaunchedEffect
             try{
                 val current=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){homeApp.sessions.active()}
@@ -556,7 +556,15 @@ internal fun LifeWorkspaceContent(
     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(submission.message)
-            if (submission.status != JournalStatus.COMMITTED) {
+            if (submission.voided) {
+                Text("已作废，历史版本已保留", style = MaterialTheme.typography.bodySmall)
+            } else if (submission.conflict || submission.canCorrect) {
+                if (onOpen != null && (submission.measurementChange || submission.visitChange)) {
+                    TextButton(onClick = { onOpen(submission.commandId) }) {
+                        Text(if (submission.visitChange) "打开行程核对" else "读取最新版本")
+                    }
+                } else Text(if (submission.conflict) "请从原记录读取最新版本后更正。" else "请核对原表单后重新提交。")
+            } else if (submission.status != JournalStatus.COMMITTED) {
                 TextButton(onClick = { onRetry(submission.commandId) }) { Text("重新同步") }
             } else if (onOpen != null) TextButton(onClick = { onOpen(submission.commandId) }) { Text("查看原记录") }
         }

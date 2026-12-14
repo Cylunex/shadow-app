@@ -229,14 +229,14 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
     "stale" to "净值滞后", "error" to "数据异常")
 
 @Composable internal fun HoldingPages(kind: String, code: String, data: JSONObject, refresh: () -> Unit,
-    navigate: (String) -> Unit, back: () -> Unit, canRefresh: Boolean = true) {
+    navigate: (String) -> Unit, back: () -> Unit, canRefresh: Boolean = true, offline: Boolean = false) {
     val funds = kind == "fund" || kind == "funds"
     val holdings = remember(data) { data.folioRows("holdings") }
     if (kind == "stock" || kind == "fund") {
         val row = holdings.firstOrNull { it.folioText("code") == code }
         if (row == null) {
             Column(Modifier.padding(18.dp)) {
-                Text("当前持仓中没有这只证券。")
+                Text(if (offline) "上次读取的持仓中未找到该标的，请联网重试。" else "当前持仓中没有这只证券。")
                 TextButton(onClick = refresh, enabled = canRefresh) { Text("重试") }
                 TextButton(onClick = back) { Text("返回") }
             }
@@ -577,7 +577,8 @@ private fun BigDecimal.unitPrice(): String {
             val hero = if (funds) market else market ?: row.costAmount()
             FolioBanner("$label · ${if (funds) row.fundCurrency() else "CNY"}", hero?.let { if (unit == "元") "¥" + it.investmentAmount() else it.investmentAmount() }, listOfNotNull(
                 row.getString("code"), if (funds) shortDay(data.folioText("as_of"))?.let { "核算日期 · $it" } else null,
-                if (funds) navStatus[row.folioText("state")] else null), emphasizedAmount = true, highlight = hero != null) {
+                if (funds) navStatus[row.folioText("state")] else null,
+                if (funds && unit != "元") row.fundMarketCny()?.let { "折合 ${it.investmentAmount()} 元" } ?: "暂无人民币折算" else null), emphasizedAmount = true, highlight = hero != null) {
                 if (!funds) {
                     HoldingChanges("累计", row.folioNumber("pnl"), row.folioNumber("pnl_pct")?.movePointRight(2))
                     HoldingChanges("报价日", row.folioNumber("today_pnl"), row.folioNumber("today_change_pct")?.movePointRight(2), badge = true)

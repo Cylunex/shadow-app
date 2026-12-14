@@ -65,4 +65,34 @@ class FundCurrencyNavigationTest {
         ui.runOnIdle { Assert.assertFalse(inside.value); inside.value=true }
         ui.onNodeWithText("股票持仓").assertExists()
     }
+
+    @Test fun cachedListToDetail() {
+        val response=JSONObject("""{"currency":"CNY","total_count":1,"fresh_count":1,"valuation_count":1,"total_mv":700,"holdings":[
+            {"code":"000002","name":"美元示例","currency":"USD","mv":100,"mv_cny":700,"cost":80,"pnl":20,"shares":50,"state":"ready"}]}""")
+        val pending=kotlinx.coroutines.CompletableDeferred<Unit>()
+        val hits = java.util.concurrent.atomic.AtomicInteger(0)
+        val read: FoliantRead = { path, _ ->
+            Assert.assertEquals("funds",path)
+            if(hits.incrementAndGet()==2) pending.await()
+            throw OfflineHoldings(HoldingSnapshot(response,1797213600000L))
+        }
+        ui.setContent { BotTheme { FoliantWorkspace("funds", read, {}, null, {}, {}, initialViews=setOf("funds")) } }
+        ui.onAllNodes(hasScrollToIndexAction())[0].performScrollToNode(hasText("美元示例"))
+        ui.onNodeWithText("折合 700.00 元").assertExists()
+        ui.onNodeWithText("显示上次读取",substring=true).assertExists()
+        ui.onNodeWithText("美元示例").performClick()
+        ui.waitForIdle()
+        Assert.assertEquals(1, hits.get())
+        ui.onNodeWithText("折合 700.00 元", substring = true).assertExists()
+        ui.onNodeWithContentDescription("刷新持仓详情").assertIsEnabled().performClick()
+        ui.waitForIdle()
+        Assert.assertEquals(2, hits.get())
+        ui.onNodeWithText("显示上次读取", substring = true).assertExists()
+        ui.onNodeWithContentDescription("刷新持仓详情").assertIsNotEnabled()
+        pending.complete(Unit)
+        ui.waitForIdle()
+        ui.onNodeWithContentDescription("刷新持仓详情").assertIsEnabled()
+        ui.onNodeWithText("重试").assertIsEnabled()
+        ui.captureUiPage("offline-detail-retry")
+    }
 }

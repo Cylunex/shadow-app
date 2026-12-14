@@ -251,7 +251,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                             }
                         }
                     }
-                    if (form == DailyEntry.RecipeMeal) item { DailyField("吃了整份食谱的百分之几（%）", amount, { amount = it }, KeyboardType.Decimal, next = true) }
+                    if (form == DailyEntry.RecipeMeal) item { DailyField("吃了整份食谱的百分之几（%）", amount, { amount = normalizeLifeAmountInput(it) }, KeyboardType.Decimal, next = true) }
                 }
                 if (!usesMealSource && form !in setOf(DailyEntry.Purchase, DailyEntry.Refund, DailyEntry.Measurement)) item {
                     DailyField(when (form) {
@@ -309,7 +309,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                     }
                     item {
                         DailyField(if (metric == "custom") "测量值" else "测量值（" + healthMeasures.getValue(metric).second + "）",
-                            amount, { amount = it }, KeyboardType.Decimal, next = true)
+                            amount, { amount = normalizeLifeAmountInput(it) }, KeyboardType.Decimal, next = true)
                     }
                 }
                 if (form == DailyEntry.Library) item { DailyField("网页链接（选填）", url, { url = it }, KeyboardType.Uri, next = true) }

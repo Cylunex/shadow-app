@@ -99,8 +99,7 @@ internal data class DailyEntryInput(
                 val units = if (metric == "custom") unit.trim() else measure.second
                 require(units.isNotEmpty() && units.length <= 32) { "请填写测量单位，最多 32 字。" }
                 if (metric == "custom") text("label", name, 100, required = true)
-                val value = amount.trim()
-                require(decimal.matches(value)) { "测量值须为非负数，最多 6 位小数。" }
+                val value = measurementValue(metric, amount)
                 input.put("metric", metric).put("value", value).put("unit", units)
             }
             DailyEntry.Workout -> {
@@ -130,6 +129,14 @@ internal data class DailyEntryInput(
         return JournalCommand(form.capability, input)
     }
 
+}
+
+internal fun measurementValue(metric: String, text: String): String {
+    val value = normalizeLifeAmountInput(text).trim()
+    require(value.matches(Regex("[0-9]{1,18}([.][0-9]{1,6})?"))) { "请输入非负数，最多 18 位整数和 6 位小数。" }
+    val number = value.toBigDecimal()
+    require(metric != "weight" || number.signum() > 0) { "体重须大于零。" }
+    return number.toPlainString()
 }
 
 private val decimal = Regex("""(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,6})?""")

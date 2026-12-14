@@ -161,6 +161,12 @@ internal class OverviewMemory {
     private var identity: List<Any>? = null
     private var readings = mutableStateMapOf<Indicator, Reading>()
 
+    fun clear() {
+        portfolio = null
+        identity = null
+        readings = mutableStateMapOf()
+    }
+
     fun forOwner(key: List<Any>): MutableMap<Indicator, Reading> {
         if (identity != key) {
             identity = key

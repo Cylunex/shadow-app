@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.trackModuleRead
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
@@ -102,6 +103,7 @@ internal fun upcomingPage(data: JSONObject, start: LocalDate, zone: ZoneId, offs
     var retry by remember { mutableIntStateOf(0) }
     var loading by remember(start, revision, refreshEpoch) { mutableStateOf(true) }
     var error by remember(start, revision, refreshEpoch) { mutableStateOf(false) }
+    val pending = com.shadow.app.LocalModuleRequests.current
     LaunchedEffect(start, depth, revision, retry, refreshEpoch) {
         loading = true
         error = false
@@ -110,7 +112,7 @@ internal fun upcomingPage(data: JSONObject, start: LocalDate, zone: ZoneId, offs
             while (loaded < depth) {
                 val old = page
                 val offset = if (old == null) 0 else old.next ?: break
-                val result = load(start, offset)
+                val result = pending.trackModuleRead { load(start, offset) }
                 val entries = (old?.entries.orEmpty() + result.entries).distinctBy { it.key }.sortedBy { it.day }
                 check(offset == 0 || result.next == null || entries.size > old?.entries.orEmpty().size)
                 page = result.copy(entries = entries, cachedAt = listOfNotNull(old?.cachedAt, result.cachedAt).minOrNull())

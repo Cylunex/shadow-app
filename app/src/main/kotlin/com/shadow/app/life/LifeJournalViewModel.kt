@@ -201,18 +201,22 @@ internal class LifeJournalViewModel internal constructor(
             accountName = active?.displayName, subjectId = active?.subjectId, sessionGeneration = active?.generation)
         if (active == null) return
         statusJob = viewModelScope.launch {
-            var previous = emptyList<JournalSubmission>()
+            var previousCommitted: Set<String>? = null
+            var previousPending = emptySet<String>()
             store.submissions(active).catch {
                 mutable.update { row -> row.copy(storageError = "无法读取本机同步记录，请刷新重试。") }
             }.collect { updates ->
                 if (!sameOwner(active)) return@collect
-                val pending = previous.filter { it.status != JournalStatus.COMMITTED }.mapTo(mutableSetOf()) { it.commandId }
-                previous = updates
-                mutable.update { it.copy(submissions = updates) }
-                // A quick upload can commit between Room's first invalidation and its query.
-                val committed = updates.filter { it.status == JournalStatus.COMMITTED }.map { it.commandId }
-                val justSaved = awaitingCommit.removeAll(committed.toSet())
-                if (justSaved || committed.any { it in pending }) {
+                val pending = updates.filter { it.status != JournalStatus.COMMITTED }.mapTo(mutableSetOf()) { it.commandId }
+                val committed = updates.filter { it.status == JournalStatus.COMMITTED }.mapTo(mutableSetOf()) { it.commandId }
+                // Older uploads can leave the queue without ever appearing in the ten recent successes.
+                val departed = previousPending - pending
+                val newCommit = previousCommitted?.let { old -> committed.any { it !in old } } == true
+                val changed = awaitingCommit.removeAll(committed + departed) || departed.isNotEmpty() || newCommit
+                previousPending = pending
+                previousCommitted = committed
+                mutable.update { it.copy(submissions = updates, journalRevision = it.journalRevision + if (changed) 1 else 0) }
+                if (changed) {
                     days.clear()
                     refresh()
                 }

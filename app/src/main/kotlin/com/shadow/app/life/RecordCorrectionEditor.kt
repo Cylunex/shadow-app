@@ -36,14 +36,13 @@ internal fun measurementCorrection(target: DayRecordTarget, record: JSONObject):
         val at = fact.mealText("occurred_at")
         val zone = ZoneId.of(fact.getString("time_zone"))
         require(at == null || Instant.parse(at).atZone(zone).toLocalDate() == day) { "有精确时间的测量不能改到其他日期。" }
-        val value = normalizeLifeAmountInput(values.getValue("primary")).trim()
-        require(value.matches(Regex("[0-9]+([.][0-9]{1,6})?"))) { "请输入非负数，最多六位小数。" }
+        val value = measurementValue(fact.getString("metric"), values.getValue("primary"))
         val reason = values["reason"].orEmpty().trim()
         require(reason.length in 1..500) { "请填写更正原因。" }
         val unit = values.getValue("secondary").trim()
         require(unit.length in 1..32)
         val input = JSONObject().put("measurement_id", target.id).put("expected_revision", revision)
-            .put("metric", fact.getString("metric")).put("value", value.toBigDecimal().toPlainString())
+            .put("metric", fact.getString("metric")).put("value", value)
             .put("unit", unit).put("time_zone", zone.id).put("occurred_on", day.toString())
             .put("occurred_at", at).put("reason", reason)
         values["option"]?.trim()?.takeIf { it.isNotEmpty() }?.let { input.put("label", it) }
@@ -88,12 +87,27 @@ internal fun RecoveredForm.voidCommand(reason: String): JournalCommand {
     return JournalCommand(capability, editIdentity(target, defaults, reason))
 }
 
+internal fun correctionChanged(visit: Boolean, primary: String, note: String, base: Map<String, String>): Boolean {
+    val text = primary.trim()
+    if (text.isEmpty()) return false
+    val original = base.getValue("primary").trim()
+    val different = if (visit) text != original else {
+        val value = normalizeLifeAmountInput(text).toBigDecimalOrNull() ?: return false
+        value.compareTo(original.toBigDecimal()) != 0
+    }
+    return different || note.trim() != base["note"].orEmpty().trim()
+}
+
 @Composable internal fun RecordCorrectionEditor(app: ShadowApp, owner: ProductSession, form: RecoveredForm,
     loading: Boolean, refresh: () -> Unit, close: () -> Unit) {
     val base = form.defaults
     val visit = form.source?.kind == "visit"
     val title = if (visit) "到访" else "手动测量"
-    key(owner.generation, owner.subjectId, form.source?.id, base["revision"]) {
+    val revision = base.getValue("revision")
+    key(owner.generation, owner.accountId, owner.subjectId, form.source?.id) {
+        var editingRevision by rememberSaveable { mutableStateOf(revision) }
+        var originalPrimary by rememberSaveable { mutableStateOf(base.getValue("primary")) }
+        var originalNote by rememberSaveable { mutableStateOf(base.getValue("note")) }
         var editing by rememberSaveable { mutableStateOf(false) }
         var voiding by rememberSaveable { mutableStateOf(false) }
         var primary by rememberSaveable { mutableStateOf(base.getValue("primary")) }
@@ -109,6 +123,21 @@ internal fun RecoveredForm.voidCommand(reason: String): JournalCommand {
         var checked by remember(id) { mutableStateOf(false) }
         val currentRefresh by rememberUpdatedState(refresh)
         val currentClose by rememberUpdatedState(close)
+        fun reset(keepChanges: Boolean) {
+            if (!keepChanges || primary == originalPrimary) primary = base.getValue("primary")
+            if (!keepChanges || note == originalNote) note = base.getValue("note")
+            originalPrimary = base.getValue("primary")
+            originalNote = base.getValue("note")
+            editingRevision = revision
+            if (!keepChanges) {
+                editing = false
+                voiding = false
+                reason = ""
+            }
+            error = null
+            refreshed = false
+            id = journalCommandId(UUID.randomUUID().toString())
+        }
         LaunchedEffect(owner, id) {
             try {
                 store.submission(owner, id).collect {
@@ -119,11 +148,15 @@ internal fun RecoveredForm.voidCommand(reason: String): JournalCommand {
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { checked = false; error = "暂时无法核对提交结果，请重新打开记录。" }
         }
-        LaunchedEffect(receipt?.status, loading) {
-            if (!refreshed && receipt?.status == JournalStatus.COMMITTED && !loading) {
-                refreshed = true
-                if (voiding) currentClose() else currentRefresh()
-            }
+        LaunchedEffect(receipt?.status, loading, revision, checked) {
+            if (loading || !checked) return@LaunchedEffect
+            if (receipt?.status == JournalStatus.COMMITTED) {
+                when {
+                    voiding -> currentClose()
+                    revision != editingRevision -> reset(false)
+                    !refreshed -> { refreshed = true; currentRefresh() }
+                }
+            } else if (!editing && revision != editingRevision) reset(false)
         }
         fun submit(action: suspend () -> Unit) {
             if (busy || loading || !checked) return
@@ -141,13 +174,24 @@ internal fun RecoveredForm.voidCommand(reason: String): JournalCommand {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             val result = receipt
-            if (result != null) {
+            val changed = revision != editingRevision
+            if (checked && editing && (result?.conflict == true ||
+                    changed && (result == null || result.canCorrect))) {
+                Text(if (changed) "原记录已更新，已保留你的输入。" else "记录版本冲突，请核对后继续。")
+                Text("当前记录 · " + listOfNotNull(base["primary"], base["secondary"],
+                    base["note"]?.takeIf(String::isNotBlank)).joinToString(" "))
+                if (!voiding) Text("你的修改 · " + listOf(primary, note).filter(String::isNotBlank).joinToString(" "))
+                TextButton(onClick = refresh, enabled = !loading) { Text("读取最新版本") }
+                Row {
+                    Button(onClick = { reset(true) }, enabled = !loading && !busy && (!voiding || base["canVoid"] == "true")) {
+                        Text("继续编辑")
+                    }
+                    TextButton(onClick = { reset(false) }, enabled = !loading && !busy) { Text("放弃修改") }
+                }
+            } else if (result != null) {
                 Text(result.message)
                 when {
-                    result.conflict -> TextButton(onClick = refresh) { Text("读取最新版本") }
-                    result.canCorrect -> TextButton(onClick = {
-                        id = journalCommandId(UUID.randomUUID().toString())
-                    }) { Text("修改后重新提交") }
+                    result.canCorrect -> TextButton(onClick = { reset(true) }) { Text("修改后重新提交") }
                     result.status != JournalStatus.COMMITTED -> TextButton(onClick = {
                         submit { store.retry(owner, id); busy = false }
                     }, enabled = !busy && !loading) { Text("按原记录重试") }
@@ -158,9 +202,12 @@ internal fun RecoveredForm.voidCommand(reason: String): JournalCommand {
                     voiding = true
                     reason = ""
                     editing = true
-                }, enabled = checked && !loading) { Text("作废$title") }
+                }, enabled = checked && !loading, colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error)) { Text("作废$title") }
             } else {
-                val enabled = checked && !busy && !loading
+                val enabled = checked && !busy && !loading && !changed
+                val validChange = if (voiding) base["canVoid"] == "true" else
+                    correctionChanged(visit, primary, note, base)
                 if (voiding) {
                     Text("作废后这条${title}记录将不再计入列表和统计，历史版本会保留。")
                 } else {
@@ -168,12 +215,18 @@ internal fun RecoveredForm.voidCommand(reason: String): JournalCommand {
                     OutlinedTextField(primary, {
                         if (visit && it.length <= 200) primary = it
                         if (!visit && it.length <= 32) primary = normalizeLifeAmountInput(it)
-                    }, label = { Text(if (visit) "地点名称" else "测量值（" + base["secondary"] + "）") }, enabled = enabled,
+                    }, modifier = Modifier.fillMaxWidth(), label = { Text(if (visit) "地点名称" else "测量值（" + base["secondary"] + "）") }, enabled = enabled,
                         keyboardOptions = KeyboardOptions(keyboardType = if (visit) KeyboardType.Text else KeyboardType.Decimal), singleLine = true)
-                    OutlinedTextField(note, { if (it.length <= 2000) note = it }, label = { Text("备注") }, enabled = enabled)
+                    OutlinedTextField(note, { if (it.length <= 2000) note = it }, modifier = Modifier.fillMaxWidth(), label = { Text("备注") }, enabled = enabled)
                 }
-                OutlinedTextField(reason, { if (it.length <= 500) reason = it },
+                OutlinedTextField(reason, { if (it.length <= 500) reason = it }, modifier = Modifier.fillMaxWidth(),
                     label = { Text(if (voiding) "作废原因（必填）" else "更正原因（必填）") }, enabled = enabled)
+                if (reason.isBlank()) com.shadow.app.ShadowChipRow {
+                    val suggestions = if (voiding) listOf("重复记录", "误录") else listOf("录入有误", "补充备注")
+                    suggestions.forEach { label ->
+                        com.shadow.app.ShadowFilterChip(false, { reason = label }, { Text(label) }, enabled = enabled)
+                    }
+                }
                 Row {
                     Button(onClick = {
                         submit {
@@ -181,7 +234,9 @@ internal fun RecoveredForm.voidCommand(reason: String): JournalCommand {
                                 else form.command(base + mapOf("primary" to primary, "note" to note, "reason" to reason))
                             store.enqueue(owner, id, command)
                         }
-                    }, enabled = enabled && reason.isNotBlank() && (voiding || primary != base["primary"] || note != base["note"])) {
+                    }, enabled = enabled && reason.isNotBlank() && validChange,
+                        colors = if (voiding) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError) else ButtonDefaults.buttonColors()) {
                         Text(if (voiding) "确认作废" else "保存更正")
                     }
                     TextButton(onClick = { editing = false; reason = ""; error = null }, enabled = enabled) { Text(if (voiding) "取消" else "收起") }

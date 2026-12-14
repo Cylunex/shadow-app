@@ -33,6 +33,7 @@ import java.util.concurrent.TimeUnit
 import java.util.UUID
 
 object NotificationSyncScheduler{
+  fun reminderTag(accountId:String, id:String) = "shadow-life:" + digest("$accountId:$id").take(32)
   fun onceName(accountId:String)="shadow-notifications-once-$accountId"
   fun periodicName(accountId:String)="shadow-notifications-periodic-$accountId"
   fun authorized(context:Context):Boolean {
@@ -75,7 +76,15 @@ object NotificationSyncScheduler{
     val data=workDataOf("account_id" to accountId)
     WorkManager.getInstance(context).enqueueUniquePeriodicWork(periodicName(accountId),ExistingPeriodicWorkPolicy.KEEP,PeriodicWorkRequestBuilder<NotificationSyncWorker>(15,TimeUnit.MINUTES).setInputData(data).setConstraints(constraints).build())
   }
-  fun cancel(context:Context,accountId:String){WorkManager.getInstance(context).cancelUniqueWork(onceName(accountId));WorkManager.getInstance(context).cancelUniqueWork(periodicName(accountId))}
+  fun cancel(context:Context,accountId:String) {
+    WorkManager.getInstance(context).cancelUniqueWork(onceName(accountId))
+    WorkManager.getInstance(context).cancelUniqueWork(periodicName(accountId))
+    val manager = context.getSystemService(NotificationManager::class.java)
+    val owner = digest(accountId)
+    manager.activeNotifications.filter {
+      it.notification.channelId == CHANNEL_ID && it.notification.extras.getString(OWNER_KEY) == owner
+    }.forEach { manager.cancel(it.tag, it.id) }
+  }
 }
 
 class NotificationSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(context,params){
@@ -115,7 +124,7 @@ class NotificationSyncWorker(context:Context,params:WorkerParameters):CoroutineW
           }
           val intent=lifeWorkspaceIntent(applicationContext, "com.shadow.life.INBOX_ACTIVITY").putExtra(OPEN_INBOX_EXTRA,true).putExtra("com.shadow.life.NOTIFICATION_ACCOUNT", accountId).putExtra("com.shadow.life.NOTIFICATION_SUBJECT", fresh.session.subjectId).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
           item.optJSONObject("target")?.let { intent.putExtra(NOTICE_TARGET, it.toString()) }
-          val tag = "shadow-life:" + digest("$accountId:$id").take(32)
+          val tag = NotificationSyncScheduler.reminderTag(accountId, id)
           intent.data = Uri.Builder().scheme("shadow-life-reminder").authority(applicationContext.packageName).appendPath(tag).build()
           val pending=PendingIntent.getActivity(applicationContext,0,intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
           if(!app.sessions.isCurrent(active.generation,accountId)) return@withContext Result.success()
@@ -131,7 +140,7 @@ class NotificationSyncWorker(context:Context,params:WorkerParameters):CoroutineW
                 .setContentText(ReminderPreview.Hidden.text(item)).build())
               .setContentIntent(pending).setAutoCancel(true)
               .setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PRIVATE)
-              .addExtras(Bundle().apply { putString(DELIVERY_KEY, commandId) }).build())
+              .addExtras(Bundle().apply { putString(DELIVERY_KEY, commandId); putString(OWNER_KEY, digest(accountId)) }).build())
           }
           val input=JSONObject().put("notification_id",id).put("installation_id",installationId).put("state","delivered").put("attempt",delivery)
           val body=JSONObject().put("protocol","shadow.command").put("capability","notifications.set_delivery_state").put("command_id",commandId).put("input",input).toString()
@@ -179,5 +188,6 @@ private fun JSONArray?.objects():List<JSONObject>{if(this==null)return emptyList
 private fun digest(value:String)=MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString(""){"%02x".format(it)}
 const val NOTICE_TARGET="com.shadow.life.NOTIFICATION_TARGET"
 internal const val OPEN_INBOX_EXTRA="com.shadow.life.OPEN_INBOX"
+private const val OWNER_KEY = "shadow.life.reminder.owner"
 private const val CHANNEL_ID="shadow_life_reminders"
 private const val DELIVERY_KEY="com.shadow.life.DELIVERY_ID"

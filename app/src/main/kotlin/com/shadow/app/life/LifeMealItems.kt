@@ -18,7 +18,7 @@ internal class MealFoodError(val field: String, val detail: String, val row: Int
 
 private fun mealConsumptionFraction(row: JSONObject): String? {
     if (!row.has("consumed_percent")) return row.mealText("consumed_fraction")
-    val raw = row.optString("consumed_percent").trim()
+    val raw = normalizeLifeAmountInput(row.optString("consumed_percent")).trim()
     if (raw.isEmpty()) return null
     val percentage = raw.toBigDecimalOrNull()
     if (!(raw.matches(Regex("""[0-9]{1,3}(?:\.[0-9]{1,4})?""")) &&
@@ -118,7 +118,7 @@ internal fun mealFoodInput(draft: JSONObject): JSONObject {
     }
     if (unit != null) result.put("unit", unit)
     for (field in listOf("quantity") + nutrientFields.keys) {
-        val raw = (if (field == "consumed_fraction") mealConsumptionFraction(draft) else draft.mealText(field)) ?: continue
+        val raw = (if (field == "consumed_fraction") mealConsumptionFraction(draft) else draft.mealText(field))?.let(::normalizeLifeAmountInput) ?: continue
         val label = nutrientFields[field] ?: "份量"
         if (!raw.matches(Regex("[0-9]{1,18}(?:\\.[0-9]{1,6})?"))) throw MealFoodError(field, "$label 须为非负数，最多六位小数。")
         val value = raw.toBigDecimal()
@@ -151,9 +151,10 @@ internal fun mealItemsCommand(mode: MealAction, draft: JSONObject): JournalComma
     fun base() = JSONObject().put("meal_id", meal).put("expected_meal_revision", revision.also { require(it > 0) })
     fun payment(): JSONObject {
         require(draft.mealText("amount") != null) { "请填写实付金额。" }
-        val parsed = LifeMoneyInput(LocalDate.parse(draft.getString("paymentDate")), "expense", draft.optString("amount"), "CNY").command(ZoneId.of(zone)).input
-        val value = JSONObject().put("amount", parsed.getString("amount")).put("currency", "CNY")
+        val parsed = LifeMoneyInput(LocalDate.parse(draft.getString("paymentDate")), "expense", normalizeLifeAmountInput(draft.optString("amount")), draft.optString("paymentCurrency", "CNY")).command(ZoneId.of(zone)).input
+        val value = JSONObject().put("amount", parsed.getString("amount")).put("currency", parsed.getString("currency"))
             .put("occurred_on", parsed.getString("occurred_on")).put("time_zone", zone)
+        if (parsed.has("source_scale")) value.put("source_scale", parsed.getInt("source_scale"))
         draft.mealText("method")?.let { require(it in mealPaymentMethods); value.put("payment_method", it) }
         return value
     }

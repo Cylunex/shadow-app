@@ -121,6 +121,14 @@ class LifeMealItemsTest {
         assertFalse(create("none").has("payment"))
         draft.put("amount", "12.5")
         assertEquals("12.50", create("new").getJSONObject("payment").getString("amount"))
+        draft.put("amount", "１２。３４００").put("paymentCurrency", "USD")
+        val payment = create("new").getJSONObject("payment")
+        assertEquals("USD", payment.getString("currency"))
+        assertEquals("12.3400", payment.getString("amount"))
+        assertEquals(4, payment.getInt("source_scale"))
+        draft.put("meal", "meal_example").put("revision", 2)
+        assertEquals(payment.toString(), mealItemsCommand(MealAction.Payment, draft).input.getJSONObject("payment").toString())
+        assertFalse(create("none").has("payment"))
     }
 
     @Test fun selectingLedgerEntryProducesOnlyALinkAndUsesTheChosenMeal() {
@@ -145,6 +153,42 @@ class LifeMealItemsTest {
             Thread.sleep(10)
         } while (System.nanoTime() < deadline)
         fail("Missing $value: " + compose.onRoot().printToString())
+    }
+
+    @Test fun newMealUsesAdvertisedCurrencyAndRestoresSelection() {
+        withLifeTestServer({ path ->
+            if (path == "/api/capabilities/life.record_meal") 200 to """
+                {"name":"life.record_meal","input_schema":{"properties":{"payment":{"anyOf":[
+                    {"properties":{"currency":{"const":"CNY"}}},{"properties":{"source_scale":{"type":"integer"}}}
+                ]}}}}
+            """ else 404 to "{}"
+        }) { server ->
+            val owner = testLifeSession(app, "meal-currency").copy(apiBase = server)
+            app.sessions.save(owner)
+            val intent = LifeMealItemsActivity.intent(app, owner.accountId, owner.subjectId, owner.generation, day)
+                .putStringArrayListExtra("names", arrayListOf("面条"))
+            ActivityScenario.launch<LifeMealItemsActivity>(intent).use { scene ->
+                awaitText("新增实付")
+                compose.onNodeWithText("新增实付").performScrollTo().performClick()
+                awaitText("实付币种 · CNY")
+                compose.onNodeWithText("实付币种 · CNY").performScrollTo().performClick()
+                compose.onNodeWithText("USD").performClick()
+                compose.onNodeWithText("应用").performClick()
+                compose.onNodeWithText("实付金额（USD）").performScrollTo().performTextInput("１５。１２３４")
+                scene.recreate()
+                awaitText("实付币种 · USD")
+                compose.onNodeWithText("保存这餐").assertIsEnabled().performClick()
+                awaitText("完成")
+                val row = runBlocking {
+                    val saved = AndroidLifeJournalStore(app).submissions(owner).first { it.isNotEmpty() }.single()
+                    requireNotNull(app.database.commands().command(saved.commandId))
+                }
+                val payment = JSONObject(app.queue.commandBody(row)).getJSONObject("input").getJSONObject("payment")
+                assertEquals("USD", payment.getString("currency"))
+                assertEquals("15.1234", payment.getString("amount"))
+                assertEquals(4, payment.getInt("source_scale"))
+            }
+        }
     }
 
     @Test fun detailedMealSurvivesRecreationAndQueuesExactlyTheSelectedDayAndDishes() {

@@ -249,6 +249,20 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         if (foods.length() > 1) foods.remove(index)
         persistDraft(copy)
     }
+    suspend fun supportsForeignPayment(action: MealAction): Boolean {
+        val account = owner ?: return false
+        val capability = if (action == MealAction.Create) "life.record_meal" else "life.add_meal_payment"
+        return try {
+            readLifeApi(life, account, "/api/capabilities/$capability") { stream ->
+                val info = stream.readLifeJson()
+                info.optString("name") == capability && info.optJSONObject("input_schema")
+                    ?.optJSONObject("properties")?.optJSONObject("payment")?.optJSONArray("anyOf")
+                    ?.mealRows()?.any { it.optJSONObject("properties")?.has("source_scale") == true } == true
+            } && owner == account && mode == action
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { false }
+    }
+
     fun submit() {
         val account = owner ?: return
         val action = mode ?: return

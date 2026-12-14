@@ -87,7 +87,8 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
     onBack: (() -> Unit)? = null, revision: Int = 0) {
     val prefs = LocalFoliantPreferences.current
     var days by rememberSaveable { mutableIntStateOf(prefs?.getInt("days", 30) ?: 30) }
-    var series by rememberSaveable { mutableStateOf("市值") }
+    val choices = listOf("市值", "持仓成本", "持仓盈亏率")
+    var series by rememberSaveable { mutableStateOf(prefs?.getString("series", null)?.takeIf { it in choices } ?: choices.first()) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val list = key(days) { rememberLazyListState() }
     BackHandler(selected != null) { selected = null }
@@ -144,7 +145,6 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     item(key = "latest") { SnapshotHeader(history.last()) }
                     item(key = "range") {
-                        val choices = listOf("市值", "持仓成本", "持仓盈亏率")
                         var choosing by remember { mutableStateOf(false) }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("估值历史", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -154,7 +154,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                                 }
                                 DropdownMenu(choosing, { choosing = false }) {
                                     choices.forEach { choice -> DropdownMenuItem(text = { Text(choice) },
-                                        onClick = { series = choice; choosing = false }) }
+                                        onClick = { series = choice; prefs?.edit()?.putString("series", choice)?.apply(); choosing = false }) }
                                 }
                             }
                         }

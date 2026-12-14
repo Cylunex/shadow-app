@@ -152,6 +152,8 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     var identityError by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
     var epoch by remember { mutableIntStateOf(0) }
+    val sync = rememberJournalChanges(app, owner)
+    LaunchedEffect(sync.revision) { if (sync.revision > 0) epoch++ }
     WatchLifeBrowseOwner(app) { owner = null; ready = false; attempt++ }
     var dateText by rememberSaveable { mutableStateOf((initialDate ?: LocalDate.now()).toString()) }
     val date = LocalDate.parse(dateText)
@@ -255,7 +257,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
                                 showMemories = false
                             }) { path -> readLifeBrowseJson(app, session, path) }
                         }
-                        if (!showMonth && domain.isEmpty()) DailyRecordCheck(app, session, date, zone)
+                        if (!showMonth && domain.isEmpty()) DailyRecordCheck(app, session, date, zone, epoch)
                     }) { cursor ->
                         val result = readLifeBrowseJson(app, session, dayPath(date, zone, cursor, facts, domain, showMonth))
                         readDaySlice(result.value, date, zone).copy(cachedAt = result.cachedAt)
@@ -266,12 +268,12 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     }
 }
 
-@Composable private fun DailyRecordCheck(app: ShadowApp, session: ProductSession, day: LocalDate, zone: ZoneId) {
+@Composable private fun DailyRecordCheck(app: ShadowApp, session: ProductSession, day: LocalDate, zone: ZoneId, epoch: Int) {
     var open by rememberSaveable(day, zone) { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
     TextButton(onClick = { open = !open }) { Text(if (open) "收起当日记录核查" else "核查当日记录") }
     if (!open) return
-    val result by produceState<Result<JSONObject>?>(null, day, zone, revision) {
+    val result by produceState<Result<JSONObject>?>(null, day, zone, revision, epoch) {
         value = try {
             val row = assistantPost(app, session, "/api/life/daily-record-check",
                 JSONObject().put("date", day.toString()).put("time_zone", zone.id)

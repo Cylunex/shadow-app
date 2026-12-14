@@ -84,6 +84,7 @@ class LifeDayDetailActivity : ComponentActivity() {
         setContent { BotTheme {
             WatchLifeBrowseOwner(app) { visibility++ }
             val launchChild = rememberLifeChildLauncher(this@LifeDayDetailActivity)
+            val drafts = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             var attempt by remember { mutableIntStateOf(0) }
             var detail by remember { mutableStateOf<DayRecordDetail?>(null) }
             var cachedAt by remember { mutableStateOf<Long?>(null) }
@@ -203,7 +204,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                 }
                 ShadowRefresh(loading && detail != null, ::refresh, "刷新记录详情",
                     Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), enabled = !loading) {
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp),
+                    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(20.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         error?.let { message -> item { JournalError(message, ::refresh) } }
                         if (error == null && detail == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -222,9 +223,11 @@ class LifeDayDetailActivity : ComponentActivity() {
                             val session = owner
                             if (session != null && cachedAt == null) {
                                 if (error == null) correction?.let { form -> item("correction") {
-                                    RecordCorrectionEditor(app, session, form, loading, ::refresh) {
-                                        setResult(RESULT_OK)
-                                        finish()
+                                    drafts.SaveableStateProvider(libraryOwnerKey(session, "correction/${session.generation}/${target.id}")) {
+                                        RecordCorrectionEditor(app, session, form, loading, ::refresh) {
+                                            setResult(RESULT_OK)
+                                            finish()
+                                        }
                                     }
                                 } }
                                 if (target.kind in setOf("money_entry","purchase")) purchaseRecordId?.let { source -> item {

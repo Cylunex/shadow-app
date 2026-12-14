@@ -93,4 +93,27 @@ class LifeInboxScreenTest {
         compose.onNodeWithText(local.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")) + " · 已推迟").assertIsDisplayed()
         assertEquals(listOf(NoticeAction.Read, NoticeAction.Snooze), actions)
     }
+
+    @Test fun localPreviewRemainsEditableWhenPreferencesFail() {
+        val owner = ProductSession("account", "subject", "https://life.example.com", "{}")
+        val receipt = MutableStateFlow<String?>("pending")
+        val store = object : LifeNoticeStore {
+            override fun active() = owner
+            override suspend fun page(owner: ProductSession, cursor: String?, filter: NoticeFilter): LifeNoticePage = throw java.io.IOException()
+            override suspend fun preferences(owner: ProductSession, value: InboxPreferences) = "cmd_preferences"
+            override suspend fun update(owner: ProductSession, item: String, action: NoticeAction, until: java.time.Instant?) = "cmd_one"
+            override fun observe(owner: ProductSession, commandId: String) = receipt
+        }
+        val inbox = LifeInboxController(store, CoroutineScope(Dispatchers.Unconfined))
+        inbox.open(owner.accountId)
+        assertEquals(owner, inbox.state.session)
+        compose.setContent { BotTheme { InboxContent(inbox, {}, {}, {}, { _, _ -> }) } }
+        compose.onNodeWithText("重新读取").assertExists()
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("本机新通知显示内容").assertExists()
+        compose.onNodeWithText("类别").performClick()
+        compose.onNodeWithText("示例 · 到期提醒").assertExists()
+        compose.onNodeWithText("保存设置").assertDoesNotExist()
+        compose.captureUiPage("inbox-offline-preview")
+    }
 }

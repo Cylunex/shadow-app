@@ -352,7 +352,7 @@ class LifeInboxActivity : ComponentActivity() {
     Scaffold(Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = { ShadowTopAppBar(title = { Text(if (settingsVisible) "提醒设置" else "提醒收件箱") }, navigationIcon = {
         IconButton(onClick = { if (settingsVisible) showSettings = false else onExit() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
     }, actions = {
-        if (!showSettings && state.preferences != null) TextButton(onClick = { showSettings = true }) { Text("设置") }
+        if (!showSettings && account != null) TextButton(onClick = { showSettings = true }) { Text("设置") }
     }, scrollBehavior = scroll) }) { padding ->
         val entries: LazyListScope.() -> Unit = {
             if (state.busy && account == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -365,8 +365,8 @@ class LifeInboxActivity : ComponentActivity() {
                 else JournalError(message, inbox::retry)
             } }
             val preferences = state.preferences
-            if (showSettings && preferences != null) {
-                if (account != null) item {
+            if (settingsVisible) {
+                item {
                     val context = LocalContext.current
                     var mode by remember(account) { mutableStateOf(ReminderPreview.read(context, account)) }
                     ShadowCard(padding = 16.dp) {
@@ -377,10 +377,12 @@ class LifeInboxActivity : ComponentActivity() {
                                 mode = option
                             }, { Text(option.label) })
                         }
-                        Text("选择后立即生效。锁屏显示还受系统隐私设置控制。", style = MaterialTheme.typography.bodySmall)
+                        val example = mode.text(org.json.JSONObject().put("kind", "due").put("title", "图书归还提醒"))
+                        Text("示例 · $example", style = MaterialTheme.typography.bodyMedium)
+                        Text("仅影响之后的新通知。锁屏显示还受系统隐私设置控制。", style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                item { settingsDraft.SaveableStateProvider("quiet") {
+                if (preferences != null) item { settingsDraft.SaveableStateProvider("quiet") {
                     InboxSettings(preferences, state.preferencePending, state.busy, deviceEnabled, onPermission, inbox::savePreferences)
                 } }
             } else {

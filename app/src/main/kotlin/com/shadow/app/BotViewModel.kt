@@ -789,6 +789,8 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                     BackgroundChecks.configure(app, false)
                     check(store.cleanConnectionFiles(app.cacheDir, changedAccount = true))
                 }
+                holdingMemory.select(null)
+                overviewMemory.clear()
                 clearAttachedConnection()
                 mutable.value = ScreenState(notice = "已退出本机统一账号。")
             } catch (cancel: CancellationException) { throw cancel }

@@ -57,6 +57,10 @@ class LifeFinanceActivity:ComponentActivity(){
         super.onCreate(savedInstanceState);enableEdgeToEdge();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent{BotTheme{
             WatchLifeBrowseOwner(application as ShadowApp) { model.reload() }
+            val sync = rememberJournalChanges(application as ShadowApp, model.owner)
+            LaunchedEffect(sync.revision) {
+                if (sync.revision > 0 && model.edit == null && model.receipt == null) model.reload()
+            }
             val launch=rememberLifeChildLauncher(this@LifeFinanceActivity)
             val pages = rememberSaveableStateHolder()
             val back = com.shadow.app.rememberDraftBack(model.owner != null && model.draftChanged && model.receipt == null, model.edit != null && model.busy) {

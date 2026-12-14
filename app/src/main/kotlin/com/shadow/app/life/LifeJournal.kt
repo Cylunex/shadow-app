@@ -21,7 +21,12 @@ internal data class WeightHistory(
 internal enum class JournalStatus { QUEUED, COMMITTED, FAILED }
 internal data class JournalSubmission(
     val commandId: String, val status: JournalStatus, val message: String, val canCorrect: Boolean = false, val conflict: Boolean = false,
-)
+    val capability: String = "",
+) {
+    val voided get() = status == JournalStatus.COMMITTED && capability in setOf("health.void_measurement", "travel.void_visit")
+    val visitChange get() = capability in setOf("travel.correct_visit", "travel.void_visit")
+    val measurementChange get() = capability in setOf("health.correct_measurement", "health.void_measurement")
+}
 
 internal data class LifeJournalState(
     val date: LocalDate = LocalDate.now(),
@@ -44,6 +49,7 @@ internal data class LifeJournalState(
     val saving: Boolean = false,
     val formError: String? = null,
     val submissions: List<JournalSubmission> = emptyList(),
+    val journalRevision: Int = 0,
 ) {
     val submission: JournalSubmission? get() = submissions.firstOrNull()
 }
@@ -78,7 +84,7 @@ internal data class JournalCommand(val capability: String, val input: JSONObject
         }
 
         fun weight(date: LocalDate, zone: ZoneId, kilograms: String): JournalCommand {
-            val text = kilograms.trim()
+            val text = normalizeLifeAmountInput(kilograms).trim()
             require(text.matches(Regex("[0-9]{1,18}(?:\\.[0-9]{1,6})?"))) { "请填写公斤数，最多 6 位小数。" }
             val value = text.toBigDecimal()
             require(value.signum() > 0) { "体重须大于零。" }

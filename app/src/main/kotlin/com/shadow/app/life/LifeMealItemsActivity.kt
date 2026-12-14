@@ -166,9 +166,26 @@ class LifeMealItemsActivity : ComponentActivity() {
     val needsPayment = mode == MealAction.Payment || mode == MealAction.Create && draft.optString("paymentMode") == "new"
     val needsLedger = mode == MealAction.LinkPayment || mode == MealAction.Create && draft.optString("paymentMode") == "existing"
     val missingLedger = needsLedger && draft.mealText("recordId") == null
+    val currency = draft.optString("paymentCurrency", "CNY")
+    var currencyDialog by rememberSaveable(mode, needsPayment) { mutableStateOf(false) }
+    var checkCurrency by remember { mutableIntStateOf(0) }
+    val supportsForeign by produceState<Boolean?>(null, mode, needsPayment, checkCurrency) {
+        value = null
+        if (needsPayment) value = model.supportsForeignPayment(mode)
+    }
+    if (needsPayment && currencyDialog && supportsForeign == true) {
+        LifeCurrencyDialog(currency, { currencyDialog = false }) {
+            model.change("paymentCurrency", it)
+            currencyDialog = false
+        }
+    }
     val paymentError = if (needsPayment) {
         val amount = draft.optString("amount")
-        if (amount.isBlank()) "请填写实付金额。" else lifeAmountError(amount, "CNY")
+        when {
+            currency != "CNY" && supportsForeign != true -> "暂未确认服务支持原币，请重新检查或切换人民币。"
+            amount.isBlank() -> "请填写实付金额。"
+            else -> lifeAmountError(amount, currency)
+        }
     } else null
     val openPicker = picker
     if (openPicker != null) {
@@ -199,7 +216,16 @@ class LifeMealItemsActivity : ComponentActivity() {
     }
     @Composable fun PaymentFields() {
         if (needsPayment) {
-            MealField("实付金额（元）", draft, "amount", editable, number = true, error = paymentError) {
+            if (supportsForeign == true) {
+                TextButton(onClick = { currencyDialog = true }, enabled = editable) { Text("实付币种 · $currency") }
+            } else if (currency != "CNY") {
+                Row {
+                    TextButton(onClick = { checkCurrency++ }, enabled = editable) { Text("重新检查") }
+                    TextButton(onClick = { model.change("paymentCurrency", "CNY"); model.change("amount", "") },
+                        enabled = editable) { Text("改用人民币") }
+                }
+            }
+            MealField(if (currency == "CNY") "实付金额（元）" else "实付金额（$currency）", draft, "amount", editable, number = true, error = paymentError) {
                 model.change("amount", normalizeLifeAmountInput(it))
             }
             Text("付款日期")
@@ -389,7 +415,7 @@ class LifeMealItemsActivity : ComponentActivity() {
 }
 @Composable internal fun MealPercentField(row: JSONObject, editable: Boolean, modifier: Modifier = Modifier, error: String? = null, change: (String) -> Unit) {
     val value = mealConsumptionPercent(row)
-    ShadowTextField(value, { if (it.length <= 8) change(it) }, modifier.fillMaxWidth(), enabled = editable, isError = error != null,
+    ShadowTextField(value, { if (it.length <= 8) change(normalizeLifeAmountInput(it)) }, modifier.fillMaxWidth(), enabled = editable, isError = error != null,
         supportingText = error?.let { { Text(it) } }, label = { Text("实际食用比例（%）") }, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
     MealChoiceRow(linkedMapOf("50" to "50%", "75" to "75%", "100" to "100%"), value, editable, change)
@@ -397,7 +423,7 @@ class LifeMealItemsActivity : ComponentActivity() {
 
 @Composable internal fun MealField(label: String, row: JSONObject, key: String, editable: Boolean, modifier: Modifier = Modifier,
     number: Boolean = false, next: Boolean = false, error: String? = null, change: (String) -> Unit) {
-    ShadowTextField(value = row.optString(key), onValueChange = change, modifier = modifier.fillMaxWidth(),
+    ShadowTextField(value = row.optString(key), onValueChange = { change(if (number) normalizeLifeAmountInput(it) else it) }, modifier = modifier.fillMaxWidth(),
         isError = error != null, supportingText = error?.let { { Text(it) } },
         enabled = editable, label = { Text(label) }, singleLine = key !in setOf("note", "evidence_note"),
         keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Decimal else KeyboardType.Text),

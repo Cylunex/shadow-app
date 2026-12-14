@@ -39,6 +39,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
+internal val LocalModuleRequests = staticCompositionLocalOf<MutableIntState?> { null }
+
+internal suspend fun <T> MutableIntState?.trackModuleRead(read: suspend () -> T): T {
+    if (this == null) return read()
+    intValue++
+    return try { read() } finally { intValue-- }
+}
+
 private val domainLinks = mapOf(
     HomeSection.Money to "browse/Money", HomeSection.Agenda to "finance/Occurrences",
     HomeSection.Activity to "insights/activity", HomeSection.Body to "insights/body", HomeSection.Sleep to "insights/sleep",
@@ -97,7 +105,10 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
         }
         Box(Modifier.weight(1f)) {
             pages.SaveableStateProvider(active) {
-                ModulePage(module, layout, active, launcher, state, vm, app, day, resumed, accent)
+                val pending = remember(active) { mutableIntStateOf(0) }
+                CompositionLocalProvider(LocalModuleRequests provides pending) {
+                    ModulePage(module, layout, active, launcher, state, vm, app, day, resumed, accent)
+                }
             }
         }
         HorizontalDivider(color = colors.outlineVariant)
@@ -119,7 +130,10 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
     var retry by remember { mutableIntStateOf(0) }
     val checked by activeOverviewOwner(app.takeIf { shown.isNotEmpty() }, resumed, retry)
     val owner = checked?.result?.getOrNull()
-    var loadingCards by remember(day, owner, shown, retry) { mutableStateOf(false) }
+    var loadingCards by remember(day, owner, shown, retry) { mutableStateOf(owner != null && shown.isNotEmpty()) }
+    val pending = LocalModuleRequests.current
+    val sync = rememberJournalChanges(app, owner)
+    LaunchedEffect(sync.revision) { if (sync.revision > 0 && resumed) retry++ }
     val cards = remember(day, owner, shown) { mutableStateMapOf<HomeSection, HomeCard>() }
     LaunchedEffect(app, owner, resumed, day, retry, active, checked?.revision) {
         if (app != null && owner != null && resumed && checked?.revision == retry && shown.isNotEmpty()) {
@@ -152,10 +166,24 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
     if (directoryOpen) FeatureDirectorySheet(module, launcher) { directoryOpen = false }
     val needsAccount = shown.isNotEmpty() && checked != null && owner == null
     val connectInHero = top && needsAccount && module != ShadowModule.Library && checked?.result?.isSuccess == true
+    val agenda = module == ShadowModule.Assistant && top && connected && roles.isNotEmpty() && "agenda" in state.bot.capabilities
+    val works = module == ShadowModule.Assistant && top && connected && roles.isNotEmpty() && "workBrowse" in state.bot.capabilities
+    val research = module == ShadowModule.Investment && "invest/settlement" in tab.keys && FoliantClient.configured
+    val trades = module == ShadowModule.Investment && (top || active == 3) && FoliantClient.configured
+    var pulled by remember { mutableStateOf(false) }
+    val loading = loadingCards || checked?.revision != retry || readings?.refreshing == true ||
+        (pending?.intValue ?: 0) > 0 || agenda && state.bot.agenda.loading
+    LaunchedEffect(pulled, loading, resumed) {
+        if (!resumed) pulled = false
+        else if (pulled && !loading) {
+            withFrameNanos { }
+            if (pending?.intValue == 0) pulled = false
+        }
+    }
     ShadowRefresh(
-        refreshing = retry > 0 && (loadingCards || checked?.revision != retry || readings?.refreshing == true),
-        refresh = { retry++ }, label = "刷新当前数据",
-        enabled = shown.isNotEmpty() || readings != null,
+        refreshing = pulled,
+        refresh = { pulled = true; retry++; if (agenda) vm.refreshAgenda() }, label = "刷新当前数据",
+        enabled = shown.isNotEmpty() || readings != null || agenda || works || research || trades,
     ) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -230,18 +258,18 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
                     }
                 }
             }
-            if (module == ShadowModule.Assistant && top && connected && roles.isNotEmpty() && "agenda" in state.bot.capabilities)
+            if (agenda)
                 item("agenda") { AgendaPreview(state, vm) { launcher.open("agenda") } }
-            if (module == ShadowModule.Investment && tab.keys.contains("invest/settlement") && FoliantClient.configured)
-                item("research") { FoliantResearchPreview { launcher.open("invest/$it") } }
-            if (module == ShadowModule.Assistant && top && connected && roles.isNotEmpty() && "workBrowse" in state.bot.capabilities)
+            if (research)
+                item("research") { FoliantResearchPreview(retry) { launcher.open("invest/$it") } }
+            if (works)
                 item("works") {
                     ShadowCard {
                         Text("助手事项", style = MaterialTheme.typography.titleMedium)
-                        AssistantOverview("", vm, state)
+                        AssistantOverview("", vm, state, revision = retry)
                     }
                 }
-            if (module == ShadowModule.Investment && (top || active == 3) && FoliantClient.configured) item("trades") {
+            if (trades) item("trades") {
                 ShadowCard {
                     Text("最近成交", style = MaterialTheme.typography.titleMedium)
                     InvestmentOverview("", vm, revision = retry, origin = state.destination)
@@ -249,7 +277,7 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
             }
             if (app != null && owner != null) {
                 if (module == ShadowModule.Daily && top && resumed) item("upcoming") {
-                    LifeUpcoming(app, owner, day, launch, preview = { launcher.open("upcoming") })
+                    LifeUpcoming(app, owner, day, launch, preview = { launcher.open("upcoming") }, refreshEpoch = retry)
                 }
                 if (module == ShadowModule.Food && top) item("meals") {
                     ModuleMeals(app, owner, day, resumed, retry, { retry++ }, record = { type ->
@@ -357,9 +385,10 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
 
 @Composable private fun ModuleMeals(app: ShadowApp, owner: ProductSession, day: LocalDate, resumed: Boolean,
     revision: Int, retry: () -> Unit, record: (String) -> Unit, open: (JournalMeal) -> Unit) {
+    val pending = LocalModuleRequests.current
     val result by key(owner, day) {
         produceState<Result<LifeBrowseSnapshot<List<JournalMeal>>>?>(null, resumed, revision) {
-            if (resumed) value = try { Result.success(AndroidLifeJournalStore(app).meals(owner, day)) }
+            if (resumed) value = try { Result.success(pending.trackModuleRead { AndroidLifeJournalStore(app).meals(owner, day) }) }
             catch (cancel: CancellationException) { throw cancel }
             catch (e: Exception) { Result.failure(e) }
         }

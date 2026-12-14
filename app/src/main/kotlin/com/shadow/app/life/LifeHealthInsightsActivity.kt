@@ -84,6 +84,8 @@ class LifeHealthInsightsActivity:ComponentActivity() {
                 owner=null
                 visible++
             }
+            val sync = rememberJournalChanges(app, owner)
+            LaunchedEffect(sync.revision) { if (sync.revision > 0) visible++ }
             LaunchedEffect(visible) {
                 if(visible<=0)return@LaunchedEffect
                 try{
@@ -141,8 +143,14 @@ class LifeHealthInsightsActivity:ComponentActivity() {
                     val tabs = rememberSaveableStateHolder()
                     val pending = remember(tab) { mutableIntStateOf(0) }
                     var pulled by remember(tab) { mutableStateOf(false) }
+                    LaunchedEffect(pulled, visible, pending.intValue) {
+                        if (pulled && pending.intValue == 0) {
+                            withFrameNanos { }
+                            if (pending.intValue == 0) pulled = false
+                        }
+                    }
                     com.shadow.app.ShadowRefresh(
-                        refreshing = pulled && pending.intValue > 0,
+                        refreshing = pulled,
                         refresh = { pulled = true; visible++ },
                         label = "刷新健康数据", modifier = Modifier.weight(1f).fillMaxWidth(),
                         enabled = meal == null,
@@ -385,10 +393,10 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
     val metric=chosen.takeIf{it in visible} ?: visible.keys.firstOrNull()
     BodyMetricPicker(visible, metric, configure = { configure(null, null) }) { chosen = it }
     if(metric==null){Text("当前已隐藏全部身体指标。");return}
+    InsightWindow(days, listOf(7,30,90)) { days = it }
     InsightRead(Triple(metric,day,days),{store.trend(metric,day,days)},revision){trend->
         val strips=trend.series.filter{it.key !in prefs.hidden && it.points.isNotEmpty()}
         LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(start=20.dp, end=20.dp, bottom=18.dp)){
-            item { InsightWindow(days, listOf(7,30,90), inset = 0.dp) { days = it } }
             if(strips.isEmpty())item{ShadowEmptyState(Mark.Health, "本期没有可显示的${visible[metric]}记录。")}
             if(trend.truncated)item{Text("本期记录超过 1000 次，仅显示最近 1000 次。")}
             for(series in strips){

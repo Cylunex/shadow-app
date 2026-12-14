@@ -67,7 +67,7 @@ import kotlinx.coroutines.withContext
     var excerpt by remember { mutableStateOf<String?>(null) }
     var editorMenu by remember(draft?.note?.id) { mutableStateOf(false) }
 
-    var sites by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialSites) }
+    var sites by androidx.compose.runtime.saveable.rememberSaveable(initialSites) { mutableStateOf(initialSites) }
     var readingId by androidx.compose.runtime.saveable.rememberSaveable(initialNoteId) { mutableStateOf(initialNoteId) }
     val shelfList = rememberLazyListState()
     val reading = remember(vm.notes, readingId) { readingId?.let { id -> vm.notes.find { it.id == id } } }

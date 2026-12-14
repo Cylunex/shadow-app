@@ -72,6 +72,7 @@ internal data class OverviewRow(
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     var retry by remember { mutableIntStateOf(0) }
+    val pending = LocalModuleRequests.current
     val current = retained ?: remember(query, source) { RecentReading<List<T>>() }
     var refreshed by remember(current) { mutableIntStateOf(revision) }
     LaunchedEffect(current, retry, resumed, revision) {
@@ -84,7 +85,7 @@ internal data class OverviewRow(
         if (retained == null && query.isEmpty() && !refresh) current.invalidate()
         current.load(scope ?: this) {
             if (query.isNotEmpty()) delay(300)
-            read()
+            pending.trackModuleRead { read() }
         }
     }
     val result = current.value
@@ -309,7 +310,7 @@ internal suspend fun investmentOverviewRows(query: String, origin: Destination, 
     }
 }
 
-@Composable internal fun AssistantOverview(query: String, vm: BotViewModel, state: ScreenState, search: Boolean = false) {
+@Composable internal fun AssistantOverview(query: String, vm: BotViewModel, state: ScreenState, search: Boolean = false, revision: Int = 0) {
     val roles = state.bot.roles.filterNot { it.archived }
     var chosen by rememberSaveable { mutableStateOf("") }
     val partner = if (chosen.isEmpty()) roles.singleOrNull() else roles.find { it.id == chosen }
@@ -326,7 +327,7 @@ internal suspend fun investmentOverviewRows(query: String, origin: Destination, 
     val source = listOf(vm.overviewSessionKey, roles.map { Triple(it.id, it.conversationId, it.name) },
         partner?.id, state.bot.projectDirectory?.epoch)
     SourceRows(query, source, "助手", if (query.isEmpty()) "暂无助手事项" else "没有找到相关事项",
-        refresh = query.isEmpty(), render = { row: OverviewRow -> OverviewReading(row) }) {
+        refresh = query.isEmpty(), revision = revision, render = { row: OverviewRow -> OverviewReading(row) }) {
         val works = vm.overviewWorks(query, partner)
         val rows = works.map { work ->
             val owner = roles.first { it.id == work.entryId }

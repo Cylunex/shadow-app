@@ -77,6 +77,19 @@ internal class AndroidLifeJournalStore(private val application: Application) : L
             result
         }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
+    // The history list is bounded by creation time. A late commit can skip that list entirely.
+    fun counts(owner: ProductSession): Flow<JournalCounts> =
+        app.database.invalidationTracker.createFlow("pending_commands").map {
+            app.database.query("""
+                SELECT count(*), count(CASE WHEN state='committed' THEN 1 END),
+                    count(CASE WHEN state IN ('pending','uploading','unknown') THEN 1 END)
+                FROM pending_commands WHERE accountId=? AND subjectId=? AND commandId GLOB 'cmd_shadow_journal_*'
+            """, arrayOf(owner.accountId, owner.subjectId)).use { rows ->
+                check(rows.moveToFirst())
+                JournalCounts(rows.getInt(1), rows.getInt(2), rows.getInt(0) - rows.getInt(1) - rows.getInt(2))
+            }
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
     fun submission(session: ProductSession, id: String): Flow<JournalSubmission?> =
         LifeQueueReceipts.observe(setOf(id), app.database.invalidationTracker.createFlow("pending_commands")
             .onStart { emit(emptySet()) }
@@ -91,6 +104,20 @@ internal class AndroidLifeJournalStore(private val application: Application) : L
                     else null
                 }
             }.distinctUntilChanged().flowOn(Dispatchers.IO))
+
+    suspend fun rejectedMeasurement(owner: ProductSession, id: String): DayRecordTarget? = withContext(Dispatchers.IO) {
+        app.checkLifeAccount(owner)
+        val row = app.database.commands().command(id) ?: return@withContext null
+        if (row.accountId != owner.accountId || row.subjectId != owner.subjectId || row.state != "blocked") return@withContext null
+        val field = when (row.capability) {
+            "health.correct_measurement" -> "measurement_id"
+            "health.void_measurement" -> "record_id"
+            else -> return@withContext null
+        }
+        val record = JSONObject(app.queue.commandBody(row)).getJSONObject("input").getString(field)
+        app.checkLifeAccount(owner)
+        DayRecordTarget("health", "measurement", record, null).takeIf { it.path != null }
+    }
 
     suspend fun committedTarget(owner: ProductSession, id: String): DayRecordTarget? = withContext(Dispatchers.IO) {
         app.checkLifeAccount(owner)
@@ -150,6 +177,8 @@ internal class AndroidLifeJournalStore(private val application: Application) : L
 
 private fun journalRecordFromReceipt(capability: String, receipt: JSONObject, input: JSONObject): DayRecordTarget? {
     val (type, kind) = when (capability) {
+        "health.correct_measurement" -> "health_measurement" to "measurement"
+        "travel.correct_visit" -> "visit" to "visit"
         "money.record_entry", "money.record_foreign_entry", "money.correct_entry" -> "money_entry" to "money_entry"
         "life.record_meal", "life.record_meal_from_template", "life.correct_meal", "life.correct_intake", "life.remove_intake", "life.add_intake", "life.add_meal_payment",
         "life.link_meal_consumption", "life.attach_meal_source" -> "meal" to "meal"
@@ -207,6 +236,13 @@ private fun journalRecordFromReceipt(capability: String, receipt: JSONObject, in
             "meal" -> original("meal_id")
             else -> null
         } ?: return null
+    if (kind == "measurement" && input.optString("measurement_id") != id) return null
+    if (kind == "visit") {
+        if (input.optString("record_id") != id || values?.optString("visit_id") != id ||
+            values.optBoolean("voided") || !values.has("trip_id")) return null
+        val trip = if (values.isNull("trip_id")) null else values.optString("trip_id")
+        return DayRecordTarget("travel", "visit", id, trip).takeIf { it.path != null }
+    }
     if (kind == "money_import_rule") return DayRecordTarget("imports", kind, importId(id), null, merchant = original("match_value"))
     if (kind == "meal_template") return DayRecordTarget("meals", kind, mealIdValue(id), null)
     val parent = when (kind) {
@@ -275,5 +311,6 @@ internal fun journalSubmission(id: String, capability: String, state: String, cr
     }
     val at = Instant.ofEpochMilli(created).atZone(ZoneId.systemDefault()).format(submissionTime)
     return JournalSubmission(id, status, "$at · $kind · $detail", state == "blocked" && reason in setOf("validation", "too_large"),
-        conflict = state == "blocked" && reason == "conflict")
+        conflict = state == "blocked" && reason == "conflict",
+        capability = capability)
 }

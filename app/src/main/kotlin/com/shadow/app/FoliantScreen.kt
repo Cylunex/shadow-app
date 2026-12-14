@@ -222,6 +222,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, String>, JSONObject>?) = size > 64
     } }
     val data = remember { mutableStateMapOf<String, JSONObject>() }
+    val snapshots = remember(revision) { mutableStateMapOf<String, OfflinePage>() }
     val loadedRevisions = remember { mutableStateMapOf<String, Int>() }
     val latestRead by rememberUpdatedState(read)
     val reader = remember(initialViews) { FoliantBrowseReader(initialViews) { path, query -> latestRead(path, query) } }
@@ -465,9 +466,9 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                             "intraday" -> "刷新盘中观察"
                             else -> null
                         }
-                        FoliantDataset(endpoint, data, loadedRevisions, reader::read, onDenied, refreshLabel, revision,
+                        FoliantDataset(endpoint, data, loadedRevisions, snapshots, reader::read, onDenied, refreshLabel, revision,
                             additionalLoading = kind == "overview" && combinedLoading,
-                            onRefresh = { if (kind == "overview" && combinedAvailable) combinedAttempt++ }) { result, refresh, canRefresh ->
+                            onRefresh = { if (kind == "overview" && combinedAvailable) combinedAttempt++ }) { result, refresh, canReload, current ->
                             when (kind) {
                                 "overview" -> PortfolioOverview(result, available.keys, ::selectPage,
                                     { symbol -> navigate("stock/" + Uri.encode(symbol)) }, onDisconnect,
@@ -476,11 +477,11 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                                             openFunds = if ("funds" in available) ({ selectPage("funds") }) else null,
                                             openCash = { navigate("cash") }) { combinedAttempt++ }
                                     }) else null)
-                                "stocks", "stock", "funds", "fund" -> HoldingPages(kind, argument, result, refresh, ::navigate, ::back, canRefresh)
+                                "stocks", "stock", "funds", "fund" -> HoldingPages(kind, argument, result, refresh, ::navigate, ::back, canReload, endpoint in snapshots)
                                 "fund-history" -> FundHistoryPage(result, argument, holding?.takeIf { it.folioText("currency") != null }?.fundUnit())
                                 "plans", "plan" -> FundPlanPages(argument, result, ::navigate, ::back, receiptNotice,
                                     dismissFeedback = { receiptNotice = null },
-                                    choose = if (resolveInstallment != null && canRefresh && !handling) ::selectOccurrence else null)
+                                    choose = if (resolveInstallment != null && current && !handling) ::selectOccurrence else null)
                                 "intraday" -> IntradayPage(result, ::openObservedStock)
                             }
                         }
@@ -491,32 +492,41 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
     }
 }
 
-@Composable private fun FoliantDataset(path: String, cache: MutableMap<String, JSONObject>, loadedRevisions: MutableMap<String, Int>, read: FoliantRead,
+private data class OfflinePage(val stamp: String, val failedAt: Long = android.os.SystemClock.elapsedRealtime()) {
+    fun recent() = android.os.SystemClock.elapsedRealtime() - failedAt < 30_000L
+}
+
+@Composable private fun FoliantDataset(path: String, cache: MutableMap<String, JSONObject>, loadedRevisions: MutableMap<String, Int>,
+    snapshots: MutableMap<String, OfflinePage>, read: FoliantRead,
     onDenied: (ApiFailure) -> Unit, refreshLabel: String?, revision: Int,
     additionalLoading: Boolean = false, onRefresh: () -> Unit = {},
-    body: @Composable (JSONObject, () -> Unit, Boolean) -> Unit) {
-    var attempt by remember { mutableIntStateOf(0) }
-    var loading by remember(path, attempt, revision) {
-        mutableStateOf(attempt != 0 || loadedRevisions[path] != revision || cache[path] == null)
+    body: @Composable (JSONObject, () -> Unit, Boolean, Boolean) -> Unit) {
+    var attempt by remember(path, revision) { mutableIntStateOf(0) }
+    val reuse = remember(path, attempt, revision) {
+        attempt == 0 && cache.containsKey(path) &&
+            (loadedRevisions[path] == revision || snapshots[path]?.recent() == true)
     }
+    var loading by remember(path, attempt, revision) { mutableStateOf(!reuse) }
     var message by remember(path, attempt, revision) { mutableStateOf<String?>(null) }
     LaunchedEffect(path, attempt, revision) {
-        if (attempt == 0 && loadedRevisions[path] == revision && cache.containsKey(path)) return@LaunchedEffect
+        if (reuse) return@LaunchedEffect
         loading = true
         message = null
         try {
             cache[path] = read(path, "")
+            snapshots.remove(path)
             loadedRevisions[path] = revision
         }
         catch (cancel: CancellationException) { throw cancel }
         catch (offline: OfflineHoldings) {
             cache[path] = offline.snapshot.data
             loadedRevisions.remove(path)
-            message = "暂时无法更新，显示上次读取的持仓 · " + offline.snapshot.stamp()
+            snapshots[path] = OfflinePage(offline.snapshot.stamp())
         }
         catch (error: ApiFailure) {
             if (path == "portfolio" || path == "funds") {
                 cache.remove(path)
+                snapshots.remove(path)
                 loadedRevisions.remove(path)
             }
             if (error.status == 401 || error.status == 403) { cache.clear(); onDenied(error) }
@@ -527,6 +537,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
         } catch (_: Exception) {
             if (path == "portfolio" || path == "funds") {
                 cache.remove(path)
+                snapshots.remove(path)
                 loadedRevisions.remove(path)
             }
             message = "暂时无法读取投资数据。"
@@ -540,11 +551,14 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
             onRefresh()
         }
     }
+    val holdingPage = path == "portfolio" || path == "funds"
+    val visible = cache[path]?.takeIf { !holdingPage || loadedRevisions[path] == revision || path in snapshots }
     Column {
-        if (loading && (refreshLabel == null || cache[path] == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
-        message?.let {
+        if (loading && (refreshLabel == null || visible == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
+        val status = snapshots[path]?.let { "显示上次读取的持仓 · ${it.stamp}" } ?: message
+        status?.let {
             Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                if (cache[path] != null) {
+                if (visible != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(it, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                         TextButton(onClick = refresh, enabled = !loading) { Text("重试") }
@@ -556,10 +570,10 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                 }
             }
         }
-        cache[path]?.let { result ->
+        visible?.let { result ->
             val current = !loading && loadedRevisions[path] == revision
-            if (refreshLabel != null) ShadowRefresh(loading || additionalLoading, refresh, refreshLabel, Modifier.fillMaxSize()) { body(result, refresh, current) }
-            else body(result, refresh, current)
+            if (refreshLabel != null) ShadowRefresh(loading || additionalLoading, refresh, refreshLabel, Modifier.fillMaxSize()) { body(result, refresh, !loading && !additionalLoading, current) }
+            else body(result, refresh, !loading && !additionalLoading, current)
         }
     }
 }

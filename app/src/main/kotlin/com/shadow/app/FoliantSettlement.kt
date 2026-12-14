@@ -79,21 +79,22 @@ internal class SettlementSummary(private val books: List<JSONObject>) {
     }
 }
 
-@Composable internal fun FoliantResearchPreview(open: (String) -> Unit) {
+@Composable internal fun FoliantResearchPreview(refresh: Int = 0, open: (String) -> Unit) {
     val context = LocalContext.current
     val identity by FoliantClient.identityChanges.collectAsState()
     val revision by FoliantClient.ledgerRevision.collectAsState()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     var summary by remember(identity, revision, resumed) { mutableStateOf<SettlementSummary?>(null) }
-    LaunchedEffect(identity, revision, resumed) {
+    val pending = LocalModuleRequests.current
+    LaunchedEffect(identity, revision, resumed, refresh) {
         if (!resumed) return@LaunchedEffect
         try {
             val grant = FoliantClient.activeGrant(context) ?: return@LaunchedEffect
             val reader = FoliantBrowseReader(grant.mobileViews) { path, query ->
                 FoliantClient.read(context, path, grant.generation, query)
             }
-            val result = reader.read("decision-loop", "")
+            val result = pending.trackModuleRead { reader.read("decision-loop", "") }
             summary = SettlementSummary(result.folioRows("model_books")).takeIf { it.total > 0 }
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { summary = null } // The full page provides authorization and retry actions.

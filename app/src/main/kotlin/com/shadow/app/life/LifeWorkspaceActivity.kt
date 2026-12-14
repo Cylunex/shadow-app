@@ -169,9 +169,17 @@ class LifeWorkspaceActivity : ComponentActivity() {
                                         val owner = withContext(Dispatchers.IO) { life.sessions.active() }
                                         check(owner != null && owner.accountId == expected.accountId && owner.subjectId == expected.subjectId &&
                                             owner.generation == expected.sessionGeneration)
-                                        val targetRecord = AndroidLifeJournalStore(life).committedTarget(owner, id)
-                                        if (targetRecord == null) notice = "这次提交的回执没有可打开的记录，可从所属分类查看。"
-                                        else launchChild(LifeDayDetailActivity.intent(this@LifeWorkspaceActivity, owner, targetRecord))
+                                        val submission = expected.submissions.singleOrNull { it.commandId == id }
+                                        val store = AndroidLifeJournalStore(life)
+                                        val targetRecord = if (submission?.measurementChange == true && submission.status == JournalStatus.FAILED)
+                                            store.rejectedMeasurement(owner, id) else store.committedTarget(owner, id)
+                                        when {
+                                            targetRecord != null -> launchChild(LifeDayDetailActivity.intent(this@LifeWorkspaceActivity, owner, targetRecord))
+                                            // Older visit receipts don't distinguish independent visits from trip members.
+                                            submission?.visitChange == true -> launchChild(LifeCollectionsActivity.intent(
+                                                this@LifeWorkspaceActivity, owner.accountId, owner.subjectId, LifeCollection.Travel))
+                                            else -> notice = "这次提交的回执没有可打开的记录，可从所属分类查看。"
+                                        }
                                     } catch (cancel: CancellationException) { throw cancel }
                                     catch (_: Exception) { notice = "暂时无法读取这次提交的回执，请重新核对生活账号。" }
                                 }
