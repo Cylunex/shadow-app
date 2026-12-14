@@ -207,19 +207,11 @@ private fun recoveredCorrection(parts:List<String>,target:DayRecordTarget,raw:JS
             };fn
         }
         "health"->{
-            val fact=raw.getJSONObject("fact")
-            check(raw.getString("kind")=="measurement" && fact.getString("id")==id && raw.isNull("raw") && fact.optBoolean("effective",true)){"原记录不是可更正的健康测量。"}
-            requireRevision(revision,fact.getInt("revision"))
-            label("primary","测量值",fact.getString("value"));label("secondary","原单位",fact.getString("unit"));label("option","自定义标签",fact.mealText("label"))
-            label("date","发生日期",fact.getString("occurred_on"));label("note","备注",fact.mealText("note"))
-            val fn:(Map<String,String>)->JournalCommand={v->
-                val day=LocalDate.parse(v.getValue("date"));val at=fact.mealText("occurred_at");val zone=ZoneId.of(fact.getString("time_zone"))
-                require(at==null || Instant.parse(at).atZone(zone).toLocalDate()==day){"该测量有精确时间，不能在此更改所属日期。"}
-                val value=v.getValue("primary").toBigDecimal();require(value.signum()>=0 && v.getValue("secondary").isNotBlank())
-                JournalCommand("health.correct_measurement",JSONObject().put("measurement_id",id).put("expected_revision",revision).put("metric",fact.getString("metric"))
-                    .put("value",value.toPlainString()).put("unit",v.getValue("secondary")).put("time_zone",zone.id).put("occurred_on",day.toString())
-                    .put("occurred_at",at).put("reason",reason(v)).optional("label",v["option"].orEmpty()).optional("note",v["note"].orEmpty()))
-            };fn
+            val form = measurementCorrection(target, raw)
+            requireRevision(revision, raw.getJSONObject("fact").getInt("revision"))
+            return form.copy(title = "继续原记录更正", command = { values ->
+                form.command(values + ("reason" to reason(values)))
+            })
         }
         "travel"->{
             val trip=raw.getJSONObject("trip");check(trip.getString("id")==id);requireRevision(revision,trip.getInt("revision"))

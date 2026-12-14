@@ -31,6 +31,7 @@ internal data class DailyEntryInput(
     val amount: String = "", val lines: String = "", val choice: String = "offline_purchase",
     val minutes: String = "", val distance: String = "", val end: LocalDate = date,
     val metric: String = "heart_rate", val unit: String = "", val url: String = "", val mealSourceRevision: Int? = null,
+    val purchaseCurrency: String = "CNY",
 ) {
     fun command(form: DailyEntry, parent: String?, currency: String?): JournalCommand {
         form.checkOrigin(parent, currency)
@@ -70,8 +71,14 @@ internal data class DailyEntryInput(
                 require(products.size <= 100 && products.all { it.length <= 200 }) { "最多填写 100 种商品，每个名称最多 200 字。" }
                 require(products.isNotEmpty() || name.isNotBlank() || note.isNotBlank()) { "请填写商品、商户或备注。" }
                 input.put("items", JSONArray(products.map { JSONObject().put("raw_name", it) }))
-                if (amount.isNotBlank()) input.put("payment", JSONObject().put("amount", lifePositiveAmount(amount, "CNY").toPlainString())
-                    .put("currency", "CNY").put("occurred_on", date.toString()).put("time_zone", zone.id))
+                if (amount.isNotBlank()) {
+                    require(isLifeCurrency(purchaseCurrency)) { "请选择有效的实付币种。" }
+                    val paid = lifePositiveAmount(amount, purchaseCurrency)
+                    val payment = JSONObject().put("amount", paid.toPlainString()).put("currency", purchaseCurrency)
+                        .put("occurred_on", date.toString()).put("time_zone", zone.id)
+                    if (purchaseCurrency != "CNY") payment.put("source_scale", paid.scale())
+                    input.put("payment", payment)
+                }
             }
             DailyEntry.Refund -> input.put("original_entry_id", parent).put("currency", currency).put("amount", lifePositiveAmount(amount, requireNotNull(currency)).toPlainString())
             DailyEntry.Library -> {

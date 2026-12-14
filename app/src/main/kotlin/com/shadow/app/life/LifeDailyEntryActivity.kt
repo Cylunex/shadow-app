@@ -167,6 +167,9 @@ class LifeDailyEntryActivity : ComponentActivity() {
     var note by rememberSaveable { mutableStateOf("") }
     var lines by rememberSaveable { mutableStateOf("") }
     var amount by rememberSaveable { mutableStateOf(if (form == DailyEntry.RecipeMeal) "100" else "") }
+    var purchaseCurrency by rememberSaveable { mutableStateOf("CNY") }
+    var choosingCurrency by rememberSaveable { mutableStateOf(false) }
+    var currencyDraft by rememberSaveable { mutableStateOf("CNY") }
     val usesMealSource = form == DailyEntry.RecipeMeal || form == DailyEntry.TemplateMeal
     val initialChoice = rememberSaveable {
         if (usesMealSource) suggestedMeal(java.time.LocalTime.now(ZoneId.of(zone)).hour) else "offline_purchase"
@@ -259,7 +262,22 @@ class LifeDailyEntryActivity : ComponentActivity() {
                     }, name, { name = it }, next = true)
                 }
                 if (form == DailyEntry.Purchase) {
-                    item { PurchaseAmount(amount, { amount = normalizeLifeAmountInput(it) }, !busy) }
+                    item {
+                        PurchaseAmount(amount, { amount = normalizeLifeAmountInput(it) }, !busy, purchaseCurrency) {
+                            currencyDraft = purchaseCurrency
+                            choosingCurrency = !choosingCurrency
+                        }
+                        if (choosingCurrency) {
+                            LifeCurrencyOptions(currencyDraft) { currencyDraft = it }
+                            Row {
+                                TextButton(onClick = { choosingCurrency = false }) { Text("取消") }
+                                TextButton(onClick = {
+                                    purchaseCurrency = currencyDraft
+                                    choosingCurrency = false
+                                }, enabled = isLifeCurrency(currencyDraft)) { Text("应用") }
+                            }
+                        }
+                    }
                     item { PurchaseContext(LocalDate.parse(date), { date = it.toString() }, choice, { choice = it }) }
                     item {
                         ShadowCard(padding = 16.dp) {
@@ -303,9 +321,9 @@ class LifeDailyEntryActivity : ComponentActivity() {
                 }
                 error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
                 item {
-                    Button(enabled = !busy, onClick = {
+                    Button(enabled = !busy && !choosingCurrency, onClick = {
                         keyboard?.hide()
-                        val input = DailyEntryInput(LocalDate.parse(date), zone, name, note, amount, lines, choice, minutes, distance, LocalDate.parse(end), metric, unit, url, recipeRevision)
+                        val input = DailyEntryInput(LocalDate.parse(date), zone, name, note, amount, lines, choice, minutes, distance, LocalDate.parse(end), metric, unit, url, recipeRevision, purchaseCurrency)
                         busy = true
                         scope.launch {
                             try { store.enqueue(owner, draft.draftId, input.command(form, parent, currency)); error = null }
@@ -322,7 +340,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun PurchaseAmount(value: String, change: (String) -> Unit, enabled: Boolean) {
+@Composable private fun PurchaseAmount(value: String, change: (String) -> Unit, enabled: Boolean, currency: String, chooseCurrency: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
     val digits = MaterialTheme.typography.displayMedium.copy(color = colors.onSurface, fontFeatureSettings = "tnum")
@@ -340,12 +358,19 @@ class LifeDailyEntryActivity : ComponentActivity() {
     ShadowCard(padding = 16.dp) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (currency != "CNY") Text("按原币 $currency 记入支出", color = Mark.Money.ink)
             Text("实付金额（选填）", style = MaterialTheme.typography.labelLarge, color = Mark.Money.ink)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("¥", style = MaterialTheme.typography.headlineSmall, color = Mark.Money.ink)
-                BasicTextField(value, change, Modifier.width(IntrinsicSize.Min).widthIn(min = 92.dp).heightIn(min = 48.dp)
-                    .focusRequester(focus).semantics { contentDescription = "实付金额（人民币，选填）" },
+                TextButton(onClick = {
+                    focusManager.clearFocus()
+                    keyboard?.hide()
+                    chooseCurrency()
+                }, enabled = enabled, modifier = Modifier.semantics {
+                    contentDescription = "切换实付币种"
+                }) { Text(currency) }
+                BasicTextField(value, change, Modifier.weight(1f, fill = false).width(IntrinsicSize.Min).widthIn(min = 92.dp).heightIn(min = 48.dp)
+                    .focusRequester(focus).semantics { contentDescription = if (currency == "CNY") "实付金额（人民币，选填）" else "实付金额（$currency，选填）" },
                     enabled = enabled, singleLine = true, textStyle = digits, cursorBrush = SolidColor(colors.primary),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus(); keyboard?.hide() }),

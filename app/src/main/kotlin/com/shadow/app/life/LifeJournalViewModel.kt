@@ -36,6 +36,11 @@ internal class LifeJournalViewModel internal constructor(
     private var loadJob: Job? = null
     private var statusJob: Job? = null
     private val awaitingCommit = mutableSetOf<String>()
+    private data class DayEntries(val meals: List<JournalMeal>, val mealTime: Long?, val weights: List<JournalWeight>,
+        val measurements: List<JournalWeight>, val weightTime: Long?, val truncated: Boolean, val otherUnits: Int)
+    private val days = object : LinkedHashMap<Pair<LocalDate, ZoneId>, DayEntries>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<LocalDate, ZoneId>, DayEntries>?) = size > 4
+    }
     private val homeDayCards = LinkedHashMap<LocalDate, MutableMap<HomeSection, HomeCard>>(4, 0.75f, true)
 
     fun homeCards(date: LocalDate): MutableMap<HomeSection, HomeCard> = homeDayCards.getOrPut(date) {
@@ -67,6 +72,8 @@ internal class LifeJournalViewModel internal constructor(
             }
             val date = mutable.value.date
             mutable.update { it.copy(verifyingOwner = false, storageError = null, mealError = null, weightError = null) }
+            val dayKey = date to ZoneId.systemDefault()
+            days.remove(dayKey)
             coroutineScope {
                 launch {
                     try {
@@ -88,6 +95,11 @@ internal class LifeJournalViewModel internal constructor(
                     }
                 }
             }
+            val current = mutable.value
+            if (current.date == date && sameOwner(active) && current.mealError == null && current.weightError == null) {
+                days[dayKey] = DayEntries(current.meals, current.mealsCachedAt, current.weights, current.measurements,
+                    current.weightsCachedAt, current.weightsTruncated, current.weightOtherUnits)
+            }
             mutable.update { it.copy(loading = false) }
         }
     }
@@ -95,8 +107,10 @@ internal class LifeJournalViewModel internal constructor(
     fun selectDate(date: LocalDate) {
         if (date == mutable.value.date) return
         saved["life-day"] = date.toString()
-        mutable.update { it.copy(date = date, mealsCachedAt = null, meals = emptyList(), weightsCachedAt = null, weights = emptyList(), measurements = emptyList(), weightsTruncated = false,
-            weightOtherUnits = 0, mealError = null, weightError = null, formError = null) }
+        val cached = days[date to ZoneId.systemDefault()]
+        mutable.update { it.copy(date = date, mealsCachedAt = cached?.mealTime, meals = cached?.meals.orEmpty(),
+            weightsCachedAt = cached?.weightTime, weights = cached?.weights.orEmpty(), measurements = cached?.measurements.orEmpty(),
+            weightsTruncated = cached?.truncated ?: false, weightOtherUnits = cached?.otherUnits ?: 0, mealError = null, weightError = null, formError = null) }
         refresh()
     }
 
@@ -159,7 +173,7 @@ internal class LifeJournalViewModel internal constructor(
     }
 
     private fun sameOwner(owner: ProductSession) =
-        session?.accountId == owner.accountId && session?.generation == owner.generation && session?.subjectId == owner.subjectId
+        session?.accountId == owner.accountId && session?.generation == owner.generation && session?.apiBase == owner.apiBase && session?.subjectId == owner.subjectId
 
     // Activity extras are available in SavedStateHandle before the first composition handles the link.
     private fun initialDay(active: ProductSession?): LocalDate {
@@ -178,6 +192,7 @@ internal class LifeJournalViewModel internal constructor(
         if (active != null && sameOwner(active) && statusJob?.isActive == true) return
         if (active == null || !sameOwner(active)) {
             awaitingCommit.clear()
+            days.clear()
             homeDayCards.clear()
         }
         session = active
@@ -197,7 +212,10 @@ internal class LifeJournalViewModel internal constructor(
                 // A quick upload can commit between Room's first invalidation and its query.
                 val committed = updates.filter { it.status == JournalStatus.COMMITTED }.map { it.commandId }
                 val justSaved = awaitingCommit.removeAll(committed.toSet())
-                if (justSaved || committed.any { it in pending }) refresh()
+                if (justSaved || committed.any { it in pending }) {
+                    days.clear()
+                    refresh()
+                }
             }
         }
     }

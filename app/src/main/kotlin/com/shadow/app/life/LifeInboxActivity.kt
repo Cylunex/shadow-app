@@ -2,6 +2,8 @@ package com.shadow.app.life
 
 import com.shadow.app.ShadowDateField
 import com.shadow.app.ShadowTimeField
+import androidx.compose.ui.platform.LocalContext
+import com.shadow.life.ReminderPreview
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import java.time.Instant
 import java.time.LocalDate
@@ -364,6 +366,20 @@ class LifeInboxActivity : ComponentActivity() {
             } }
             val preferences = state.preferences
             if (showSettings && preferences != null) {
+                if (account != null) item {
+                    val context = LocalContext.current
+                    var mode by remember(account) { mutableStateOf(ReminderPreview.read(context, account)) }
+                    ShadowCard(padding = 16.dp) {
+                        Text("本机新通知显示内容", style = MaterialTheme.typography.titleMedium)
+                        com.shadow.app.ShadowChipRow {
+                            for (option in ReminderPreview.entries) ShadowFilterChip(mode == option, {
+                                option.save(context, account)
+                                mode = option
+                            }, { Text(option.label) })
+                        }
+                        Text("选择后立即生效。锁屏显示还受系统隐私设置控制。", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 item { settingsDraft.SaveableStateProvider("quiet") {
                     InboxSettings(preferences, state.preferencePending, state.busy, deviceEnabled, onPermission, inbox::savePreferences)
                 } }

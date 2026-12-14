@@ -40,8 +40,8 @@ private fun sleepDurationReading(record: JSONObject) =
     var days by rememberSaveable{mutableIntStateOf(30)}
     var retry by remember{mutableIntStateOf(0)}
     val stats=linkedMapOf("steps" to "步数","active_minutes" to "活动分钟","calories_kcal" to "活动千卡")
-    if (!sleep) InsightChoices(stats, metric) { metric = it }
     LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=20.dp)){
+        if (!sleep) item { InsightChoices(stats, metric) { metric = it } }
         if (sleep) item {
             ShadowCard(Modifier.padding(horizontal = 20.dp), padding = 16.dp) {
                 LifeSectionTitle("睡眠概览")
@@ -211,13 +211,13 @@ private fun sleepDurationReading(record: JSONObject) =
 }
 @Composable internal fun DietPeriodRead(store:LifeInsightStore,day:LocalDate,zone:ZoneId,diary:@Composable (DietDiaryBase,()->Unit)->Unit,revision:Int=0,settings:HomeHealthSettings?=null,meal:(String)->Unit){
     var days by rememberSaveable{mutableIntStateOf(7)}
-    InsightWindow(days,listOf(1,7,30)){days=it}
     var refresh by remember {mutableIntStateOf(0)}
     InsightRead(Triple(day,days,zone),{store.diet(day,days,zone)},revision + refresh){r->
         val wellness=r.getJSONObject("wellness")
         val curr=wellness.getJSONObject("current");val nutrients=curr.getJSONObject("nutrients")
         val weight=r.optJSONObject("weight")
         LazyColumn(verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(start=20.dp, end=20.dp, bottom=18.dp)){
+            item { InsightWindow(days, listOf(1,7,30), inset = 0.dp) { days = it } }
             item {
                 ShadowCard(padding = 14.dp) {
                     val from = curr.getString("from")

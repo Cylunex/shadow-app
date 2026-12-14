@@ -114,7 +114,8 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
         else vm.navigate(Destination.Project(foliant.id))
     }
     val shortcuts = launcher.shortcuts(launcher.pins)
-    val quickActions = launcher.shortcuts(quickKeys)
+    val quickActions = launcher.shortcuts(quickKeys.filterNot { it in launcher.pins })
+    val pinnedActions = launcher.shortcuts(quickKeys.filter { it in launcher.pins })
     val nickname = homeName()
     fun openCard(kind: Indicator) = when (kind) {
         Indicator.Scale -> openLife { DeviceSettingsActivity.measurementIntent(context, it, startScan = false) }
@@ -241,7 +242,12 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
             Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionTitle("快速新增", "关闭") { sheet = null }
-                ShortcutGrid(quickActions.map { action -> action.copy(open = { sheet = null; action.open() }) })
+                fun dismissAfterSelection(action: Shortcut) = action.copy(open = { sheet = null; action.open() })
+                if (quickActions.isNotEmpty()) ShortcutGrid(quickActions.map(::dismissAfterSelection))
+                if (pinnedActions.isNotEmpty()) {
+                    Text("已固定到首页", style = MaterialTheme.typography.labelLarge)
+                    ShortcutGrid(pinnedActions.map(::dismissAfterSelection))
+                }
             }
         } else HomeEditor(order, showPins = sheet == "pins", setOrder = { next ->
             order = next

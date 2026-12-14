@@ -63,6 +63,12 @@ class JournalViewModelTest {
             until { vm.state.value.weights.isNotEmpty() }
             assertEquals(65.0, vm.state.value.weights.single().kilograms, 0.0)
             assertEquals(JournalStatus.COMMITTED, vm.state.value.submission?.status)
+            vm.selectDate(day.minusDays(1))
+            assertTrue(vm.state.value.weights.isEmpty())
+            until { !vm.state.value.loading }
+            vm.selectDate(day)
+            assertEquals(day, vm.state.value.weights.single().date)
+            until { !vm.state.value.loading }
             store.owner = store.owner.copy(accountId = "second", subjectId = "other", generation = 2)
             store.ownerRead = CountDownLatch(1)
             vm.onForeground()

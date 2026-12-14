@@ -104,6 +104,7 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
 }
 
 class BotViewModel(application: Application, private val savedNavigation: SavedStateHandle = SavedStateHandle()) : AndroidViewModel(application) {
+    internal val holdingMemory = FoliantMemory()
     internal val overviewMemory = OverviewMemory()
     private val lifeResultKey = "life.workspace.return"
     private var restoringLife = savedNavigation.contains(lifeResultKey)

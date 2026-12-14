@@ -40,6 +40,71 @@ class LifeDailyEntryActivityTest {
         }
     }
 
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun foreignPurchaseKeepsOriginalCurrencyThroughRecreation() {
+        val app = RuntimeEnvironment.getApplication() as ShadowApp
+        val owner = testLifeSession(app, "purchase-fx")
+        ActivityScenario.launch<LifeDailyEntryActivity>(LifeDailyEntryActivity.intent(app, owner, DailyEntry.Purchase)).use { scene ->
+            awaitText("实付金额（选填）")
+            compose.onNodeWithContentDescription("切换实付币种").performClick()
+            compose.onNodeWithText("USD").performClick()
+            compose.onNodeWithText("应用").performClick()
+            compose.onNodeWithContentDescription("实付金额（USD，选填）").performTextInput("15.1234")
+            compose.onNodeWithContentDescription("商户（选填）").performTextInput("文具店")
+            scene.recreate()
+            awaitText("按原币 USD 记入支出")
+            System.getProperty("botScreenshots")?.let { directory ->
+                scene.onActivity { host ->
+                    val view = host.window.decorView
+                    val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                    view.draw(Canvas(bitmap))
+                    File(directory).mkdirs()
+                    File(directory, "purchase-usd.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                }
+            }
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存记录"))
+            compose.onNodeWithText("保存记录").performClick()
+            val row = runBlocking {
+                val submission = AndroidLifeJournalStore(app).submissions(owner).first { it.isNotEmpty() }.single()
+                requireNotNull(app.database.commands().command(submission.commandId))
+            }
+            val payment = JSONObject(app.queue.commandBody(row)).getJSONObject("input").getJSONObject("payment")
+            assertEquals("USD", payment.getString("currency"))
+            assertEquals("15.1234", payment.getString("amount"))
+            assertEquals(4, payment.getInt("source_scale"))
+        }
+    }
+
+    @Test fun voidingAManualMeasurementRequiresReasonAndQueuesOnce() {
+        val app = RuntimeEnvironment.getApplication() as ShadowApp
+        withLifeTestServer({ path ->
+            if (path.startsWith("/api/health/records/")) 200 to """{"kind":"measurement","fact":{
+              "id":"measurement_sample","metric":"weight","value":"63","unit":"kg","effective":true,
+              "revision":2,"time_zone":"Asia/Shanghai","occurred_on":"2026-12-14","can_void":true}}"""
+            else 404 to "{}"
+        }) { server ->
+            val owner = testLifeSession(app, "manual-void").copy(apiBase = server)
+            app.sessions.save(owner)
+            val target = DayRecordTarget("health","weight_sample","measurement_sample",null)
+            ActivityScenario.launch<LifeDayDetailActivity>(LifeDayDetailActivity.intent(app,owner,target)).use {
+                awaitText("更正手动测量")
+                compose.waitUntil(5000) { compose.onAllNodes(hasText("作废手动测量") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("作废手动测量").performScrollTo().performClick()
+                compose.onNodeWithText("确认作废").assertIsNotEnabled()
+                compose.onNodeWithText("作废原因（必填）").performTextInput("重复测量")
+                compose.onNodeWithText("确认作废").performScrollTo().performClick()
+                val row = runBlocking {
+                    val receipt = AndroidLifeJournalStore(app).submissions(owner).first { it.isNotEmpty() }.single()
+                    requireNotNull(app.database.commands().command(receipt.commandId))
+                }
+                val body = JSONObject(app.queue.commandBody(row))
+                assertEquals("health.void_measurement", body.getString("capability"))
+                assertEquals("measurement_sample", body.getJSONObject("input").getString("record_id"))
+                assertEquals(2, body.getJSONObject("input").getInt("expected_revision"))
+            }
+        }
+    }
+
     @Test fun visitFromAnItineraryKeepsEditablePlaceAndRecordsOnlyTheSelectedTrip() {
         val app=RuntimeEnvironment.getApplication() as ShadowApp
         val owner=testLifeSession(app,"visit-planned")

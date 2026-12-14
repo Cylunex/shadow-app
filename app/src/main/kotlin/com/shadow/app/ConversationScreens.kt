@@ -245,6 +245,16 @@ import kotlinx.coroutines.launch
     }
     Column(Modifier.fillMaxSize()) {
         if (bot.offline) Text("离线副本 · 连接后核对最新内容", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (state.assistantOnline && bot.pending.isNotEmpty()) {
+            val others = bot.pending.size - pending.size
+            TextButton(onClick = {
+                if (others > 0) vm.navigate(Destination.Conversations)
+                else scope.launch { scroll.scrollToItem(0) }
+            }) {
+                Text(if (others > 0) "共 ${bot.pending.size} 条操作待确认 · 查看伙伴"
+                    else "本对话有 ${pending.size} 条操作待确认 · 查看")
+            }
+        }
         val ongoing = remember(bot.works) { bot.works.count { it.isOngoing() } }
         if (bot.browserHandoffCount > 0 && !bot.offline && bot.syncIssue == null && !bot.needsLogin && "browserHandoff" in bot.capabilities) {
             TextButton(onClick = { vm.navigate(Destination.Browser) }, modifier = Modifier.padding(horizontal = 16.dp)) {

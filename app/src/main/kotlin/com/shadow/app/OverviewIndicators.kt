@@ -157,6 +157,7 @@ internal data class OverviewReadings(val values: Map<Indicator, Reading>, val re
 
 // Keep only the last verified Life session and local day while the app is open.
 internal class OverviewMemory {
+    var portfolio: Pair<Pair<InvestmentScope, LocalDate>, Reading>? = null
     private var identity: List<Any>? = null
     private var readings = mutableStateMapOf<Indicator, Reading>()
 
@@ -205,16 +206,28 @@ internal class OverviewMemory {
     val identity by FoliantClient.identityChanges.collectAsState()
     val ledgerRevision by FoliantClient.ledgerRevision.collectAsState()
     val showPortfolio = Indicator.Portfolio in shown
-    val investment by key(identity, showPortfolio) {
+    val investment by key(identity, showPortfolio, day, ledgerRevision) {
         produceState<Pair<Int, Reading>?>(null, resumed, retry, ledgerRevision) {
             if (!resumed || !showPortfolio) return@produceState
             val reading = if (!FoliantClient.configured) Reading(note = "暂无估值") else try {
                 val grant = FoliantClient.activeGrant(context)
-                if (grant == null) Reading(note = "登录后查看") else investmentReading(read = { path, query ->
-                    FoliantClient.read(context, path, grant.generation, query)
-                }, views = grant.mobileViews)
+                if (grant == null) {
+                    memory?.portfolio = null
+                    Reading(note = "登录后查看")
+                } else {
+                    val scope = InvestmentScope(grant, ledgerRevision) to day
+                    memory?.portfolio?.takeIf { it.first == scope }?.let { value = -1 to it.second }
+                    investmentReading(read = { path, query ->
+                        FoliantClient.read(context, path, grant.generation, query)
+                    }, views = grant.mobileViews).also { memory?.portfolio = scope to it }
+                }
             } catch (cancel: CancellationException) { throw cancel }
-            catch (error: Exception) { Reading(note = if (error is com.shadow.bot.ApiFailure && error.status in setOf(401, 403)) domainReadError(error) else "投资数据暂时未更新，请重试。", failed = true) }
+            catch (error: Exception) {
+                memory?.portfolio = null
+                val note = if (error is com.shadow.bot.ApiFailure && error.status in setOf(401, 403))
+                    domainReadError(error) else "投资数据暂时未更新，请重试。"
+                Reading(note = note, failed = true)
+            }
             value = retry to reading
         }
     }

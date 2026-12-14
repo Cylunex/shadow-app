@@ -88,6 +88,7 @@ class LifeDayDetailActivity : ComponentActivity() {
             var detail by remember { mutableStateOf<DayRecordDetail?>(null) }
             var cachedAt by remember { mutableStateOf<Long?>(null) }
             var canVoid by remember{mutableStateOf(false)}
+            var correction by remember { mutableStateOf<RecoveredForm?>(null) }
             var sleepFact by remember { mutableStateOf<org.json.JSONObject?>(null) }
             var purchaseRecordId by remember { mutableStateOf<String?>(null) }
         var importMerchant by remember { mutableStateOf<String?>(null) }
@@ -125,6 +126,11 @@ class LifeDayDetailActivity : ComponentActivity() {
                     canVoid = target.kind in setOf("purchase","money_entry") && record.optString("state")=="confirmed"
                     var value = canonical.readDetail(record)
                     selectedTarget = canonical
+                    correction = if (snapshot.cachedAt != null) null else when (canonical.kind) {
+                        "measurement" -> runCatching { measurementCorrection(canonical, record) }.getOrNull()
+                        "visit" -> visitCorrection(canonical, record)
+                        else -> null
+                    }
                     if (target.kind == "money_entry") {
                         purchaseRecordId = record.getString("record_id")
                         importMerchant = record.optJSONObject("money_entry")?.mealText("counterparty")
@@ -172,7 +178,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                     if (failed is CancellationException) throw failed
                     if (failed !is LifeConnectionUnavailable && (failed !is LifeHttpFailure || failed.status !in 500..599)) {
                         owner = null; detail = null; cachedAt = null; canVoid = false
-                        sleepFact = null; purchaseRecordId = null
+                        correction = null; sleepFact = null; purchaseRecordId = null
                     }
                     error = (failed as? IllegalStateException)?.message ?: "暂时无法读取这条记录。"
                 } finally {
@@ -215,6 +221,12 @@ class LifeDayDetailActivity : ComponentActivity() {
                             sleepFact?.let { fact -> item { LifeHealthSleepFacts(fact) } }
                             val session = owner
                             if (session != null && cachedAt == null) {
+                                if (error == null) correction?.let { form -> item("correction") {
+                                    RecordCorrectionEditor(app, session, form, loading, ::refresh) {
+                                        setResult(RESULT_OK)
+                                        finish()
+                                    }
+                                } }
                                 if (target.kind in setOf("money_entry","purchase")) purchaseRecordId?.let { source -> item {
                                     TextButton(onClick={launchChild(LifeAmountEvidenceActivity.intent(this@LifeDayDetailActivity,session,source))}) { Text("核对金额依据") }
                                 } }

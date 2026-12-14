@@ -92,6 +92,14 @@ class LifeDailyWorkflowTest {
         val purchase = DailyEntryInput(date, "Asia/Shanghai", name = "市场", lines = "豆腐\n牛奶").command(DailyEntry.Purchase, null, null)
         assertEquals(2, purchase.input.getJSONArray("items").length())
         assertFalse(purchase.input.has("payment"))
+        val foreign = DailyEntryInput(date, "Asia/Shanghai", name = "市场", amount = "15.1234", purchaseCurrency = "USD")
+        val payment = foreign.command(DailyEntry.Purchase, null, null).input.getJSONObject("payment")
+        assertEquals("USD", payment.getString("currency"))
+        assertEquals("15.1234", payment.getString("amount"))
+        assertEquals(4, payment.getInt("source_scale"))
+        assertThrows(IllegalArgumentException::class.java) {
+            foreign.copy(purchaseCurrency = "CNY").command(DailyEntry.Purchase, null, null)
+        }
         val trip = DailyEntryInput(date, "Europe/Paris", name = "周末", end = date.plusDays(2))
         assertEquals("Europe/Paris", trip.command(DailyEntry.Trip, null, null).input.getString("time_zone"))
         assertThrows(IllegalArgumentException::class.java) { trip.copy(end = date.minusDays(1)).command(DailyEntry.Trip, null, null) }

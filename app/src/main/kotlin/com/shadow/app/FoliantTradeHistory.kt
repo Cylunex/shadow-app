@@ -494,7 +494,23 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
                                 "成交数量" to row.folioNumber("quantity").investmentText())
                             FolioMetrics("佣金（元）" to row.folioNumber("commission").investmentText(),
                                 "税费（元）" to row.folioNumber("tax").investmentText())
-                            Box(Modifier.padding(horizontal = 12.dp)) { InvestmentFact("成交编号", tradeId.toString()) }
+                            Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (side == "卖出") {
+                                    val realized = row.folioNumber("profit_loss")
+                                    InvestmentFact("已实现盈亏（元）", realized?.signedInvestmentAmount() ?: "暂无",
+                                        investmentChangeColor(realized))
+                                }
+                                row.folioText("source")?.let { source ->
+                                    InvestmentFact("成交来源", when (source) {
+                                        "ui_manual" -> "手动录入"
+                                        "mobile:ths-shake" -> "手机截图导入"
+                                        "bulk_import", "import_trades" -> "批量导入"
+                                        else -> source
+                                    })
+                                }
+                                row.folioText("note")?.let { InvestmentFact("备注", it) }
+                                InvestmentFact("成交编号", tradeId.toString())
+                            }
                         }
                     }
                 }

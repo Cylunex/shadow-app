@@ -182,8 +182,9 @@ class LifeMealItemsActivity : ComponentActivity() {
     val invalid = model.invalidFood
     LaunchedEffect(invalid) {
         val row = invalid?.row ?: return@LaunchedEffect
-        if (invalid.field !in setOf("name", "quantity", "unit") && foodKeys[row] !in toggledFoods) {
-            toggledFoods = toggledFoods + foodKeys[row]
+        if (invalid.field != "name") {
+            val key = foodKeys[row]
+            toggledFoods = if (mode == MealAction.Create) (toggledFoods - key) + key else toggledFoods - key
         }
         // The meal header and payment settings precede the editable rows in Create mode.
         val offset = when (mode) {
@@ -237,15 +238,24 @@ class LifeMealItemsActivity : ComponentActivity() {
                         model.change("date", next.toString())
                     }, step = false)
                     MealChoiceRow(mealLabels, draft.getString("type"), editable) { model.change("type", it) }
-                    PhotoActions()
-                    OutlinedButton(onClick = { picker = "foods" }, enabled = editable) { Text("从常吃菜品或门店选择") }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { picker = "foods" }, enabled = editable) { Text("常吃菜品或门店") }
+                        OutlinedButton(onClick = takePhoto, enabled = editable) { Text("拍摄餐照") }
+                        var more by remember { mutableStateOf(false) }
+                        Box {
+                            TextButton(onClick = { more = true }, enabled = editable) { Text("选照片") }
+                            DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                                DropdownMenuItem(text = { Text("从系统相册选择") }, onClick = { more = false; pickPhoto() })
+                                DropdownMenuItem(text = { Text("从资料选择餐照") }, onClick = { more = false; picker = "photo" })
+                            }
+                        }
+                    }
                 }
                 item {
                     Text("本餐付款", style = MaterialTheme.typography.titleMedium)
                     MealChoiceRow(mapOf("none" to "不记录", "existing" to "关联已有支出", "new" to "新增实付"),
                         draft.optString("paymentMode", "none"), editable) { model.change("paymentMode", it) }
                     PaymentFields()
-                    MealField("餐食备注", draft, "note", editable) { model.change("note", it) }
                 }
             }
             if (mode == MealAction.RemoveFood) item {
@@ -273,14 +283,14 @@ class LifeMealItemsActivity : ComponentActivity() {
                             MealPercentField(row, editable) { model.changeFood(index, "consumed_percent", it) }
                         } else {
                             MealField("菜品名称", row, "name", editable, next = true, modifier = focus("name"), error = errorText("name")) { model.changeFood(index, "name", it) }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(Modifier.weight(1f)) { MealField("份量", row, "quantity", editable, number = true, next = true, modifier = focus("quantity"), error = errorText("quantity")) { model.changeFood(index, "quantity", it) } }
-                                Box(Modifier.weight(1f)) { MealField("单位", row, "unit", editable, modifier = focus("unit"), error = errorText("unit")) { model.changeFood(index, "unit", it) } }
-                            }
                             TextButton(onClick = {
                                 toggledFoods = if (foodKey in toggledFoods) toggledFoods - foodKey else toggledFoods + foodKey
-                            }) { Text(if (expanded) "收起营养字段" else "填写营养和食用比例") }
+                            }) { Text(if (expanded) "收起份量和营养" else "填写份量、营养和食用比例") }
                             if (expanded) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Box(Modifier.weight(1f)) { MealField("份量", row, "quantity", editable, number = true, next = true, modifier = focus("quantity"), error = errorText("quantity")) { model.changeFood(index, "quantity", it) } }
+                                    Box(Modifier.weight(1f)) { MealField("单位", row, "unit", editable, modifier = focus("unit"), error = errorText("unit")) { model.changeFood(index, "unit", it) } }
+                                }
                                 nutrientFields.forEach { (key, label) ->
                                     if (key == "consumed_fraction") MealPercentField(row, editable, focus(key), errorText(key)) { model.changeFood(index, "consumed_percent", it) }
                                     else MealField(label, row, key, editable, number = true, next = true, modifier = focus(key), error = errorText(key)) { model.changeFood(index, key, it) }
@@ -299,6 +309,9 @@ class LifeMealItemsActivity : ComponentActivity() {
                     }
                 }
                 if (mode == MealAction.Create) item { OutlinedButton(onClick = model::addFood, enabled = editable) { Text("再加一道菜") } }
+            }
+            if (mode == MealAction.Create) item {
+                MealField("餐食备注", draft, "note", editable) { model.change("note", it) }
             }
             if (mode == MealAction.Payment || mode == MealAction.LinkPayment) item { PaymentFields() }
             if (mode == MealAction.Photo || mode == MealAction.Create) item {

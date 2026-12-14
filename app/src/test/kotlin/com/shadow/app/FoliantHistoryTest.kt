@@ -47,6 +47,17 @@ class FoliantHistoryTest {
         image.recycle()
     }
 
+    @Test fun sellShowsRealizedResultSourceAndNoteOnSmallScreen() {
+        val row = trade(19).put("trade_type","卖出").put("profit_loss",-17.28)
+            .put("source","ui_manual").put("note","分批卖出")
+        ui.setContent { BotTheme { FoliantTradeDetail(19L, { _, _ -> row }, {}, {}, {}) } }
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("分批卖出"))
+        ui.onNodeWithText("手动录入").assertExists()
+        ui.onNodeWithText("已实现盈亏（元）").assertExists()
+        ui.onNodeWithText("17.28", substring = true).assertExists()
+        capture("sell-details")
+    }
+
     @Test fun sameTimeTradesOpenByIdAndReturnToTheSecondPageWithItsStockQuery() {
         val calls = mutableListOf<Pair<String, String>>()
         val cursor = "v1.123.40"

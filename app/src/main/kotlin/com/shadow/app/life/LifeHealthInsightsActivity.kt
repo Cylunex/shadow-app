@@ -385,10 +385,10 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
     val metric=chosen.takeIf{it in visible} ?: visible.keys.firstOrNull()
     BodyMetricPicker(visible, metric, configure = { configure(null, null) }) { chosen = it }
     if(metric==null){Text("当前已隐藏全部身体指标。");return}
-    InsightWindow(days,listOf(7,30,90)){days=it}
     InsightRead(Triple(metric,day,days),{store.trend(metric,day,days)},revision){trend->
         val strips=trend.series.filter{it.key !in prefs.hidden && it.points.isNotEmpty()}
         LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(start=20.dp, end=20.dp, bottom=18.dp)){
+            item { InsightWindow(days, listOf(7,30,90), inset = 0.dp) { days = it } }
             if(strips.isEmpty())item{ShadowEmptyState(Mark.Health, "本期没有可显示的${visible[metric]}记录。")}
             if(trend.truncated)item{Text("本期记录超过 1000 次，仅显示最近 1000 次。")}
             for(series in strips){

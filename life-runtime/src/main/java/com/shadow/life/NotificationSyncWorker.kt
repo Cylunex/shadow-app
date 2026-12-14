@@ -125,7 +125,11 @@ class NotificationSyncWorker(context:Context,params:WorkerParameters):CoroutineW
             if (visible != null) manager.cancel(tag, 0)
             manager.notify(tag, 0, Notification.Builder(applicationContext,CHANNEL_ID)
               .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Shadow Life")
-              .setContentText("有一项生活安排待处理").setContentIntent(pending).setAutoCancel(true)
+              .setContentText(ReminderPreview.read(applicationContext, active).text(item))
+              .setPublicVersion(Notification.Builder(applicationContext, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Shadow Life")
+                .setContentText(ReminderPreview.Hidden.text(item)).build())
+              .setContentIntent(pending).setAutoCancel(true)
               .setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PRIVATE)
               .addExtras(Bundle().apply { putString(DELIVERY_KEY, commandId) }).build())
           }

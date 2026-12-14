@@ -109,6 +109,9 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
             ready = true
         }
         val current = grant
+        val ledgerVersion by FoliantClient.ledgerRevision.collectAsState()
+        val access = current?.let { InvestmentScope(it, ledgerVersion) }
+        SideEffect { if (ready) vm.holdingMemory.select(access) }
         val externalScope = initialTrade?.substringAfter('_') ?: initialHolding?.ledger ?: initialSearch?.ledger
         val id = initialTrade?.substringBefore('_')?.toLongOrNull()
         val scope = rememberCoroutineScope()
@@ -152,8 +155,12 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                     }
                     androidx.compose.runtime.CompositionLocalProvider(LocalFoliantPreferences provides preferences) {
                         history.SaveableStateProvider(current.generation + "/" + start) {
-                            FoliantWorkspace(start, read = { path, query -> FoliantClient.read(context, path, current.generation, query) },
-                                onDenied = { issue = it.message; grant = null },
+                            FoliantWorkspace(start, read = { path, query ->
+                                vm.holdingMemory.read(requireNotNull(access), path, query, verify = {
+                                    FoliantClient.activeGrant(context) == current && FoliantClient.ledgerRevision.value == ledgerVersion
+                                }) { endpoint, params -> FoliantClient.read(context, endpoint, current.generation, params) }
+                            },
+                                onDenied = { vm.holdingMemory.select(null); issue = it.message; grant = null },
                                 onDisconnect = if (FoliantClient.useSharedAccount) null else ({ scope.launch { FoliantClient.logout(store) } }),
                                 onExit = onExit,
                                 resolveInstallment = { FoliantClient.resolveOccurrence(context, current.generation, it) },
@@ -464,7 +471,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                             when (kind) {
                                 "overview" -> PortfolioOverview(result, available.keys, ::selectPage,
                                     { symbol -> navigate("stock/" + Uri.encode(symbol)) }, onDisconnect,
-                                    combined = if (combinedAvailable) ({
+                                    combined = if (combinedAvailable && loadedRevisions[endpoint] == revision) ({
                                         CombinedAssetsCard(data[COMBINED_ASSET_PATH], combinedError, openStocks = { selectPage("stocks") },
                                             openFunds = if ("funds" in available) ({ selectPage("funds") }) else null,
                                             openCash = { navigate("cash") }) { combinedAttempt++ }
@@ -502,13 +509,28 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
             loadedRevisions[path] = revision
         }
         catch (cancel: CancellationException) { throw cancel }
+        catch (offline: OfflineHoldings) {
+            cache[path] = offline.snapshot.data
+            loadedRevisions.remove(path)
+            message = "暂时无法更新，显示上次读取的持仓 · " + offline.snapshot.stamp()
+        }
         catch (error: ApiFailure) {
+            if (path == "portfolio" || path == "funds") {
+                cache.remove(path)
+                loadedRevisions.remove(path)
+            }
             if (error.status == 401 || error.status == 403) { cache.clear(); onDenied(error) }
             else {
                 if (error.status == 404 || error.status == 410) cache.remove(path)
                 message = error.message
             }
-        } catch (_: Exception) { message = "暂时无法读取投资数据。" }
+        } catch (_: Exception) {
+            if (path == "portfolio" || path == "funds") {
+                cache.remove(path)
+                loadedRevisions.remove(path)
+            }
+            message = "暂时无法读取投资数据。"
+        }
         finally { loading = false }
     }
     val refresh: () -> Unit = {

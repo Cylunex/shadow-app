@@ -30,6 +30,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -253,13 +254,15 @@ class MainActivity : ComponentActivity() {
     }, topBar = {
         if (!investmentDestination && !nativeResource && state.destination !is Destination.Project && state.destination !is Destination.Module &&
             state.destination !in setOf(Destination.Ecosystem, Destination.Profile, Destination.Library, Destination.MessageContext)) ShadowTopAppBar(scrollBehavior = scrollBehavior, title = {
-            if (state.destination == Destination.Chat) Row(verticalAlignment = Alignment.CenterVertically,
+            if (state.destination == Destination.Chat) Row(
+                modifier = Modifier.clickable(onClickLabel = "打开我的伙伴") { vm.navigate(Destination.Conversations) },
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BotAvatar(role?.name ?: "S", role?.id.orEmpty(), 34.dp)
                 Column {
                     Text(role?.name ?: "聊天", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (state.bot.syncIssue != null) "连接恢复后会自动更新" else "随时接着聊", style = MaterialTheme.typography.labelSmall,
+                    Text(if (state.bot.syncIssue != null) "连接恢复后会自动更新" else "我的伙伴 ›", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else Text(when (val destination = state.destination) {
