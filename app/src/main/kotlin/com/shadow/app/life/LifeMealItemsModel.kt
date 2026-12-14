@@ -19,6 +19,10 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 
+internal enum class MealCurrencySupport(val available: Boolean = false) {
+    Checking, Supported(true), Cached(true), Unavailable, Unsupported
+}
+
 internal class MealItemsModel(app: Application, private val saved: SavedStateHandle) : AndroidViewModel(app) {
     private val life = app as ShadowApp
     private val store = AndroidLifeJournalStore(app)
@@ -90,6 +94,7 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
                 if (account == null || account.accountId != saved.get<String>("owner") || account.subjectId != saved.get<String>("subject")
                     || account.generation != saved.get<Long>("generation")) {
                     observing?.cancel(); readingPhoto?.cancel()
+                    saved.remove<String>("verifiedPayment")
                     owner = null; visible = false; ready = false
                     details = null; receipt = null; createdMealId = null
                     error("生活账号已切换，请从当前账号重新打开。")
@@ -249,18 +254,36 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         if (foods.length() > 1) foods.remove(index)
         persistDraft(copy)
     }
-    suspend fun supportsForeignPayment(action: MealAction): Boolean {
-        val account = owner ?: return false
+    suspend fun paymentSupport(action: MealAction): MealCurrencySupport {
+        val account = owner ?: return MealCurrencySupport.Unavailable
         val capability = if (action == MealAction.Create) "life.record_meal" else "life.add_meal_payment"
-        return try {
-            readLifeApi(life, account, "/api/capabilities/$capability") { stream ->
+        val command = commandId
+        // Only reuse a successful check for this very draft, after a temporary read failure.
+        val scope = JSONArray(listOf(account.accountId, account.subjectId, account.generation, account.apiBase, capability, command)).toString()
+        val supported = try {
+            readLifeApi(life, account, "/api/capabilities/$capability", readTimeoutMillis = 5000) { stream ->
                 val info = stream.readLifeJson()
                 info.optString("name") == capability && info.optJSONObject("input_schema")
                     ?.optJSONObject("properties")?.optJSONObject("payment")?.optJSONArray("anyOf")
                     ?.mealRows()?.any { it.optJSONObject("properties")?.has("source_scale") == true } == true
-            } && owner == account && mode == action
+            }
         } catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { false }
+        catch (failure: Exception) {
+            if (failure.isTemporaryLifeReadFailure()) null else false
+        }
+        if (owner != account || mode != action || commandId != command) return MealCurrencySupport.Unavailable
+        return when (supported) {
+            true -> {
+                saved["verifiedPayment"] = scope
+                MealCurrencySupport.Supported
+            }
+            false -> {
+                saved.remove<String>("verifiedPayment")
+                MealCurrencySupport.Unsupported
+            }
+            null -> if (saved.get<String>("verifiedPayment") == scope) MealCurrencySupport.Cached
+                else MealCurrencySupport.Unavailable
+        }
     }
 
     fun submit() {

@@ -169,20 +169,24 @@ class LifeMealItemsActivity : ComponentActivity() {
     val currency = draft.optString("paymentCurrency", "CNY")
     var currencyDialog by rememberSaveable(mode, needsPayment) { mutableStateOf(false) }
     var checkCurrency by remember { mutableIntStateOf(0) }
-    val supportsForeign by produceState<Boolean?>(null, mode, needsPayment, checkCurrency) {
-        value = null
-        if (needsPayment) value = model.supportsForeignPayment(mode)
+    val support by produceState(MealCurrencySupport.Checking, mode, needsPayment, checkCurrency) {
+        value = MealCurrencySupport.Checking
+        if (needsPayment) value = model.paymentSupport(mode)
     }
-    if (needsPayment && currencyDialog && supportsForeign == true) {
+    if (needsPayment && currencyDialog && support.available) {
         LifeCurrencyDialog(currency, { currencyDialog = false }) {
             model.change("paymentCurrency", it)
             currencyDialog = false
         }
     }
-    val paymentError = if (needsPayment) {
+    val checkingCurrency = needsPayment && currency != "CNY" && support == MealCurrencySupport.Checking
+    val paymentError = if (needsPayment && !checkingCurrency) {
         val amount = draft.optString("amount")
         when {
-            currency != "CNY" && supportsForeign != true -> "暂未确认服务支持原币，请重新检查或切换人民币。"
+            currency != "CNY" && !support.available -> when (support) {
+                MealCurrencySupport.Unsupported -> "当前服务不支持原币实付。"
+                else -> "暂时无法核实原币支持，请重新检查。"
+            }
             amount.isBlank() -> "请填写实付金额。"
             else -> lifeAmountError(amount, currency)
         }
@@ -216,13 +220,20 @@ class LifeMealItemsActivity : ComponentActivity() {
     }
     @Composable fun PaymentFields() {
         if (needsPayment) {
-            if (supportsForeign == true) {
+            if (checkingCurrency) {
+                Text("正在检查原币支持…", style = MaterialTheme.typography.bodySmall)
+            } else if (support.available) {
                 TextButton(onClick = { currencyDialog = true }, enabled = editable) { Text("实付币种 · $currency") }
-            } else if (currency != "CNY") {
-                Row {
-                    TextButton(onClick = { checkCurrency++ }, enabled = editable) { Text("重新检查") }
-                    TextButton(onClick = { model.change("paymentCurrency", "CNY"); model.change("amount", "") },
-                        enabled = editable) { Text("改用人民币") }
+                if (support == MealCurrencySupport.Cached) {
+                    Text("暂时无法联网核实，沿用本次已确认的原币设置。", style = MaterialTheme.typography.bodySmall)
+                }
+            } else if (support == MealCurrencySupport.Unavailable || currency != "CNY") {
+                FlowRow {
+                    TextButton(onClick = { checkCurrency++ }, enabled = editable) { Text("重新检查原币支持") }
+                    if (currency != "CNY") TextButton(onClick = {
+                        model.change("paymentCurrency", "CNY")
+                        model.change("amount", "")
+                    }, enabled = editable) { Text("改用人民币并重填") }
                 }
             }
             MealField(if (currency == "CNY") "实付金额（元）" else "实付金额（$currency）", draft, "amount", editable, number = true, error = paymentError) {
@@ -355,7 +366,7 @@ class LifeMealItemsActivity : ComponentActivity() {
         model.message?.takeIf { invalid == null }?.let { message ->
             Text(message, Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.error)
         }
-        Button(onClick = model::submit, enabled = editable && !missingLedger && paymentError == null, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+        Button(onClick = model::submit, enabled = editable && !missingLedger && !checkingCurrency && paymentError == null, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
             Text(if (!editable) "正在保存…" else when (mode) {
                 MealAction.Create -> "保存这餐"; MealAction.Payment -> "保存实付"; MealAction.LinkPayment -> "关联所选支出"
                 MealAction.Photo -> "关联所选餐照"; MealAction.RemoveFood -> "确认移除"; else -> "保存菜品"

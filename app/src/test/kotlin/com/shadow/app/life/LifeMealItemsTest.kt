@@ -155,13 +155,58 @@ class LifeMealItemsTest {
         fail("Missing $value: " + compose.onRoot().printToString())
     }
 
-    @Test fun newMealUsesAdvertisedCurrencyAndRestoresSelection() {
+    private val paymentSchema = """
+        {"name":"life.record_meal","input_schema":{"properties":{"payment":{"anyOf":[
+            {"properties":{"currency":{"const":"CNY"}}},{"properties":{"source_scale":{"type":"integer"}}}
+        ]}}}}
+    """
+
+    @Test fun mealPaymentCanRetryWithoutLosingAmountAndStopsAfterDowngrade() {
+        val response = java.util.concurrent.atomic.AtomicReference(503 to "{}")
         withLifeTestServer({ path ->
-            if (path == "/api/capabilities/life.record_meal") 200 to """
-                {"name":"life.record_meal","input_schema":{"properties":{"payment":{"anyOf":[
-                    {"properties":{"currency":{"const":"CNY"}}},{"properties":{"source_scale":{"type":"integer"}}}
-                ]}}}}
-            """ else 404 to "{}"
+            if (path == "/api/capabilities/life.record_meal") response.get() else 404 to "{}"
+        }) { server ->
+            val owner = testLifeSession(app, "meal-check").copy(apiBase = server)
+            app.sessions.save(owner)
+            val intent = LifeMealItemsActivity.intent(app, owner.accountId, owner.subjectId, owner.generation, day)
+                .putStringArrayListExtra("names", arrayListOf("面条"))
+            ActivityScenario.launch<LifeMealItemsActivity>(intent).use { scene ->
+                awaitText("新增实付")
+                compose.onNodeWithText("新增实付").performScrollTo().performClick()
+                awaitText("重新检查原币支持")
+                compose.onNodeWithText("实付金额（元）").performScrollTo().performTextInput("15.12")
+                compose.onNodeWithText("保存这餐").assertIsEnabled()
+                response.set(200 to paymentSchema)
+                compose.onNodeWithText("重新检查原币支持").performScrollTo().performClick()
+                awaitText("实付币种 · CNY")
+                compose.onNodeWithText("实付币种 · CNY").performScrollTo().performClick()
+                compose.onNodeWithText("USD").performClick()
+                compose.onNodeWithText("应用").performClick()
+                compose.onNodeWithText("15.12").assertExists()
+                response.set(200 to paymentSchema.replace("source_scale", "other"))
+                scene.recreate()
+                awaitText("当前服务不支持原币实付。")
+                compose.onNodeWithText("保存这餐").assertIsNotEnabled()
+                response.set(503 to "{}")
+                compose.onNodeWithText("重新检查原币支持").performScrollTo().performClick()
+                awaitText("暂时无法核实原币支持，请重新检查。")
+                compose.onNodeWithText("保存这餐").assertIsNotEnabled()
+                compose.onNodeWithText("15.12").assertExists()
+                compose.onNodeWithText("改用人民币并重填").performScrollTo().performClick()
+                compose.onNodeWithText("15.12").assertDoesNotExist()
+                compose.onNodeWithText("保存这餐").assertIsNotEnabled()
+            }
+        }
+    }
+
+    @Test fun newMealUsesAdvertisedCurrencyAndRestoresSelection() {
+        val offline = java.util.concurrent.atomic.AtomicBoolean(false)
+        withLifeTestServer({ path ->
+            when {
+                path != "/api/capabilities/life.record_meal" -> 404 to "{}"
+                offline.get() -> 503 to "{}"
+                else -> 200 to paymentSchema
+            }
         }) { server ->
             val owner = testLifeSession(app, "meal-currency").copy(apiBase = server)
             app.sessions.save(owner)
@@ -175,8 +220,10 @@ class LifeMealItemsTest {
                 compose.onNodeWithText("USD").performClick()
                 compose.onNodeWithText("应用").performClick()
                 compose.onNodeWithText("实付金额（USD）").performScrollTo().performTextInput("１５。１２３４")
+                offline.set(true)
                 scene.recreate()
                 awaitText("实付币种 · USD")
+                compose.onNodeWithText("暂时无法联网核实，沿用本次已确认的原币设置。").assertExists()
                 compose.onNodeWithText("保存这餐").assertIsEnabled().performClick()
                 awaitText("完成")
                 val row = runBlocking {

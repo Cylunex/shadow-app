@@ -12,6 +12,12 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,6 +52,50 @@ class LifeBrowseCacheTest {
             assertNotNull(cached.cachedAt)
             assertEquals(live.rows, cached.rows)
         }
+    }
+
+    @Test fun journalOnlyRefreshesVisibleScreensAndRestoresPendingCountOnResume() {
+        val app = RuntimeEnvironment.getApplication() as ShadowApp
+        val owner = testLifeSession(app, "journal-visible")
+        val screen = object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry(this)
+        }
+        val latest = AtomicReference(JournalChanges())
+        fun pending(): String {
+            val id = journalCommandId(java.util.UUID.randomUUID().toString())
+            val cap = "health.record_measurement"
+            runBlocking {
+                app.queue.enqueueCommand(owner, id, cap, JournalCommand(cap, JSONObject()).envelope(id).toString())
+            }
+            return id
+        }
+        fun commit(id: String) = runBlocking {
+            val row = requireNotNull(app.database.commands().command(id))
+            val receipt = JSONObject().put("protocol", "shadow.execution-result").put("command_id", id)
+                .put("capability", "health.record_measurement").put("status", "committed").put("execution_id", "execution_queue")
+            app.queue.commit(row, receipt.toString())
+        }
+        compose.runOnIdle { screen.lifecycle.currentState = Lifecycle.State.RESUMED }
+        compose.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides screen) {
+                latest.set(rememberJournalChanges(app, owner))
+            }
+        }
+        val first = pending()
+        compose.waitUntil(5000) { latest.get().queued == 1 }
+        compose.runOnIdle { screen.lifecycle.currentState = Lifecycle.State.CREATED }
+        commit(first)
+        val second = pending()
+        pending()
+        compose.runOnIdle { screen.lifecycle.currentState = Lifecycle.State.RESUMED }
+        compose.waitUntil(5000) { latest.get().queued == 2 }
+        compose.mainClock.advanceTimeBy(500)
+        compose.runOnIdle { assertEquals(0, latest.get().revision) }
+        commit(second)
+        compose.waitUntil(5000) { latest.get().queued == 1 }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitUntil(5000) { latest.get().revision == 1 }
+        compose.runOnIdle { screen.lifecycle.currentState = Lifecycle.State.DESTROYED }
     }
 
     @Test fun visibleWindowDetectsLogoutAndAccountSwitchWithoutAResumeOrTokenRefreshLoop() {

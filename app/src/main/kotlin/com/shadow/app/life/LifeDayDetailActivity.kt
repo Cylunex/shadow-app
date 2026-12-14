@@ -82,9 +82,7 @@ class LifeDayDetailActivity : ComponentActivity() {
         val target = DayRecordTarget(intent.getStringExtra("domain").orEmpty(), intent.getStringExtra("kind").orEmpty(),
             intent.getStringExtra("id").orEmpty(), intent.getStringExtra("parent"))
         setContent { BotTheme {
-            WatchLifeBrowseOwner(app) { visibility++ }
             val launchChild = rememberLifeChildLauncher(this@LifeDayDetailActivity)
-            val drafts = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             var attempt by remember { mutableIntStateOf(0) }
             var detail by remember { mutableStateOf<DayRecordDetail?>(null) }
             var cachedAt by remember { mutableStateOf<Long?>(null) }
@@ -92,7 +90,7 @@ class LifeDayDetailActivity : ComponentActivity() {
             var correction by remember { mutableStateOf<RecoveredForm?>(null) }
             var sleepFact by remember { mutableStateOf<org.json.JSONObject?>(null) }
             var purchaseRecordId by remember { mutableStateOf<String?>(null) }
-        var importMerchant by remember { mutableStateOf<String?>(null) }
+            var importMerchant by remember { mutableStateOf<String?>(null) }
             var selectedTarget by remember { mutableStateOf(target) }
             var owner by remember { mutableStateOf<ProductSession?>(null) }
             var error by remember { mutableStateOf<String?>(null) }
@@ -102,6 +100,12 @@ class LifeDayDetailActivity : ComponentActivity() {
                     loading = true
                     attempt++
                 }
+            }
+            WatchLifeBrowseOwner(app) {
+                owner = null
+                detail = null
+                correction = null
+                visibility++
             }
             LaunchedEffect(visibility, attempt) {
                 loading = true
@@ -177,7 +181,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                     }
                 } catch (failed: Exception) {
                     if (failed is CancellationException) throw failed
-                    if (failed !is LifeConnectionUnavailable && (failed !is LifeHttpFailure || failed.status !in 500..599)) {
+                    if (!failed.isTemporaryLifeReadFailure()) {
                         owner = null; detail = null; cachedAt = null; canVoid = false
                         correction = null; sleepFact = null; purchaseRecordId = null
                     }
@@ -186,9 +190,18 @@ class LifeDayDetailActivity : ComponentActivity() {
                     loading = false
                 }
             }
+            // Keep drafts, writes and receipt collection alive when the lazy item scrolls off screen.
+            val panel = if (target.kind in setOf("measurement", "weight_sample", "visit")) {
+                rememberCorrectionPanel(app, owner, correction, loading, ::refresh) {
+                    setResult(RESULT_OK)
+                    finish()
+                }
+            } else null
+            val back = com.shadow.app.rememberDraftBack(panel?.dirty == true, panel?.busy == true, ::finish)
+            androidx.activity.compose.BackHandler(onBack = back)
             Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = {
                 ShadowTopAppBar(title = { Text("记录详情") }, navigationIcon = {
-                    IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
+                    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
                 }, actions = { LifeShellNavigation(this@LifeDayDetailActivity) })
             }, bottomBar = {
                 val session = owner
@@ -211,6 +224,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                         detail?.let { record ->
                             if (cachedAt != null) item {
                                 LifeOfflineLabel(cachedAt)
+                                if (panel?.dirty == true) Text("已保留未提交的修改，联网读取后可继续编辑。")
                                 TextButton(onClick = ::refresh, enabled = !loading) { Text("重新联网读取") }
                             }
                             val price: ((String) -> Unit)? = owner?.takeIf { cachedAt == null && canVoid }?.let { account ->
@@ -222,14 +236,9 @@ class LifeDayDetailActivity : ComponentActivity() {
                             sleepFact?.let { fact -> item { LifeHealthSleepFacts(fact) } }
                             val session = owner
                             if (session != null && cachedAt == null) {
-                                if (error == null) correction?.let { form -> item("correction") {
-                                    drafts.SaveableStateProvider(libraryOwnerKey(session, "correction/${session.generation}/${target.id}")) {
-                                        RecordCorrectionEditor(app, session, form, loading, ::refresh) {
-                                            setResult(RESULT_OK)
-                                            finish()
-                                        }
-                                    }
-                                } }
+                                if (error == null && panel != null && correction != null) {
+                                    item("correction") { panel.content() }
+                                }
                                 if (target.kind in setOf("money_entry","purchase")) purchaseRecordId?.let { source -> item {
                                     TextButton(onClick={launchChild(LifeAmountEvidenceActivity.intent(this@LifeDayDetailActivity,session,source))}) { Text("核对金额依据") }
                                 } }

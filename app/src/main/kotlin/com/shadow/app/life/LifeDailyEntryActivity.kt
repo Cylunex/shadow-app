@@ -112,6 +112,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
             var owner by remember { mutableStateOf<ProductSession?>(null) }
             var error by remember { mutableStateOf<String?>(null) }
             val draftState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+            WatchLifeBrowseOwner(app) { owner = null; visibility++ }
             LaunchedEffect(visibility) {
                 try {
                     error = null

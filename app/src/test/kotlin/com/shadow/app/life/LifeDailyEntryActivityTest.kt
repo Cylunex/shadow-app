@@ -40,6 +40,19 @@ class LifeDailyEntryActivityTest {
         }
     }
 
+    @Test fun logoutHidesActivePurchaseDraftImmediately() {
+        val app = RuntimeEnvironment.getApplication() as ShadowApp
+        val owner = testLifeSession(app, "purchase-switch")
+        ActivityScenario.launch<LifeDailyEntryActivity>(LifeDailyEntryActivity.intent(app, owner, DailyEntry.Purchase)).use {
+            awaitText("实付金额（选填）")
+            compose.onNodeWithContentDescription("商户（选填）").performTextInput("文具店")
+            compose.onNodeWithText("文具店").assertExists()
+            compose.runOnIdle { app.sessions.logoutAll() }
+            awaitText("生活账号已切换，请从当前账号重新打开。")
+            compose.onNodeWithText("文具店").assertDoesNotExist()
+        }
+    }
+
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun foreignPurchaseKeepsOriginalCurrencyThroughRecreation() {
         val app = RuntimeEnvironment.getApplication() as ShadowApp

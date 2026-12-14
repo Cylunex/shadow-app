@@ -106,8 +106,13 @@ class JournalRecoveryTest {
                 awaitText("更正手动测量")
                 compose.waitUntil(5000) { compose.onAllNodes(hasText("更正手动测量") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("更正手动测量").performScrollTo().performClick()
+                compose.onNodeWithText("测量值（kg）").performTextReplacement("63.000000")
+                compose.onNodeWithText("备注").performTextReplacement("晨起")
                 compose.onNodeWithText("更正原因（必填）").performTextInput("核对后修正")
-                compose.onNodeWithText("核对后修正").assertExists()
+                compose.onNodeWithText("收起").performScrollTo().performClick()
+                awaitText("展开更正")
+                scene.recreate()
+                awaitText("展开更正")
                 scene.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
                 rev.incrementAndGet()
                 scene.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
@@ -116,6 +121,19 @@ class JournalRecoveryTest {
                 awaitText("更正原因（必填）")
                 compose.onNodeWithText("核对后修正").assertExists()
                 compose.onNodeWithText("64").assertExists()
+                compose.onNodeWithText("晨起").assertExists()
+                compose.onNodeWithText("保存更正").performScrollTo().performClick()
+                val row = runBlocking {
+                    val entry = kotlinx.coroutines.withTimeout(5000) {
+                        AndroidLifeJournalStore(app).submissions(owner).first { it.isNotEmpty() }.single()
+                    }
+                    requireNotNull(app.database.commands().command(entry.commandId))
+                }
+                val body = JSONObject(app.queue.commandBody(row)).getJSONObject("input")
+                assertEquals(3, body.getInt("expected_revision"))
+                assertEquals("64", body.getString("value"))
+                assertEquals("晨起", body.getString("note"))
+                assertEquals("核对后修正", body.getString("reason"))
             }
         }
     }
@@ -173,6 +191,77 @@ class JournalRecoveryTest {
             assertFalse(mgr.activeNotifications.any { it.tag == tag && it.id==0 })
         }
     }
+    @Test fun offlineVisitKeepsDraftButRequiresLiveReadBeforeEditingAgain() {
+        val app = RuntimeEnvironment.getApplication() as ShadowApp
+        val status = java.util.concurrent.atomic.AtomicInteger(200)
+        withLifeTestServer({ path ->
+            if (path == "/api/travel/visits/visit_sample") status.get() to """
+                {"id":"visit_sample","trip_id":null,"can_edit":true,"revision":1,"place_name":"公园",
+                 "time_zone":"Asia/Shanghai","occurred_on":"2026-12-14"}
+            """ else 404 to "{}"
+        }) { server ->
+            val owner = testLifeSession(app, "visit-offline").copy(apiBase = server)
+            app.sessions.save(owner)
+            val target = DayRecordTarget("travel", "visit", "visit_sample", null)
+            ActivityScenario.launch<LifeDayDetailActivity>(LifeDayDetailActivity.intent(app, owner, target)).use { scene ->
+                awaitText("更正到访")
+                compose.onNodeWithText("更正到访").performScrollTo().performClick()
+                compose.onNodeWithText("地点名称").performTextReplacement("滨河公园")
+                compose.onNodeWithText("更正原因（必填）").performTextInput("补全名称")
+                status.set(503)
+                scene.recreate()
+                awaitText("已保留未提交的修改，联网读取后可继续编辑。")
+                compose.onNodeWithText("保存更正").assertDoesNotExist()
+                status.set(200)
+                compose.onNodeWithText("重新联网读取").performScrollTo().performClick()
+                awaitText("滨河公园")
+                compose.onNodeWithText("补全名称").assertExists()
+                compose.onNodeWithText("保存更正").assertIsEnabled()
+                scene.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                compose.onNodeWithText("放弃未保存的更改？").assertExists()
+                compose.onNodeWithText("继续编辑").performClick()
+                compose.onNodeWithText("收起").performScrollTo().performClick()
+                compose.onNodeWithText("放弃修改").performClick()
+                compose.onNodeWithText("更正到访").performScrollTo().performClick()
+                compose.onNodeWithText("滨河公园").assertDoesNotExist()
+                compose.onNodeWithText("补全名称").assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test fun changedMeasurementUnitRequiresReentryOfEditedValue() {
+        val app = RuntimeEnvironment.getApplication() as ShadowApp
+        val revision = java.util.concurrent.atomic.AtomicInteger(1)
+        withLifeTestServer({ path ->
+            val rev = revision.get()
+            val unit = if (rev == 1) "kg" else "lb"
+            if (path.startsWith("/api/health/records/")) 200 to """
+                {"kind":"measurement","fact":{"id":"measurement_sample","metric":"weight","value":"63",
+                 "unit":"$unit","effective":true,"revision":$rev,"time_zone":"Asia/Shanghai","occurred_on":"2026-12-14"}}
+            """ else 404 to "{}"
+        }) { server ->
+            val owner = testLifeSession(app, "review-unit").copy(apiBase = server)
+            app.sessions.save(owner)
+            val target = DayRecordTarget("health", "measurement", "measurement_sample", null)
+            ActivityScenario.launch<LifeDayDetailActivity>(LifeDayDetailActivity.intent(app, owner, target)).use { scene ->
+                awaitText("更正手动测量")
+                compose.onNodeWithText("更正手动测量").performScrollTo().performClick()
+                compose.onNodeWithText("测量值（kg）").performTextReplacement("62.5")
+                compose.onNodeWithText("更正原因（必填）").performTextInput("重测")
+                revision.incrementAndGet()
+                scene.recreate()
+                awaitText("指标或单位已变更，继续编辑后请重新输入测量值。")
+                compose.onNodeWithText("继续编辑").performScrollTo().performClick()
+                awaitText("测量值（lb）")
+                compose.onNodeWithText("62.5").assertDoesNotExist()
+                compose.onNodeWithText("重测").assertExists()
+                compose.onNodeWithText("保存更正").assertIsNotEnabled()
+                compose.onNodeWithText("测量值（lb）").performTextReplacement("137.8")
+                compose.onNodeWithText("保存更正").assertIsEnabled()
+            }
+        }
+    }
+
     @Test fun revisionUnchangedAfterConflict() {
         val app = RuntimeEnvironment.getApplication() as ShadowApp
         val reads = java.util.concurrent.atomic.AtomicInteger(0)
@@ -189,6 +278,13 @@ class JournalRecoveryTest {
                 awaitText("更正手动测量")
                 compose.waitUntil(5000) { compose.onAllNodes(hasText("更正手动测量") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("更正手动测量").performScrollTo().performClick()
+                compose.onNodeWithText("测量值（kg）").performTextReplacement("0")
+                compose.onNodeWithText("体重须大于零。").assertExists()
+                compose.onNodeWithText("保存更正").assertIsNotEnabled()
+                compose.onNodeWithContentDescription("返回").performClick()
+                compose.onNodeWithText("放弃未保存的更改？").assertExists()
+                compose.onNodeWithText("继续编辑").performClick()
+                compose.onNodeWithText("测量值（kg）").performTextReplacement("63")
                 compose.onNodeWithText("备注").performTextInput("新备注")
                 compose.onNodeWithText("更正原因（必填）").performTextInput("核对后修正")
                 compose.onNodeWithText("保存更正").performScrollTo().performClick()
@@ -216,7 +312,8 @@ class JournalRecoveryTest {
         assertFalse(correctionChanged(true,"  地点 "," ",mapOf("primary" to "地点")))
         assertEquals("62.5", measurementValue("weight","６２。５"))
         assertEquals("0", measurementValue("steps","0"))
-        for (candidate in listOf("0","1000000000000000000","1,20")) {
+        for (candidate in listOf("0","1000000000000000000","1,20","1e3","1.2345678")) {
+            assertFalse(correctionChanged(false, candidate, "新备注", form.defaults))
             assertThrows(IllegalArgumentException::class.java) {
                 form.command(form.defaults+mapOf("primary" to candidate,"reason" to "核对"))
             }
