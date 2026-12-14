@@ -113,7 +113,8 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
             query = input.trim()
         }
     }
-    var daily by rememberSaveable { mutableStateOf(initialQuery.isBlank()) }
+    val prefs = LocalFoliantPreferences.current
+    var daily by rememberSaveable(initialQuery) { mutableStateOf(initialQuery.isBlank() && prefs?.getBoolean("daily", true) != false) }
     var period by rememberSaveable { mutableStateOf(TradePeriod.ALL) }
     var direction by rememberSaveable { mutableStateOf(TradeDirection.ALL) }
     val today = LocalDate.now(tradingZone)
@@ -239,7 +240,10 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
                     FoliantFilterMenu(period, TradePeriod.entries, TradePeriod::label) { period = it }
                     FoliantFilterMenu(direction, TradeDirection.entries, TradeDirection::label) { direction = it }
                     FoliantFilterMenu(daily, listOf(initialQuery.isBlank(), initialQuery.isNotBlank()),
-                        { if (it) "按日汇总" else "逐笔明细" }) { daily = it }
+                        { if (it) "按日汇总" else "逐笔明细" }) {
+                        daily = it
+                        if (initialQuery.isBlank()) prefs?.edit()?.putBoolean("daily", it)?.apply()
+                    }
                 }
                 if (error != null) {
                     Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)

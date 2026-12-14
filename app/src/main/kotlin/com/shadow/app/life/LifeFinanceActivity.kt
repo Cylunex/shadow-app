@@ -99,6 +99,8 @@ class LifeFinanceActivity:ComponentActivity(){
                                     },{section,id,parent->
                                         launch(intent(this@LifeFinanceActivity,current,section,id,model.period.atDay(1)).putExtra("parent",parent))
                                     },{ target->launch(LifeDayDetailActivity.intent(this@LifeFinanceActivity,current,target)) },
+                                    addEntry = { launch(LifeMoneyEntryActivity.intent(this@LifeFinanceActivity, current)) },
+                                    allEntries = { launch(LifeCollectionsActivity.intent(this@LifeFinanceActivity, current.accountId, current.subjectId, LifeCollection.Money)) },
                                     compare = { product ->
                                         launch(intent(this@LifeFinanceActivity, current, LifeFinanceSection.Prices)
                                             .putExtra("query", product).putExtra("exactProduct", true))
@@ -152,7 +154,7 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun FinanceContent(model:FinanceModel,p:FinancePage,ledger:(LedgerFilter)->Unit,open:(LifeFinanceSection,String?,String?)->Unit,source:(DayRecordTarget)->Unit,compare:(String)->Unit){
+@Composable private fun FinanceContent(model:FinanceModel,p:FinancePage,ledger:(LedgerFilter)->Unit,open:(LifeFinanceSection,String?,String?)->Unit,source:(DayRecordTarget)->Unit,compare:(String)->Unit, addEntry:()->Unit, allEntries:()->Unit){
     val s=model.section;val id=model.id;val mode=financeMode(s)
     if(s==LifeFinanceSection.Foreign){ForeignRecords(model,p,{open(s,it,null)},source);return}
     if(s==LifeFinanceSection.Overview){
@@ -160,6 +162,10 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
             model.ledgerDaily, model::selectLedgerDaily, ledger, tools = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 FinanceMonthSwitcher(model)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilledTonalButton(onClick = addEntry) { Text("记收支") }
+                    TextButton(onClick = allEntries) { Text("全部流水") }
+                }
                 model.error?.let { JournalError(it, model::reload) }
             }
         }) {

@@ -377,7 +377,7 @@ class MainActivity : ComponentActivity() {
                     Destination.Agenda -> AgendaScreen(state, vm)
                     Destination.Progress -> Progress(state.bot, vm, workListState, connecting = state.connecting)
                     Destination.WorkDetail -> WorkDetailScreen(state, vm)
-                    Destination.ArtifactPreview -> ArtifactScreen(state)
+                    Destination.ArtifactPreview -> ArtifactScreen(state, vm)
                     Destination.Search -> MessageSearchScreen(state, vm, searchListState)
                     Destination.MessageContext -> MessageContextScreen(state, vm, back)
                     Destination.AttachmentPreview -> AttachmentPreviewScreen(state, vm)

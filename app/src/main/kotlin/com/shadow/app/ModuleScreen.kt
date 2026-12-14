@@ -119,12 +119,18 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
     var retry by remember { mutableIntStateOf(0) }
     val checked by activeOverviewOwner(app.takeIf { shown.isNotEmpty() }, resumed, retry)
     val owner = checked?.result?.getOrNull()
-    val cards = remember(day, owner, shown, retry) { mutableStateMapOf<HomeSection, HomeCard>() }
+    var loadingCards by remember(day, owner, shown, retry) { mutableStateOf(false) }
+    val cards = remember(day, owner, shown) { mutableStateMapOf<HomeSection, HomeCard>() }
     LaunchedEffect(app, owner, resumed, day, retry, active, checked?.revision) {
         if (app != null && owner != null && resumed && checked?.revision == retry && shown.isNotEmpty()) {
             val expanded = shown.filter { it == HomeSection.Money || it == HomeSection.Library ||
                 module == ShadowModule.Health && active == 1 }.toSet()
-            loadHomeCards(app, owner, day, shown.toSet(), expanded) { cards.putAll(it) }
+            loadingCards = true
+            try {
+                loadHomeCards(app, owner, day, shown.toSet(), expanded) { cards.putAll(it) }
+            } finally {
+                loadingCards = false
+            }
         }
     }
     val indicator = when (module) {
@@ -132,8 +138,9 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
         ShadowModule.Daily -> Indicator.Week
         else -> null
     }
-    val summary = if (top && indicator != null)
-        overviewReadings(app, checked, day, resumed, retry, setOf(indicator)).values[indicator] else null
+    val readings = if (top && indicator != null)
+        overviewReadings(app, checked, day, resumed, retry, setOf(indicator), vm.overviewMemory) else null
+    val summary = indicator?.let { readings?.values?.get(it) }
     val notes by produceState<Result<List<PersonalNote>>?>(null, module, top, resumed, retry) {
         if (module == ShadowModule.Library && top && resumed)
             value = withContext(Dispatchers.IO) { runCatching { PersonalLibraryStore(SecureStateStore(context)).notes() } }
@@ -145,122 +152,128 @@ private fun sections(module: ShadowModule, tab: Int) = when (module) {
     if (directoryOpen) FeatureDirectorySheet(module, launcher) { directoryOpen = false }
     val needsAccount = shown.isNotEmpty() && checked != null && owner == null
     val connectInHero = top && needsAccount && module != ShadowModule.Library && checked?.result?.isSuccess == true
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (top) {
-            item("hero") {
-                val reading = when (module) {
-                    ShadowModule.Money -> cards[HomeSection.Money]?.let { lifeReading(Indicator.Spending, it) }
-                    ShadowModule.Health -> cards[HomeSection.Activity]?.let { lifeReading(Indicator.Steps, it) }
-                    ShadowModule.Food -> cards[HomeSection.Meals]?.let { lifeReading(Indicator.Meals, it) }
-                    ShadowModule.Travel -> cards[HomeSection.Travel]?.let {
-                        Reading(it.metrics.getOrNull(1)?.second.orEmpty(), note = it.metrics.firstOrNull()?.let { v -> v.first + " " + v.second }
-                            ?: it.summary, cachedAt = it.cachedAt, failed = it.error)
+    ShadowRefresh(
+        refreshing = retry > 0 && (loadingCards || checked?.revision != retry || readings?.refreshing == true),
+        refresh = { retry++ }, label = "刷新当前数据",
+        enabled = shown.isNotEmpty() || readings != null,
+    ) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (top) {
+                item("hero") {
+                    val reading = when (module) {
+                        ShadowModule.Money -> cards[HomeSection.Money]?.let { lifeReading(Indicator.Spending, it) }
+                        ShadowModule.Health -> cards[HomeSection.Activity]?.let { lifeReading(Indicator.Steps, it) }
+                        ShadowModule.Food -> cards[HomeSection.Meals]?.let { lifeReading(Indicator.Meals, it) }
+                        ShadowModule.Travel -> cards[HomeSection.Travel]?.let {
+                            Reading(it.metrics.getOrNull(1)?.second.orEmpty(), note = it.metrics.firstOrNull()?.let { v -> v.first + " " + v.second }
+                                ?: it.summary, cachedAt = it.cachedAt, failed = it.error)
+                        }
+                        ShadowModule.Capture -> cards[HomeSection.Capture]?.let {
+                            Reading(note = it.summary, cachedAt = it.cachedAt, failed = it.error)
+                        }
+                        ShadowModule.Library -> notes?.fold({ Reading(it.size.toString(), "篇", "保存在本机") },
+                            { Reading(note = "本机资料读取失败", failed = true) })
+                        ShadowModule.Assistant -> if (connected) Reading(roles.size.toString(), "位", "可用伙伴")
+                            else Reading(note = "连接助手后查看伙伴与事项")
+                        else -> summary
                     }
-                    ShadowModule.Capture -> cards[HomeSection.Capture]?.let {
-                        Reading(note = it.summary, cachedAt = it.cachedAt, failed = it.error)
+                    val label = when (module) {
+                        ShadowModule.Money -> "今日净支出"
+                        ShadowModule.Health -> "今日步数"
+                        ShadowModule.Food -> if (reading?.unit == "千卡") "今日摄入" else "今日餐食"
+                        ShadowModule.Investment -> reading?.label ?: "投资资产"
+                        ShadowModule.Travel -> "在途旅程"
+                        ShadowModule.Library -> "本机笔记"
+                        ShadowModule.Daily -> "本周已办"
+                        ShadowModule.Capture -> "今日采集"
+                        ShadowModule.Assistant -> "我的伙伴"
                     }
-                    ShadowModule.Library -> notes?.fold({ Reading(it.size.toString(), "篇", "保存在本机") },
-                        { Reading(note = "本机资料读取失败", failed = true) })
-                    ShadowModule.Assistant -> if (connected) Reading(roles.size.toString(), "位", "可用伙伴")
-                        else Reading(note = "连接助手后查看伙伴与事项")
-                    else -> summary
-                }
-                val label = when (module) {
-                    ShadowModule.Money -> "今日净支出"
-                    ShadowModule.Health -> "今日步数"
-                    ShadowModule.Food -> if (reading?.unit == "千卡") "今日摄入" else "今日餐食"
-                    ShadowModule.Investment -> reading?.label ?: "投资资产"
-                    ShadowModule.Travel -> "在途旅程"
-                    ShadowModule.Library -> "本机笔记"
-                    ShadowModule.Daily -> "本周已办"
-                    ShadowModule.Capture -> "今日采集"
-                    ShadowModule.Assistant -> "我的伙伴"
-                }
-                val placeholder = when {
-                    connectInHero -> module.subtitle
-                    needsAccount -> "账号暂不可用"
-                    else -> "正在读取…"
-                }
-                if (reading?.assets != null) PortfolioSummary(reading.assets) { launcher.open("invest/$it") }
-                else ModuleHero(module, accent,
-                    label = if (connectInHero) module.title + "概览" else label,
-                    reading = reading ?: Reading(note = placeholder),
-                    title = if (connectInHero) "连接生活账号" else launcher.features.getValue(layout.primary).shortTitle,
-                    open = { launcher.open(if (connectInHero) "today" else layout.primary) },
-                    openGoal = { launcher.open(if (module == ShadowModule.Health) "insights/activity" else "review/Weekly") },
-                    retry = { retry++ })
-            }
-            item("shortcuts") {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("快捷入口", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                        DirectoryButton({ directoryOpen = true }, module)
+                    val placeholder = when {
+                        connectInHero -> module.subtitle
+                        needsAccount -> "账号暂不可用"
+                        else -> "正在读取…"
                     }
-                    ShortcutGrid(launcher.shortcuts(layout.shortcuts, compact = true))
+                    if (reading?.assets != null) PortfolioSummary(reading.assets) { launcher.open("invest/$it") }
+                    else ModuleHero(module, accent,
+                        label = if (connectInHero) module.title + "概览" else label,
+                        reading = reading ?: Reading(note = placeholder),
+                        title = if (connectInHero) "连接生活账号" else launcher.features.getValue(layout.primary).shortTitle,
+                        open = { launcher.open(if (connectInHero) "today" else layout.primary) },
+                        openGoal = { launcher.open(if (module == ShadowModule.Health) "insights/activity" else "review/Weekly") },
+                        retry = { retry++ })
+                }
+                item("shortcuts") {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("快捷入口", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                            DirectoryButton({ directoryOpen = true }, module)
+                        }
+                        ShortcutGrid(launcher.shortcuts(layout.shortcuts, compact = true))
+                    }
                 }
             }
-        }
-        if (!top) item("features") {
-            ModuleActions(tab.title, functions, launcher) { DirectoryButton({ directoryOpen = true }, module) }
-        }
-        if (needsAccount && !connectInHero) item("account") {
-            ShadowCard(padding = 14.dp) {
-                if (checked?.result?.isFailure == true) JournalError("暂时无法读取生活账号。") { retry++ }
-                else ShadowRow(Mark.Life, "连接生活账号", "查看${module.title}记录", open = { launcher.open("today") })
+            if (!top) item("features") {
+                ModuleActions(tab.title, functions, launcher) { DirectoryButton({ directoryOpen = true }, module) }
             }
-        }
-        if (module == ShadowModule.Library && top && !notes?.getOrNull().isNullOrEmpty()) item("notes") {
-            ShadowCard(padding = 16.dp) {
-                Text("最近笔记", style = MaterialTheme.typography.titleMedium)
-                for (note in notes?.getOrNull().orEmpty().take(3)) {
-                    ShadowRow(Mark.Quick, note.title, open = { vm.openLocalNote(note.id) })
+            if (needsAccount && !connectInHero) item("account") {
+                ShadowCard(padding = 14.dp) {
+                    if (checked?.result?.isFailure == true) JournalError("暂时无法读取生活账号。") { retry++ }
+                    else ShadowRow(Mark.Life, "连接生活账号", "查看${module.title}记录", open = { launcher.open("today") })
                 }
             }
-        }
-        if (module == ShadowModule.Assistant && top && connected && roles.isNotEmpty() && "agenda" in state.bot.capabilities)
-            item("agenda") { AgendaPreview(state, vm) { launcher.open("agenda") } }
-        if (module == ShadowModule.Investment && tab.keys.contains("invest/settlement") && FoliantClient.configured)
-            item("research") { FoliantResearchPreview { launcher.open("invest/$it") } }
-        if (module == ShadowModule.Assistant && top && connected && roles.isNotEmpty() && "workBrowse" in state.bot.capabilities)
-            item("works") {
+            if (module == ShadowModule.Library && top && !notes?.getOrNull().isNullOrEmpty()) item("notes") {
+                ShadowCard(padding = 16.dp) {
+                    Text("最近笔记", style = MaterialTheme.typography.titleMedium)
+                    for (note in notes?.getOrNull().orEmpty().take(3)) {
+                        ShadowRow(Mark.Quick, note.title, open = { vm.openLocalNote(note.id) })
+                    }
+                }
+            }
+            if (module == ShadowModule.Assistant && top && connected && roles.isNotEmpty() && "agenda" in state.bot.capabilities)
+                item("agenda") { AgendaPreview(state, vm) { launcher.open("agenda") } }
+            if (module == ShadowModule.Investment && tab.keys.contains("invest/settlement") && FoliantClient.configured)
+                item("research") { FoliantResearchPreview { launcher.open("invest/$it") } }
+            if (module == ShadowModule.Assistant && top && connected && roles.isNotEmpty() && "workBrowse" in state.bot.capabilities)
+                item("works") {
+                    ShadowCard {
+                        Text("助手事项", style = MaterialTheme.typography.titleMedium)
+                        AssistantOverview("", vm, state)
+                    }
+                }
+            if (module == ShadowModule.Investment && (top || active == 3) && FoliantClient.configured) item("trades") {
                 ShadowCard {
-                    Text("助手事项", style = MaterialTheme.typography.titleMedium)
-                    AssistantOverview("", vm, state)
+                    Text("最近成交", style = MaterialTheme.typography.titleMedium)
+                    InvestmentOverview("", vm, revision = retry, origin = state.destination)
                 }
             }
-        if (module == ShadowModule.Investment && (top || active == 3) && FoliantClient.configured) item("trades") {
-            ShadowCard {
-                Text("最近成交", style = MaterialTheme.typography.titleMedium)
-                InvestmentOverview("", vm, revision = retry, origin = state.destination)
+            if (app != null && owner != null) {
+                if (module == ShadowModule.Daily && top && resumed) item("upcoming") {
+                    LifeUpcoming(app, owner, day, launch, preview = { launcher.open("upcoming") })
+                }
+                if (module == ShadowModule.Food && top) item("meals") {
+                    ModuleMeals(app, owner, day, resumed, retry, { retry++ }, record = { type ->
+                        launch(LifeMealItemsActivity.intent(context, owner.accountId, owner.subjectId, owner.generation, day)
+                            .putExtra("initialType", type))
+                    }) { meal ->
+                        launch(LifeWorkspaceActivity.mealIntent(context, day, meal.id, owner))
+                    }
+                }
+                // Meal count and energy are already in the hero, with individual meals directly below.
+                for (section in shown) {
+                    if (top && section == HomeSection.Meals) continue
+                    item(section.name) {
+                        HomeDomainCard(HomeTile(section, true), cards[section], open = { record ->
+                            if (record == null) launcher.open(domainLinks.getValue(section))
+                            else if (record.domain == "library" && record.kind == "library_item")
+                                launch(LifeReferenceActivity.forAccount(context, record.id, owner.accountId, owner.subjectId))
+                            else launch(LifeDayDetailActivity.intent(context, owner, record))
+                        }, retry = { retry++ })
+                    }
+                }
             }
+            if (top) item("features") { ModuleActions(module.title + "功能", functions, launcher) }
         }
-        if (app != null && owner != null) {
-            if (module == ShadowModule.Daily && top && resumed) item("upcoming") {
-                LifeUpcoming(app, owner, day, launch, preview = { launcher.open("upcoming") })
-            }
-            if (module == ShadowModule.Food && top) item("meals") {
-                ModuleMeals(app, owner, day, resumed, retry, { retry++ }, record = { type ->
-                    launch(LifeMealItemsActivity.intent(context, owner.accountId, owner.subjectId, owner.generation, day)
-                        .putExtra("initialType", type))
-                }) { meal ->
-                    launch(LifeWorkspaceActivity.mealIntent(context, day, meal.id, owner))
-                }
-            }
-            // Meal count and energy are already in the hero, with individual meals directly below.
-            for (section in shown) {
-                if (top && section == HomeSection.Meals) continue
-                item(section.name) {
-                    HomeDomainCard(HomeTile(section, true), cards[section], open = { record ->
-                        if (record == null) launcher.open(domainLinks.getValue(section))
-                        else if (record.domain == "library" && record.kind == "library_item")
-                            launch(LifeReferenceActivity.forAccount(context, record.id, owner.accountId, owner.subjectId))
-                        else launch(LifeDayDetailActivity.intent(context, owner, record))
-                    }, retry = { retry++ })
-                }
-            }
-        }
-        if (top) item("features") { ModuleActions(module.title + "功能", functions, launcher) }
     }
 }
 

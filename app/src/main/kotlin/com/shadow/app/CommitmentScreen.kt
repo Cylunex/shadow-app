@@ -31,14 +31,16 @@ import java.time.ZoneId
     var query by remember(state.bot.selected, data.query) { mutableStateOf(data.query) }
     var filter by remember(state.bot.selected, data.status) { mutableStateOf(data.status.ifBlank { "all" }) }
     var actionId by remember(state.bot.selected) { mutableStateOf<String?>(null) }
-    var target by remember(state.bot.selected, state.agendaCommitmentId) { mutableStateOf(state.agendaCommitmentId) }
+    var target by remember(state.bot.selected, state.agendaCommitmentId) { mutableStateOf(state.agendaCommitmentId.takeUnless { state.agendaOpened }) }
     LaunchedEffect(target, page) {
         val requested = target ?: return@LaunchedEffect
         if (page == null) return@LaunchedEffect
         if (page.items.any { it.id == requested }) {
             actionId = requested
+            vm.consumeAgendaTarget(requested)
             target = null
         } else if (!page.hasMore) {
+            vm.consumeAgendaTarget(requested)
             target = null
             vm.shareError("这条定时跟进已变化，请在持续事项中重新查找。")
         }

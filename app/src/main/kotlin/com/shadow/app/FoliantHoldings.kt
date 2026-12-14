@@ -46,8 +46,12 @@ internal fun BigDecimal.signedInvestmentAmount(): String {
     return sign + rounded.investmentAmount()
 }
 
+internal fun JSONObject.fundCurrency() = folioText("currency") ?: "CNY"
+internal fun JSONObject.fundUnit() = fundCurrency().let { if (it == "CNY") "元" else it }
+internal fun JSONObject.fundMarketCny() = folioNumber("mv_cny") ?: folioNumber("mv")?.takeIf { fundCurrency() == "CNY" }
+
 private fun JSONObject.fundPnl(field: String): String =
-    folioNumber(field)?.let { it.signedInvestmentAmount() + " 元" } ?: "暂无"
+    folioNumber(field)?.let { it.signedInvestmentAmount() + " " + fundUnit() } ?: "暂无"
 
 private fun JSONObject.costAmount() = folioNumber("quantity")?.let { q -> folioNumber("cost_price")?.multiply(q) }
 
@@ -264,6 +268,7 @@ private enum class HoldingSort(val title: String, val field: String = "") {
         if (this == CODE) return compareBy(codes) { it.folioText("code") }
         return compareBy<JSONObject, BigDecimal?>(numbers) { row ->
             when (this) {
+                MARKET -> if (funds) row.fundMarketCny() else row.folioNumber(field)
                 COST -> if (funds) row.folioNumber("cost") else row.costAmount()
                 else -> row.folioNumber(field)
             }
@@ -299,8 +304,12 @@ private enum class HoldingSort(val title: String, val field: String = "") {
 
 @Composable private fun StockHoldingList(data: JSONObject, holdings: List<JSONObject>, initialQuery: String, navigate: (String) -> Unit) {
     var query by rememberSaveable(initialQuery) { mutableStateOf(initialQuery) }
-    var sort by rememberSaveable { mutableStateOf(HoldingSort.MARKET) }
-    var ascending by rememberSaveable { mutableStateOf(false) }
+    val prefs = LocalFoliantPreferences.current
+    var sort by rememberSaveable {
+        val saved = prefs?.getString("stock-sort", null)
+        mutableStateOf(HoldingSort.entries.firstOrNull { it.name == saved } ?: HoldingSort.MARKET)
+    }
+    var ascending by rememberSaveable { mutableStateOf(prefs?.getBoolean("stock-ascending", false) ?: false) }
     val list = rememberLazyListState()
     val visible = remember(holdings, query, sort, ascending) {
         holdings.filter { it.matchesHolding(query.trim()) }.sortedWith(sort.order(ascending))
@@ -311,10 +320,11 @@ private enum class HoldingSort(val title: String, val field: String = "") {
         item(key = "filters") {
             ShadowSearchBar(query, { query = it.take(120); list.requestScrollToItem(0) }, "搜索名称或代码")
             HoldingSortControls(HoldingSort.entries - HoldingSort.FUND_DAILY_PNL, sort, ascending) { next, direction ->
+                prefs?.edit()?.putString("stock-sort", next.name)?.putBoolean("stock-ascending", direction)?.apply()
                 sort = next
                 ascending = direction
                 val filterIndex = if (query.isBlank()) 1 else 0
-                if (list.firstVisibleItemIndex > filterIndex) list.requestScrollToItem(filterIndex)
+                list.requestScrollToItem(filterIndex)
             }
         }
         if (visible.isEmpty()) item {
@@ -416,20 +426,106 @@ private fun BigDecimal.unitPrice(): String {
 
 @Composable private fun FundHoldingList(data: JSONObject, holdings: List<JSONObject>, initialQuery: String, navigate: (String) -> Unit) {
     var query by rememberSaveable(initialQuery) { mutableStateOf(initialQuery) }
-    var sort by rememberSaveable { mutableStateOf(HoldingSort.MARKET) }
-    var ascending by rememberSaveable { mutableStateOf(false) }
+    val prefs = LocalFoliantPreferences.current
+    var sort by rememberSaveable {
+        val saved = prefs?.getString("fund-sort", null)
+        mutableStateOf(HoldingSort.entries.firstOrNull { it.name == saved } ?: HoldingSort.MARKET)
+    }
+    var ascending by rememberSaveable { mutableStateOf(prefs?.getBoolean("fund-ascending", false) ?: false) }
     var pendingOnly by rememberSaveable { mutableStateOf(false) }
     val pending = remember(holdings) {
         holdings.filter { it.folioText("state") in setOf("pending_disclosure", "partial", "stale", "error") }
     }
     val denominator = remember(data) { data.folioNumber("total_mv") }
     val comparable = remember(holdings, denominator) {
-        denominator != null && denominator.signum() > 0 && holdings.all { (it.folioNumber("mv")?.signum() ?: 0) >= 0 }
+        denominator != null && denominator.signum() > 0 && holdings.all { (it.fundMarketCny()?.signum() ?: -1) >= 0 }
     }
-    val visible = remember(holdings, query, sort, ascending, pending, pendingOnly) {
+    val groups = remember(holdings) { holdings.groupBy { it.fundCurrency() } }
+    val options = if (groups.size > 1) listOf(HoldingSort.MARKET, HoldingSort.CODE, HoldingSort.RETURN)
+        else listOf(HoldingSort.MARKET, HoldingSort.CODE, HoldingSort.PNL, HoldingSort.RETURN, HoldingSort.FUND_DAILY_PNL, HoldingSort.COST)
+    val effectiveSort = sort.takeIf { it in options } ?: HoldingSort.MARKET
+    val visible = remember(holdings, query, effectiveSort, ascending, pending, pendingOnly) {
         val source = if (pendingOnly && pending.isNotEmpty()) pending else holdings
-        source.filter { it.matchesHolding(query.trim()) }.sortedWith(sort.order(ascending, funds = true))
+        source.filter { it.matchesHolding(query.trim()) }.sortedWith(effectiveSort.order(ascending, funds = true))
     }
+    val list = rememberLazyListState()
+    LazyColumn(state = list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (query.isBlank()) item(key = "totals") {
+            FolioBanner("已估值基金市值", data.folioNumber("total_mv")?.let { "¥" + it.investmentAmount() }, listOfNotNull(
+                shortDay(data.folioText("as_of"))?.let { "核算日期 · $it" },
+                "有估值 ${data.folioValue("valuation_count")} / ${data.folioValue("total_count")} 只"),
+                emptyLabel = "暂无估值", emphasizedAmount = true) {
+                HorizontalDivider(thickness = .5.dp)
+                FolioMetrics("当日盈亏" to data.fundPnl("confirmed_daily_pnl"),
+                    "披露覆盖" to "${data.folioValue("fresh_count")} / ${data.folioValue("total_count")} 只",
+                    changes = mapOf("当日盈亏" to data.folioNumber("confirmed_daily_pnl")))
+                for ((currency, rows) in groups) {
+                    if (groups.size > 1) Text("原币 · $currency", style = MaterialTheme.typography.labelLarge)
+                    FundReturns(rows, rows.first().fundUnit())
+                }
+            }
+        }
+        item(key = "search") { ShadowSearchBar(query, { query = it.take(120); list.requestScrollToItem(0) }, "搜索名称或代码") }
+        item {
+            HoldingSortControls(options, effectiveSort, ascending) { next, direction ->
+                prefs?.edit()?.putString("fund-sort", next.name)?.putBoolean("fund-ascending", direction)?.apply()
+                sort = next
+                ascending = direction
+                list.requestScrollToItem(if (query.isBlank()) 1 else 0)
+            }
+            if (pending.isNotEmpty()) ShadowFilterChip(pendingOnly, { pendingOnly = !pendingOnly },
+                label = { Text("披露待核对 · ${pending.size}") })
+        }
+        if (visible.isEmpty()) item { ShadowEmptyState(Mark.Investment, if (query.isBlank()) "暂无持仓。" else "没有匹配的持仓。") }
+        items(visible, key = { it.getString("code") }) { row ->
+            val symbol = row.getString("code")
+            val unit = row.fundUnit()
+            val amount = row.fundMarketCny()
+            val share = if (comparable && amount != null && denominator != null && amount <= denominator)
+                amount.divide(denominator, 6, RoundingMode.HALF_UP) else null
+            ShadowCard(onClick = { navigate("fund/" + Uri.encode(symbol)) }, padding = 16.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    ShadowSplitRow(leading = {
+                        Text(row.folioText("name") ?: symbol, style = MaterialTheme.typography.titleMedium)
+                        Text("$symbol · " + row.folioValue("shares", " 份", 6), style = MaterialTheme.typography.bodySmall)
+                        navStatus[row.folioText("state")]?.let { FolioBadge(it, row.folioText("state") == "ready") }
+                        if (row.optBoolean("unknown_cost_history")) DataCaption("期初成本历史不全")
+                    }, trailing = {
+                        Text("市值 " + (row.folioNumber("mv")?.compactInvestmentAmount()?.plus(" $unit") ?: "暂无"),
+                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+                        row.folioNumber("pnl")?.let { pnl ->
+                            Text("持有盈亏 ${pnl.compactInvestmentAmount(signed = true)} $unit", color = investmentChangeColor(pnl),
+                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                        }
+                        row.folioNumber("pnl_pct")?.movePointRight(2)?.let { rate ->
+                            Text("持有收益率 ${rate.signedInvestmentAmount()}%", color = investmentChangeColor(rate),
+                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                        }
+                    })
+                    val disclosure = listOfNotNull(
+                        row.folioText("nav_date")?.let { "披露 $it" },
+                        row.disclosureText("nav", " $unit").takeUnless { it == "未披露" }?.let { row.navLabel() + " " + it },
+                        row.folioNumber("income_per_10000")?.let { "每万份收益 ${it.display(4)} $unit" },
+                        row.folioNumber("yield_7d")?.let { "七日年化 ${it.display(4)}%" },
+                    )
+                    if (disclosure.isNotEmpty()) Text(disclosure.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                    row.folioNumber("today_pnl")?.let { pnl ->
+                        Text("当日盈亏 ${pnl.compactInvestmentAmount(signed = true)} $unit", color = investmentChangeColor(pnl),
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                    }
+                    if (unit != "元") DataCaption(amount?.let { "折合 ${it.investmentAmount()} 元" } ?: "暂无人民币折算")
+                    if (share != null) {
+                        Text("已估值市值占比 " + share.movePointRight(2).display(1) + "%",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                        CostShareBar(share)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun FundReturns(holdings: List<JSONObject>, unit: String) {
     val costs = remember(holdings) { holdings.filterNot { it.optBoolean("unknown_cost_history") }.mapNotNull { it.folioNumber("cost") } }
     val returns = remember(holdings) { holdings.filterNot { it.optBoolean("unknown_cost_history") }.mapNotNull { it.folioNumber("pnl") } }
     val totalCost = costs.takeIf { it.isNotEmpty() }?.sumOf { it }
@@ -444,88 +540,25 @@ private fun BigDecimal.unitPrice(): String {
     val comparableCost = comparableReturns.sumOf { it.first }
     val totalRate = if (comparableCost.signum() > 0) comparableReturns.sumOf { it.second }.movePointRight(2)
         .divide(comparableCost, 2, RoundingMode.HALF_UP) else null
-    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (query.isBlank()) item(key = "totals") {
-            FolioBanner("已估值基金市值", data.folioNumber("total_mv")?.let { "¥" + it.investmentAmount() }, listOfNotNull(
-                shortDay(data.folioText("as_of"))?.let { "核算日期 · $it" },
-                "有估值 ${data.folioValue("valuation_count")} / ${data.folioValue("total_count")} 只"),
-                emptyLabel = "暂无估值", emphasizedAmount = true) {
-                HorizontalDivider(thickness = .5.dp)
-                FolioMetrics("当日盈亏" to data.fundPnl("confirmed_daily_pnl"),
-                    "披露覆盖" to "${data.folioValue("fresh_count")} / ${data.folioValue("total_count")} 只",
-                    changes = mapOf("当日盈亏" to data.folioNumber("confirmed_daily_pnl")))
-                val costLabel = if (costs.size == holdings.size) "基金总成本" else "已知基金成本"
-                val pnlLabel = if (returns.size == holdings.size) "总持有盈亏" else "已知持有盈亏"
-                val rateLabel = if (comparableReturns.size == holdings.size) "总收益率" else "已知成本收益率"
-                val totals = listOfNotNull(
-                    totalCost?.let { costLabel to (it.investmentAmount() + " 元") },
-                    totalPnl?.let { pnlLabel to (it.signedInvestmentAmount() + " 元") },
-                    totalRate?.let { rateLabel to (it.signedInvestmentAmount() + "%") },
-                )
-                if (totals.isNotEmpty()) FolioMetrics(*totals.toTypedArray(), changes = mapOf(pnlLabel to totalPnl, rateLabel to totalRate))
-            }
-        }
-        item(key = "search") { ShadowSearchBar(query, { query = it.take(120) }, "搜索名称或代码") }
-        item {
-            HoldingSortControls(listOf(HoldingSort.MARKET, HoldingSort.CODE, HoldingSort.PNL, HoldingSort.RETURN, HoldingSort.FUND_DAILY_PNL, HoldingSort.COST),
-                sort, ascending) { next, direction -> sort = next; ascending = direction }
-            if (pending.isNotEmpty()) ShadowFilterChip(pendingOnly, { pendingOnly = !pendingOnly },
-                label = { Text("披露待核对 · ${pending.size}") })
-        }
-        if (visible.isEmpty()) item { ShadowEmptyState(Mark.Investment, if (query.isBlank()) "暂无持仓。" else "没有匹配的持仓。") }
-        items(visible, key = { it.getString("code") }) { row ->
-            val symbol = row.getString("code")
-            val amount = row.folioNumber("mv")
-            val share = if (comparable && amount != null && denominator != null && amount <= denominator)
-                amount.divide(denominator, 6, RoundingMode.HALF_UP) else null
-            ShadowCard(onClick = { navigate("fund/" + Uri.encode(symbol)) }, padding = 16.dp) {
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    ShadowSplitRow(leading = {
-                        Text(row.folioText("name") ?: symbol, style = MaterialTheme.typography.titleMedium)
-                        Text("$symbol · " + row.folioValue("shares", " 份", 6), style = MaterialTheme.typography.bodySmall)
-                        navStatus[row.folioText("state")]?.let { FolioBadge(it, row.folioText("state") == "ready") }
-                        if (row.optBoolean("unknown_cost_history")) DataCaption("期初成本历史不全")
-                    }, trailing = {
-                        Text("市值 " + (amount?.compactInvestmentAmount()?.plus(" 元") ?: "暂无"),
-                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
-                        row.folioNumber("pnl")?.let { pnl ->
-                            Text("持有盈亏 ${pnl.signedInvestmentAmount()} 元", color = investmentChangeColor(pnl),
-                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
-                        }
-                        row.folioNumber("pnl_pct")?.movePointRight(2)?.let { rate ->
-                            Text("持有收益率 ${rate.signedInvestmentAmount()}%", color = investmentChangeColor(rate),
-                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
-                        }
-                    })
-                    val disclosure = listOfNotNull(
-                        row.folioText("nav_date")?.let { "披露 $it" },
-                        row.disclosureText("nav", " 元").takeUnless { it == "未披露" }?.let { row.navLabel() + " " + it },
-                        row.folioNumber("income_per_10000")?.let { "每万份收益 ${it.display(4)} 元" },
-                        row.folioNumber("yield_7d")?.let { "七日年化 ${it.display(4)}%" },
-                    )
-                    if (disclosure.isNotEmpty()) Text(disclosure.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                    row.folioNumber("today_pnl")?.let { pnl ->
-                        Text("当日盈亏 ${pnl.signedInvestmentAmount()} 元", color = investmentChangeColor(pnl),
-                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
-                    }
-                    if (share != null) {
-                        Text("已估值市值占比 " + share.movePointRight(2).display(1) + "%",
-                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
-                        CostShareBar(share)
-                    }
-                }
-            }
-        }
-    }
+    val costLabel = if (costs.size == holdings.size) "基金总成本" else "已知基金成本"
+    val pnlLabel = if (returns.size == holdings.size) "总持有盈亏" else "已知持有盈亏"
+    val rateLabel = if (comparableReturns.size == holdings.size) "总收益率" else "已知成本收益率"
+    val totals = listOfNotNull(
+        totalCost?.let { costLabel to (it.investmentAmount() + " $unit") },
+        totalPnl?.let { pnlLabel to (it.signedInvestmentAmount() + " $unit") },
+        totalRate?.let { rateLabel to (it.signedInvestmentAmount() + "%") },
+    )
+    if (totals.isNotEmpty()) FolioMetrics(*totals.toTypedArray(), changes = mapOf(pnlLabel to totalPnl, rateLabel to totalRate))
 }
 
 @Composable private fun HoldingDetail(row: JSONObject, funds: Boolean, data: JSONObject, refresh: () -> Unit, canRefresh: Boolean,
     history: () -> Unit) {
-    val fields = if (funds) listOf("份额" to row.folioValue("shares", " 份", 6), "单位成本" to row.folioValue("cost_nav", " 元", 6),
-        "持仓成本" to row.folioValue("cost", " 元"), row.navLabel() to row.disclosureText("nav", " 元"),
+    val unit = if (funds) row.fundUnit() else "元"
+    val fields = if (funds) listOf("份额" to row.folioValue("shares", " 份", 6), "单位成本" to row.folioValue("cost_nav", " $unit", 6),
+        "持仓成本" to row.folioValue("cost", " $unit"), row.navLabel() to row.disclosureText("nav", " $unit"),
         "披露日期" to (row.folioText("nav_date") ?: "待披露"), "当日盈亏" to row.fundPnl("today_pnl"),
         "持有盈亏" to row.fundPnl("pnl"), "持有收益率" to (row.folioNumber("pnl_pct")?.movePointRight(2)?.signedInvestmentAmount()?.plus("%") ?: "暂无"))
-    else listOf("持仓数量" to row.folioValue("quantity", "", 6), "单位成本" to row.folioValue("cost_price", " 元", 6))
+    else listOf("持仓数量" to row.folioValue("quantity", "", 6), "单位成本" to row.folioValue("cost_price", " $unit", 6))
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -542,7 +575,7 @@ private fun BigDecimal.unitPrice(): String {
                 else -> "持仓市值"
             }
             val hero = if (funds) market else market ?: row.costAmount()
-            FolioBanner("$label · CNY", hero?.let { "¥" + it.investmentAmount() }, listOfNotNull(
+            FolioBanner("$label · ${if (funds) row.fundCurrency() else "CNY"}", hero?.let { if (unit == "元") "¥" + it.investmentAmount() else it.investmentAmount() }, listOfNotNull(
                 row.getString("code"), if (funds) shortDay(data.folioText("as_of"))?.let { "核算日期 · $it" } else null,
                 if (funds) navStatus[row.folioText("state")] else null), emphasizedAmount = true, highlight = hero != null) {
                 if (!funds) {
@@ -555,7 +588,7 @@ private fun BigDecimal.unitPrice(): String {
         item {
             ShadowCard(padding = 16.dp) {
                 Text(if (funds) "份额与成本" else "持仓构成", style = MaterialTheme.typography.titleMedium)
-                val breakdown = if (funds) fields.take(3) else fields + ("持仓成本" to (row.costAmount()?.investmentAmount()?.plus(" 元") ?: "暂无"))
+                val breakdown = if (funds) fields.take(3) else fields + ("持仓成本" to (row.costAmount()?.investmentAmount()?.plus(" $unit") ?: "暂无"))
                 FolioMetrics(*breakdown.toTypedArray())
             }
         }
@@ -566,7 +599,7 @@ private fun BigDecimal.unitPrice(): String {
                     Text("最新披露", style = MaterialTheme.typography.titleMedium)
                     FolioMetrics(*fields.subList(3, 5).toTypedArray())
                     if (row.folioText("unit_nav_kind") == "accounting_reference") {
-                        FolioMetrics("每万份收益（元）" to row.disclosureText("income_per_10000"),
+                        FolioMetrics("每万份收益（$unit）" to row.disclosureText("income_per_10000"),
                             "七日年化收益率" to row.disclosureText("yield_7d", "%"))
                     }
                 }

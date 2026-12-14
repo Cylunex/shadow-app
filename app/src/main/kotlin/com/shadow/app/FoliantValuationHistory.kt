@@ -85,7 +85,8 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun FoliantPerformanceView(read: suspend (String, String) -> JSONObject, onDenied: (ApiFailure) -> Unit,
     onBack: (() -> Unit)? = null, revision: Int = 0) {
-    var days by rememberSaveable { mutableIntStateOf(30) }
+    val prefs = LocalFoliantPreferences.current
+    var days by rememberSaveable { mutableIntStateOf(prefs?.getInt("days", 30) ?: 30) }
     var series by rememberSaveable { mutableStateOf("市值") }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val list = key(days) { rememberLazyListState() }
@@ -160,7 +161,11 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                         ShadowChipRow {
                             for ((period, label) in listOf(7 to "近7天", 30 to "近30天", 90 to "近90天",
                                 180 to "近半年", -1 to "今年以来", 365 to "近1年", 0 to "全部")) {
-                                ShadowFilterChip(selected = days == period, onClick = { days = period }, label = { Text(label) })
+                                ShadowFilterChip(selected = days == period, onClick = {
+                                    days = period
+                                    selected = null
+                                    prefs?.edit()?.putInt("days", period)?.apply()
+                                }, label = { Text(label) })
                             }
                         }
                         if (days == 0 && history.size >= 365) DataCaption("已显示服务端最近的 365 条估值记录")
@@ -172,7 +177,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                             } }
                         }
                         val returns = series == "持仓盈亏率"
-                        DatedInvestmentChart(points, series, if (returns) "%" else " 元", showZero = returns) {
+                        DatedInvestmentChart(points, series, if (returns) "%" else " 元", showZero = returns, openDay = { selected = it.toString() }) {
                             if (returns) it.signedInvestmentAmount() else it.snapshotAmount()
                         }
                     }
@@ -224,7 +229,7 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
 }
 
 @Composable internal fun DatedInvestmentChart(points: List<Pair<LocalDate, BigDecimal?>>, label: String, unit: String,
-    showZero: Boolean = false, format: (BigDecimal) -> String = { it.investmentText() }) {
+    showZero: Boolean = false, openDay: ((LocalDate) -> Unit)? = null, format: (BigDecimal) -> String = { it.investmentText() }) {
     val samples = remember(points) { points.mapNotNull { (day, value) -> value?.let { day to it } } }
     if (samples.isEmpty()) {
         DataCaption("所选区间暂无${label}记录")
@@ -317,6 +322,7 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
     val description = "${label}趋势，$first 至 $last，最低 ${format(low)}$unit，最高 ${format(high)}$unit。" +
         gapNote?.let { "$it。" }.orEmpty()
     ShadowCard(padding = 14.dp) {
+        if (openDay != null) TextButton(onClick = { openDay(day) }) { Text("查看 $day 估值") }
         FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Column {

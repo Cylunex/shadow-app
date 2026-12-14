@@ -86,6 +86,13 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
     var pullPending by remember { mutableStateOf(false) }
     val ownerResult by activeOverviewOwner(app, resumed, retry)
     val owner = ownerResult?.result?.getOrNull()
+    val sync = rememberJournalChanges(app, owner)
+    LaunchedEffect(sync.revision) {
+        if (sync.revision > 0) {
+            recentRefresh++
+            retry++
+        }
+    }
     val launch = rememberLifeIntentLauncher(vm, state)
     val workspace = rememberLifeLauncher(vm, state)
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
@@ -94,7 +101,7 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
         mutableStateOf(indicatorOrder(prefs.getString("visible", null), prefs.getString("order", null)))
     }
     val availableIndicators = if (owner == null) order.filter { it == Indicator.Portfolio } else order
-    val overview = overviewReadings(app, ownerResult, day, resumed, retry, availableIndicators.toSet())
+    val overview = overviewReadings(app, ownerResult, day, resumed, retry, availableIndicators.toSet(), vm.overviewMemory)
     val readings = overview.values
     val scale = if (Indicator.Scale in availableIndicators && app != null && owner != null)
         rememberScaleOverview(app, owner, day, resumed, retry) { workspace(LifeWorkspacePage.Weight) }
@@ -195,6 +202,10 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
                 Text("最近记录", style = MaterialTheme.typography.titleLarge)
                 if (showLifeRecords) {
                     DataCaption("生活")
+                    if (sync.queued + sync.failed > 0) TextButton(onClick = { workspace(LifeWorkspacePage.Today) }) {
+                        Text(listOfNotNull("待同步 ${sync.queued} 条".takeIf { sync.queued > 0 },
+                            "需处理 ${sync.failed} 条".takeIf { sync.failed > 0 }).joinToString(" · ") + " · 打开生活")
+                    }
                     LocalLifeOverview("", vm, state, ownerResult, { retry++ }, day, revision = recentRefresh) {
                         if (life?.preview != null) RecentProjectRecord(directory, life, vm, recentRefresh)
                     }

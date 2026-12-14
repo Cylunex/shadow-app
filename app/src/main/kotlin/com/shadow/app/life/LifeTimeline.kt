@@ -385,7 +385,7 @@ internal fun DaySlice.append(page: DaySlice): DaySlice {
     val pageError = error
     LazyColumn(state = list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            JournalDateSelector(date, selectDate)
+            JournalDateSelector(date, selectDate, showToday = false)
             extras?.invoke(dayPage)
         }
         item("day-heading") {

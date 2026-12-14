@@ -48,6 +48,7 @@ class LifeMoneyCorrectionActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent { BotTheme {
+            WatchLifeBrowseOwner(application as com.shadow.life.ShadowApp) { model.foreground() }
             val back = com.shadow.app.rememberDraftBack(
                 model.original?.fields?.let { model.fields != it } == true && model.receipt == null && model.latest == null,
                 model.original != null && model.busy, ::finish,
@@ -100,7 +101,7 @@ private fun LazyListScope.correctionForm(source: MoneyCorrectionRecord, model: L
     val values = model.fields
     fun input(key: String, label: String, limit: Int, multiline: Boolean = false, type: KeyboardType = KeyboardType.Text, next: Boolean = false) {
         item(key = key) {
-            ShadowTextField(values.getValue(key), { if (it.length <= limit) model.field(key,it) },
+            ShadowTextField(values.getValue(key), { if (it.length <= limit) model.field(key, if (key == "amount") normalizeLifeAmountInput(it) else it) },
                 Modifier.fillMaxWidth(), enabled = !model.busy, singleLine = !multiline, label = { Text(label) },
                 keyboardOptions = KeyboardOptions(keyboardType = type,
                     capitalization = if (key == "currency") KeyboardCapitalization.Characters else KeyboardCapitalization.Unspecified),
@@ -136,6 +137,15 @@ private fun LazyListScope.correctionForm(source: MoneyCorrectionRecord, model: L
         }
     }
     input("note","备注（选填）",2000,multiline = true)
+    item {
+        Text("更正原因必填，可选择或自行填写", style = MaterialTheme.typography.labelMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (reason in listOf("金额有误", "日期有误", "调整分类")) {
+                ShadowFilterChip(selected = values["reason"] == reason, enabled = !model.busy,
+                    onClick = { model.field("reason", reason) }, label = { Text(reason) })
+            }
+        }
+    }
     input("reason","更正原因",500,multiline = true)
     model.error?.let { item { Text(it,color = MaterialTheme.colorScheme.error) } }
     item {

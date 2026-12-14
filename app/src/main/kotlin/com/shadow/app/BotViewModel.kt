@@ -81,7 +81,7 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
     val artifactOrigin: Destination = Destination.WorkDetail,
     val searchOrigin: Destination = Destination.Ecosystem, val toolOrigin: Destination = Destination.Chat,
     val contactsOrigin: Destination = Destination.Ecosystem, val investmentStart: String = "overview",
-    val agendaCommitmentId: String? = null, val librarySites: Boolean = false) {
+    val agendaCommitmentId: String? = null, val agendaOpened: Boolean = false, val librarySites: Boolean = false) {
     val assistantOnline: Boolean
         get() = bot.connected && !connecting && !bot.needsLogin && !bot.offline && bot.syncIssue == null
     internal val hasShare: Boolean
@@ -104,6 +104,7 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
 }
 
 class BotViewModel(application: Application, private val savedNavigation: SavedStateHandle = SavedStateHandle()) : AndroidViewModel(application) {
+    internal val overviewMemory = OverviewMemory()
     private val lifeResultKey = "life.workspace.return"
     private var restoringLife = savedNavigation.contains(lifeResultKey)
     private var lifeJob: Job? = null
@@ -599,6 +600,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             persona = previous.persona.takeIf { sameOwner }, personaDraft = previous.personaDraft.takeIf { sameOwner },
             searchOrigin = if (keepPage) previous.searchOrigin else Destination.Ecosystem,
             contactsOrigin = if (keepPage) previous.contactsOrigin else Destination.Ecosystem,
+            agendaOpened = previous.agendaOpened,
             agendaCommitmentId = previous.agendaCommitmentId.takeIf { sameOwner },
             toolOrigin = if (sameOwner) previous.toolOrigin else Destination.Chat,
             investmentStart = if (keepPage) previous.investmentStart else "overview",
@@ -1323,7 +1325,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         if (followUp) {
             if (item.kind != AgendaKind.Commitment || "commitmentDetails" !in bot.capabilities) return
             repo.beginCommitments(if ("commitmentBrowse" in bot.capabilities) item.title.take(200) else "", "ongoing")
-            mutable.value = current.copy(agendaCommitmentId = item.id)
+            mutable.value = current.copy(agendaCommitmentId = item.id, agendaOpened = false)
             navigate(Destination.Commitments)
         } else if (canDiscuss()) {
             try {
@@ -1335,6 +1337,9 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         }
     }
 
+    internal fun consumeAgendaTarget(id: String) {
+        if (mutable.value.agendaCommitmentId == id) mutable.value = mutable.value.copy(agendaOpened = true)
+    }
     private fun openCommitments() {
         val old = repository?.state?.value?.commitments
         if (old?.active != true) repository?.beginCommitments(old?.query.orEmpty(), old?.status ?: "ongoing")
@@ -1370,10 +1375,12 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     fun reloadGrowth() { viewModelScope.launch { repository?.loadGrowth() } }
     fun discussGrowth(page: GrowthPage, kind: String, index: Int) {
         if (mutable.value.connecting || mutable.value.destination != Destination.Growth || mutable.value.bot.selected != page.entryId ||
-            repository?.state?.value?.growth?.page != page) return
+            repository?.state?.value?.growth?.page != page || !canDiscuss()) return
         try {
             val text = SharedText.append(mutable.value.drafts[page.entryId].orEmpty(), page.discussion(kind, index))
-            if (saveDrafts(mutable.value.copy(drafts = mutable.value.drafts + (page.entryId to text)))) navigate(Destination.Chat)
+            val current = mutable.value
+            val origin = if (current.toolOrigin == Destination.Chat) current.chatOrigin else current.toolOrigin
+            if (saveDrafts(current.copy(drafts = current.drafts + (page.entryId to text), chatOrigin = origin))) navigate(Destination.Chat)
         } catch (error: IllegalArgumentException) { mutable.value = mutable.value.copy(notice = error.message) }
     }
     private fun openWorks() {

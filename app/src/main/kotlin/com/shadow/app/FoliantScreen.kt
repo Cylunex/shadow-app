@@ -145,30 +145,37 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                         initialSearch != null -> initialSearch.section + "/" + Uri.encode(initialSearch.query)
                         else -> initialPage
                     }
-                    history.SaveableStateProvider(current.generation + "/" + start) {
-                        FoliantWorkspace(start, read = { path, query -> FoliantClient.read(context, path, current.generation, query) },
-                            onDenied = { issue = it.message; grant = null },
-                            onDisconnect = if (FoliantClient.useSharedAccount) null else ({ scope.launch { FoliantClient.logout(store) } }),
-                            onExit = onExit,
-                            resolveInstallment = { FoliantClient.resolveOccurrence(context, current.generation, it) },
-                            initialViews = current.mobileViews,
-                            onAsk = { row ->
-                                val ref = runCatching { ResourceRef("foliant.trade", "${row.getLong("id")}_${current.ledger}") }.getOrNull()
-                                val directory = vm.state.value.bot.projectDirectory
-                                if (ref == null) vm.shareError("这个成交编号超出助手卡片支持的范围。")
-                                else if (directory?.nativeResources != true) vm.shareError("连接支持投资卡片的助手后即可提问。")
-                                else {
-                                    try {
-                                        val fresh = FoliantClient.read(context, "trades/${row.getLong("id")}", current.generation)
-                                        check(fresh.getLong("id") == row.getLong("id"))
-                                        val page = vm.readResource(directory, ref)
-                                        check(page.ref == ref && vm.state.value.bot.projectDirectory == directory &&
-                                            FoliantClient.activeGrant(context) == current)
-                                        vm.shareResource(ref, listOf("name","code","trade_type").mapNotNull(fresh::folioText).joinToString(" · "))
-                                    } catch (cancel: CancellationException) { throw cancel }
-                                    catch (_: Exception) { vm.shareError("当前助手连接无法核对这笔成交的账本。") }
-                                }
-                            })
+                    val preferences = remember(context, current.ledger) {
+                        val scope = java.security.MessageDigest.getInstance("SHA-256")
+                            .digest(current.ledger.toByteArray()).joinToString("") { "%02x".format(it) }
+                        context.getSharedPreferences("foliant-view-$scope", android.content.Context.MODE_PRIVATE)
+                    }
+                    androidx.compose.runtime.CompositionLocalProvider(LocalFoliantPreferences provides preferences) {
+                        history.SaveableStateProvider(current.generation + "/" + start) {
+                            FoliantWorkspace(start, read = { path, query -> FoliantClient.read(context, path, current.generation, query) },
+                                onDenied = { issue = it.message; grant = null },
+                                onDisconnect = if (FoliantClient.useSharedAccount) null else ({ scope.launch { FoliantClient.logout(store) } }),
+                                onExit = onExit,
+                                resolveInstallment = { FoliantClient.resolveOccurrence(context, current.generation, it) },
+                                initialViews = current.mobileViews,
+                                onAsk = { row ->
+                                    val ref = runCatching { ResourceRef("foliant.trade", "${row.getLong("id")}_${current.ledger}") }.getOrNull()
+                                    val directory = vm.state.value.bot.projectDirectory
+                                    if (ref == null) vm.shareError("这个成交编号超出助手卡片支持的范围。")
+                                    else if (directory?.nativeResources != true) vm.shareError("连接支持投资卡片的助手后即可提问。")
+                                    else {
+                                        try {
+                                            val fresh = FoliantClient.read(context, "trades/${row.getLong("id")}", current.generation)
+                                            check(fresh.getLong("id") == row.getLong("id"))
+                                            val page = vm.readResource(directory, ref)
+                                            check(page.ref == ref && vm.state.value.bot.projectDirectory == directory &&
+                                                FoliantClient.activeGrant(context) == current)
+                                            vm.shareResource(ref, listOf("name","code","trade_type").mapNotNull(fresh::folioText).joinToString(" · "))
+                                        } catch (cancel: CancellationException) { throw cancel }
+                                        catch (_: Exception) { vm.shareError("当前助手连接无法核对这笔成交的账本。") }
+                                    }
+                                })
+                        }
                     }
                 }
             }
@@ -330,14 +337,27 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
         }?.folioText("code")
         navigate(if (holding != null) "stock/${Uri.encode(holding)}" else "trades/${Uri.encode(code)}")
     }
-    fun selectPage(page: String) { stack = if (page == "overview") listOf(page) else listOf("overview", page) }
-    fun back() { if (stack.size > 1) stack = stack.dropLast(1) else onExit() }
+    val primaryRoutes = setOf("overview", "stocks", "funds", "trades")
+    fun selectPage(page: String) {
+        stack = when {
+            page == start -> listOf(start)
+            page !in primaryRoutes -> stack + page
+            start == "overview" -> listOf(start, page)
+            else -> listOf(page)
+        }
+    }
+    fun back() {
+        if (stack.size > 1) stack = stack.dropLast(1)
+        else {
+            stack = listOf(start)
+            onExit()
+        }
+    }
     BackHandler { back() }
     val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     val goBack = { if (dispatcher != null) dispatcher.onBackPressed() else back() }
     val scroll = key(route) { TopAppBarDefaults.pinnedScrollBehavior() }
-    val primaryRoutes = setOf("overview", "stocks", "funds", "trades")
-    val primaryPage = route in primaryRoutes
+    val primaryPage = route in primaryRoutes || kind in researchTabs
     var previousStack by remember { mutableStateOf<List<String>?>(null) }
     val direction = remember(route) {
         previousStack?.let { previous ->
@@ -392,7 +412,8 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
             if ("funds" in available || kind == "funds") primary["funds"] = "基金"
             primary["trades"] = "成交"
             researchTabs.keys.firstOrNull()?.let { primary[it] = "研究" }
-            ShadowTabs(primary, kind, { if (kind != it) selectPage(it) }, Modifier.padding(horizontal = 20.dp))
+            val selected = if (kind in researchTabs) researchTabs.keys.first() else kind
+            ShadowTabs(primary, selected, { if (selected != it) selectPage(it) }, Modifier.padding(horizontal = 20.dp))
         }
         ShadowPageTransition(route, direction, Modifier.weight(1f).fillMaxWidth()) {
             history.SaveableStateProvider(route) {
@@ -449,7 +470,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                                             openCash = { navigate("cash") }) { combinedAttempt++ }
                                     }) else null)
                                 "stocks", "stock", "funds", "fund" -> HoldingPages(kind, argument, result, refresh, ::navigate, ::back, canRefresh)
-                                "fund-history" -> FundHistoryPage(result, argument)
+                                "fund-history" -> FundHistoryPage(result, argument, holding?.takeIf { it.folioText("currency") != null }?.fundUnit())
                                 "plans", "plan" -> FundPlanPages(argument, result, ::navigate, ::back, receiptNotice,
                                     dismissFeedback = { receiptNotice = null },
                                     choose = if (resolveInstallment != null && canRefresh && !handling) ::selectOccurrence else null)
@@ -520,3 +541,5 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
         }
     }
 }
+
+internal val LocalFoliantPreferences = androidx.compose.runtime.staticCompositionLocalOf<android.content.SharedPreferences?> { null }

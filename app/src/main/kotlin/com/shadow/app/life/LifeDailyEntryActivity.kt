@@ -259,7 +259,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                     }, name, { name = it }, next = true)
                 }
                 if (form == DailyEntry.Purchase) {
-                    item { PurchaseAmount(amount, { amount = it }, !busy) }
+                    item { PurchaseAmount(amount, { amount = normalizeLifeAmountInput(it) }, !busy) }
                     item { PurchaseContext(LocalDate.parse(date), { date = it.toString() }, choice, { choice = it }) }
                     item {
                         ShadowCard(padding = 16.dp) {
@@ -270,7 +270,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                     }
                 }
                 if (form == DailyEntry.Refund) item {
-                    DailyField("到账退款金额（$currency）", amount, { amount = it }, KeyboardType.Decimal, next = true)
+                    DailyField("到账退款金额（$currency）", amount, { amount = normalizeLifeAmountInput(it) }, KeyboardType.Decimal, next = true)
                 }
                 if (form == DailyEntry.Measurement) {
                     item {

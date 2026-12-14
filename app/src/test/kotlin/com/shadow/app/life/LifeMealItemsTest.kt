@@ -158,8 +158,7 @@ class LifeMealItemsTest {
             awaitText("晚餐")
             scenario.recreate()
             awaitText("晚餐")
-            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存这餐"))
-            compose.onNodeWithText("保存这餐").performClick()
+            compose.onNodeWithText("保存这餐").assertIsDisplayed().performClick()
             awaitText("完成")
             val row = runBlocking { app.database.commands().command(commandId)!! }
             val input = JSONObject(app.queue.commandBody(row)).getJSONObject("input")

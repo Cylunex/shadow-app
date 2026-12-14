@@ -129,7 +129,11 @@ class LifeCollectionsActivity : ComponentActivity() {
                             }
                         }
                         else -> pages.SaveableStateProvider(active.accountId + "/" + active.subjectId + "/" + section.name) {
-                            CollectionList(section, initialQuery = intent.getStringExtra("query").orEmpty(),
+                            val sync = rememberJournalChanges(app, active)
+                            CollectionList(section, refreshVersion = resumed to sync.revision,
+                                offlineActions = if (selectExpense || ledger != null || section == LifeCollection.Search) null else ({
+                                    CollectionActions(this@LifeCollectionsActivity, section, active, date, launchChild, offline = true)
+                                }), initialQuery = intent.getStringExtra("query").orEmpty(),
                                 initialFilter = intent.getStringExtra("searchDay")?.let { day ->
                                     LifeBrowseFilter(intent.getBooleanExtra("searchFacts", true), intent.getStringExtra("searchDomain").orEmpty(),
                                         BrowsePeriod.entries.firstOrNull { it.name == intent.getStringExtra("period") } ?: BrowsePeriod.All,
@@ -161,12 +165,20 @@ class LifeCollectionsActivity : ComponentActivity() {
 }
 
 @Composable private fun CollectionActions(host: Context, section: LifeCollection, owner: ProductSession,
-    date: java.time.LocalDate, open: (Intent) -> Unit) {
+    date: java.time.LocalDate, open: (Intent) -> Unit, offline: Boolean = false) {
     val mark = lifeDomainMark(section.domain)
     fun shortcut(title: String, route: () -> Intent) = LifeShortcut(mark, title) { open(route()) }
     fun entry(form: DailyEntry) = shortcut(form.label) { LifeDailyEntryActivity.intent(host, owner, form, date = date) }
     fun review(title: String, page: LifeReviewSection) = shortcut(title) { LifeReviewActivity.intent(host, owner, page, date = date) }
-    val actions = when (section) {
+    val actions = if (offline) when (section) {
+        LifeCollection.Money -> listOf(shortcut("记收支") { LifeMoneyEntryActivity.intent(host, owner, date) }, entry(DailyEntry.Purchase))
+        LifeCollection.Health -> listOf(entry(DailyEntry.Measurement), entry(DailyEntry.Workout))
+        LifeCollection.Travel -> listOf(entry(DailyEntry.Trip), entry(DailyEntry.Visit))
+        LifeCollection.Library -> listOf(entry(DailyEntry.Library))
+        LifeCollection.Items -> listOf(shortcut("新建物品") { LifeManagedActivity.intent(host, owner, section) })
+        LifeCollection.Plans -> listOf(shortcut("新建项目") { LifeManagedActivity.intent(host, owner, section) })
+        LifeCollection.Search -> return
+    } else when (section) {
         LifeCollection.Money -> listOf(shortcut("记收支") { LifeMoneyEntryActivity.intent(host, owner, date) },
             shortcut("消费规划") { LifeFinanceActivity.intent(host, owner, date = date) },
             shortcut("账单导入") { LifeImportActivity.intent(host, owner) }, entry(DailyEntry.Purchase),
@@ -203,7 +215,7 @@ internal class CollectionRows {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun CollectionList(section: LifeCollection, actions: (@Composable () -> Unit)? = null, browse: (suspend (LifeBrowseFilter,String,String?) -> CollectionPage)? = null, load: suspend (String, String?) -> CollectionPage,
+internal fun CollectionList(section: LifeCollection, refreshVersion: Any? = null, offlineActions: (@Composable () -> Unit)? = null, actions: (@Composable () -> Unit)? = null, browse: (suspend (LifeBrowseFilter,String,String?) -> CollectionPage)? = null, load: suspend (String, String?) -> CollectionPage,
     filtered: (suspend (String, String?, RecordOptions) -> CollectionPage)? = null,
     thumbnail:(@Composable (String,Modifier)->Unit)?=null, initialQuery: String = "", initialFilter: LifeBrowseFilter? = null, open: (CollectionRow) -> Unit) {
     var text by rememberSaveable { mutableStateOf(initialQuery) }
@@ -230,7 +242,9 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
         var requestedDepth by rememberSaveable { mutableIntStateOf(1) }
         var loadedDepth by remember { mutableIntStateOf(0) }
         var retry by remember { mutableIntStateOf(0) }
-        val records = remember { CollectionRows() }
+        var records by remember { mutableStateOf(CollectionRows()) }
+        var loadedVersion by remember { mutableStateOf(refreshVersion) }
+        var temporary by remember { mutableStateOf(false) }
         var next by remember { mutableStateOf<String?>(null) }
         val visited = remember { mutableSetOf<String>() }
         var busy by remember { mutableStateOf(!needsQuery) }
@@ -246,29 +260,51 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
         var restore by remember { mutableStateOf(false) }
         val list = rememberLazyListState()
 
-        LaunchedEffect(requestedDepth, retry) {
+        LaunchedEffect(requestedDepth, retry, refreshVersion) {
             if (needsQuery) return@LaunchedEffect
             busy = true
             error = null
             try {
-                while (loadedDepth < requestedDepth && (loadedDepth == 0 || next != null)) {
-                    val after = next
+                val replacing = loadedVersion != refreshVersion
+                val result = if (replacing) CollectionRows() else records
+                val cursors = if (replacing) mutableSetOf() else visited
+                var depth = if (replacing) 0 else loadedDepth
+                var cursor = if (replacing) null else next
+                var oldest = if (replacing) null else cachedAt
+                while (depth < requestedDepth && (depth == 0 || cursor != null)) {
+                    val after = cursor
                     val page = browse?.invoke(filter, query, after)
                         ?: filtered?.invoke(query, after, options)
                         ?: load(query, after)
-                    check(page.next == null || page.next != after && page.next !in visited) { "分页未能继续，请重新查找。" }
-                    after?.let(visited::add)
-                    records.append(page.rows)
-                    page.cachedAt?.let { cachedAt = minOf(cachedAt ?: it, it) }
-                    loadedDepth++
+                    check(page.next == null || page.next != after && page.next !in cursors) { "分页未能继续，请重新查找。" }
+                    after?.let(cursors::add)
+                    result.append(page.rows)
+                    page.cachedAt?.let { oldest = minOf(oldest ?: it, it) }
+                    depth++
                     limited = page.limited
-                    next = page.next
+                    cursor = page.next
+                    if (!replacing) {
+                        next = cursor
+                        loadedDepth = depth
+                        cachedAt = oldest
+                    }
                 }
+                if (replacing) {
+                    records = result
+                    visited.clear()
+                    visited.addAll(cursors)
+                    loadedDepth = depth
+                    next = cursor
+                    cachedAt = oldest
+                    loadedVersion = refreshVersion
+                }
+                temporary = false
                 restore = anchor >= 0
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (problem: Exception) {
-                if (!problem.isTemporaryLifeReadFailure()) {
+                temporary = problem.isTemporaryLifeReadFailure()
+                if (!temporary) {
                     cachedAt = null
                     records.clear()
                     next = null
@@ -299,7 +335,12 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
         }
         val showAttention = filters.isNotEmpty()
         val showTypes = section == LifeCollection.Library && filtered != null
-        val showActions = actions != null && cachedAt == null && !busy && error == null
+        val availableActions = when {
+            cachedAt != null || temporary -> offlineActions
+            error == null && loadedDepth > 0 -> actions
+            else -> null
+        }
+        val showActions = availableActions != null
         val prefix = listOfNotNull("search", "filters".takeIf { browse != null },
             "offline".takeIf { cachedAt != null }, "actions".takeIf { showActions }, "attention".takeIf { showAttention })
         if (restore && !busy && anchor >= 0) LaunchedEffect(content, columns) {
@@ -357,7 +398,7 @@ internal fun CollectionList(section: LifeCollection, actions: (@Composable () ->
                         TextButton(onClick = { revision++ }) { Text("重新联网读取") }
                     }
                 }
-                if (showActions) item(key = "actions") { actions?.invoke() }
+                if (showActions) item(key = "actions") { availableActions?.invoke() }
                 if (showAttention) item(key = "attention") {
                     Column {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

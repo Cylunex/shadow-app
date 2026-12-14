@@ -47,7 +47,7 @@ private val calendarDate = DateTimeFormatter.ofPattern("yyyy年M月d日 E", Loca
 private fun Double.weightText(settings: HomeHealthSettings?) = toString().healthNumberText("weight", settings, "kg")
 
 @Composable internal fun JournalDateSelector(date: LocalDate, onDate: (LocalDate) -> Unit, step: Boolean = true,
-    monthOnly: Boolean = false, compact: Boolean = false) {
+    monthOnly: Boolean = false, compact: Boolean = false, showToday: Boolean = true) {
     var choosing by rememberSaveable { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     val onSelect by rememberUpdatedState<(LocalDate) -> Unit>({ next ->
@@ -67,6 +67,7 @@ private fun Double.weightText(settings: HomeHealthSettings?) = toString().health
                     Spacer(Modifier.width(7.dp))
                     Text(date.format(format), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
+                if (showToday && date != LocalDate.now()) TextButton(onClick = { onSelect(LocalDate.now()) }) { Text("今天") }
                 IconButton(onClick = { onSelect(date.plusDays(1)) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "后一天") }
             }
         }

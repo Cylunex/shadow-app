@@ -144,10 +144,11 @@ class LifeWorkspaceActivity : ComponentActivity() {
                                             HomeSection.Activity -> LifeHealthInsightsActivity.intent(host,owner,"activity",state.date)
                                             HomeSection.Sleep -> LifeHealthInsightsActivity.intent(host,owner,"sleep",state.date)
                                             HomeSection.Health,HomeSection.Body -> LifeHealthInsightsActivity.intent(host,owner,"body",state.date)
-                                            HomeSection.Items,HomeSection.Plans,HomeSection.Library,HomeSection.Money -> {
+                                            HomeSection.Money -> LifeFinanceActivity.intent(host, owner, date = state.date)
+                                            HomeSection.Items,HomeSection.Plans,HomeSection.Library -> {
                                                 val collection=when(section){
                                                     HomeSection.Items->LifeCollection.Items;HomeSection.Plans->LifeCollection.Plans
-                                                    HomeSection.Library->LifeCollection.Library;HomeSection.Money->LifeCollection.Money
+                                                    HomeSection.Library->LifeCollection.Library
                                                     else->LifeCollection.Health
                                                 }
                                                 LifeCollectionsActivity.intent(host,owner.accountId,owner.subjectId,collection,date=state.date)

@@ -286,7 +286,7 @@ private fun sleepDurationReading(record: JSONObject) =
                         val status = settings?.status("weight", latest.second, "kg")
                         Text("$title · kg", style = MaterialTheme.typography.titleMedium)
                         InsightChart(points, valueUnit = "kg", settings = settings, metric = "weight")
-                        Text(listOfNotNull("最近 ${latest.first} · ${latest.second} kg", status?.label).joinToString(" · "),
+                        Text(listOfNotNull("最近 ${latest.first} · ${latest.second.toString().healthNumberText("weight", settings, "kg")} kg", status?.label).joinToString(" · "),
                             color = status?.ink ?: MaterialTheme.colorScheme.onSurface)
                     }
                 }
@@ -301,7 +301,12 @@ private fun sleepDurationReading(record: JSONObject) =
                     })
                 }
             }
-            r.optJSONObject("background")?.let{bg->item{LifeMetricGrid(bg.readings(Triple("median_steps","步数中位","步"),Triple("median_active_minutes","活动时间中位","分钟"),Triple("mean_sleep_minutes","平均主睡眠","分钟")))}}
+            r.optJSONObject("background")?.let { bg -> item {
+                val sleep = durationLabel(bg.reviewText("mean_sleep_minutes"))
+                LifeMetricGrid(bg.readings(Triple("median_steps", "步数中位", "步"),
+                    Triple("median_active_minutes", "活动时间中位", "分钟")) +
+                    listOfNotNull(sleep?.let { "平均主睡眠" to it }))
+            } }
             items(r.reviewRows("diary").asReversed()){d->
                 val status = when (d.optString("state")) {
                     "complete" -> "已确认基本记全"

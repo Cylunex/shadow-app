@@ -81,6 +81,7 @@ internal data class OverviewRow(
             current.invalidate()
             refreshed = revision
         }
+        if (retained == null && query.isEmpty() && !refresh) current.invalidate()
         current.load(scope ?: this) {
             if (query.isNotEmpty()) delay(300)
             read()
@@ -165,7 +166,7 @@ internal data class OverviewRow(
             LifeOfflineLabel(cachedAt)
         }, refresh = false, revision = revision, empty = {
             Text(emptyLabel)
-            if (searchFilter == null && cachedAt == null) {
+            if (searchFilter == null) {
                 val entries = listOf(
                     "记一餐" to { LifeMealItemsActivity.intent(context, current.accountId, current.subjectId, current.generation, day) },
                     "记一笔" to { LifeMoneyEntryActivity.intent(context, current, day) },
@@ -197,12 +198,7 @@ internal data class OverviewRow(
             recentDay = day
             for (offset in 0L..2L) {
                 val date = day.minusDays(offset)
-                val snapshot = try {
-                    readLifeBrowseJson(app, current, dayPath(date, zone, null))
-                } catch (failure: Exception) {
-                    if (offset == 0L || !failure.isTemporaryLifeReadFailure()) throw failure
-                    break
-                }
+                val snapshot = readLifeBrowseJson(app, current, dayPath(date, zone, null))
                 entries = readDaySlice(snapshot.value, date, zone).items.map(DayEvent::collectionRow)
                     .filter { it.library || it.target?.path != null }
                 cachedAt = snapshot.cachedAt
@@ -264,7 +260,7 @@ internal suspend fun investmentOverviewRows(query: String, origin: Destination, 
             if (!name.contains(query, true) && !code.contains(query, true)) return@mapNotNull null
             OverviewRow(name, "${if (fund) "基金持仓" else "股票持仓"} · $code",
                 listOf("持仓数量" to row.folioNumber(if (fund) "shares" else "quantity").investmentText(),
-                    "单位成本（元）" to row.folioNumber(if (fund) "cost_nav" else "cost_price").investmentText())) {
+                    "单位成本（${if (fund) row.fundUnit() else "元"}）" to row.folioNumber(if (fund) "cost_nav" else "cost_price").investmentText())) {
                 navigate(Destination.InvestmentHolding(code, scope, origin, fund))
             }
         }.take(4).toList()

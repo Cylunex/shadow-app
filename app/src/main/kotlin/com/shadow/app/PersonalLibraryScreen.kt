@@ -90,7 +90,7 @@ import kotlinx.coroutines.withContext
     }
     val goBack: (() -> Unit)? = when {
         draft != null -> ::leaveEditor
-        showSites -> ({
+        showSites -> if (initialSites && onBack != null) onBack else ({
             sites = false
             vm.load()
         })

@@ -83,9 +83,9 @@ class LifeMoneyEntryTest {
             compose.onNodeWithText("USD").assertExists()
             compose.onNode(hasScrollAction()).performScrollToNode(hasText("保存收支"))
             compose.onNodeWithText("保存收支").performClick()
-            awaitText("返回账本")
+            awaitText("完成")
             scenario.recreate()
-            awaitText("返回账本")
+            awaitText("完成")
             val saved = runBlocking { store.submissions(owner).first() }.single()
             assertEquals(JournalStatus.QUEUED, saved.status)
             val row = runBlocking { app.database.commands().command(saved.commandId)!! }
@@ -110,8 +110,50 @@ class LifeMoneyEntryTest {
             val other = testLifeSession(app, "second")
             scenario.recreate()
             awaitText("生活账号已切换，请从当前账本重新打开。")
-            compose.onNodeWithText("返回账本").assertDoesNotExist()
+            compose.onNodeWithText("完成").assertDoesNotExist()
             assertTrue(runBlocking { store.submissions(other).first() }.isEmpty())
+        }
+    }
+
+    @Test fun switchingExpenseToIncomeOmitsExpenseCategory() {
+        val owner = testLifeSession(app, "first")
+        ActivityScenario.launch<LifeMoneyEntryActivity>(LifeMoneyEntryActivity.intent(app, owner)).use {
+            awaitText("支出")
+            val list=compose.onNode(hasScrollAction())
+            compose.onNodeWithText("金额").performTextInput("99")
+            list.performScrollToNode(hasText("餐饮"))
+            compose.onNodeWithText("餐饮").performClick()
+            list.performScrollToNode(hasText("收入"))
+            compose.onNodeWithText("收入").performClick()
+            list.performScrollToNode(hasText("保存收支"))
+            compose.onNodeWithText("保存收支").performClick()
+            awaitText("完成")
+            val saved = runBlocking { AndroidLifeJournalStore(app).submissions(owner).first() }.single()
+            val row = runBlocking { app.database.commands().command(saved.commandId)!! }
+            val input = JSONObject(app.queue.commandBody(row)).getJSONObject("input")
+            assertEquals("income", input.getString("entry_type"))
+            assertFalse(input.has("category"))
+        }
+    }
+    @Test fun resumeReadsUpdatedLedger() {
+        val count = java.util.concurrent.atomic.AtomicInteger()
+        val title = java.util.concurrent.atomic.AtomicReference("旧流水")
+        withLifeTestServer({ path ->
+            if (path.startsWith("/api/money?")) count.incrementAndGet()
+            200 to """{"items":[{"id":"money_fixture","kind":"money_entry","title":"${title.get()}"}]}"""
+        }) { server ->
+            val owner = testLifeSession(app, "list-check").copy(apiBase = server)
+            app.sessions.save(owner)
+            val intent=LifeCollectionsActivity.intent(app,owner.accountId,owner.subjectId,LifeCollection.Money)
+            ActivityScenario.launch<LifeCollectionsActivity>(intent).use { scene ->
+                awaitText("旧流水")
+                assertEquals(1,count.get())
+                scene.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                title.set("新流水")
+                scene.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                awaitText("新流水")
+                assertEquals(2,count.get())
+            }
         }
     }
 }

@@ -59,14 +59,18 @@ internal class MoneyEntryDraft(saved: SavedStateHandle) : JournalCommandDraft(sa
     var amount by saved.saveable { mutableStateOf("") }
     var currency by saved.saveable { mutableStateOf(initialCurrency) }
     var counterparty by saved.saveable { mutableStateOf("") }
-    var category by saved.saveable { mutableStateOf("") }
+    private var expenseCategory by saved.saveable { mutableStateOf("") }
+    private var incomeCategory by saved.saveable { mutableStateOf("") }
+    var category: String
+        get() = if (type == "income") incomeCategory else expenseCategory
+        set(value) { if (type == "income") incomeCategory = value else expenseCategory = value }
     var note by saved.saveable { mutableStateOf("") }
 
     val changed get() = type != initialType || dateText != initialDate || currency.trim().uppercase(java.util.Locale.ROOT) != initialCurrency ||
-        amount.isNotBlank() || counterparty.isNotBlank() || category.isNotBlank() || note.isNotBlank()
+        amount.isNotBlank() || counterparty.isNotBlank() || expenseCategory.isNotBlank() || incomeCategory.isNotBlank() || note.isNotBlank()
     fun restart() {
         draftId = journalCommandId(UUID.randomUUID().toString())
-        amount = ""; counterparty = ""; category = ""; note = ""
+        amount = ""; counterparty = ""; expenseCategory = ""; incomeCategory = ""; note = ""
         initialType = type
         initialDate = dateText
         initialCurrency = currency.trim().uppercase(java.util.Locale.ROOT)
@@ -143,13 +147,14 @@ class LifeMoneyEntryActivity : ComponentActivity() {
     val keyboard = LocalSoftwareKeyboardController.current
     val context = LocalContext.current
     val vault = remember(context) { SecureStateStore(context) }
-    val categoryKey = remember(owner.accountId, owner.subjectId, owner.apiBase) {
+    val recentKey = remember(owner.accountId, owner.subjectId, owner.apiBase) {
         val identity = JSONArray(listOf(owner.accountId, owner.subjectId, owner.apiBase)).toString()
         "money-recent-" + MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
             .joinToString("") { "%02x".format(it) }
     }
+    val categoryKey = "$recentKey-${draft.type}"
     var recentCategories by remember(categoryKey) { mutableStateOf(emptyList<String>()) }
-    val counterpartyKey = "$categoryKey-counterparty"
+    val counterpartyKey = "$recentKey-counterparty"
     var recentCounterparties by remember(counterpartyKey) { mutableStateOf(emptyList<String>()) }
     fun readRecent(key: String): List<String> = runCatching {
         val stored = JSONArray(vault.readPrivate(key) ?: "[]")
@@ -230,7 +235,7 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                         draft.observe(owner, store)
                     }) { Text("再记一笔") }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    Button(onClick = onDone) { Text("返回账本") }
+                    Button(onClick = onDone) { Text("完成") }
                 }
             }
             else -> {
@@ -244,7 +249,11 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                     }
                 }
                 item {
-                    Text("交易日期", style = MaterialTheme.typography.labelLarge)
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("交易日期 · ${draft.currency}", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                        if (draft.dateText != LocalDate.now().toString()) TextButton(enabled = enabled,
+                            onClick = { draft.dateText = LocalDate.now().toString() }) { Text("切回今天") }
+                    }
                     JournalDateSelector(LocalDate.parse(draft.dateText), { if (enabled) draft.dateText = it.toString() }, step = false)
                 }
                 item {

@@ -22,6 +22,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.BotState
+import android.content.ClipData
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import kotlinx.coroutines.launch
 
 @Composable internal fun Progress(bot: BotState, vm: BotViewModel, listState: LazyListState = rememberLazyListState(), connecting: Boolean = false) {
     var filter by rememberSaveable { mutableIntStateOf(0) }
@@ -294,7 +298,14 @@ internal data class WorkArtifactTarget(val entry: String, val workId: String, va
     }
 }
 
-@Composable internal fun ArtifactScreen(state: ScreenState) {
+@Composable internal fun ArtifactScreen(state: ScreenState, vm: BotViewModel) {
+    var saving by rememberSaveable { mutableStateOf<String?>(null) }
+    val save = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        vm.finishArtifactSave(saving, uri)
+        saving = null
+    }
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     val artifact = state.bot.artifactText?.takeIf { it.id == state.viewedArtifactId && it.workId == state.viewedWorkId }
     if (artifact == null && state.bot.busy) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { BusyMark(Mark.Assistant, 28.dp) }
@@ -303,7 +314,27 @@ internal data class WorkArtifactTarget(val entry: String, val workId: String, va
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (artifact == null) item { Text("成果暂不可用，请返回事项重新查看。") }
         else {
-            item { Text(artifact.name, style = MaterialTheme.typography.titleLarge) }
+            item {
+                Text(artifact.name, style = MaterialTheme.typography.titleLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(artifact.name, artifact.text))) }
+                    }) { Text("复制预览") }
+                    val detail = state.bot.workDetail
+                    val file = detail?.artifacts?.firstOrNull { it.id == artifact.id }
+                    if (detail != null && file != null) {
+                        val target = WorkArtifactTarget(detail.work.entryId, artifact.workId, file)
+                        if (target.matches(state.bot)) {
+                            TextButton(onClick = { saving = vm.prepareArtifactSave(target); save.launch(file.name) }) { Text("保存") }
+                            TextButton(onClick = { vm.exportArtifact(target) }) { Text("分享") }
+                        }
+                    }
+                    if (state.artifactOrigin == Destination.Chat) TextButton(onClick = {
+                        vm.navigate(Destination.WorkDetail)
+                        if (detail?.work?.id != artifact.workId) vm.reloadWorkDetail()
+                    }) { Text("查看所属事项") }
+                }
+            }
             item { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
             item { ShadowCard(padding = 16.dp) {
                 SelectionContainer {
@@ -311,7 +342,7 @@ internal data class WorkArtifactTarget(val entry: String, val workId: String, va
                     else Text(artifact.text, style = MaterialTheme.typography.bodyLarge)
                 }
             } }
-            if (artifact.truncated) item { Text("仅显示前 64000 字，完整文件可从现有工作台获取。", style = MaterialTheme.typography.bodySmall) }
+            if (artifact.truncated) item { Text("仅显示前 64000 字，复制预览也只包含这部分内容。", style = MaterialTheme.typography.bodySmall) }
         }
     }
 }

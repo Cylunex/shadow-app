@@ -158,6 +158,8 @@ class LifeMealItemsActivity : ComponentActivity() {
 @Composable private fun MealItemsEditor(model: MealItemsModel,takePhoto: ()->Unit,pickPhoto: ()->Unit) {
     var picker by rememberSaveable { mutableStateOf<String?>(null) }
     val mode = model.mode ?: return
+    // Rotate removed keys to the end of the 100-row pool so surviving fields keep focus.
+    var foodKeys by rememberSaveable(mode) { mutableStateOf((0 until 100).toList()) }
     var toggledFoods by rememberSaveable(mode) { mutableStateOf(emptyList<Int>()) }
     val draft = model.draft
     val editable = !model.busy
@@ -180,82 +182,22 @@ class LifeMealItemsActivity : ComponentActivity() {
     val invalid = model.invalidFood
     LaunchedEffect(invalid) {
         val row = invalid?.row ?: return@LaunchedEffect
-        if (invalid.field !in setOf("name", "quantity", "unit") && row !in toggledFoods) {
-            toggledFoods = toggledFoods + row
+        if (invalid.field !in setOf("name", "quantity", "unit") && foodKeys[row] !in toggledFoods) {
+            toggledFoods = toggledFoods + foodKeys[row]
         }
-        // The meal header and food picker precede the editable rows in Create mode.
-        list.scrollToItem(row + 2)
+        // The meal header and payment settings precede the editable rows in Create mode.
+        val offset = when (mode) {
+            MealAction.Create -> 2
+            MealAction.EditFood -> 1
+            MealAction.AddFood -> if (draft.getJSONArray("foods").getJSONObject(0).optString("name").isBlank()) 1 else 0
+            else -> 0
+        }
+        list.scrollToItem(row + offset)
         withFrameNanos { }
         requester.requestFocus()
     }
-    LazyColumn(Modifier.fillMaxSize().imePadding(), state = list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (mode == MealAction.Create) {
-            item {
-                JournalDateSelector(LocalDate.parse(draft.getString("date")), { next ->
-                    val previous = draft.getString("date")
-                    if (draft.getString("paymentDate") == previous) model.change("paymentDate", next.toString())
-                    if (draft.getString("photoDate") == previous) model.change("photoDate", next.toString())
-                    model.change("date", next.toString())
-                }, step = false)
-                MealChoiceRow(mealLabels, draft.getString("type"), editable) { model.change("type", it) }
-                MealField("餐食备注", draft, "note", editable) { model.change("note", it) }
-            }
-        }
-        if (mode == MealAction.RemoveFood) item {
-            val food = JSONObject(draft.getString("originalFood"))
-            Text(food.getString("name"), style = MaterialTheme.typography.titleLarge)
-            Text("从这餐的摄入明细中移除这道菜？")
-            if (model.details?.items?.size == 1) Text("移除最后一道菜时，这餐需要保留图片来源。")
-        }
-        if (mode == MealAction.Create || mode == MealAction.AddFood || mode == MealAction.EditFood) {
-            if (mode == MealAction.EditFood) item {
-                ShadowCheckRow("只更正实际食用比例", draft.optBoolean("fractionOnly"), { model.change("fractionOnly", it) }, enabled = editable)
-            }
-            if(mode==MealAction.Create || mode==MealAction.AddFood && draft.getJSONArray("foods").getJSONObject(0).optString("name").isBlank())
-                item { OutlinedButton(onClick = { picker="foods" },enabled=editable) { Text("从常吃菜品或门店选择") } }
-            val foods = draft.getJSONArray("foods")
-            items(foods.length()) { index ->
-                val row = foods.getJSONObject(index)
-                val error = invalid?.takeIf { it.row == index }
-                fun focus(field: String) = if (error?.field == field) Modifier.focusRequester(requester) else Modifier
-                fun errorText(field: String) = error?.takeIf { it.field == field }?.message
-                val expanded = (mode != MealAction.Create) != (index in toggledFoods)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (draft.optBoolean("fractionOnly")) {
-                        MealPercentField(row, editable) { model.changeFood(index, "consumed_percent", it) }
-                    } else {
-                        MealField("菜品名称", row, "name", editable, next = true, modifier = focus("name"), error = errorText("name")) { model.changeFood(index, "name", it) }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(Modifier.weight(1f)) { MealField("份量", row, "quantity", editable, number = true, next = true, modifier = focus("quantity"), error = errorText("quantity")) { model.changeFood(index, "quantity", it) } }
-                            Box(Modifier.weight(1f)) { MealField("单位", row, "unit", editable, modifier = focus("unit"), error = errorText("unit")) { model.changeFood(index, "unit", it) } }
-                        }
-                        TextButton(onClick = {
-                            toggledFoods = if (index in toggledFoods) toggledFoods - index else toggledFoods + index
-                        }) { Text(if (expanded) "收起营养字段" else "填写营养和食用比例") }
-                        if (expanded) {
-                            nutrientFields.forEach { (key, label) ->
-                                if (key == "consumed_fraction") MealPercentField(row, editable, focus(key), errorText(key)) { model.changeFood(index, "consumed_percent", it) }
-                                else MealField(label, row, key, editable, number = true, next = true, modifier = focus(key), error = errorText(key)) { model.changeFood(index, key, it) }
-                            }
-                            ShadowCheckRow("使用估算数据", row.optBoolean("estimate"),
-                                { model.changeFood(index, "estimate", it) }, enabled = editable)
-                            MealField("营养或估算依据", row, "evidence_note", editable, modifier = focus("evidence_note"), error = errorText("evidence_note")) { model.changeFood(index, "evidence_note", it) }
-                        }
-                        if (mode == MealAction.Create && foods.length() > 1) TextButton(onClick = {
-                            model.removeDraftFood(index)
-                            toggledFoods = toggledFoods.filter { it != index }.map { if (it > index) it - 1 else it }
-                        }, enabled = editable) { Text("移除此行") }
-                    }
-                    HorizontalDivider()
-                }
-            }
-            if (mode == MealAction.Create) item { OutlinedButton(onClick = model::addFood, enabled = editable) { Text("再加一道菜") } }
-        }
-        if (mode == MealAction.Create) item {
-            Text("本餐付款", style = MaterialTheme.typography.titleMedium)
-            MealChoiceRow(mapOf("none" to "不记录", "existing" to "关联已有支出", "new" to "新增实付"), draft.optString("paymentMode", "none"), editable) { model.change("paymentMode", it) }
-        }
-        if (needsPayment) item {
+    @Composable fun PaymentFields() {
+        if (needsPayment) {
             MealField("实付金额（元）", draft, "amount", editable, number = true, error = paymentError) {
                 model.change("amount", normalizeLifeAmountInput(it))
             }
@@ -270,37 +212,123 @@ class LifeMealItemsActivity : ComponentActivity() {
                 }
             }
         }
-        if (needsLedger) item {
+        if (needsLedger) {
             draft.mealText("recordLabel")?.let { Text(it) }
             OutlinedButton(onClick = { picker = "ledger" }, enabled = editable) { Text("从账本选择实付记录") }
             if (missingLedger) Text("请先从账本选择一笔支出。", color = MaterialTheme.colorScheme.error)
         }
-        if (mode == MealAction.Photo || mode == MealAction.Create) item {
-            draft.mealText("assetLabel")?.let { label ->
-                Text("餐照 · $label")
-                Text("照片日期")
-                JournalDateSelector(LocalDate.parse(draft.getString("photoDate")), { model.change("photoDate", it.toString()) }, step = false)
-                TextButton(onClick = model::clearImage, enabled = editable) { Text("移除所选照片") }
-            }
-            FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick=takePhoto,enabled=editable){ Text("拍摄餐照") }
-                OutlinedButton(onClick=pickPhoto,enabled=editable){ Text("从系统相册选择") }
-            }
-            OutlinedButton(onClick = { picker = "photo" }, enabled = editable) { Text("从资料选择餐照") }
+    }
+    @Composable fun PhotoActions() {
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick=takePhoto,enabled=editable){ Text("拍摄餐照") }
+            OutlinedButton(onClick=pickPhoto,enabled=editable){ Text("从系统相册选择") }
         }
-        model.message?.takeIf { invalid == null }?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
-        item { Button(onClick = model::submit, enabled = editable && !missingLedger && paymentError == null, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = { picker = "photo" }, enabled = editable) { Text("从资料选择餐照") }
+    }
+    Column(Modifier.fillMaxSize().imePadding()) {
+        LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (mode == MealAction.Create) {
+                item {
+                    JournalDateSelector(LocalDate.parse(draft.getString("date")), { next ->
+                        val previous = draft.getString("date")
+                        if (draft.getString("paymentDate") == previous) model.change("paymentDate", next.toString())
+                        if (draft.getString("photoDate") == previous) model.change("photoDate", next.toString())
+                        model.change("date", next.toString())
+                    }, step = false)
+                    MealChoiceRow(mealLabels, draft.getString("type"), editable) { model.change("type", it) }
+                    PhotoActions()
+                    OutlinedButton(onClick = { picker = "foods" }, enabled = editable) { Text("从常吃菜品或门店选择") }
+                }
+                item {
+                    Text("本餐付款", style = MaterialTheme.typography.titleMedium)
+                    MealChoiceRow(mapOf("none" to "不记录", "existing" to "关联已有支出", "new" to "新增实付"),
+                        draft.optString("paymentMode", "none"), editable) { model.change("paymentMode", it) }
+                    PaymentFields()
+                    MealField("餐食备注", draft, "note", editable) { model.change("note", it) }
+                }
+            }
+            if (mode == MealAction.RemoveFood) item {
+                val food = JSONObject(draft.getString("originalFood"))
+                Text(food.getString("name"), style = MaterialTheme.typography.titleLarge)
+                Text("从这餐的摄入明细中移除这道菜？")
+                if (model.details?.items?.size == 1) Text("移除最后一道菜时，这餐需要保留图片来源。")
+            }
+            if (mode == MealAction.Create || mode == MealAction.AddFood || mode == MealAction.EditFood) {
+                if (mode == MealAction.EditFood) item {
+                    ShadowCheckRow("只更正实际食用比例", draft.optBoolean("fractionOnly"), { model.change("fractionOnly", it) }, enabled = editable)
+                }
+                if (mode == MealAction.AddFood && draft.getJSONArray("foods").getJSONObject(0).optString("name").isBlank())
+                    item { OutlinedButton(onClick = { picker="foods" },enabled=editable) { Text("从常吃菜品或门店选择") } }
+                val foods = draft.getJSONArray("foods")
+                items(foods.length(), key = { foodKeys[it] }) { index ->
+                    val row = foods.getJSONObject(index)
+                    val error = invalid?.takeIf { it.row == index }
+                    fun focus(field: String) = if (error?.field == field) Modifier.focusRequester(requester) else Modifier
+                    fun errorText(field: String) = error?.takeIf { it.field == field }?.message
+                    val foodKey = foodKeys[index]
+                    val expanded = (mode != MealAction.Create) != (foodKey in toggledFoods)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (draft.optBoolean("fractionOnly")) {
+                            MealPercentField(row, editable) { model.changeFood(index, "consumed_percent", it) }
+                        } else {
+                            MealField("菜品名称", row, "name", editable, next = true, modifier = focus("name"), error = errorText("name")) { model.changeFood(index, "name", it) }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.weight(1f)) { MealField("份量", row, "quantity", editable, number = true, next = true, modifier = focus("quantity"), error = errorText("quantity")) { model.changeFood(index, "quantity", it) } }
+                                Box(Modifier.weight(1f)) { MealField("单位", row, "unit", editable, modifier = focus("unit"), error = errorText("unit")) { model.changeFood(index, "unit", it) } }
+                            }
+                            TextButton(onClick = {
+                                toggledFoods = if (foodKey in toggledFoods) toggledFoods - foodKey else toggledFoods + foodKey
+                            }) { Text(if (expanded) "收起营养字段" else "填写营养和食用比例") }
+                            if (expanded) {
+                                nutrientFields.forEach { (key, label) ->
+                                    if (key == "consumed_fraction") MealPercentField(row, editable, focus(key), errorText(key)) { model.changeFood(index, "consumed_percent", it) }
+                                    else MealField(label, row, key, editable, number = true, next = true, modifier = focus(key), error = errorText(key)) { model.changeFood(index, key, it) }
+                                }
+                                ShadowCheckRow("使用估算数据", row.optBoolean("estimate"),
+                                    { model.changeFood(index, "estimate", it) }, enabled = editable)
+                                MealField("营养或估算依据", row, "evidence_note", editable, modifier = focus("evidence_note"), error = errorText("evidence_note")) { model.changeFood(index, "evidence_note", it) }
+                            }
+                            if (mode == MealAction.Create && foods.length() > 1) TextButton(onClick = {
+                                model.removeDraftFood(index)
+                                foodKeys = foodKeys.toMutableList().apply { add(removeAt(index)) }
+                                toggledFoods = toggledFoods - foodKey
+                            }, enabled = editable) { Text("移除此行") }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+                if (mode == MealAction.Create) item { OutlinedButton(onClick = model::addFood, enabled = editable) { Text("再加一道菜") } }
+            }
+            if (mode == MealAction.Payment || mode == MealAction.LinkPayment) item { PaymentFields() }
+            if (mode == MealAction.Photo || mode == MealAction.Create) item {
+                draft.mealText("assetLabel")?.let { label ->
+                    Text("餐照 · $label")
+                    Text("照片日期")
+                    JournalDateSelector(LocalDate.parse(draft.getString("photoDate")), { model.change("photoDate", it.toString()) }, step = false)
+                    TextButton(onClick = model::clearImage, enabled = editable) { Text("移除所选照片") }
+                }
+            }
+            if (mode == MealAction.Photo) item {
+                PhotoActions()
+            }
+        }
+        model.message?.takeIf { invalid == null }?.let { message ->
+            Text(message, Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.error)
+        }
+        Button(onClick = model::submit, enabled = editable && !missingLedger && paymentError == null, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
             Text(if (!editable) "正在保存…" else when (mode) {
                 MealAction.Create -> "保存这餐"; MealAction.Payment -> "保存实付"; MealAction.LinkPayment -> "关联所选支出"
                 MealAction.Photo -> "关联所选餐照"; MealAction.RemoveFood -> "确认移除"; else -> "保存菜品"
             })
-        } }
+        }
     }
 }
 
 @Composable private fun RepeatMealEditor(model: MealItemsModel) {
     val draft = model.draft
     val foods = draft.getJSONArray("foods").mealRows()
+    var foodKeys by rememberSaveable { mutableStateOf(foods.indices.toList()) }
     val editable = !model.busy
     val list = rememberLazyListState()
     val error = model.invalidFood
@@ -312,7 +340,7 @@ class LifeMealItemsActivity : ComponentActivity() {
             MealChoiceRow(mealLabels,draft.getString("type"),editable) { model.change("type",it) }
             DataCaption("按原份量估算本次摄入。付款、照片、备注和原餐时刻不会带入。")
         }
-        items(foods.size) { index ->
+        items(foods.size, key = { foodKeys[it] }) { index ->
             val food = foods[index]
             val preview = runCatching { mealFoodInput(food).mealFoodForDisplay() }.getOrNull()
             val amount = listOfNotNull(food.mealText("quantity")?.let { it.decimalText() + food.optString("unit") },
@@ -326,7 +354,10 @@ class LifeMealItemsActivity : ComponentActivity() {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     val energy = preview?.takeIf { mealConsumptionPercent(food).isNotBlank() }?.let { mealEnergy(listOf(it)) }
                     if (energy != null) Text("估算摄入 ${energy.first}", Modifier.weight(1f), color = Mark.Meal.ink)
-                    if (foods.size > 1) TextButton(onClick = { model.removeDraftFood(index) }, enabled = editable) { Text("移除") }
+                    if (foods.size > 1) TextButton(onClick = {
+                        model.removeDraftFood(index)
+                        foodKeys = foodKeys.toMutableList().apply { removeAt(index) }
+                    }, enabled = editable) { Text("移除") }
                 }
             }
         }

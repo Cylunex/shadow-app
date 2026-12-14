@@ -13,7 +13,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.foundation.layout.Box
 import com.shadow.bot.ResourceRef
 import com.shadow.app.SecureStateStore
@@ -91,7 +91,7 @@ internal fun LifeShellNavigation(host: ComponentActivity) {
     if (!host.canReturnToShadow()) return
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Outlined.MoreVert, "切换到概览或助手") }
+        IconButton(onClick = { open = true }) { Icon(Icons.Outlined.Home, "切换到概览或助手") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             LifeShellDestination.entries.forEach { destination ->
                 DropdownMenuItem(text = { Text(destination.label) }, onClick = {

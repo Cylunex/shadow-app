@@ -155,14 +155,31 @@ internal data class OverviewReadings(val values: Map<Indicator, Reading>, val re
     }
 }
 
+// Keep only the last verified Life session and local day while the app is open.
+internal class OverviewMemory {
+    private var identity: List<Any>? = null
+    private var readings = mutableStateMapOf<Indicator, Reading>()
+
+    fun forOwner(key: List<Any>): MutableMap<Indicator, Reading> {
+        if (identity != key) {
+            identity = key
+            readings = mutableStateMapOf()
+        }
+        return readings
+    }
+}
+
 @Composable internal fun overviewReadings(
     app: ShadowApp?, ownerResult: OverviewOwner?, day: LocalDate, resumed: Boolean, retry: Int,
     shown: Set<Indicator> = setOf(Indicator.Steps, Indicator.Spending, Indicator.Portfolio),
+    memory: OverviewMemory? = null,
 ): OverviewReadings {
     val owner = ownerResult?.result?.getOrNull()
-    val lifeIdentity = owner?.let { listOf(it.accountId, it.subjectId, it.generation, it.apiBase) }
+    val lifeIdentity = owner?.let { listOf(it.accountId, it.subjectId, it.generation, it.apiBase, day, ZoneId.systemDefault()) }
     val selectedLife = shown - Indicator.Portfolio - Indicator.Scale
-    val life = remember(lifeIdentity, day, selectedLife) { mutableStateMapOf<Indicator, Reading>() }
+    val life = remember(memory, lifeIdentity) {
+        if (lifeIdentity != null && memory != null) memory.forOwner(lifeIdentity) else mutableStateMapOf()
+    }
     var lifeRevision by remember(lifeIdentity, day, selectedLife) { mutableIntStateOf(-1) }
     val ownerChecked = ownerResult?.revision == retry
     LaunchedEffect(owner, day, app, resumed, retry, ownerChecked, selectedLife) {
@@ -197,12 +214,12 @@ internal data class OverviewReadings(val values: Map<Indicator, Reading>, val re
                     FoliantClient.read(context, path, grant.generation, query)
                 }, views = grant.mobileViews)
             } catch (cancel: CancellationException) { throw cancel }
-            catch (error: Exception) { Reading(note = domainReadError(error), failed = true) }
+            catch (error: Exception) { Reading(note = if (error is com.shadow.bot.ApiFailure && error.status in setOf(401, 403)) domainReadError(error) else "投资数据暂时未更新，请重试。", failed = true) }
             value = retry to reading
         }
     }
     val readings = buildMap {
-        putAll(life)
+        putAll(life.filterKeys { it in selectedLife })
         investment?.let { put(Indicator.Portfolio, it.second) }
     }
     val refreshing = !ownerChecked || (showPortfolio && investment?.first != retry) || (owner != null && lifeRevision != retry)

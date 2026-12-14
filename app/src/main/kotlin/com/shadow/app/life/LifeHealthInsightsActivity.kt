@@ -139,40 +139,59 @@ class LifeHealthInsightsActivity:ComponentActivity() {
                     val settings = if (meal == null && tab in setOf("activity", "sleep", "diet"))
                         rememberHealthSettings(DeviceOwner(s.accountId, s.generation, s.subjectId), visible) else null
                     val tabs = rememberSaveableStateHolder()
-                    tabs.SaveableStateProvider(tab) { when(tab){
-                        "body"->InsightRead(libraryOwnerKey(s, "health-preferences"),
-                            { withContext(Dispatchers.IO) { HomeHealthPreferences(app,s).read() } }, revision = visible) { prefs ->
-                            BodyTrends(store,prefs,day,revision=visible,record={record("weight_sample",it)},configure={k,u->
-                                open(LifeHomeHealthSettingsActivity.intent(this@LifeHealthInsightsActivity,s,k,u))
-                            })
-                        }
-                        "activity","sleep"->InsightDaily(store,day,tab=="sleep",record,training={
-                            open(LifeTrainingActivity.intent(this@LifeHealthInsightsActivity,s,date=it))
-                        },recovery={open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Recovery,date=it))}, revision=visible, settings=settings)
-                        "diet"->if(meal!=null)Column(Modifier.padding(horizontal = 20.dp)) { InsightRead(meal,{store.meal(meal)},visible){MealNutritionRead(it)} }
-                            else DietPeriodRead(store,day,ZoneId.systemDefault(),{base,refresh->DietDiaryActions(app,s,base,refresh)},revision=visible,settings=settings){id->
-                                open(intent(this@LifeHealthInsightsActivity,s,"diet",day,id))
+                    val pending = remember(tab) { mutableIntStateOf(0) }
+                    var pulled by remember(tab) { mutableStateOf(false) }
+                    com.shadow.app.ShadowRefresh(
+                        refreshing = pulled && pending.intValue > 0,
+                        refresh = { pulled = true; visible++ },
+                        label = "刷新健康数据", modifier = Modifier.weight(1f).fillMaxWidth(),
+                        enabled = meal == null,
+                    ) {
+                        CompositionLocalProvider(LocalInsightRequests provides pending) {
+                            Column(Modifier.fillMaxSize()) {
+                                tabs.SaveableStateProvider(tab) { when(tab){
+                                    "body"->InsightRead(libraryOwnerKey(s, "health-preferences"),
+                                        { withContext(Dispatchers.IO) { HomeHealthPreferences(app,s).read() } }, revision = visible) { prefs ->
+                                        BodyTrends(store,prefs,day,revision=visible,record={record("weight_sample",it)},configure={k,u->
+                                            open(LifeHomeHealthSettingsActivity.intent(this@LifeHealthInsightsActivity,s,k,u))
+                                        })
+                                    }
+                                    "activity","sleep"->InsightDaily(store,day,tab=="sleep",record,training={
+                                        open(LifeTrainingActivity.intent(this@LifeHealthInsightsActivity,s,date=it))
+                                    },recovery={open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Recovery,date=it))}, revision=visible, settings=settings)
+                                    "diet"->if(meal!=null)Column(Modifier.padding(horizontal = 20.dp)) { InsightRead(meal,{store.meal(meal)},visible){MealNutritionRead(it)} }
+                                        else DietPeriodRead(store,day,ZoneId.systemDefault(),{base,refresh->DietDiaryActions(app,s,base,refresh)},revision=visible,settings=settings){id->
+                                            open(intent(this@LifeHealthInsightsActivity,s,"diet",day,id))
+                                        }
+                                    "labs"->Column(Modifier.padding(horizontal = 20.dp)) { LabArchiveRead(store,{id->open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Labs,id))},
+                                        {open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Labs))}, revision=visible) }
+                                } }
                             }
-                        "labs"->Column(Modifier.padding(horizontal = 20.dp)) { LabArchiveRead(store,{id->open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Labs,id))},
-                            {open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Labs))}, revision=visible) }
-                    } }
+                        }
+                    }
                 }
             }}
         }}
     }
 }
 
+private val LocalInsightRequests = staticCompositionLocalOf<MutableIntState?> { null }
+
 @Composable internal fun <T:Any> InsightRead(identity:Any,load:suspend ()->T,revision:Int = 0,ready:@Composable (T)->Unit){
     var retry by remember(identity){mutableIntStateOf(0)}
     var value by remember(identity){mutableStateOf<T?>(null)}
     var error by remember(identity){mutableStateOf<String?>(null)}
+    val pending = LocalInsightRequests.current
     LaunchedEffect(identity,retry,revision){
+        if (pending != null) pending.intValue++
         error = null
         try { value = load() }
         catch(c:CancellationException){throw c}
         catch(e:Exception) {
             if (e is LifeHttpFailure && e.status in setOf(401, 403, 404, 410)) value = null
             error = e.message ?: "读取失败，请重试。"
+        } finally {
+            if (pending != null) pending.intValue--
         }
     }
     val data=value

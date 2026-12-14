@@ -327,7 +327,7 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
     }
 }
 
-@Composable internal fun FundHistoryPage(result: JSONObject, code: String) {
+@Composable internal fun FundHistoryPage(result: JSONObject, code: String, holdingUnit: String? = null) {
     if (result.folioText("code") != code) {
         Text("基金代码已变化，请返回持仓重新选择。", Modifier.padding(18.dp))
         return
@@ -366,7 +366,9 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
                             confirmed?.let { Text("确认 $it", style = MaterialTheme.typography.labelLarge) }
                             traded?.takeUnless { it == confirmed }?.let { Text("交易 $it", style = MaterialTheme.typography.labelLarge) }
                         }
-                        val fields = listOf("amount" to "金额（元）", "shares" to "份额", "nav" to "成交净值", "fee" to "费用（元）")
+                        // Older servers report CNY for every history response.
+                        val unit = holdingUnit ?: result.fundUnit()
+                        val fields = listOf("amount" to "金额（$unit）", "shares" to "份额", "nav" to "成交净值", "fee" to "费用（$unit）")
                             .mapNotNull { (key, label) -> row.folioNumber(key)?.let {
                                 label to if (key == "amount" || key == "fee") it.investmentAmount() else it.investmentText()
                             } }
