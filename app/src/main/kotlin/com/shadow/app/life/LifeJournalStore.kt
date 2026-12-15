@@ -21,7 +21,7 @@ import java.time.format.DateTimeFormatter
 internal interface LifeJournalStore {
     fun active(): ProductSession?
     suspend fun meals(session: ProductSession, date: LocalDate): LifeBrowseSnapshot<List<JournalMeal>>
-    suspend fun weights(session: ProductSession, date: LocalDate): LifeBrowseSnapshot<WeightHistory>
+    suspend fun weights(session: ProductSession, date: LocalDate, period: Int = DEFAULT_WEIGHT_DAYS): LifeBrowseSnapshot<WeightHistory>
     suspend fun enqueue(session: ProductSession, id: String, command: JournalCommand)
     fun submissions(session: ProductSession): Flow<List<JournalSubmission>>
     suspend fun retry(session: ProductSession, id: String)
@@ -41,9 +41,9 @@ internal class AndroidLifeJournalStore(private val application: Application) : L
         return LifeBrowseSnapshot(rows, oldest)
     }
 
-    override suspend fun weights(session: ProductSession, date: LocalDate): LifeBrowseSnapshot<WeightHistory> {
+    override suspend fun weights(session: ProductSession, date: LocalDate, period: Int): LifeBrowseSnapshot<WeightHistory> {
         var cachedAt: Long? = null
-        val history = readJournalWeights(date) { path ->
+        val history = readJournalWeights(date, period) { path ->
             val page = readLifeBrowseJson(app, session, path)
             cachedAt = page.cachedAt
             page.value

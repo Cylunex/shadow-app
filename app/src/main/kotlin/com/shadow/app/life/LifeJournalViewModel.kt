@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
@@ -36,10 +37,11 @@ internal class LifeJournalViewModel internal constructor(
     private var loadJob: Job? = null
     private var statusJob: Job? = null
     private val awaitingCommit = mutableSetOf<String>()
+    private data class DayKey(val date: LocalDate, val weightDays: Int, val zone: ZoneId = ZoneId.systemDefault())
     private data class DayEntries(val meals: List<JournalMeal>, val mealTime: Long?, val weights: List<JournalWeight>,
         val measurements: List<JournalWeight>, val weightTime: Long?, val truncated: Boolean, val otherUnits: Int)
-    private val days = object : LinkedHashMap<Pair<LocalDate, ZoneId>, DayEntries>(4, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<LocalDate, ZoneId>, DayEntries>?) = size > 4
+    private val days = object : LinkedHashMap<DayKey, DayEntries>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<DayKey, DayEntries>?) = size > 4
     }
     private val homeDayCards = LinkedHashMap<LocalDate, MutableMap<HomeSection, HomeCard>>(4, 0.75f, true)
 
@@ -53,7 +55,21 @@ internal class LifeJournalViewModel internal constructor(
         refresh()
     }
 
-    fun refresh() {
+    fun refresh() = load(reloadMeals = true)
+
+    fun selectWeightDays(period: Int) {
+        require(period in bodyTrendPeriods)
+        val current = mutable.value
+        if (current.weightDays == period) return
+        saved["weight-days"] = period
+        val cached = days[DayKey(current.date, period)]
+        mutable.update { it.copy(weightDays = period, weightError = null, weightsCachedAt = cached?.weightTime,
+            weights = cached?.weights.orEmpty(), measurements = cached?.measurements.orEmpty(),
+            weightsTruncated = cached?.truncated ?: false, weightOtherUnits = cached?.otherUnits ?: 0) }
+        load(reloadMeals = current.loading || current.mealError != null)
+    }
+
+    private fun load(reloadMeals: Boolean) {
         loadJob?.cancel()
         mutable.update { it.copy(loading = true) }
         loadJob = viewModelScope.launch {
@@ -65,6 +81,7 @@ internal class LifeJournalViewModel internal constructor(
                 mutable.update { it.copy(loading = false, storageError = "无法打开 Life 的本机账号资料，请重试。") }
                 return@launch
             }
+            val needsMeals = reloadMeals || active == null || !sameOwner(active)
             bind(active)
             if (active == null) {
                 mutable.update { it.copy(loading = false, storageError = null) }
@@ -72,25 +89,30 @@ internal class LifeJournalViewModel internal constructor(
             }
             val date = mutable.value.date
             mutable.update { it.copy(verifyingOwner = false, storageError = null, mealError = null, weightError = null) }
-            val dayKey = date to ZoneId.systemDefault()
+            val period = mutable.value.weightDays
+            val dayKey = DayKey(date, period)
             days.remove(dayKey)
             coroutineScope {
-                launch {
+                if (needsMeals) launch {
                     try {
                         val entries = store.meals(active, date)
+                        ensureActive()
                         mutable.update { it.copy(meals = entries.value, mealsCachedAt = entries.cachedAt) }
                     } catch (error: Exception) {
                         if (error is CancellationException) throw error
+                        ensureActive()
                         mutable.update { it.copy(meals = emptyList(), mealsCachedAt = null, mealError = readError(error)) }
                     }
                 }
                 launch {
                     try {
-                        val result = store.weights(active, date)
+                        val result = store.weights(active, date, period)
+                        ensureActive()
                         val history = result.value
                         mutable.update { it.copy(weightsCachedAt = result.cachedAt, weights = history.days, measurements = history.measurements, weightOtherUnits = history.otherUnits, weightsTruncated = history.truncated) }
                     } catch (error: Exception) {
                         if (error is CancellationException) throw error
+                        ensureActive()
                         mutable.update { it.copy(weightsCachedAt = null, weights = emptyList(), measurements = emptyList(), weightsTruncated = false, weightOtherUnits = 0, weightError = readError(error)) }
                     }
                 }
@@ -107,7 +129,7 @@ internal class LifeJournalViewModel internal constructor(
     fun selectDate(date: LocalDate) {
         if (date == mutable.value.date) return
         saved["life-day"] = date.toString()
-        val cached = days[date to ZoneId.systemDefault()]
+        val cached = days[DayKey(date, mutable.value.weightDays)]
         mutable.update { it.copy(date = date, mealsCachedAt = cached?.mealTime, meals = cached?.meals.orEmpty(),
             weightsCachedAt = cached?.weightTime, weights = cached?.weights.orEmpty(), measurements = cached?.measurements.orEmpty(),
             weightsTruncated = cached?.truncated ?: false, weightOtherUnits = cached?.otherUnits ?: 0, mealError = null, weightError = null, formError = null) }
@@ -191,6 +213,7 @@ internal class LifeJournalViewModel internal constructor(
     private fun bind(active: ProductSession?) {
         if (active != null && sameOwner(active) && statusJob?.isActive == true) return
         if (active == null || !sameOwner(active)) {
+            if (session != null) saved.remove<Int>("weight-days")
             awaitingCommit.clear()
             days.clear()
             homeDayCards.clear()
@@ -198,6 +221,7 @@ internal class LifeJournalViewModel internal constructor(
         session = active
         statusJob?.cancel()
         mutable.value = LifeJournalState(date = initialDay(active), accountId = active?.accountId,
+            weightDays = saved.get<Int>("weight-days")?.takeIf { it in bodyTrendPeriods } ?: DEFAULT_WEIGHT_DAYS,
             accountName = active?.displayName, subjectId = active?.subjectId, sessionGeneration = active?.generation)
         if (active == null) return
         statusJob = viewModelScope.launch {

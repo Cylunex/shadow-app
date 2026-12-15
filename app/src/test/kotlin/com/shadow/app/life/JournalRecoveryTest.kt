@@ -137,6 +137,70 @@ class JournalRecoveryTest {
             }
         }
     }
+    private fun <T : android.app.Activity> ActivityScenario<T>.captureTrend(filename: String) {
+        val directory = System.getProperty("botScreenshots")?.let(::File) ?: return
+        directory.mkdirs()
+        compose.waitForIdle()
+        onActivity { host ->
+            val view = host.window.decorView
+            val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(image))
+            File(directory, filename).outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            image.recycle()
+        }
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun weightHistoryLoadsEveryWindowFromTheScaleEntry() {
+        val app = RuntimeEnvironment.getApplication() as ShadowApp
+        val day = LocalDate.parse("2026-12-14")
+        val ranges = java.util.concurrent.CopyOnWriteArrayList<Int>()
+        withLifeTestServer({ path ->
+            when {
+                path.startsWith("/api/health/trend?metric_key=weight") -> {
+                    val period = listOf(7, 30, 90).single { path.contains("from=${day.minusDays(it - 1L)}&to=$day&limit=1000") }
+                    ranges.add(period)
+                    val points = JSONArray()
+                    if (period != 7) repeat(period) { i ->
+                        points.put(JSONObject().put("id", "weight_$i").put("occurred_on", day.minusDays(period - 1L - i))
+                            .put("unit", "kg").put("value", (70 + (i % 11) * .1).toString()))
+                    }
+                    200 to JSONObject().put("metric_key", "weight").put("points", points)
+                        .put("coverage", JSONObject().put("truncated", false)).toString()
+                }
+                path.startsWith("/api/meals?") -> 200 to """{"items":[],"next_cursor":null}"""
+                else -> 404 to "{}"
+            }
+        }) { server ->
+            val owner = testLifeSession(app, "scale-period").copy(apiBase = server)
+            app.sessions.save(owner)
+            ActivityScenario.launch<LifeWorkspaceActivity>(LifeWorkspaceActivity.weightIntent(app, owner, day)).use { scene ->
+                fun select(days: Int) {
+                    val label = "$days 天"
+                    awaitText(label)
+                    compose.onNodeWithText(label).performScrollTo().performClick()
+                    compose.onNodeWithText(label).assertIsSelected()
+                    awaitText("${day.minusDays(days - 1L)} 至 $day")
+                }
+                awaitText("每日末次测量 · 最近 $day · 30 天有记录")
+                select(90)
+                awaitText("每日末次测量 · 最近 $day · 90 天有记录")
+                compose.onNodeWithText("逐次查看").performScrollTo().assertIsDisplayed()
+                scene.captureTrend("scale-90.png")
+                compose.onNodeWithText("逐次查看").performClick()
+                awaitText("返回概览")
+                select(7)
+                awaitText("这 7 天内暂无可显示的体重测量。")
+                compose.onNodeWithText("返回概览").assertDoesNotExist()
+                compose.onNodeWithText("测量明细").assertDoesNotExist()
+                select(30)
+                awaitText("每日末次测量 · 最近 $day · 30 天有记录")
+                compose.waitUntil(5000) { ranges.lastOrNull() == 30 }
+                compose.onNodeWithText("逐次查看").assertExists()
+                assertTrue(ranges.containsAll(listOf(7, 30, 90)))
+            }
+        }
+    }
+
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun failedNinetyDaysAllowsReturningToThirty() {
         val app=RuntimeEnvironment.getApplication() as ShadowApp
         val day = LocalDate.parse("2026-12-14")
@@ -147,27 +211,14 @@ class JournalRecoveryTest {
             val owner = testLifeSession(app, "review-health").copy(apiBase = server)
             app.sessions.save(owner)
             ActivityScenario.launch<LifeHealthInsightsActivity>(LifeHealthInsightsActivity.intent(app,owner,"body",day)).use { scene ->
-                fun render(filename: String) {
-                    compose.waitForIdle()
-                    scene.onActivity { host ->
-                        val directory = System.getProperty("botScreenshots") ?: return@onActivity
-                        val view=host.window.decorView
-                        val image=Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-                        view.draw(Canvas(image))
-                        val dir=File(directory)
-                        dir.mkdirs()
-                        File(dir,filename).outputStream().use {image.compress(Bitmap.CompressFormat.PNG,100,it)}
-                        image.recycle()
-                    }
-                }
                 awaitText("90 天")
-                render("health-30.png")
+                scene.captureTrend("health-30.png")
                 compose.onNodeWithText("90 天").performClick()
                 awaitText("重新读取")
                 compose.onNodeWithText("7 天").assertExists()
                 compose.onNodeWithText("30 天").assertExists()
                 compose.onNodeWithText("90 天").assertExists()
-                render("health-90-retry.png")
+                scene.captureTrend("health-90-retry.png")
                 compose.onNodeWithText("30 天").performClick()
                 awaitText("本期没有可显示的体重记录。")
             }

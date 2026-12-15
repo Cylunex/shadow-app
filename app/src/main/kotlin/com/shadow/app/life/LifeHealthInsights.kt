@@ -142,7 +142,7 @@ internal suspend fun readInsightWeek(end:LocalDate,read:suspend (String)->JSONOb
 internal class LifeInsightStore(private val app:ShadowApp,private val owner:ProductSession) {
     private suspend fun get(path:String)=readLifeApi(app,owner,path){it.readLifeJson()}
     suspend fun trend(key:String,day:LocalDate,days:Int):InsightTrend = withContext(Dispatchers.Default) {
-        require(key in bodyMetrics && days in setOf(7,30,90))
+        require(key in bodyMetrics && days in bodyTrendPeriods)
         suspend fun trends(keys:List<String>):Map<String,InsightTrend>{
             val range="from=${day.minusDays(days-1L)}&to=$day&limit=1000"
             val raw=try{get("/api/health/trends?"+keys.joinToString("&"){"metric_key=$it"}+"&$range").reviewRows("items")}

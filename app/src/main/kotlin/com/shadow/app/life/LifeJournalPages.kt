@@ -1,6 +1,7 @@
 package com.shadow.app.life
 
 import com.shadow.app.ShadowDatePicker
+import com.shadow.app.ShadowFilterChip
 
 import com.shadow.app.ShadowEmptyState
 
@@ -108,7 +109,7 @@ private fun Double.weightText(settings: HomeHealthSettings?) = toString().health
             state.weightOtherUnits > 0 -> "有其他单位的测量"
             else -> "暂无体重测量"
         }
-        SummaryLink(Mark.Scale, "近 30 天体重", value, status, onWeight, modifier, onRefresh.takeIf { state.weightError != null },
+        SummaryLink(Mark.Scale, "近 ${state.weightDays} 天体重", value, status, onWeight, modifier, onRefresh.takeIf { state.weightError != null },
             settings?.status("weight", weight, "kg"))
     }
     if (!showMeals) weight(Modifier.fillMaxWidth())
@@ -266,13 +267,17 @@ internal fun LazyListScope.weightHistory(
     onSample: ((JournalWeight) -> Unit)? = null,
     datedWeightTrend: Boolean = false,
     settings: HomeHealthSettings? = null,
+    onWeightDays: (Int) -> Unit,
 ) {
-    item {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                LifeSectionTitle("近 30 天")
-                DataCaption("${state.date.minusDays(29)} 至 ${state.date}")
+    val period = state.weightDays
+    item(key = "weight-period") {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (days in bodyTrendPeriods) {
+                ShadowFilterChip(period == days, { onWeightDays(days) }, label = { Text("$days 天") })
             }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { DataCaption("${state.date.minusDays(period - 1L)} 至 ${state.date}") }
             FilledTonalButton(onClick = onRecord) { Text("记体重") }
         }
     }
@@ -280,7 +285,7 @@ internal fun LazyListScope.weightHistory(
         state.weightError != null -> item { JournalError(state.weightError, onRefresh) }
         state.loading && state.weights.isEmpty() -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         else -> {
-            if (state.weights.isEmpty()) item { ShadowEmptyState(Mark.Scale, "这 30 天内暂无可显示的体重测量。") }
+            if (state.weights.isEmpty()) item { ShadowEmptyState(Mark.Scale, "这 $period 天内暂无可显示的体重测量。") }
             else {
                 item {
                     val last = state.weights.last()
@@ -299,7 +304,9 @@ internal fun LazyListScope.weightHistory(
             }
             if (state.weightOtherUnits > 0) item { Text("另有 ${state.weightOtherUnits} 条测量使用了其他单位。") }
             if (state.weightsTruncated) item { Text("来源仅返回了部分测量。") }
+            // The assistant's weight resource currently supports only 30-day windows.
             val ref=when {
+                period != DEFAULT_WEIGHT_DAYS -> null
                 datedWeightTrend -> runCatching { ResourceRef.weightTrendEnding(state.date) }.getOrNull()
                 state.date==LocalDate.now() -> ResourceRef.weightTrend
                 else -> null

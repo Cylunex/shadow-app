@@ -81,6 +81,36 @@ class JournalViewModelTest {
         }
     }
 
+    @Test fun weightPeriodFollowsDateAndRefreshWithoutReusingAnotherWindow() {
+        val day = LocalDate.parse("2026-01-27")
+        val store = DirectCommitStore()
+        val saved = SavedStateHandle(mapOf("life-day" to day.toString()))
+        val vm = LifeJournalViewModel(RuntimeEnvironment.getApplication(), store, saved)
+        try {
+            vm.refresh()
+            until { !vm.state.value.loading }
+            vm.selectWeightDays(90)
+            until { !vm.state.value.loading }
+            assertEquals(listOf(day, day, day), store.requestedDays)
+            vm.selectDate(day.minusDays(1))
+            until { !vm.state.value.loading }
+            vm.selectWeightDays(7)
+            until { !vm.state.value.loading }
+            vm.selectDate(day)
+            until { !vm.state.value.loading }
+            vm.refresh()
+            until { !vm.state.value.loading }
+            assertEquals(listOf(30, 90, 90, 7, 7, 7), store.periods)
+            assertEquals(7, saved.get<Int>("weight-days"))
+            store.owner = store.owner.copy(accountId = "another", generation = 2)
+            vm.onForeground()
+            until { !vm.state.value.loading }
+            assertEquals(30, vm.state.value.weightDays)
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
     private fun until(ready: () -> Boolean) {
         val deadline = System.nanoTime() + 5_000_000_000L
         while (!ready() && System.nanoTime() < deadline) {
@@ -99,12 +129,14 @@ class JournalViewModelTest {
             return owner
         }
         val requestedDays = mutableListOf<LocalDate>()
+        val periods = mutableListOf<Int>()
         override suspend fun meals(session: ProductSession, date: LocalDate): LifeBrowseSnapshot<List<JournalMeal>> {
             requestedDays.add(date)
             return LifeBrowseSnapshot(emptyList())
         }
-        override suspend fun weights(session: ProductSession, date: LocalDate): LifeBrowseSnapshot<WeightHistory> {
+        override suspend fun weights(session: ProductSession, date: LocalDate, period: Int): LifeBrowseSnapshot<WeightHistory> {
             requestedDays.add(date)
+            periods.add(period)
             val points = if (session.accountId == "first" && receipts.value.isNotEmpty())
                 listOf(JournalWeight("sample_01", date, 65.0)) else emptyList()
             return LifeBrowseSnapshot(WeightHistory(points, points, false, 0))

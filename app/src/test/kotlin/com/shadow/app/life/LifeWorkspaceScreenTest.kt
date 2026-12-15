@@ -59,7 +59,8 @@ class LifeWorkspaceScreenTest {
                 if (date != state.value.date) state.value = state.value.copy(date = date, meals = emptyList(), weights = emptyList())
             }, onRefresh, onSaveMeal, onSaveWeight, onRetry, onDiscuss, initialDate = targetDate, initialMealId = targetId,
                 initialAccountId = targetOwner, onQuick = onQuick, onOpenHome = onOpenHome, onFeatures = onFeatures,
-                datedWeightTrend = datedTrend, photoPreview = photoPreview)
+                datedWeightTrend = datedTrend, photoPreview = photoPreview,
+                onWeightDays = { state.value = state.value.copy(weightDays = it) })
         }
     }
 
@@ -335,6 +336,10 @@ class LifeWorkspaceScreenTest {
         compose.setContent { Screen(state,LifeWorkspacePage.Weight,onDiscuss={ref,_->shared=ref},datedTrend=true) }
         scrollTo("问助手").performClick()
         assertEquals(day,shared?.weightThrough)
+        scrollTo("90 天").performClick()
+        scrollTo("90 天").assertIsSelected()
+        compose.onNodeWithText("问助手").assertDoesNotExist()
+        scrollTo("30 天").performClick()
         val today=LocalDate.now()
         compose.runOnIdle { state.value=state.value.copy(date=today,weights=listOf(sample.copy(date=today))) }
         scrollTo("问助手").performClick()
