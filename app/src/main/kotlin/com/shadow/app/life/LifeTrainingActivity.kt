@@ -77,18 +77,20 @@ class LifeTrainingActivity : ComponentActivity() {
                 if (model.receipt == null && model.screen in setOf(TrainingScreen.Home, TrainingScreen.Plan, TrainingScreen.Fact))
                     LifeShellNavigation(this@LifeTrainingActivity)
             }) }) { padding ->
-                Box(Modifier.fillMaxSize().padding(padding)) {
+                Column(Modifier.fillMaxSize().padding(padding)) {
                     val owner = model.owner
+                    val stale = model.staleDetail
+                    if (stale) JournalError("刷新失败，显示上次读取的训练内容。", model::reload)
                     when {
                         !model.ready || owner == null -> model.error?.let { JournalError(it,model::reload) } ?: LinearProgressIndicator(Modifier.fillMaxWidth())
                         model.receipt != null -> TrainingReceipt(model) { model.back(::finish) }
                         else -> key(model.screen,model.id,owner.generation) {
                             when (model.screen) {
                                 TrainingScreen.Home -> pages.SaveableStateProvider(libraryOwnerKey(owner, "training")) { TrainingHome(model) }
-                                TrainingScreen.Plan -> model.plan?.let { plan -> TrainingPlanPage(model,plan) {
+                                TrainingScreen.Plan -> model.plan?.let { plan -> TrainingPlanPage(model, plan, stale) {
                                     LifeRecordDiscussion(this@LifeTrainingActivity,owner,ResourceRef("life.workout_plan",plan.id))
                                 } }
-                                TrainingScreen.Fact -> model.fact?.let { fact -> TrainingFactPage(fact,
+                                TrainingScreen.Fact -> model.fact?.let { fact -> TrainingFactPage(fact, stale,
                                     onPlan = { model.navigate(TrainingScreen.Plan,it) }, discuss = {
                                         LifeRecordDiscussion(this@LifeTrainingActivity,owner,ResourceRef("life.workout_session",fact.getString("id")))
                                     }) }
@@ -217,14 +219,15 @@ class LifeTrainingActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun TrainingPlanPage(model: TrainingModel, plan: TrainingPlan, discuss: @Composable () -> Unit) {
+@Composable private fun TrainingPlanPage(model: TrainingModel, plan: TrainingPlan, stale: Boolean, discuss: @Composable () -> Unit) {
     val menu = plan.menu
     val preferred = menu?.let(::trainingPreferred).orEmpty()
-    var progression by remember(plan.id, plan.revision) { mutableStateOf<TrainingProgression?>(null) }
+    var progression by remember(plan, stale) { mutableStateOf<TrainingProgression?>(null) }
     val records = progression?.records
-    var issue by remember { mutableStateOf<String?>(null) }
+    var issue by remember(plan, stale) { mutableStateOf<String?>(null) }
     var tries by remember { mutableIntStateOf(0) }
-    LaunchedEffect(plan.id, plan.revision, tries) {
+    LaunchedEffect(plan, stale, tries) {
+        if (stale) return@LaunchedEffect
         issue = null
         try { progression = model.history() } catch (cancel: CancellationException) { throw cancel }
         catch (failed: Exception) { issue = failed.message ?: "训练历史暂不可读。" }
@@ -240,7 +243,7 @@ class LifeTrainingActivity : ComponentActivity() {
                 })
             }
         }
-        if (plan.state == "active") item {
+        if (!stale && plan.state == "active") item {
             ShadowCard(padding = 14.dp) {
                 JournalDateSelector(model.date,model::selectTrainingDate,step = false)
                 val focus = menu?.getJSONArray("days")?.mealRows()?.find { it.getInt("weekday") == model.date.dayOfWeek.value }
@@ -250,7 +253,7 @@ class LifeTrainingActivity : ComponentActivity() {
                 Button(onClick = { model.navigate(TrainingScreen.Session,plan.id) }) { Text("按计划开始训练") }
             }
         }
-        item { OutlinedButton(onClick = { model.navigate(TrainingScreen.PlanEditor,plan.id) }) { Text("编辑计划") }; discuss() }
+        if (!stale) item { OutlinedButton(onClick = { model.navigate(TrainingScreen.PlanEditor,plan.id) }) { Text("编辑计划") }; discuss() }
         progression?.let { assessment ->
             val message = when (assessment.status) {
                 "increase_duration" -> assessment.nextMinutes?.let { "可尝试训练 $it 分钟" }
@@ -273,6 +276,7 @@ class LifeTrainingActivity : ComponentActivity() {
             val selected = if (preferred.isEmpty()) choices else preferred.mapNotNull { id -> choices.find { it.getString("id") == id } }
             items(selected,key = { it.getString("id") }) { TrainingExerciseInfo(it) }
         }
+        if (stale) return@LazyColumn
         item { Text("最近两次执行",style = MaterialTheme.typography.titleMedium) }
         when {
             issue != null -> item { JournalError(requireNotNull(issue)) { tries++ } }
@@ -288,7 +292,7 @@ class LifeTrainingActivity : ComponentActivity() {
         }
     }
 }
-@Composable private fun TrainingFactPage(fact: JSONObject, onPlan: (String)->Unit, discuss: @Composable ()->Unit) {
+@Composable private fun TrainingFactPage(fact: JSONObject, stale: Boolean, onPlan: (String)->Unit, discuss: @Composable ()->Unit) {
     val detail = fact.optJSONObject("detail")
     val strength = detail?.optJSONObject("strength_session")?.takeIf { it.optInt("version") == 1 }
     LazyColumn(Modifier.fillMaxSize(),contentPadding = PaddingValues(18.dp),verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -336,6 +340,7 @@ class LifeTrainingActivity : ComponentActivity() {
                 }
             }
         }
+        if (stale) return@LazyColumn
         fact.mealText("plan_id")?.let { plan -> item { OutlinedButton(onClick = { onPlan(plan) }) { Text("打开关联计划") } } }
         item { discuss() }
     }

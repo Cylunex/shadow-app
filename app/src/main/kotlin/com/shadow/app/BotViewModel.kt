@@ -601,11 +601,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         repository?.clearBrowser(close = true); repository?.clearCommitments(close = true)
         repository?.clearGrowth(close = true)
         summaries.clear()
-        val restoredPage = when (previous.destination) {
-            Destination.AttachmentPreview -> Destination.Chat
-            Destination.MessageContext -> if (previous.bot.messageContext == null) previous.messageContextOrigin else Destination.MessageContext
-            else -> previous.destination
-        }
+        val restoredPage = previous.reconnectPage()
         val restoreWork = sameOwner && restoredPage in setOf(Destination.WorkDetail, Destination.ArtifactPreview)
         val entry = (previous.bot.selected ?: lastSelectedEntry).takeIf { sameOwner && !restoredPage.clearsChatSelection }
         lastSelectedEntry = entry
@@ -647,7 +643,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             if (bot.needsLogin || spokenText != null && bot.messages.none { it.text == spokenText } || spokenMessage != null && bot.messages.none { it.id == spokenMessage && it.role == "assistant" }) stopSpeaking()
             val current = if (bot.needsLogin) mutable.value.copy(bot = bot, devices = emptyList(), persona = null, personaDraft = null)
                 else mutable.value.copy(bot = bot)
-            val preview = current.attachmentPreview?.takeIf { !bot.needsLogin && visibleAttachment(current, it.attachment, bot.selected) }
+            val preview = current.attachmentPreview?.takeIf { it.source.visible(current, it.attachment) }
             if (preview == null) current.attachmentPreview?.close()
             val waiting = current.replyWait?.takeUnless { request ->
                 bot.needsLogin || bot.selected == request.entryId &&
@@ -667,7 +663,9 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 Destination.Browser -> openBrowser()
                 Destination.Commitments -> openCommitments()
                 Destination.Growth -> openGrowth()
-                Destination.MessageContext -> previous.bot.messageContext?.anchor?.let { repo.openMessageContext(it) }
+                Destination.MessageContext -> previous.bot.messageContext
+                    ?.takeIf { it.entryId == repo.state.value.selected }
+                    ?.let { repo.openMessageContext(it.anchor) }
                 Destination.Settings -> if ("deviceSessions" in repo.state.value.capabilities) loadDevices()
                 else -> Unit
             }
@@ -1629,14 +1627,19 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     }
 
     internal fun cachePreviewThumbnail(preview: AttachmentPreviewData, thumbnail: android.graphics.Bitmap) {
-        if (mutable.value.attachmentPreview === preview && visibleAttachment(mutable.value, preview.attachment, mutable.value.bot.selected))
+        if (mutable.value.attachmentPreview === preview && preview.source.visible(mutable.value, preview.attachment))
             thumbnails.put(preview.attachment, thumbnail)
     }
 
     fun previewAttachment(attachment: Attachment) {
-        val entry = mutable.value.bot.selected ?: return
+        val state = mutable.value
+        val entry = state.bot.selected ?: return
         val repo = repository ?: return
-        if (!visibleAttachment(mutable.value, attachment, entry)) return
+        val context = if (state.destination == Destination.MessageContext) state.bot.messageContext?.identity else null
+        val source = PreviewSource(entry, context)
+        if (!source.visible(state, attachment)) return
+        val local = if (context == null) state.attachmentDrafts[entry].orEmpty()
+            .firstOrNull { it.localReady && it.uploaded == attachment }?.let { store.draftSource(it.id) } else null
         navigate(Destination.AttachmentPreview)
         val epoch = navigationEpoch
         mutable.value = mutable.value.copy(attachmentLoading = true)
@@ -1645,10 +1648,12 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 var pending: AttachmentPreviewData? = null
                 try {
                     withContext(Dispatchers.IO) {
-                        pending = AttachmentPreviewData.receive(getApplication(), attachment) { repo.copyAttachment(attachment, entry, it) }
+                        pending = AttachmentPreviewData.receive(getApplication(), attachment, source, local) {
+                            repo.copyAttachment(attachment, entry, it)
+                        }
                     }
                     if (repository === repo && navigationEpoch == epoch && mutable.value.destination == Destination.AttachmentPreview &&
-                        visibleAttachment(mutable.value, attachment, entry)) {
+                        source.visible(mutable.value, attachment)) {
                         mutable.value = mutable.value.copy(attachmentPreview = pending)
                         pending = null
                     }
@@ -1660,15 +1665,14 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     }
     fun saveAttachment(uri: Uri, preview: AttachmentPreviewData) {
         val repo = repository ?: return
-        val entry = mutable.value.bot.selected ?: return
-        if (mutable.value.attachmentPreview !== preview) return
+        if (mutable.value.attachmentPreview !== preview || !preview.canExport(mutable.value)) return
         viewModelScope.launch {
             try {
                 preview.input().use { input ->
                     withContext(Dispatchers.IO) {
                         fun checkSource() {
                             ensureActive()
-                            check(repository === repo && preview.canExport(mutable.value, entry))
+                            check(repository === repo && preview.canExport(mutable.value))
                         }
                         checkSource()
                         getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.use { out ->

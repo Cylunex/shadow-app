@@ -52,6 +52,12 @@ internal fun localTimestampLabel(raw: String?, zone: ZoneId = ZoneId.systemDefau
     }
 }
 
+internal fun ScreenState.reconnectPage(): Destination {
+    val page = if (destination == Destination.AttachmentPreview) attachmentOrigin else destination
+    if (page != Destination.MessageContext) return page
+    return if (bot.messageContext?.entryId == bot.selected && bot.selected != null) page else messageContextOrigin
+}
+
 internal fun visibleAttachment(state: ScreenState, attachment: Attachment, entry: String?): Boolean {
     if (entry == null || state.bot.selected != entry || state.bot.needsLogin) return false
     if (state.destination == Destination.MessageContext ||

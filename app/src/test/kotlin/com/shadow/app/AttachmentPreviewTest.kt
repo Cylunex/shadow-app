@@ -19,6 +19,9 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.Attachment
+import com.shadow.bot.AttachmentSource
+import com.shadow.bot.MessageContextPage
+import com.shadow.bot.MessageRef
 import com.shadow.bot.BotState
 import com.shadow.bot.Message
 import kotlinx.coroutines.runBlocking
@@ -84,7 +87,7 @@ class AttachmentPreviewTest {
     @Test fun saveCanFinishOnReturnToChatButNotAfterWithdrawalOrSwitchingContacts() = runBlocking<Unit> {
         val data = ByteArray(150_000) { it.toByte() }
         val attachment = Attachment("saved-doc", "附件.txt", "text/plain", data.size.toLong(), "a".repeat(64), "assetv_doc")
-        val preview = AttachmentPreviewData.receive(compose.activity, attachment) { it.write(data) }
+        val preview = AttachmentPreviewData.receive(compose.activity, attachment, PreviewSource("one")) { it.write(data) }
         val message = Message("m", "user", "", 1, attachments = listOf(attachment))
         val chat = ScreenState(destination = Destination.Chat, bot = BotState(selected = "one", messages = listOf(message)))
         preview.input().use { saving ->
@@ -93,13 +96,67 @@ class AttachmentPreviewTest {
             preview.input().use { assertEquals(0, it.read()) }
             preview.close()
             assertThrows(IllegalStateException::class.java) { preview.input() }
-            assertTrue(preview.canExport(chat, "one"))
+            assertTrue(preview.canExport(chat))
             val changed = message.copy(attachments = listOf(attachment.copy(assetVersionId = "assetv_other")))
-            assertFalse(preview.canExport(chat.copy(bot = chat.bot.copy(messages = listOf(changed))), "one"))
-            assertFalse(preview.canExport(chat.copy(bot = chat.bot.copy(messages = emptyList())), "one"))
-            assertFalse(preview.canExport(chat.copy(bot = chat.bot.copy(selected = "two")), "one"))
-            assertFalse(preview.canExport(chat.copy(bot = chat.bot.copy(needsLogin = true)), "one"))
+            assertFalse(preview.canExport(chat.copy(bot = chat.bot.copy(messages = listOf(changed)))))
+            assertFalse(preview.canExport(chat.copy(bot = chat.bot.copy(messages = emptyList()))))
+            assertFalse(preview.canExport(chat.copy(bot = chat.bot.copy(selected = "two"))))
+            assertFalse(preview.canExport(chat.copy(bot = chat.bot.copy(needsLogin = true))))
             assertArrayEquals(data, prefix + saving.readBytes())
+        }
+    }
+
+    @Test fun returningToTheSameContextAllowsSavingButReplacingItsAnchorOrEpochStopsIt() = runBlocking<Unit> {
+        val file = Attachment("saved-doc", "附件.txt", "text/plain", 3, "a".repeat(64), "assetv_doc")
+        val message = Message("m", "user", "", 1, attachments = listOf(file))
+        val page = MessageContextPage("host", "one", 2, MessageRef("m", "user"), listOf(message), null, null)
+        val state = ScreenState(destination = Destination.MessageContext,
+            bot = BotState(selected = "one", messages = listOf(message), messageContext = page))
+        val source = PreviewSource("one", page.identity)
+        AttachmentPreviewData.receive(compose.activity, file, source) { it.write(byteArrayOf(1, 2, 3)) }.use { preview ->
+            val opened = state.copy(destination = Destination.AttachmentPreview,
+                attachmentOrigin = Destination.MessageContext, attachmentPreview = preview)
+            assertTrue(preview.canExport(opened))
+            assertEquals(Destination.MessageContext, opened.reconnectPage())
+            assertEquals(Destination.Chat, opened.copy(attachmentOrigin = Destination.Chat).reconnectPage())
+            assertEquals(Destination.Search, opened.copy(messageContextOrigin = Destination.Search,
+                bot = opened.bot.copy(selected = "other")).reconnectPage())
+            assertFalse(preview.canExport(opened.copy(attachmentPreview = null)))
+            preview.input().use { reader ->
+                assertEquals(1, reader.read())
+                preview.close()
+                fun allowed(context: MessageContextPage?) = preview.canExport(state.copy(bot = state.bot.copy(messageContext = context)))
+                assertTrue(allowed(page.copy(before = "older")))
+                assertFalse(allowed(null))
+                assertFalse(allowed(page.copy(items = emptyList())))
+                assertFalse(allowed(page.copy(anchor = MessageRef("other", "user"))))
+                assertFalse(allowed(page.copy(generation = "other")))
+                assertFalse(allowed(page.copy(epoch = 3)))
+                assertFalse(preview.canExport(state.copy(destination = Destination.Chat)))
+                assertArrayEquals(byteArrayOf(2, 3), reader.readBytes())
+            }
+        }
+    }
+
+    @Test fun uploadedDraftUsesVerifiedLocalBytesAndDiscardsPartialOrCorruptCopiesBeforeDownload() = runBlocking<Unit> {
+        val bytes = ByteArray(90000) { it.toByte() }
+        val valid = AttachmentSource { bytes.inputStream() }
+        val file = Attachment("local-doc", "原件.jpg", "image/jpeg", bytes.size.toLong(), valid.inspect().second, "assetv_doc")
+        val source = PreviewSource("one")
+        AttachmentPreviewData.receive(compose.activity, file, source, valid) { error("unexpected download") }.use {
+            assertArrayEquals(bytes, it.input().use { stream -> stream.readBytes() })
+        }
+        val invalid = listOf(AttachmentSource { ByteArray(bytes.size).inputStream() },
+            AttachmentSource { bytes.copyOf(200).inputStream() }, AttachmentSource { throw java.io.FileNotFoundException() })
+        for (local in invalid) {
+            var downloads = 0
+            AttachmentPreviewData.receive(compose.activity, file, source, local) {
+                downloads++
+                it.write(bytes)
+            }.use {
+                assertEquals(1, downloads)
+                assertArrayEquals(bytes, it.input().use { stream -> stream.readBytes() })
+            }
         }
     }
 

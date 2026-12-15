@@ -121,6 +121,95 @@ class LifeTrainingTest {
         }
     }
 
+    @Test fun revokedPlanDoesNotKeepThePreviousTitleOrEditor() {
+        val code = java.util.concurrent.atomic.AtomicInteger(200)
+        val record = plan("原计划备注").source.put("title", "力量计划")
+        withLifeTestServer({ path ->
+            when {
+                path.startsWith("/api/health?") -> code.get() to JSONObject().put("items", JSONArray().put(record)).toString()
+                path.startsWith("/api/health/workout-progression") ->
+                    200 to """{"plans":[{"id":"health_plan_training","evidence":[]}]}"""
+                else -> 404 to "{}"
+            }
+        }) { server ->
+            val owner = testLifeSession(app, "training-plan-owner").copy(apiBase = server)
+            app.sessions.save(owner)
+            val intent = LifeTrainingActivity.intent(app, owner, planId = "health_plan_training")
+            ActivityScenario.launch<LifeTrainingActivity>(intent).use { scene ->
+                waitText("力量计划")
+                compose.onNodeWithText("编辑计划").assertHasClickAction()
+                scene.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+                code.set(403)
+                scene.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                waitText("当前生活账号无权查看这条记录。")
+                compose.onNodeWithText("力量计划").assertDoesNotExist()
+                compose.onNodeWithText("编辑计划").assertDoesNotExist()
+                code.set(200)
+                compose.onNodeWithText("重新读取").performClick()
+                waitText("力量计划")
+            }
+        }
+    }
+
+    @Test fun interruptedWorkoutReadKeepsAReadOnlyCopyUntilTheRecordIsWithdrawn() {
+        val code = java.util.concurrent.atomic.AtomicInteger(200)
+        withLifeTestServer({ path ->
+            if (path.startsWith("/api/health/records/")) code.get() to """
+                {"kind":"workout_session","fact":{"id":"workout_fixture","session_type":"strength_training",
+                 "occurred_on":"2026-11-23","plan_id":"health_plan_training","detail":{"note":"上次训练备注"}}}
+            """ else 404 to "{}"
+        }) { server ->
+            val owner = testLifeSession(app, "training-fact-owner").copy(apiBase = server)
+            app.sessions.save(owner)
+            val intent = LifeTrainingActivity.intent(app, owner, sessionId = "workout_fixture")
+            ActivityScenario.launch<LifeTrainingActivity>(intent).use { scene ->
+                waitText("上次训练备注")
+                scene.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+                code.set(503)
+                scene.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                waitText("刷新失败，显示上次读取的训练内容。")
+                compose.onNodeWithText("上次训练备注").assertExists()
+                compose.onNodeWithText("打开关联计划").assertDoesNotExist()
+                code.set(404)
+                compose.onNodeWithText("重新读取").performClick()
+                waitText("这条生活记录已不存在。")
+                compose.onNodeWithText("上次训练备注").assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test fun removingASetCanBeUndoneAfterRotationButNotOverANewerEdit() {
+        val owner = testLifeSession(app, "training-undo")
+        val draft = trainingSessionDraft(null, catalog, date, zone)
+        val exercise = trainingMenuExercises(catalog).first { it.getString("id") == "floor_press" }
+        val row = trainingExerciseDraft(exercise)
+        val sets = row.getJSONArray("sets")
+        sets.getJSONObject(0).put("done", true).put("value", "12").put("load", "5")
+        sets.put(JSONObject().put("done", false).put("value", "9").put("load", "4"))
+        draft.getJSONArray("rows").put(row)
+        TrainingDraftStore(app).replace(owner, "Session/new", null, draft)
+        fun show(label: String): SemanticsNodeInteraction {
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
+            return compose.onNodeWithText(label)
+        }
+        val undo = "撤销上次动作或组次调整"
+        ActivityScenario.launch<LifeTrainingActivity>(LifeTrainingActivity.intent(app, owner)).use { scene ->
+            waitText("继续上次训练")
+            compose.onNodeWithText("继续上次训练").performClick()
+            waitText("2026-11-23 · Asia/Tokyo")
+            show("移除此组").performClick()
+            compose.onNodeWithText("9").assertDoesNotExist()
+            scene.recreate()
+            show(undo).performClick()
+            show("9").assertExists()
+            compose.onNodeWithText("4").assertExists()
+            show("移除此组").performClick()
+            show("12").performTextReplacement("10")
+            show("10").assertExists()
+            compose.onNodeWithText(undo).assertDoesNotExist()
+        }
+    }
+
     @Test fun reopeningAnOfflineSessionResumesItsDateAndQueuesExactlyTheCheckedSetsOnce() {
         val owner = testLifeSession(app,"training-ui-owner")
         val storage = TrainingDraftStore(app)

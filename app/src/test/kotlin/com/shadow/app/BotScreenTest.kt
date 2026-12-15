@@ -552,10 +552,12 @@ class BotScreenTest {
         val browser = WorkBrowserState(active = true, items = works, revision = "r1", total = 40, loaded = true)
         val state = mutableStateOf(ScreenState(destination = Destination.Progress,
             bot = bot.copy(selected = "assistant", capabilities = bot.capabilities + "workBrowse", workBrowser = browser)))
-        compose.setContent { BotTheme { BotScreen(state.value, vm) } }
+        val restoration = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        restoration.setContent { BotTheme { BotScreen(state.value, vm) } }
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(20)
         compose.onNodeWithText("资料整理 21").assertIsDisplayed()
         compose.runOnIdle { state.value = state.value.copy(destination = Destination.WorkDetail) }
+        restoration.emulateSavedInstanceStateRestore()
         compose.runOnIdle { state.value = state.value.copy(destination = Destination.Progress) }
         compose.onNodeWithText("资料整理 21").assertIsDisplayed()
         compose.runOnIdle { state.value = state.value.copy(bot = state.value.bot.copy(workBrowser = browser.copy(items = works.take(2), revision = "r2", total = 2))) }
@@ -820,7 +822,7 @@ class BotScreenTest {
         val vm = model()
         val attachment = Attachment("reader-document", "阅读报告.pdf", "application/pdf", 3, "a".repeat(64), "assetv_reader")
         val preview = kotlinx.coroutines.runBlocking {
-            AttachmentPreviewData.receive(compose.activity, attachment) { it.write(byteArrayOf(1, 2, 3)) }
+            AttachmentPreviewData.receive(compose.activity, attachment, PreviewSource("assistant")) { it.write(byteArrayOf(1, 2, 3)) }
         }
         preview.use {
             val state = mutableStateOf(ScreenState(destination = Destination.AttachmentPreview, bot = bot, attachmentPreview = preview))
@@ -950,7 +952,8 @@ class BotScreenTest {
         val vm = model()
         val state = mutableStateOf(ScreenState(bot = bot.copy(selected = "assistant", searchQuery = "阅读", searchDone = true,
             searchResults = rows, capabilities = bot.capabilities + "messageContext"), destination = Destination.Search))
-        compose.setContent { BotTheme { BotScreen(state.value, vm) } }
+        val restoration = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        restoration.setContent { BotTheme { BotScreen(state.value, vm) } }
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(20)
         compose.onNodeWithText(rows[20].text).assertIsDisplayed()
         compose.onNode(hasText(rows[20].text) and hasClickAction()).assertIsDisplayed()
@@ -959,6 +962,13 @@ class BotScreenTest {
         compose.runOnIdle { state.value = state.value.copy(destination = Destination.MessageContext, bot = state.value.bot.copy(
             messageContext = MessageContextPage("host", "assistant", 0, MessageRef("21", "user"), rows, null, null))) }
         compose.onNodeWithText(rows[20].text).assertIsDisplayed()
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(6)
+        compose.runOnIdle { state.value = state.value.copy(destination = Destination.AttachmentPreview,
+            attachmentOrigin = Destination.MessageContext) }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.runOnIdle { state.value = state.value.copy(destination = Destination.MessageContext) }
+        compose.onNodeWithText(rows[5].text).assertIsDisplayed()
+        compose.onNodeWithText(rows[0].text).assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(destination = Destination.Search, bot = state.value.bot.copy(messageContext = null)) }
         compose.onNodeWithText(rows[20].text).assertIsDisplayed()
         compose.onNodeWithText(rows[0].text).assertDoesNotExist()

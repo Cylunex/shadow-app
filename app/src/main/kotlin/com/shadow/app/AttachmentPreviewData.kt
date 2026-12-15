@@ -2,6 +2,13 @@ package com.shadow.app
 
 import android.content.Context
 import com.shadow.bot.Attachment
+import com.shadow.bot.AttachmentSource
+import com.shadow.bot.MessageContextPage
+import com.shadow.bot.MessageRef
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import java.security.MessageDigest
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -22,7 +29,23 @@ internal fun openAnonymousPreview(path: File): RandomAccessFile {
     }
 }
 
-class AttachmentPreviewData private constructor(val attachment: Attachment, private val file: RandomAccessFile) : AutoCloseable {
+internal data class MessageContextIdentity(val generation: String, val epoch: Long, val anchor: MessageRef)
+
+internal val MessageContextPage.identity get() = MessageContextIdentity(generation, epoch, anchor)
+
+internal data class PreviewSource(val entry: String, val context: MessageContextIdentity? = null) {
+    fun visible(state: ScreenState, attachment: Attachment): Boolean {
+        val origin = if (state.destination == Destination.AttachmentPreview) state.attachmentOrigin else state.destination
+        if (context == null) {
+            if (origin != Destination.Chat) return false
+        } else if (origin != Destination.MessageContext || state.bot.messageContext?.identity != context) return false
+        return visibleAttachment(state, attachment, entry)
+    }
+}
+
+class AttachmentPreviewData private constructor(
+    val attachment: Attachment, private val file: RandomAccessFile, internal val source: PreviewSource,
+) : AutoCloseable {
     // A document picker can survive rotation, but must never export a replacement preview.
     internal val saveKey = java.util.UUID.randomUUID().toString()
     private var closed = false
@@ -62,20 +85,53 @@ class AttachmentPreviewData private constructor(val attachment: Attachment, priv
         if (readers == 0) file.close()
     }
 
-    internal fun canExport(state: ScreenState, entry: String): Boolean =
-        !state.connecting && !state.bot.needsLogin && state.bot.selected == entry &&
-            (state.attachmentPreview === this ||
-                state.destination == Destination.Chat && visibleAttachment(state, attachment, entry))
+    internal fun canExport(state: ScreenState): Boolean =
+        !state.connecting && source.visible(state, attachment) &&
+            (state.destination != Destination.AttachmentPreview || state.attachmentPreview === this)
 
     companion object {
-        internal suspend fun receive(context: Context, attachment: Attachment, copy: suspend (OutputStream) -> Unit): AttachmentPreviewData {
+        internal suspend fun receive(
+            context: Context, attachment: Attachment, source: PreviewSource,
+            local: AttachmentSource? = null, copy: suspend (OutputStream) -> Unit,
+        ): AttachmentPreviewData {
             val path = File.createTempFile("bot-preview-", ".tmp", context.cacheDir)
             val file = openAnonymousPreview(path)
             try {
-                copy(java.nio.channels.Channels.newOutputStream(file.channel))
+                val output = java.nio.channels.Channels.newOutputStream(file.channel)
+                if (local == null || !local.copyVerified(attachment, output)) {
+                    currentCoroutineContext().ensureActive()
+                    if (local != null) {
+                        file.setLength(0)
+                        file.seek(0)
+                    }
+                    copy(output)
+                }
                 check(file.length() == attachment.bytes)
-                return AttachmentPreviewData(attachment, file)
+                return AttachmentPreviewData(attachment, file, source)
             } catch (error: Throwable) { file.close(); throw error }
         }
     }
+}
+
+// An uploaded draft still owns an encrypted local file. Verify it before using it as the original.
+private suspend fun AttachmentSource.copyVerified(file: Attachment, output: OutputStream): Boolean = try {
+    open().use { input ->
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(65536)
+        var size = 0L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val count = input.read(buffer)
+            if (count < 0) break
+            size += count
+            if (size > file.bytes) return@use false
+            digest.update(buffer, 0, count)
+            output.write(buffer, 0, count)
+        }
+        size == file.bytes && digest.digest().joinToString("") { "%02x".format(it) } == file.sha256
+    }
+} catch (cancel: CancellationException) {
+    throw cancel
+} catch (_: Exception) {
+    false
 }

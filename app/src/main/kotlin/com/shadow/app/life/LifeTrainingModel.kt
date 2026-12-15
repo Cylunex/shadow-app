@@ -106,6 +106,9 @@ internal class TrainingModel(application: Application, private val saved: SavedS
     }
 
     fun selectTrainingDate(value: LocalDate) { date = value; saved["day"] = value.toString() }
+    private val detail get() = screen == TrainingScreen.Plan || screen == TrainingScreen.Fact
+    val staleDetail get() = detail && ready && error != null
+
     fun reload() {
         loading?.cancel()
         loading = viewModelScope.launch {
@@ -118,7 +121,7 @@ internal class TrainingModel(application: Application, private val saved: SavedS
                     error("生活账号已切换，请从当前账号重新打开训练。")
                 }
                 owner = current
-                if (receipt?.status != JournalStatus.COMMITTED) error = null
+                if ((!detail || !ready) && receipt?.status != JournalStatus.COMMITTED) error = null
                 when (screen) {
                     TrainingScreen.Plan -> plan = readTrainingPlan(app,current,requireNotNull(id))
                     TrainingScreen.Fact -> fact = readTrainingFact(app,current,requireNotNull(id))
@@ -150,9 +153,18 @@ internal class TrainingModel(application: Application, private val saved: SavedS
                         return@launch
                     }
                 }
+                if (detail) error = null
                 ready = true
             } catch (cancel: CancellationException) { throw cancel }
-            catch (failed: Exception) { error = message(failed) }
+            catch (failed: Exception) {
+                if (!isActive) return@launch
+                if (detail && !failed.isTemporaryLifeReadFailure()) {
+                    plan = null
+                    fact = null
+                    ready = false
+                }
+                error = message(failed)
+            }
         }
     }
     fun change(edit: (JSONObject) -> Unit) {

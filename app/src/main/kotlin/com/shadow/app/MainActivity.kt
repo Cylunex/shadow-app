@@ -183,15 +183,17 @@ class MainActivity : ComponentActivity() {
         }
     }
     val chatListState = remember(state.baseUrl, state.bot.selected, state.bot.projectDirectory?.connectionId) { LazyListState() }
-    val searchListState = rememberLazyListState()
-    val contextPage = state.bot.messageContext
-    val contextList = remember(state.bot.selected, contextPage?.anchor, contextPage?.generation, contextPage?.epoch) {
-        val index = contextPage?.items?.indexOfFirst { it.id == contextPage.anchor.id && it.role == contextPage.anchor.role } ?: -1
-        LazyListState(index + 1)
+    val searchListState = key(vm.overviewSessionKey, state.bot.selected, state.bot.searchQuery) {
+        rememberLazyListState()
     }
-    val workListState = rememberLazyListState()
-    LaunchedEffect(state.bot.selected, state.bot.workBrowser.query, state.bot.workBrowser.status) { workListState.scrollToItem(0) }
-    LaunchedEffect(state.bot.selected, state.bot.searchQuery) { searchListState.scrollToItem(0) }
+    val contextPage = state.bot.messageContext
+    val contextList = key(vm.overviewSessionKey, state.bot.selected, contextPage?.identity) {
+        val index = contextPage?.items?.indexOfFirst { it.id == contextPage.anchor.id && it.role == contextPage.anchor.role } ?: -1
+        rememberLazyListState(initialFirstVisibleItemIndex = index + 1)
+    }
+    val workListState = key(vm.overviewSessionKey, state.bot.selected, state.bot.workBrowser.query, state.bot.workBrowser.status) {
+        rememberLazyListState()
+    }
     val role = state.bot.roles.find { it.id == state.bot.selected }
     val parent = when (val destination = state.destination) {
         is Destination.Resource -> destination.origin
