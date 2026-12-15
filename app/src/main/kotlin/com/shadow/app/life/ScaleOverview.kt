@@ -81,7 +81,7 @@ internal data class ScaleOverview(
             }) {
                 val points = days.map { day ->
                     val x = ChronoUnit.DAYS.between(days.first().date, day.date).toFloat() /
-                        ChronoUnit.DAYS.between(days.first().date, last.date)
+                        ChronoUnit.DAYS.between(days.first().date, last.date).coerceAtLeast(1)
                     Offset(size.width * x, size.height * (.5f - ((day.kilograms - (low + high) / 2) / span).toFloat()))
                 }
                 val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
@@ -90,6 +90,10 @@ internal data class ScaleOverview(
                     drawLine(accent, points[i - 1], points[i], 2.dp.toPx(), StrokeCap.Round, pathEffect = if (gap) dash else null)
                 }
                 points.forEachIndexed { i, p ->
+                    // In the small scale tile an outline at every daily reading can hide the entire line.
+                    val left = points.getOrNull(i - 1)?.let { p.x - it.x } ?: size.width
+                    val right = points.getOrNull(i + 1)?.let { it.x - p.x } ?: size.width
+                    if (i != points.lastIndex && minOf(left, right) < 9.dp.toPx()) return@forEachIndexed
                     val radius = if (i == points.lastIndex) 4.dp else 2.5.dp
                     drawCircle(background, (radius + 1.dp).toPx(), p)
                     drawCircle(colors[i], radius.toPx(), p)

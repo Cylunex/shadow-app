@@ -1,5 +1,15 @@
 package com.shadow.app.life
 
+import com.shadow.app.BotTheme
+import com.shadow.app.ShadowCard
+import com.shadow.app.ShadowTone
+import com.shadow.app.captureUiPage
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Density
+import androidx.compose.runtime.CompositionLocalProvider
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
@@ -31,6 +41,97 @@ class LifeInsightAxesTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
     private val day = LocalDate.parse("2026-11-30")
     private val ink = Color(0xff007722)
+
+    private fun weightChart(days: Int, fontScale: Float = 1f) {
+        val points = (0 until days).flatMap { i ->
+            val date = day.minusDays((days - 1 - i).toLong())
+            val weight = 72.0 - i * .031 + kotlin.math.sin(i * .24) * .55
+            listOf(date to weight - .35 + (i * 31 % 9) * .08, date to weight + .45 + (i * 7 % 11) * .09)
+        }
+        ui.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
+                BotTheme {
+                    Column(Modifier.padding(20.dp)) {
+                        ShadowCard(padding = 16.dp) {
+                            Text("体重", style = MaterialTheme.typography.titleLarge)
+                            Text("${points.last().second.toString().healthNumberText()} kg", style = MaterialTheme.typography.headlineLarge)
+                            DataCaption("最近一次 · $day · 本期 ${points.size} 次测量")
+                            InsightChart(points, ink = ShadowTone.Purple.ink, valueUnit = "kg", metric = "weight") {
+                                Text("查看原测量", Modifier.testTag("source-$it"), color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun denseNinetyDays() {
+        weightChart(90)
+        ui.onNodeWithText("7 天均值").assertIsDisplayed()
+        ui.onNodeWithText("查看原测量").assertDoesNotExist()
+        ui.captureUiPage("weight-90")
+        plot(180).performTouchInput { click(centerLeft) }
+        ui.onNodeWithContentDescription("上一个时段").assertIsNotEnabled()
+        ui.onNodeWithText("逐次查看").performClick()
+        ui.onNodeWithTag("source-11").assertIsDisplayed()
+        ui.onNodeWithContentDescription("下一个读数").performClick()
+        ui.onNodeWithTag("source-12").assertIsDisplayed()
+        ui.onNodeWithText("返回概览").performClick()
+        ui.onNodeWithContentDescription("上一个时段").assertIsEnabled()
+        plot(180).performTouchInput { click(centerRight) }
+        ui.onNodeWithText("逐次查看").performClick()
+        ui.onNodeWithTag("source-179").assertIsDisplayed()
+        ui.onNodeWithContentDescription("下一个读数").assertIsNotEnabled()
+        ui.captureUiPage("weight-90-details")
+    }
+
+    @Test @Config(qualifiers = "w320dp-h760dp-mdpi")
+    fun denseThirtyDaysLargeText() {
+        weightChart(30, 1.4f)
+        ui.onNodeWithText("3 天均值").assertIsDisplayed()
+        ui.captureUiPage("weight-30-large")
+        ui.onNodeWithText("逐次查看").performClick()
+        plot(60).performTouchInput { click(centerLeft) }
+        ui.onNodeWithTag("source-54").assertIsDisplayed()
+        ui.captureUiPage("weight-30-details-large")
+    }
+
+    @Test fun sparsePeriodLeavesOneActualPointPerReading() {
+        val rows = (0..8).map { day.minusDays(it * 10L) to 60.0 + it }
+        ui.setContent { BotTheme { Column { InsightChart(rows, metric = "weight", valueUnit = "kg") } } }
+        ui.onNodeWithText("逐次查看").assertDoesNotExist()
+        plot(rows.size).performTouchInput { click(centerLeft) }
+        ui.onNodeWithText("9月11日 · 68 kg").assertIsDisplayed()
+    }
+
+    @Test fun bucketsKeepPeaksAndAllRawIndicesWithoutFillingMissingDates() {
+        val points = listOf(day.minusDays(20) to 5.0, day.minusDays(6) to 1.0, day to 2.0, day to 9.0)
+        val buckets = trendBuckets(points, 7)
+        assertEquals(2, buckets.size)
+        assertEquals(0..0, buckets.first().indices)
+        assertEquals(1..3, buckets.last().indices)
+        assertEquals(1.0, buckets.last().low, 0.0)
+        assertEquals(9.0, buckets.last().high, 0.0)
+        assertEquals(4.0, buckets.last().mean, .00001)
+    }
+
+    @Test fun repeatedReadingsOnOneDateCanBeSteppedAcrossPagesInSourceOrder() {
+        ui.setContent {
+            BotTheme {
+                Column {
+                    InsightChart(List(40) { day to 72.0 }, metric = "weight", valueUnit = "kg") { Text("来源 $it") }
+                }
+            }
+        }
+        ui.onNodeWithText("逐次查看").performClick()
+        plot(40).performTouchInput { click(centerLeft) }
+        ui.onNodeWithText("来源 26").assertIsDisplayed()
+        ui.onNodeWithContentDescription("上一个读数").performClick()
+        ui.onNodeWithText("来源 25").assertIsDisplayed()
+        plot(40).performTouchInput { click(centerLeft) }
+        ui.onNodeWithText("来源 12").assertIsDisplayed()
+    }
 
     private fun chart(vararg points: Pair<LocalDate,Double>) {
         ui.setContent { MaterialTheme(colorScheme = lightColorScheme(primary = ink)) {

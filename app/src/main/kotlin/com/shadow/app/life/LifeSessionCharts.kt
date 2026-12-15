@@ -3,6 +3,7 @@ package com.shadow.app.life
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 
 import com.shadow.app.ShadowFilterChip
+import com.shadow.app.TrendNavigator
 import com.shadow.life.HealthRecordResultDtoWorkoutSessionFactRoutePointsEntry
 import com.shadow.life.HealthRecordResultDtoWorkoutSessionFactExerciseSamplesEntry
 import com.shadow.life.HealthRecordResultDtoSleepSessionFactStageIntervalsEntry
@@ -229,10 +230,16 @@ private fun routePlot(record:WorkoutRecording):List<SessionPoint>{
       val height = (size.height - pad * 2).coerceAtLeast(1f)
       fun position(point: SessionPoint) = plot(point, size.width, size.height, pad)
       if(!route)repeat(3){val y=pad+height*it/2;drawLine(grid,Offset(pad,y),Offset(size.width-pad,y))}
-      points.forEachIndexed{i,point->
-        val pos=position(point)
-        if(i>0&&point.at-points[i-1].at<=300_000L)drawLine(color,position(points[i-1]),pos,2.dp.toPx(),StrokeCap.Round)
-        drawCircle(color,1.5.dp.toPx(),pos)
+      val crowded = points.size * 6.dp.toPx() > size.width
+      val stroke = if (crowded && !route) 1.35.dp.toPx() else 2.dp.toPx()
+      var previous = position(points.first())
+      points.forEachIndexed { i, point ->
+        val pos = position(point)
+        val connected = i > 0 && point.at - points[i - 1].at <= 300_000L
+        if (connected) drawLine(color, previous, pos, stroke, StrokeCap.Round)
+        val isolated = !connected && (i == points.lastIndex || points[i + 1].at - point.at > 300_000L)
+        if (!crowded || isolated) drawCircle(color, 1.5.dp.toPx(), pos)
+        previous = pos
       }
       val pos=position(current)
       if(!route)drawLine(grid,Offset(pos.x,pad),Offset(pos.x,size.height-pad))
@@ -244,7 +251,11 @@ private fun routePlot(record:WorkoutRecording):List<SessionPoint>{
 }
 
 @Composable private fun SampleSelector(index:Int,count:Int,onSelect:(Int)->Unit,label:String,kind:String,color:Color){
-  Text(label,style=MaterialTheme.typography.titleMedium,color=color)
+  if (count > 24) {
+    TrendNavigator(kind, index > 0, index < count - 1, { onSelect(index + it) }) {
+      Text(label, style = MaterialTheme.typography.titleMedium, color = color)
+    }
+  } else Text(label, style = MaterialTheme.typography.titleMedium, color = color)
   if(count>1)Slider(value=index.toFloat(),onValueChange={onSelect(it.roundToInt().coerceIn(0,count-1))},
     colors=SliderDefaults.colors(thumbColor=color,activeTrackColor=color),
     valueRange=0f..(count-1).toFloat(),modifier=Modifier.fillMaxWidth().semantics{contentDescription="查看$kind"})

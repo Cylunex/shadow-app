@@ -323,18 +323,23 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
         gapNote?.let { "$it。" }.orEmpty()
     ShadowCard(padding = 14.dp) {
         if (openDay != null) TextButton(onClick = { openDay(day) }) { Text("查看 $day 估值") }
-        FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Column {
-                Text("${day.year} 年", style = axisText, color = muted)
-                Text("${day.monthValue}月${day.dayOfMonth}日", style = MaterialTheme.typography.titleMedium)
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(label, style = axisText, color = muted)
-                Text(formattedValue, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
-                    color = if (showZero) pointInk(value) else MaterialTheme.colorScheme.onSurface)
+        val header: @Composable () -> Unit = {
+            FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column {
+                    Text("${day.year} 年", style = axisText, color = muted)
+                    Text("${day.monthValue}月${day.dayOfMonth}日", style = MaterialTheme.typography.titleMedium)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(label, style = axisText, color = muted)
+                    Text(formattedValue, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                        color = if (showZero) pointInk(value) else MaterialTheme.colorScheme.onSurface)
+                }
             }
         }
+        if (samples.size > 24) {
+            TrendNavigator("数据点", selected > 0, selected < samples.lastIndex, { step(it) }, header)
+        } else header()
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val gutter = minOf(desiredGutter, maxWidth * .38f)
             val chartHeight = 160.dp
@@ -391,7 +396,9 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
                     line.lineTo(right.x, right.y)
                     lastIndex = b
                 }
-                val stroke = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val crowded = samples.size * 8.dp.toPx() > plotRight - plotLeft
+                val stroke = Stroke(width = if (crowded) 1.6.dp.toPx() else 2.5.dp.toPx(),
+                    cap = StrokeCap.Round, join = StrokeJoin.Round)
                 val lineInk = if (zeroY == null) SolidColor(color) else {
                     val split = (zeroY / size.height).coerceIn(0f, 1f)
                     // Duplicate stops create a hard switch at the zero line.
@@ -413,18 +420,23 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
                     val ink = if (start.y == zeroY && end.y == zeroY) SolidColor(neutral) else lineInk
                     drawLine(ink, start, end, 1.5.dp.toPx(), pathEffect = dash)
                 }
-                positions.forEachIndexed { index, position ->
-                    if (position != null) {
-                        val dot = requireNotNull(pointColors[index])
-                        drawCircle(dot, if (points.size <= 30) 2.8.dp.toPx() else 1.3.dp.toPx(), position)
-                        if (points[index].first == day) {
-                            drawLine(dot, Offset(position.x, top), Offset(position.x, bottom), 1.dp.toPx(),
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())))
-                            drawCircle(dot, 4.8.dp.toPx(), position)
-                            drawCircle(surface, 2.4.dp.toPx(), position)
-                        }
+                // Keep every price in the path and hit test. Draw the selection last so a nearby dot cannot cover it.
+                for ((i, index) in observed.withIndex()) {
+                    val position = requireNotNull(positions[index])
+                    val left = observed.getOrNull(i - 1)?.let { position.x - requireNotNull(positions[it]).x } ?: size.width
+                    val right = observed.getOrNull(i + 1)?.let { requireNotNull(positions[it]).x - position.x } ?: size.width
+                    if (minOf(left, right) >= 9.dp.toPx()) {
+                        drawCircle(requireNotNull(pointColors[index]), 2.8.dp.toPx(), position)
                     }
                 }
+                val index = observed[selected]
+                val position = requireNotNull(positions[index])
+                val dot = requireNotNull(pointColors[index])
+                drawLine(dot, Offset(position.x, top), Offset(position.x, bottom), 1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())))
+                drawCircle(surface, 6.dp.toPx(), position)
+                drawCircle(dot, 4.8.dp.toPx(), position)
+                drawCircle(surface, 2.4.dp.toPx(), position)
             }
             val tickOffset = axisHeight / 2 + chartHeight * .12f
             val ticks = listOf(Alignment.TopStart to tickOffset, Alignment.CenterStart to 0.dp, Alignment.BottomStart to -tickOffset)
@@ -447,12 +459,10 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
             }
         }
         if (first != last) {
-            val sameYear = first.year == last.year
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val gutter = minOf(desiredGutter, maxWidth * .38f)
-                Row(Modifier.fillMaxWidth().padding(start = gutter + 6.dp, end = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(if (sameYear) "${first.monthValue}/${first.dayOfMonth}" else first.toString(), color = muted, style = axisText)
-                    Text(if (sameYear) "${last.monthValue}/${last.dayOfMonth}" else last.toString(), color = muted, style = axisText)
+                Box(Modifier.fillMaxWidth().padding(start = gutter + 6.dp, end = 6.dp)) {
+                    TrendDates(first, last, dense = true)
                 }
             }
         }

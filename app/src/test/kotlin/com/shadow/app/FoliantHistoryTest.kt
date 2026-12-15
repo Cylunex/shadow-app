@@ -369,6 +369,20 @@ class FoliantHistoryTest {
         assertEquals(3, nearestInvestmentSample(days, 14.0))
     }
 
+    @Test fun denseChartStepsOverGapsWithoutAveragingValuations() {
+        val last = LocalDate.of(2026, 1, 10)
+        val points = (0..89).map { i ->
+            last.minusDays((89 - i).toLong()) to (100000 + i * 12 + (i * 31 % 43) * 6).toBigDecimal().takeUnless { i == 88 }
+        }
+        ui.setContent { BotTheme { DatedInvestmentChart(points, "市值", " 元") } }
+        ui.onNodeWithContentDescription("下一个数据点").assertIsNotEnabled()
+        ui.onNodeWithContentDescription("上一个数据点").performClick()
+        val chart = ui.onNode(hasContentDescription("市值趋势", substring = true))
+        chart.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+            "2026-01-08 · 市值 ${points[87].second!!.investmentText()} 元"))
+        capture("valuation-90")
+    }
+
     @Test fun snapshotTrendConnectsHolidayDatesAndMarksOnlyExplicitEmptyValues() {
         val dates = listOf("2026-09-30", "2026-10-08", "2026-10-09", "2026-10-12", "2026-10-13")
             .map(java.time.LocalDate::parse)

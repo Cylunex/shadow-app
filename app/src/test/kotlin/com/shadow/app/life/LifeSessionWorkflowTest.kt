@@ -38,6 +38,17 @@ class LifeSessionWorkflowTest {
         compose.onNodeWithText("08:00:00 · 9 km/h").assertIsDisplayed()
     }
 
+    @Test fun denseRecordingStepsThroughEachOriginalSample() {
+        val samples = JSONArray((0..179).map { i ->
+            JSONObject().put("at", java.time.Instant.ofEpochSecond(i.toLong()).toString()).put("heart_rate", 85 + i % 13)
+        })
+        val recording = workoutRecording(JSONObject().put("exercise_samples", samples))
+        compose.setContent { BotTheme { WorkoutRecordingChart(recording) } }
+        compose.onNodeWithContentDescription("上一个采样点").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("下一个采样点").performClick()
+        compose.onNodeWithText("00:00:01 · 86 次/分").assertIsDisplayed()
+    }
+
     @Test fun sleepChartKeepsStageDurationsAndDropsInvalidIntervals() {
         val row=JSONObject().put("time_zone","Asia/Shanghai").put("provider_sleep_score",78)
             .put("stage_intervals",JSONArray("""[{"start":"2024-02-29T14:00:00Z","end":"2024-02-29T14:20:00Z","stage":"deep"},
