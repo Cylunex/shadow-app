@@ -95,8 +95,8 @@ internal fun energyStatus(status: String): HealthStatus? = when (status) {
 /** Optional preferences must never delay the measurements or cross an account change. */
 @Composable internal fun rememberHealthSettings(owner: DeviceOwner, revision: Any?): HomeHealthSettings? {
     val app = LocalContext.current.applicationContext as? ShadowApp ?: return null
-    return key(owner, revision) {
-        produceState<HomeHealthSettings?>(null) {
+    return key(owner) {
+        produceState<HomeHealthSettings?>(null, revision) {
             value = try {
                 withContext(Dispatchers.IO) {
                     val session = app.sessions.active()?.takeIf { it.accountId == owner.id &&
@@ -106,7 +106,7 @@ internal fun energyStatus(status: String): HealthStatus? = when (status) {
             } catch (c: CancellationException) {
                 throw c
             } catch (_: Exception) {
-                null
+                value
             }
         }.value
     }

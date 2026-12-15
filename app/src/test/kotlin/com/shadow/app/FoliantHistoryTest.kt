@@ -334,13 +334,13 @@ class FoliantHistoryTest {
         ui.onNodeWithText("2026-12-01").performClick()
         list.performScrollToNode(hasText("+8.00%"))
         ui.onNodeWithText("+8.00%").assertIsDisplayed()
-        list.performScrollToNode(hasText("快照记录的市值变动（元）"))
+        list.performScrollToNode(hasText("扣除净买卖后变动（元）"))
         ui.onNodeWithText("2026-11-15 至 2026-12-01").performScrollTo().assertIsDisplayed()
         ui.onNodeWithContentDescription("返回估值历史").performClick()
         list.performScrollToNode(hasText("2026-09-05"))
         ui.onNodeWithText("2026-09-05").performClick()
         ui.onNodeWithText("单日估值").assertIsDisplayed()
-        ui.onNodeWithText("快照记录的市值变动（元）").assertDoesNotExist()
+        ui.onNodeWithText("扣除净买卖后变动（元）").assertDoesNotExist()
     }
     @Test fun consecutiveValuationsKeepExactPointSelectionAndHandleMissingCost() {
         val values = listOf(1320, 1410, 1360, 1395, 1450)

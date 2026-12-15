@@ -100,9 +100,10 @@ private fun Double.weightText(settings: HomeHealthSettings?) = toString().health
     }
     @Composable fun weight(modifier: Modifier) {
         val hidden = settings != null && "weight" in settings.hidden
-        val weight = state.weights.lastOrNull()?.takeIf { !hidden && state.weightError == null }?.kilograms
+        val weight = state.weights.lastOrNull()?.takeIf { settings != null && !hidden && state.weightError == null }?.kilograms
         val value = weight?.let { "${it.weightText(settings)} kg" }
         val status = when {
+            settings == null -> "体重显示设置暂未就绪"
             hidden -> "已隐藏体重"
             state.weightError != null -> "体重暂未读到"
             state.loading -> "正在读取体重"

@@ -10,7 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 import java.time.Instant
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val evidenceKinds=mapOf("meal" to ("餐食" to ("meals" to "meal")),"money_entry" to ("收支" to ("money" to "money_entry")),
@@ -38,7 +37,7 @@ internal fun reviewEvidenceTarget(r:JSONObject):DayRecordTarget?{
 
 private val stages=mapOf("deep" to "深睡","light" to "浅睡","rem" to "快速眼动","awake" to "清醒")
 internal fun sleepStageLabels(fact:JSONObject):List<Pair<String,String>>{
-    val zone=fact.reviewText("time_zone")?.let{runCatching{ZoneId.of(it)}.getOrNull()}?:return emptyList()
+    val zone=recordZone(fact.reviewText("time_zone"))
     val fmt=DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(zone)
     return fact.reviewRows("stage_intervals").mapNotNull { row->
         val name=stages[row.reviewText("stage")]?:return@mapNotNull null

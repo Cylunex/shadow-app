@@ -165,7 +165,12 @@ internal data class WorkArtifactTarget(val entry: String, val workId: String, va
     val detail = state.bot.workDetail?.takeIf { it.work.id == state.viewedWorkId }
     if (detail == null) {
         if (state.bot.busy) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { BusyMark(Mark.Assistant, 28.dp) }
-        else Text("暂时无法显示该事项，请刷新或返回。", Modifier.padding(24.dp))
+        else Column(Modifier.padding(24.dp)) {
+            Text("暂时无法显示该事项。")
+            if (state.viewedWorkId != null) {
+                OutlinedButton(onClick = vm::reloadWorkDetail, enabled = !state.connecting && !state.bot.needsLogin) { Text("重新读取事项") }
+            }
+        }
         return
     }
     val work = detail.work
@@ -178,7 +183,20 @@ internal data class WorkArtifactTarget(val entry: String, val workId: String, va
                 WorkStatusPill(if (work.paused) "已暂停" else workState(work.state))
                 Text(work.goal, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                 if (work.nextStep.isNotBlank()) Text(work.nextStep, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (work.waitingReason.isNotBlank()) EvidenceExcerpt("等待原因", work.waitingReason)
+                if (work.projectId.isNotBlank()) Text("所属项目 · ${work.projectId}")
+                if (work.planId.isNotBlank()) Text("关联计划 · ${work.planId}")
+                if (work.inputQuestion.isNotBlank()) EvidenceExcerpt("需要你补充", work.inputQuestion)
+                if (work.waitingReason.isNotBlank() && work.waitingReason != work.inputQuestion)
+                    EvidenceExcerpt("等待原因", work.waitingReason)
+                else if (work.waitKind == "external_event" && work.waitingReason.isBlank()) Text("等待外部事件")
+                if (work.stopReason in setOf("failed", "cancelled", "interrupted", "timeout")) {
+                    Text("上次执行" + when (work.stopReason) {
+                        "failed" -> "失败"
+                        "cancelled" -> "已取消"
+                        "timeout" -> "超时"
+                        else -> "中断"
+                    })
+                }
             }
         }
         if (work.result.isNotBlank()) item {
@@ -254,7 +272,15 @@ internal data class WorkArtifactTarget(val entry: String, val workId: String, va
         items(pending, key = { it.id }) { command ->
             ShadowCard(padding = 14.dp) {
                 Text(command.label + command.text.takeIf(String::isNotBlank)?.let { "：$it" }.orEmpty())
-                PendingCommandActions(command, state, vm, "重试原操作")
+                if (command.versionConflict) {
+                    Text("事项已更新，旧操作未执行。请核对最新内容。")
+                    if (command.action == "work.resume" && "work.resume" in detail.allowedActions) {
+                        TextButton(onClick = { vm.recoverWorkDraft(command) },
+                            enabled = draft.isBlank() && !state.bot.busy && !state.connecting) { Text("取回补充内容") }
+                        if (draft.isNotBlank()) Text("已有草稿，请先保留或清空草稿。")
+                    }
+                }
+                PendingCommandActions(command, state, vm, "按原编号重试")
             }
         }
         if ("work.resume" in detail.allowedActions) item {

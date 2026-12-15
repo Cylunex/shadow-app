@@ -53,6 +53,8 @@ import androidx.compose.ui.unit.dp
             item {
                 ShadowCard(Modifier.shadowExpansion(), padding = 16.dp) {
                     Text(kinds[detail.item.kind] ?: "记忆", style = MaterialTheme.typography.labelLarge, color = Mark.Assistant.ink)
+                    if (detail.item.overridden) Text("已被新偏好替代")
+                    if (detail.item.validTo.isNotBlank()) Text("有效期至 ${detail.item.validTo}")
                     SelectionContainer { Text(detail.item.text, style = MaterialTheme.typography.titleLarge) }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("correct" to "更正", "quiet" to "少提", "forget" to "遗忘").forEach { (value, label) ->
@@ -106,7 +108,11 @@ import androidx.compose.ui.unit.dp
                         onClickLabel = if (inspect) "查看来源与修改" else null) {
                         if (section == null) Text(kinds[memory.kind] ?: "记忆", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(Modifier.weight(1f)) { SearchMessageText(memory.text, browser.query, selectable = !inspect) }
+                            Column(Modifier.weight(1f)) {
+                                SearchMessageText(memory.text, browser.query, selectable = !inspect)
+                                if (memory.overridden) Text("已被新偏好替代", style = MaterialTheme.typography.labelSmall)
+                                if (memory.validTo.isNotBlank()) Text("有效期至 ${memory.validTo}", style = MaterialTheme.typography.labelSmall)
+                            }
                             if (inspect) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp),
                                 tint = MaterialTheme.colorScheme.outline)
                         }

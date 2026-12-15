@@ -56,8 +56,8 @@ internal data class CombinedAssetSummary(val total: BigDecimal?, val known: BigD
     }
 }
 
-internal data class AssetChange(val date: String, val amount: BigDecimal, val coverage: String) {
-    val label get() = "$date 盈亏 ${amount.signedInvestmentAmount()} 元$coverage"
+internal data class AssetChange(val date: String, val amount: BigDecimal, val coverage: String, val metric: String) {
+    val label get() = "$date $metric ${amount.signedInvestmentAmount()} 元$coverage"
 }
 
 internal fun JSONObject?.assetChange(): AssetChange? {
@@ -65,8 +65,9 @@ internal fun JSONObject?.assetChange(): AssetChange? {
     val day = shortDay(row.folioText("daily_pnl_on")) ?: return null
     val amount = row.folioNumber("daily_pnl") ?: return null
     val coverage = row.optInt("daily_pnl_count")
-    val count = row.optInt("position_count")
-    return AssetChange(day, amount, if (coverage in 1 until count) " · $coverage/$count 只" else "")
+    val count = row.optInt("daily_pnl_position_count", row.optInt("position_count"))
+    return AssetChange(day, amount, if (coverage in 1 until count) " · $coverage/$count 只" else "",
+        if (row.optString("kind") == "stocks") "现持仓较昨收变动" else "盈亏")
 }
 
 internal fun JSONObject?.combinedDailyPnl(): String? = assetChange()?.label
@@ -210,6 +211,7 @@ private fun combinedComponentNote(kind: String, row: JSONObject?): String {
     return listOfNotNull(
         "有估值 $known / $count 只",
         if (excluded > 0) "$excluded 只跨账本待核对" else null,
+        row.optInt("anomaly_count").takeIf { it > 0 }?.let { "已忽略 $it 只异常报价" },
         if (to != null) if (from != null && from != to) "$from 至 $to" else to else null,
         if (row.optInt("dated_count") < known) "部分估值日期未提供" else null,
     ).joinToString(" · ")

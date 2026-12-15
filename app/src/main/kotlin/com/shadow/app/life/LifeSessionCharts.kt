@@ -43,7 +43,7 @@ import java.text.NumberFormat
 import kotlin.math.*
 
 private fun isInstant(value:String) = runCatching { Instant.parse(value) }.isSuccess
-private fun JSONObject.recordingZone() = reviewText("time_zone")?.takeIf { runCatching { ZoneId.of(it) }.isSuccess } ?: "UTC"
+private fun JSONObject.recordingZone() = reviewText("time_zone")?.takeIf { runCatching { ZoneId.of(it) }.isSuccess }
 
 internal fun workoutRecording(fact:JSONObject):WorkoutRecording {
     val route = fact.reviewRows("route_points").mapNotNull { row ->
@@ -59,7 +59,7 @@ internal fun workoutRecording(fact:JSONObject):WorkoutRecording {
         val speed = row.optDouble("speed_mps").takeIf { it.isFinite() && it >= 0 }
         if (heart == null && speed == null) null else HealthRecordResultDtoWorkoutSessionFactExerciseSamplesEntry(time, heart, speed)
     }.sortedBy { Instant.parse(it.at) }
-    return WorkoutRecording(fact.recordingZone(), route, samples)
+    return WorkoutRecording(fact.recordingZone() ?: ZoneId.systemDefault().id, route, samples, fact.recordingZone() == null)
 }
 
 internal fun sleepRecording(fact:JSONObject):SleepRecording {
@@ -70,8 +70,8 @@ internal fun sleepRecording(fact:JSONObject):SleepRecording {
         val end = row.optString("end").takeIf(::isInstant) ?: return@mapNotNull null
         if (Instant.parse(end) <= Instant.parse(start)) null else HealthRecordResultDtoSleepSessionFactStageIntervalsEntry(start, end, stage)
     }.sortedBy { Instant.parse(it.start) }
-    return SleepRecording(fact.recordingZone(), fact.reviewText("started_at")?.takeIf(::isInstant),
-        fact.reviewText("ended_at")?.takeIf(::isInstant), fact.reviewText("provider_sleep_score")?.toLongOrNull(), stages)
+    return SleepRecording(fact.recordingZone() ?: ZoneId.systemDefault().id, fact.reviewText("started_at")?.takeIf(::isInstant),
+        fact.reviewText("ended_at")?.takeIf(::isInstant), fact.reviewText("provider_sleep_score")?.toLongOrNull(), stages, fact.recordingZone() == null)
 }
 
 @Composable private fun RecordingCard(content:@Composable ColumnScope.()->Unit) {
@@ -121,6 +121,7 @@ private fun fraction(value:Long,from:Long,to:Long)=if(to>from)((value-from).toDo
   val colors = labels.associateWith { sleepBandTone(it).ink }
   val selectedLabel = stageNames.getValue(selectedStage.stage.wireValue)
   RecordingCard{
+    if (record.localZoneFallback) DataCaption("记录时区缺失或无效，按设备时区 ${record.zone} 显示")
     Text(if (full) "整晚睡眠阶段" else "睡眠阶段详情",style=MaterialTheme.typography.titleLarge)
     record.score?.let{Text("设备睡眠评分  $it / 100",style=MaterialTheme.typography.labelLarge,color=ShadowTone.Purple.ink)}
     Text(sleepTimeRange(left, right, record.zone, full), style = MaterialTheme.typography.bodySmall)
@@ -133,6 +134,12 @@ private fun fraction(value:Long,from:Long,to:Long)=if(to>from)((value-from).toDo
         val time = left + ((right - left) * (x / width.coerceAtLeast(1)).coerceIn(0f, 1f)).toLong()
         val hit = window.firstOrNull { time >= times[it].first && (time < times[it].second || time == right && times[it].second == right) }
         if (hit != null) selected = hit
+        else {
+          val next = window.firstOrNull { times[it].first > time } ?: return
+          if (next > window.first && times[next].first - times[next - 1].second <= 60_000L) {
+            selected = if (time - times[next - 1].second <= times[next].first - time) next - 1 else next
+          }
+        }
       }
       Canvas(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 5.dp).semantics { contentDescription = "睡眠阶段时间图" }
         .pointerInput(times, left, right, window) {
@@ -240,9 +247,21 @@ private fun routePlot(record:WorkoutRecording):List<SessionPoint>{
     return Offset(canvasWidth / 2 + x.toFloat(), canvasHeight / 2 - y.toFloat())
   }
   fun select(offset: Offset, width: Float, height: Float, padding: Float) {
-    picked = window.first + points.indices.minBy { i ->
-      val point = plot(points[i], width, height, padding)
-      if (route) (point - offset).getDistanceSquared() else kotlin.math.abs(point.x - offset.x)
+    picked = window.first + if (route) {
+      points.indices.minBy { (plot(points[it], width, height, padding) - offset).getDistanceSquared() }
+    } else {
+      val fraction = ((offset.x - padding) / (width - 2 * padding).coerceAtLeast(1f)).coerceIn(0f, 1f)
+      val target = bounds[0] + (bounds[1] - bounds[0]) * fraction
+      val index = points.binarySearchBy(target) { it.x }
+      if (index >= 0) index else {
+        val next = -index - 1
+        when {
+          next == 0 -> 0
+          next == points.size -> points.lastIndex
+          target - points[next - 1].x <= points[next].x - target -> next - 1
+          else -> next
+        }
+      }
     }
   }
   val color=when (view) {
@@ -253,6 +272,7 @@ private fun routePlot(record:WorkoutRecording):List<SessionPoint>{
   val grid=MaterialTheme.colorScheme.outlineVariant
   val unit=if(view==WorkoutView.Heart)"次/分" else "km/h"
   RecordingCard{
+    if (record.localZoneFallback) DataCaption("记录时区缺失或无效，按设备时区 ${record.zone} 显示")
     Text("运动过程",style=MaterialTheme.typography.titleLarge)
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
       views.forEach{option->ShadowFilterChip(view==option,{choice=option.name},{Text(option.title)})}
@@ -261,7 +281,15 @@ private fun routePlot(record:WorkoutRecording):List<SessionPoint>{
     if (!route) TrendZoomControl(window, allPoints.size) { zoomed = !zoomed }
     Text(subtitle,style=MaterialTheme.typography.labelMedium,color=color)
     if (summary.isNotEmpty()) DataCaption("实线为分段均值，浅色为测量范围")
-    Canvas(Modifier.fillMaxWidth().height(170.dp).semantics { contentDescription = subtitle }
+    Row(Modifier.fillMaxWidth()) {
+      if (!route && bounds[3] != bounds[2]) {
+        Column(Modifier.height(170.dp).widthIn(max = 70.dp), verticalArrangement = Arrangement.SpaceBetween) {
+          for (tick in listOf(bounds[3], (bounds[2] + bounds[3]) / 2, bounds[2])) {
+            Text(chartNumber(tick), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+          }
+        }
+      }
+      Canvas(Modifier.weight(1f).height(170.dp).semantics { contentDescription = subtitle }
       .pointerInput(points, route, window) {
         detectTapGestures { select(it, size.width.toFloat(), size.height.toFloat(), 9.dp.toPx()) }
       }
@@ -305,12 +333,14 @@ private fun routePlot(record:WorkoutRecording):List<SessionPoint>{
       val pos=position(current)
       if(!route)drawLine(grid,Offset(pos.x,pad),Offset(pos.x,size.height-pad))
       drawCircle(color,5.dp.toPx(),pos)
+      }
     }
     val value=if(route)"轨迹点" else "${chartNumber(current.y)} $unit"
     if (!route) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-      for (point in listOf(points.first(), points.last()).distinctBy { it.at }) {
-        DataCaption(stamp(Instant.ofEpochMilli(point.at).toString(), record.zone))
-      }
+      val first = points.first().at
+      val last = points.last().at
+      val ticks = if (last - first >= 120_000L) listOf(first, first + (last - first) / 2, last) else listOf(first, last)
+      for (time in ticks.distinct()) DataCaption(stamp(Instant.ofEpochMilli(time).toString(), record.zone))
     }
     val time = stamp(Instant.ofEpochMilli(current.at).toString(), record.zone)
     SampleSelector(index, allPoints.size, { picked = it }, "$time · $value", "采样点", color,

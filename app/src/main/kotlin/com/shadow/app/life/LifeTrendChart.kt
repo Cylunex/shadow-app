@@ -117,7 +117,8 @@ private const val PAGE_SIZE = 14
             group.mean.toBigDecimal().round(java.math.MathContext(3)).stripTrailingZeros().toPlainString()
         else insightNumber(group.mean)
         val count = if (largeText) "" else " · ${group.indices.count()} 次"
-        "$period$count\n均值 $mean $valueUnit".trimEnd()
+        val spread = if (group.low == group.high) "" else "\n范围 ${number(group.low)}–${number(group.high)} $valueUnit"
+        "$period$count\n均值 $mean $valueUnit$spread".trimEnd()
     } else observed.getOrNull(active)?.takeIf { dense || focus >= 0 || statuses[active] != null }?.let { (day, value) ->
         val separator = if (dense && largeText) "\n" else " · "
         val label = "${day.monthValue}月${day.dayOfMonth}日$separator${number(value)} $valueUnit".trimEnd()
@@ -168,8 +169,7 @@ private const val PAGE_SIZE = 14
                 Modifier.fillMaxWidth().height(height).padding(horizontal = 5.dp, vertical = 8.dp).semantics {
                     contentDescription = description ?: "趋势图，${values.size} 个观测值"
                     if (reading != null) {
-                        val range = if (overview && group != null) "，最低 ${number(group.low)}，最高 ${number(group.high)}" else ""
-                        stateDescription = reading.replace('\n', ' ') + range
+                        stateDescription = reading.replace('\n', ' ')
                     }
                     customActions = buildList {
                         if (previous in ordered.indices) add(CustomAccessibilityAction("上一个数据点") { inspect(previous) })

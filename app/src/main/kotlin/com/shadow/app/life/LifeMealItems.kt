@@ -225,3 +225,27 @@ internal fun mealItemsCommand(mode: MealAction, draft: JSONObject): JournalComma
         MealAction.Photo -> JournalCommand("life.attach_meal_source", base().put("source", original()).put("role", "meal_photo"))
     }
 }
+
+
+internal fun quickMealTransferError(names: List<String>): String? {
+    if (names.size > 100) return "每餐最多 100 道菜，请调整第 101 道及之后的内容。"
+    val index = names.indexOfFirst { it.length > 200 }
+    return if (index >= 0) "第 ${index + 1} 道菜名称超过 200 字，请缩短。" else null
+}
+
+// Draft-only metadata is excluded by mealFoodInput's explicit field projection.
+internal fun updateMealDraftFood(row: JSONObject, key: String, value: Any) {
+    val linked = row.has("food_ref_id") || row.optString("provenance") == "reference_snapshot"
+    if (linked && key == "name" && !row.optBoolean("_renameOnly") && row.mealText("name") != value.toString().trim()) {
+        val manual = row.optJSONObject("_manual")
+        val fields = nutrientFields.keys + listOf("quantity", "unit", "estimate", "evidence_note",
+            "food_ref_id", "weight_basis", "provenance", "free_text", "grouping_origin")
+        fields.forEach { if (manual?.optBoolean(it) != true) row.remove(it) }
+    } else if (linked && key != "name" && !key.startsWith("_")) {
+        val manual = row.optJSONObject("_manual") ?: JSONObject()
+        manual.put(key, true)
+        if (key == "quantity" || key == "unit") manual.put("quantity", true).put("unit", true)
+        row.put("_manual", manual)
+    }
+    row.put(key, value)
+}

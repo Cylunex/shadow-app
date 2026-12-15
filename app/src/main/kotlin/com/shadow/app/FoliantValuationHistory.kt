@@ -65,7 +65,7 @@ private fun BigDecimal?.snapshotAmount() = this?.investmentAmount() ?: "—"
 
 private data class FoliantSnapshot(
     val day: LocalDate, val marketValue: BigDecimal?, val cost: BigDecimal?,
-    val pnlRatio: BigDecimal?, val count: BigDecimal?, val valueChange: BigDecimal?,
+    val pnlRatio: BigDecimal?, val count: BigDecimal?, val valueChange: BigDecimal?, val quality: String, val flagged: Boolean,
 ) {
     val percentValue get() = pnlRatio?.movePointRight(2)
     val percent get() = percentValue?.signedInvestmentAmount()?.let { "$it%" } ?: "—"
@@ -78,7 +78,13 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
         val row = records.getJSONObject(index)
         FoliantSnapshot(LocalDate.parse(row.getString("snap_date")), row.folioNumber("total_mv"),
             row.folioNumber("total_cost"), row.folioNumber("pnl_pct"),
-            row.folioNumber("n_stocks"), row.folioNumber("daily_mv_change"))
+            row.folioNumber("n_stocks"), row.folioNumber("daily_mv_change"),
+            listOfNotNull(
+                row.folioNumber("quote_count")?.let { "行情 $it 只" },
+                row.folioNumber("fallback_count")?.let { "回退 $it 只" },
+                row.folioNumber("anomaly_count")?.let { "异常 $it 只" },
+            ).joinToString(" · ").ifEmpty { "报价覆盖未提供" },
+            row.optInt("anomaly_count") > 0 || row.optInt("fallback_count") > 0)
     }.associateBy { it.day }.values.sortedBy { it.day }
 }
 
@@ -113,6 +119,12 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                     else {
                         val point = history[index]
                         item { SnapshotHeader(point) }
+                        item { DataCaption(point.quality) }
+                        if (index > 0 && point.marketValue != null) {
+                            history[index - 1].marketValue?.let { previous ->
+                                item { InvestmentFact("市值差额（元）", (point.marketValue - previous).signedInvestmentAmount()) }
+                            }
+                        }
                         item {
                             ShadowCard(padding = 12.dp) {
                                 FolioMetrics("持仓成本（元）" to point.cost.snapshotAmount(), "持仓盈亏率" to point.percent,
@@ -122,7 +134,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                         if (index > 0 && point.valueChange != null) item {
                             ShadowCard(padding = 14.dp) {
                                 val change = point.valueChange
-                                InvestmentFact("快照记录的市值变动（元）",
+                                InvestmentFact("扣除净买卖后变动（元）",
                                     change.signedInvestmentAmount(), investmentChangeColor(change))
                                 Text("${history[index - 1].day} 至 ${point.day}", style = MaterialTheme.typography.bodySmall)
                             }
@@ -177,7 +189,9 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                             } }
                         }
                         val returns = series == "持仓盈亏率"
-                        DatedInvestmentChart(points, series, if (returns) "%" else " 元", showZero = returns, openDay = { selected = it.toString() }) {
+                        val flagged = remember(visible) { visible.filter { it.flagged }.mapTo(mutableSetOf()) { it.day } }
+                        if (flagged.isNotEmpty()) DataCaption("橙圈标记含回退或异常报价的快照，共 ${flagged.size} 天")
+                        DatedInvestmentChart(points, series, if (returns) "%" else " 元", showZero = returns, flagged = flagged, openDay = { selected = it.toString() }) {
                             if (returns) it.signedInvestmentAmount() else it.snapshotAmount()
                         }
                     }
@@ -195,7 +209,8 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                                     color = investmentChangeColor(point.percentValue))
                                 val details = listOfNotNull(
                                     point.count?.let { "${it.investmentText()} 只股票" },
-                                    point.valueChange?.let { "市值变动 ${it.signedInvestmentAmount()} 元" },
+                                    point.quality,
+                                    point.valueChange?.let { "扣除净买卖后变动 ${it.signedInvestmentAmount()} 元" },
                                 )
                                 if (details.isNotEmpty()) DataCaption(details.joinToString(" · "))
                             }
@@ -229,7 +244,7 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
 }
 
 @Composable internal fun DatedInvestmentChart(points: List<Pair<LocalDate, BigDecimal?>>, label: String, unit: String,
-    showZero: Boolean = false, openDay: ((LocalDate) -> Unit)? = null, format: (BigDecimal) -> String = { it.investmentText() }) {
+    showZero: Boolean = false, flagged: Set<LocalDate> = emptySet(), openDay: ((LocalDate) -> Unit)? = null, format: (BigDecimal) -> String = { it.investmentText() }) {
     val valid = remember(points) { points.indices.filter { points[it].second != null } }
     if (valid.isEmpty()) {
         DataCaption("所选区间暂无${label}记录")
@@ -281,6 +296,7 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
         hasBlankEdges -> "该指标无数值的首尾记录留白"
         else -> null
     }
+    val warning = com.shadow.app.ShadowTone.Gold.ink
     val color = Mark.Investment.accent
     val grid = MaterialTheme.colorScheme.outlineVariant
     val surface = MaterialTheme.colorScheme.surface
@@ -437,6 +453,9 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
                     val position = requireNotNull(positions[index])
                     val left = observed.getOrNull(i - 1)?.let { position.x - requireNotNull(positions[it]).x } ?: size.width
                     val right = observed.getOrNull(i + 1)?.let { requireNotNull(positions[it]).x - position.x } ?: size.width
+                    if (visible[index].first in flagged) {
+                        drawCircle(warning, 7.dp.toPx(), position, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
+                    }
                     if (minOf(left, right) >= 9.dp.toPx()) {
                         drawCircle(requireNotNull(pointColors[index]), 2.8.dp.toPx(), position)
                     }

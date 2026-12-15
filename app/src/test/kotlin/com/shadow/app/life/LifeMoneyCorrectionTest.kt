@@ -30,6 +30,16 @@ import kotlin.concurrent.thread
 @Config(sdk = [34], application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto","com.shadow.life"],
     shadows = [TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
 class LifeMoneyCorrectionTest {
+    @Test fun yuanCorrectionsPadIntegersAndPreserveUnchangedHistoricalPrecision() {
+        val record = MoneyCorrectionRecord.read(fixture().also {
+            it.getJSONObject("money_entry").put("currency","CNY")
+        }, eid)
+        val draft = record.fields + mapOf("reason" to "核对", "note" to "改备注")
+        assertEquals("12.3405", record.correct(draft).input.getString("amount"))
+        assertEquals("100.00", record.correct(draft + ("amount" to "100")).input.getString("amount"))
+        assertTrue(runCatching { record.correct(draft + ("amount" to "100.001")) }.isFailure)
+    }
+
     @get:Rule val compose = createEmptyComposeRule()
     private val app get() = RuntimeEnvironment.getApplication() as ShadowApp
     private val rid = "record_corrected"

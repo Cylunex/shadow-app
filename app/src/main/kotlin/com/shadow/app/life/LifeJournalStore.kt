@@ -299,18 +299,37 @@ internal fun journalSubmission(id: String, capability: String, state: String, cr
         "committed" -> "已保存到 Life"
         "pending" -> "已保存在本机，等待同步"
         "uploading", "unknown" -> "等待服务确认"
-        else -> when (reason) {
+        else -> when (reason.substringBefore(':')) {
             "permission" -> "当前账号无写入权限"
             "conflict" -> "记录与服务端状态冲突"
             "key_unavailable" -> "本机密钥暂不可用"
             "unverified", "service_unavailable" -> "服务端结果尚未确认，可按原记录重试"
-            "validation" -> "服务拒绝了记录内容，可修改后提交"
+            "validation" -> journalValidationMessage(reason)
             "too_large" -> "服务拒绝了过大的记录，可缩短后提交"
             else -> "同步未完成，可重试"
         }
     }
     val at = Instant.ofEpochMilli(created).atZone(ZoneId.systemDefault()).format(submissionTime)
-    return JournalSubmission(id, status, "$at · $kind · $detail", state == "blocked" && reason in setOf("validation", "too_large"),
+    return JournalSubmission(id, status, "$at · $kind · $detail", state == "blocked" && reason.substringBefore(':') in setOf("validation", "too_large"),
         conflict = state == "blocked" && reason == "conflict",
         capability = capability)
+}
+
+
+private fun journalValidationMessage(reason: String): String {
+    val parts = reason.split(':')
+    val field = when (parts.getOrNull(1)) {
+        "currency" -> "币种，已有售后或退款时需保留原币种"
+        "amount", "line_amount", "source_scale" -> "金额及小数位数"
+        "occurred_at", "occurred_on", "time_zone" -> "日期、时间和时区"
+        "payment" -> "实付金额、币种及付款日期"
+        "value" -> "测量值"
+        "quantity", "unit", "amount_g" -> "份量、净重和单位"
+        "energy_kcal" -> "能量"
+        "name", "raw_name" -> "名称"
+        "note" -> "备注长度"
+        else -> return "服务拒绝了记录内容，可修改后提交"
+    }
+    val row = parts.getOrNull(2)?.toIntOrNull()?.takeIf { it in 0..999 }?.let { "第 ${it + 1} 项的" }.orEmpty()
+    return "请检查$row$field"
 }

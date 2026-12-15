@@ -307,10 +307,11 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
 }
 
 internal fun homeScaleCard(devices: com.shadow.life.DeviceSyncStatus, subject: String, settings: HomeHealthSettings? = null): HomeCard {
-    if (settings != null && "weight" in settings.hidden) return HomeCard("已在健康设置中隐藏体重。")
+    if (settings == null) return HomeCard("体重显示设置暂未就绪。")
+    if ("weight" in settings.hidden) return HomeCard("已在健康设置中隐藏体重。")
     val raw = devices.scaleLastWeight?.takeIf { devices.scaleMeasurementSubject == subject }
     val weight = raw?.healthNumberText("weight", settings, "kg")
-    val status = settings?.status("weight", raw?.toDoubleOrNull(), "kg")
+    val status = settings.status("weight", raw?.toDoubleOrNull(), "kg")
     return if (weight == null) HomeCard("还没有此账号在本机接收的读数。")
     else HomeCard(listOfNotNull("本机最近一次读数 $weight kg", status?.label).joinToString(" · "),
         metrics = listOf(listOfNotNull("本机最近体重",status?.label).joinToString(" · ") to "$weight kg"), healthStatuses = listOf(status))

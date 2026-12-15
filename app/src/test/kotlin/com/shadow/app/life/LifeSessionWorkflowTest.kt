@@ -42,7 +42,10 @@ class LifeSessionWorkflowTest {
         val samples = JSONArray((0..179).map { i ->
             JSONObject().put("at", java.time.Instant.ofEpochSecond(i.toLong()).toString()).put("heart_rate", 85 + i % 13)
         })
-        val recording = workoutRecording(JSONObject().put("exercise_samples", samples))
+        val source = JSONObject().put("exercise_samples", samples)
+        val fallback = workoutRecording(source)
+        check(fallback.localZoneFallback && fallback.zone == java.time.ZoneId.systemDefault().id)
+        val recording = workoutRecording(source.put("time_zone", "UTC"))
         compose.setContent { BotTheme { WorkoutRecordingChart(recording) } }
         compose.onNodeWithContentDescription("上一个采样点").assertIsNotEnabled()
         compose.onNodeWithContentDescription("下一个采样点").performClick()

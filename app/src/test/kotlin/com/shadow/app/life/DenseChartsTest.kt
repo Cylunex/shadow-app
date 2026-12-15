@@ -55,7 +55,7 @@ class DenseChartsTest {
                 .put("start", start.plusSeconds(200L * i).toString())
                 .put("end", start.plusSeconds(200L * (i + 1)).toString())
         })
-        val record = sleepRecording(JSONObject().put("stage_intervals", stages))
+        val record = sleepRecording(JSONObject().put("time_zone", "UTC").put("stage_intervals", stages))
         render(1.3f) { SleepRecordingChart(record) }
         ui.captureUiPage("sleep")
         ui.onNodeWithText("放大时段").performClick()
@@ -74,7 +74,7 @@ class DenseChartsTest {
                 .put("speed_mps", 2.5)
                 .put("heart_rate", 115 + 14 * kotlin.math.sin(i * .024) + i * 17 % 13)
         })
-        val record = workoutRecording(JSONObject().put("exercise_samples", samples))
+        val record = workoutRecording(JSONObject().put("time_zone", "UTC").put("exercise_samples", samples))
         render { WorkoutRecordingChart(record) }
         ui.captureUiPage("workout")
         val caption = ui.onNodeWithText("实线为分段均值", substring = true)

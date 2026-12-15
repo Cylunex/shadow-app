@@ -30,6 +30,7 @@ internal fun measurementCorrection(target: DayRecordTarget, record: JSONObject):
     val defaults = mapOf("metric" to fact.getString("metric"), "primary" to fact.getString("value"), "secondary" to fact.getString("unit"),
         "option" to fact.mealText("label").orEmpty(), "date" to fact.getString("occurred_on"),
         "note" to fact.mealText("note").orEmpty(), "reason" to "", "revision" to revision.toString(),
+        "canChangeDate" to fact.isNull("occurred_at").toString(),
         "canVoid" to fact.optBoolean("can_void").toString())
     return RecoveredForm("更正手动测量", labels, defaults, target) { values ->
         val day = LocalDate.parse(values.getValue("date"))
@@ -118,6 +119,8 @@ internal class CorrectionPanel(val dirty: Boolean, val busy: Boolean, val conten
     var collapsed by rememberSaveable { mutableStateOf(false) }
     var voiding by rememberSaveable { mutableStateOf(false) }
     var primary by rememberSaveable { mutableStateOf("") }
+    var date by rememberSaveable { mutableStateOf("") }
+    var option by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
     var reason by rememberSaveable { mutableStateOf("") }
     var id by rememberSaveable { mutableStateOf(journalCommandId(UUID.randomUUID().toString())) }
@@ -133,7 +136,9 @@ internal class CorrectionPanel(val dirty: Boolean, val busy: Boolean, val conten
     val visit = originalMetric == null
     val primaryEdited = editing && primaryChanged(visit, primary, original?.get("primary").orEmpty())
     val noteEdited = editing && note.trim() != original?.get("note").orEmpty().trim()
-    val dirty = editing && receipt == null && (primaryEdited || noteEdited || reason.isNotBlank())
+    val dateEdited = editing && original?.get("canChangeDate") == "true" && date != original?.get("date")
+    val labelEdited = editing && originalMetric == "custom" && option.trim() != original?.get("option")
+    val dirty = editing && receipt == null && (dateEdited || labelEdited || primaryEdited || noteEdited || reason.isNotBlank())
     if (owner == null) return CorrectionPanel(false, false) {}
     if (editing) LaunchedEffect(owner, id) {
         try {
@@ -189,6 +194,8 @@ internal class CorrectionPanel(val dirty: Boolean, val busy: Boolean, val conten
     val measureChanged = originalUnit != base["secondary"] || originalMetric != base["metric"]
     fun bind(keepChanges: Boolean) {
         original = HashMap(base)
+        if (!keepChanges || !dateEdited || base["canChangeDate"] != "true") date = base["date"].orEmpty()
+        if (!keepChanges || !labelEdited || measureChanged) option = base["option"].orEmpty()
         if (!keepChanges || !primaryEdited) primary = base.getValue("primary")
         else if (measureChanged) primary = ""
         if (!keepChanges || !noteEdited) note = base["note"].orEmpty()
@@ -269,7 +276,9 @@ internal class CorrectionPanel(val dirty: Boolean, val busy: Boolean, val conten
             } else {
                 val enabled = checked && !busy && !loading && !changed
                 val validChange = if (voiding) base["canVoid"] == "true" else
-                    correctionChanged(visit, primary, note, base)
+                    (base["metric"] != "custom" || option.isNotBlank()) &&
+                        (correctionChanged(visit, primary, note, base) ||
+                            (dateEdited || labelEdited) && primaryError(visit, primary, base) == null)
                 if (voiding) {
                     Text("作废后这条${title}记录将不再计入列表和统计，历史版本会保留。")
                 } else {
@@ -282,6 +291,13 @@ internal class CorrectionPanel(val dirty: Boolean, val busy: Boolean, val conten
                         isError = invalid != null,
                         supportingText = invalid?.let { message -> { Text(message) } },
                         keyboardOptions = KeyboardOptions(keyboardType = if (visit) KeyboardType.Text else KeyboardType.Decimal), singleLine = true)
+                    if (!visit && base["canChangeDate"] == "true") {
+                        JournalDateSelector(LocalDate.parse(date), { if (enabled) date = it.toString() }, step = false)
+                    }
+                    if (base["metric"] == "custom") {
+                        OutlinedTextField(option, { if (it.length <= 100) option = it }, modifier = Modifier.fillMaxWidth(),
+                            label = { Text("自定义标签") }, enabled = enabled, singleLine = true)
+                    }
                     OutlinedTextField(note, { if (it.length <= 2000) note = it }, modifier = Modifier.fillMaxWidth(), label = { Text("备注") }, enabled = enabled)
                 }
                 OutlinedTextField(reason, { if (it.length <= 500) reason = it }, modifier = Modifier.fillMaxWidth(),
@@ -296,7 +312,7 @@ internal class CorrectionPanel(val dirty: Boolean, val busy: Boolean, val conten
                     Button(onClick = {
                         submit {
                             val command = if (voiding) form.voidCommand(reason)
-                                else form.command(base + mapOf("primary" to primary, "note" to note, "reason" to reason))
+                                else form.command(base + mapOf("date" to date, "option" to option, "primary" to primary, "note" to note, "reason" to reason))
                             store.enqueue(owner, id, command)
                         }
                     }, enabled = enabled && reason.isNotBlank() && validChange,

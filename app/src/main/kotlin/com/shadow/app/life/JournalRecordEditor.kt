@@ -25,7 +25,7 @@ import java.util.UUID
     state: LifeJournalState,
     onDate: (LocalDate) -> Unit,
     onSaveMeal: (String, List<String>, String, String) -> Unit,
-    onSaveWeight: (String, String) -> Unit,
+    onSaveWeight: (String, String, String) -> Unit,
     onRetry: (String) -> Unit,
     draftChanged: (Boolean) -> Unit,
     onTemplate: (() -> Unit)? = null,
@@ -36,6 +36,7 @@ import java.util.UUID
     val initialDate = rememberSaveable { state.date.toString() }
     var mealType by rememberSaveable { mutableStateOf(initialMealType) }
     var foodText by rememberSaveable { mutableStateOf("") }
+    var showNote by rememberSaveable { mutableStateOf(false) }
     var note by rememberSaveable { mutableStateOf("") }
     var kg by rememberSaveable { mutableStateOf("") }
     var inputError by remember { mutableStateOf<String?>(null) }
@@ -86,6 +87,11 @@ import java.util.UUID
             }
             if (state.accountId != null && state.subjectId != null && state.sessionGeneration != null) item {
                 OutlinedButton(enabled = editable, onClick = {
+                    val invalid = quickMealTransferError(foods)
+                    if (invalid != null) {
+                        inputError = invalid
+                        return@OutlinedButton
+                    }
                     val request = LifeMealItemsActivity.intent(context, state.accountId, state.subjectId, state.sessionGeneration, state.date)
                         .putExtra("initialType", mealType).putExtra("initialNote", note.trim()).putStringArrayListExtra("names", ArrayList(foods))
                         .putExtra("command", commandId)
@@ -93,10 +99,10 @@ import java.util.UUID
                         .putStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES, host?.intent?.getStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES))
                         .putExtra(LifeWorkspaceActivity.RECORD_CARDS, host?.intent?.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false) == true)
                     advanced.launch(request)
-                }) { Text("逐项填写份量、营养与付款") }
+                }) { Text("逐项记餐 · 份量、营养、照片和付款") }
             }
             item {
-                Text("餐别", style = MaterialTheme.typography.labelLarge)
+                Text("快速记餐 · 餐别", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     mealLabels.forEach { (value, label) ->
                         ShadowFilterChip(selected = mealType == value, onClick = { edit(); mealType = value },
@@ -112,13 +118,6 @@ import java.util.UUID
                     modifier = Modifier.fillMaxWidth(), minLines = 2, enabled = editable,
                     label = { Text("食物") }, supportingText = { Text("每行填写一种食物") })
             }
-            item {
-                ShadowTextField(value = note, onValueChange = {
-                    if (it.length <= 2000) { edit(); note = it } else inputError = "备注最多 2000 字。"
-                },
-                    modifier = Modifier.fillMaxWidth(), minLines = 1, enabled = editable,
-                    label = { Text("备注（选填）") })
-            }
         } else item {
             ShadowTextField(value = kg, onValueChange = {
                 if (it.length <= 25) { edit(); kg = normalizeLifeAmountInput(it) } else inputError = "公斤数最多 18 位整数和 6 位小数。"
@@ -126,6 +125,17 @@ import java.util.UUID
                 modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = editable,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 label = { Text("体重（kg）") })
+        }
+        if (form == JournalForm.Weight && !showNote && note.isBlank()) item {
+            TextButton(onClick = { showNote = true }) { Text("添加备注") }
+        } else {
+            item {
+                ShadowTextField(value = note, onValueChange = {
+                    if (it.length <= 2000) { edit(); note = it } else inputError = "备注最多 2000 字。"
+                },
+                    modifier = Modifier.fillMaxWidth(), minLines = 1, enabled = editable,
+                    label = { Text("备注（选填）") })
+            }
         }
         if (ownReceipt?.status == JournalStatus.FAILED) item {
             Text(ownReceipt.message, color = MaterialTheme.colorScheme.error)
@@ -137,7 +147,7 @@ import java.util.UUID
             Button(onClick = {
                 attempted = true
                 if (form == JournalForm.Meal) onSaveMeal(mealType, foods, note.trim(), draftId)
-                else onSaveWeight(kg.trim(), draftId)
+                else onSaveWeight(kg.trim(), draftId, note.trim())
             }, enabled = hasInput && !state.saving && ownReceipt == null, modifier = Modifier.fillMaxWidth()) {
                 Text(if (state.saving) "正在保存…" else "保存记录")
             }

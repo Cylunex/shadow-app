@@ -178,6 +178,7 @@ class LifeRecordVoidActivity:ComponentActivity(){
     override fun onResume(){super.onResume();model.load()}
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);enableEdgeToEdge();window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent{BotTheme{
+          androidx.compose.runtime.LaunchedEffect(model.result) { if (model.result) setResult(RESULT_OK) }
           WatchLifeBrowseOwner(application as ShadowApp, model::ownerChanged)
           Surface(Modifier.fillMaxSize()){Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             TextButton(onClick=::finish){Text("返回原记录")}

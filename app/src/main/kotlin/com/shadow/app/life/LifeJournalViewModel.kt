@@ -139,8 +139,8 @@ internal class LifeJournalViewModel internal constructor(
     fun saveMeal(mealType: String, foods: List<String>, note: String = "", draftId: String) =
         save(draftId) { JournalCommand.meal(mutable.value.date, ZoneId.systemDefault(), mealType, foods, note) }
 
-    fun saveWeight(kilograms: String, draftId: String) =
-        save(draftId) { JournalCommand.weight(mutable.value.date, ZoneId.systemDefault(), kilograms) }
+    fun saveWeight(kilograms: String, draftId: String, note: String = "") =
+        save(draftId) { JournalCommand.weight(mutable.value.date, ZoneId.systemDefault(), kilograms, note) }
 
     suspend fun previewMealPhoto(mealId: String, imageId: String, maxEdge: Int): Bitmap {
         val owner = checkNotNull(session)

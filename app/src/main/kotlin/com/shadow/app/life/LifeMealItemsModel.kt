@@ -209,10 +209,7 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         val copy = JSONObject(draft.toString())
         val foods=copy.getJSONArray("foods")
         val row=foods.getJSONObject(index)
-        if (key == "name" && mode != MealAction.EditFood && row.optString("name").trim() != value.toString().trim()) {
-            row.remove("food_ref_id")
-        }
-        row.put(key, value)
+        updateMealDraftFood(row, key, value)
         persistDraft(copy)
     }
     fun addFood() {

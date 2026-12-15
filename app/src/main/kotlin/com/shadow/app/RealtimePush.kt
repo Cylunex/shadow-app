@@ -90,6 +90,9 @@ internal object RealtimePush {
     }
     fun wake(context: Context, message: PushMessage, instance: String) {
         if (!accepts(state(context), SecureStateStore(context).read().session?.id, instance) || !message.decrypted || !message.content.contentEquals("wake".toByteArray())) return
+        enqueueCheck(context)
+    }
+    fun enqueueCheck(context: Context) {
         WorkManager.getInstance(context).enqueueUniqueWork("bot-push-wake", ExistingWorkPolicy.APPEND_OR_REPLACE,
             OneTimeWorkRequestBuilder<BotNotificationWorker>().setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).build())

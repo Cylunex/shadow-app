@@ -7,6 +7,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HttpProductApiTest {
+    @Test fun uncertainSendAcceptsOnlyAnExactPositiveReceipt() = runBlocking {
+        MockWebServer().use { server ->
+            val api = HttpProductApi.fixture(server.url("/"))
+            val command = PendingCommand("request_123", "losna", "测试", 1)
+            for (entry in listOf("other", "losna")) {
+                server.enqueue(MockResponse().setResponseCode(502))
+                server.enqueue(MockResponse().setHeader("Content-Type","application/json").setBody(
+                    """{"entryId":"$entry","requestId":"request_123","accepted":true,"sourceId":"original"}"""))
+                val result = runCatching { api.send(command, "gen") }
+                if (entry == "other") assertTrue(result.isFailure) else assertEquals("original", result.getOrThrow())
+                assertEquals("POST", server.takeRequest().method)
+                assertTrue(server.takeRequest().path!!.endsWith("receipt?entryId=losna&requestId=request_123"))
+            }
+        }
+    }
+
     @Test fun snapshotCountsOnlyThisContactsPendingBrowserSessionsAndReadsReplyArtifacts() = runBlocking {
         MockWebServer().use { server ->
             val api = HttpProductApi.fixture(server.url("/"))

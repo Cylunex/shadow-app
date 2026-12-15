@@ -24,6 +24,15 @@ import java.time.ZoneId
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class OverviewCardsTest {
+    @Test fun spendingPrefersYuanAndPreservesOtherCurrencies() {
+        val card = HomeCard("", metrics = listOf("净支出" to "0 AUD", "净支出" to "500 CNY"))
+        val spending = lifeReading(Spending, card)
+        assertEquals("500", spending.value)
+        assertEquals("CNY", spending.unit)
+        assertEquals("0 AUD", spending.note)
+        assertEquals("AUD", lifeReading(Spending, card.copy(metrics = card.metrics.take(1))).unit)
+    }
+
     @Test fun assistantRequiresALiveConnectionWithoutSyncErrors() {
         val bot = BotState(connected = true)
         assertTrue(ScreenState(bot).assistantOnline)

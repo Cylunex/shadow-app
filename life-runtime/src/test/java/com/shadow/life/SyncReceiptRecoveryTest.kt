@@ -14,6 +14,14 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
 class SyncReceiptRecoveryTest {
+  @Test fun `journal validation retains only known fields and bounded indices`() {
+    val body = """{"fields":["input.items.3.quantity"],"message":"private values"}"""
+    assertEquals("validation:quantity:3", journalHttpIssue(422, "validation", body))
+    assertEquals("validation:quantity", journalHttpIssue(422, "validation", body.replace(".3.", ".1000.")))
+    assertEquals("validation", journalHttpIssue(422, "validation", body.replace("quantity", "arbitrary")))
+    assertEquals("conflict", journalHttpIssue(409, "conflict", body))
+  }
+
   private val command = PendingCommand("cmd_samsung_fixture", "account", "subject", "health.ingest_raw", "encrypted", encryptionVersion = 1)
   private val receipt = """
     {"protocol":"shadow.execution-result","status":"committed","command_id":"cmd_samsung_fixture","capability":"health.ingest_raw","execution_id":"exec_fixture"}

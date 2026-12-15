@@ -19,6 +19,15 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class AssistantNotificationIsolationTest {
+    @Test fun attentionChangesWakeOnlyOnceAndAreIndependentOfMessageReadMarks() {
+        val item = InboxItem("one", "", 0, 0, "reply", "assistant", 12, 14)
+        assertEquals("attention", notificationKind(item, "reply", 12, "reply", 20, 13))
+        assertNull(notificationKind(item, "reply", 12, "reply", 20, 14))
+        val old = changedNotificationEntries(null, listOf(item))
+        assertNull(changedNotificationEntries(old, listOf(item)))
+        check(changedNotificationEntries(old, listOf(item.copy(attentionSequence = 15))) != null)
+    }
+
     private val context get() = RuntimeEnvironment.getApplication()
     private val manager get() = context.getSystemService(NotificationManager::class.java)
     private val lifeChannel = "shadow_life_reminders"

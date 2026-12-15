@@ -42,7 +42,7 @@ class LifeWorkspaceScreenTest {
         onLogout: () -> Unit = {},
         onRefresh: () -> Unit = {},
         onSaveMeal: (String, List<String>, String, String) -> Unit = { _, _, _, _ -> },
-        onSaveWeight: (String, String) -> Unit = { _, _ -> },
+        onSaveWeight: (String, String, String) -> Unit = { _, _, _ -> },
         onRetry: (String) -> Unit = {},
         onDiscuss: ((ResourceRef, String) -> Unit)? = null,
         onQuick: ((LifeQuickAction) -> Unit)? = null,
@@ -61,6 +61,32 @@ class LifeWorkspaceScreenTest {
                 initialAccountId = targetOwner, onQuick = onQuick, onOpenHome = onOpenHome, onFeatures = onFeatures,
                 datedWeightTrend = datedTrend, photoPreview = photoPreview,
                 onWeightDays = { state.value = state.value.copy(weightDays = it) })
+        }
+    }
+
+    @Test fun followTodayWaitsForDraftAndForegroundAndRespectsExplicitDates() {
+        val today = mutableStateOf(day)
+        val editing = mutableStateOf(false)
+        val visible = mutableStateOf(true)
+        val current = mutableStateOf(signedIn())
+        val dated = mutableStateOf(signedIn())
+        lateinit var choose: (LocalDate) -> Unit
+        compose.setContent {
+            choose = rememberJournalDateSelection(current.value, today.value, visible.value, false, editing.value) {
+                current.value = current.value.copy(date = it)
+            }
+            rememberJournalDateSelection(dated.value, today.value, visible.value, true, false) {
+                dated.value = dated.value.copy(date = it)
+            }
+        }
+        compose.runOnIdle { visible.value = false; today.value = day.plusDays(1) }
+        compose.runOnIdle { assertEquals(day, current.value.date); editing.value = true; visible.value = true }
+        compose.runOnIdle { assertEquals(day, current.value.date); editing.value = false }
+        compose.runOnIdle { assertEquals(day.plusDays(1), current.value.date); choose(day.minusDays(1)) }
+        compose.runOnIdle { today.value = day.plusDays(2) }
+        compose.runOnIdle {
+            assertEquals(day.minusDays(1), current.value.date)
+            assertEquals(day, dated.value.date)
         }
     }
 
@@ -261,7 +287,7 @@ class LifeWorkspaceScreenTest {
     @Test fun rejectedWeightCanBeCorrectedWithoutReusingTheRejectedCommand() {
         val state = mutableStateOf(signedIn())
         val ids = mutableListOf<String>()
-        compose.setContent { Screen(state, LifeWorkspacePage.QuickRecord, onSaveWeight = { _, id ->
+        compose.setContent { Screen(state, LifeWorkspacePage.QuickRecord, onSaveWeight = { _, id, _ ->
             ids += id
             state.value = state.value.copy(submissions = listOf(JournalSubmission(journalCommandId(id),
                 JournalStatus.FAILED, "来源拒绝了这次写入", canCorrect = true)))
@@ -281,7 +307,7 @@ class LifeWorkspaceScreenTest {
         val state = mutableStateOf(signedIn())
         val ids = mutableListOf<String>()
         var retry: String? = null
-        compose.setContent { Screen(state, LifeWorkspacePage.QuickRecord, onSaveWeight = { _, draft ->
+        compose.setContent { Screen(state, LifeWorkspacePage.QuickRecord, onSaveWeight = { _, draft, _ ->
             val id = journalCommandId(draft)
             ids += id
             state.value = state.value.copy(submissions = listOf(journalSubmission(id, "health.record_measurement", "failed", 0, "unverified")))

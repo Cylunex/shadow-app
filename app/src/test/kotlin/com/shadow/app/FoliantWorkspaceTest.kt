@@ -354,7 +354,7 @@ class FoliantWorkspaceTest {
         ui.setContent { BotTheme { HoldingPages("stocks", "", data, {}, {}, {}) } }
         ui.onNodeWithText("组合市值（元）").assertIsDisplayed()
         ui.onNodeWithText("74.36").assertIsDisplayed()
-        ui.onNodeWithText("报价日盈亏（元）").assertIsDisplayed()
+        ui.onNodeWithText("现持仓较昨收变动（元）").assertIsDisplayed()
         ui.onNodeWithText("+1.36").assertIsDisplayed()
         ui.onNodeWithText("15:00", substring = true).assertIsDisplayed()
         scroll("证券乙")
@@ -417,7 +417,7 @@ class FoliantWorkspaceTest {
         }
         ui.setContent { BotTheme { HoldingPages("stocks", "", data, {}, {}, {}) } }
         ui.onNodeWithText("组合快照市值（元）").assertIsDisplayed()
-        ui.onNodeWithText("报价日盈亏（元）").assertDoesNotExist()
+        ui.onNodeWithText("现持仓较昨收变动（元）").assertDoesNotExist()
         ui.onNode(hasText("证券乙") and hasText("快照价 6.00", substring = true)).assertIsDisplayed()
     }
 
@@ -492,7 +492,7 @@ class FoliantWorkspaceTest {
         assertEquals("已估值持仓市值", partial.marketLabel)
         assertTrue("已估值 2/3 只" in partial.marketNotes)
         assertEquals(12.toBigDecimal(), partial.dailyPnl)
-        assertEquals("已报价日盈亏", partial.dailyLabel)
+        assertEquals("已报价持仓较昨收变动", partial.dailyLabel)
         data.getJSONArray("holdings").getJSONObject(2).put("mv", 50).put("valuation_basis", "quote")
             .put("quote_as_of", "2026-11-30T07:00:00Z").put("today_pnl", 1)
         val complete = data.stockValuation()
@@ -500,7 +500,7 @@ class FoliantWorkspaceTest {
         assertEquals("组合市值", complete.marketLabel)
         assertTrue("报价日期不一" in complete.marketNotes)
         assertEquals(12.toBigDecimal(), complete.dailyPnl)
-        assertTrue(complete.marketNotes.any { it.contains("盈亏覆盖 1/3 只") })
+        assertTrue(complete.marketNotes.any { it.contains("较昨收变动覆盖 1/3 只") })
     }
 
     @Test fun sameDayQuoteCoverageDoesNotCountAnUndisclosedProfitAsZero() {
@@ -509,11 +509,11 @@ class FoliantWorkspaceTest {
             {"valuation_basis":"quote","quote_as_of":"2026-12-02T14:55:00+08:00","mv":150,"today_pnl":null}]}""")
         val partial = data.stockValuation()
         assertEquals(0.toBigDecimal(), partial.dailyPnl)
-        assertTrue(partial.marketNotes.any { it.contains("盈亏覆盖 1/2 只") })
+        assertTrue(partial.marketNotes.any { it.contains("较昨收变动覆盖 1/2 只") })
         data.getJSONArray("holdings").getJSONObject(1).put("today_pnl", 2)
         val complete = data.stockValuation()
         assertEquals(2.toBigDecimal(), complete.dailyPnl)
-        assertFalse(complete.marketNotes.any { it.contains("盈亏覆盖") })
+        assertFalse(complete.marketNotes.any { it.contains("较昨收变动覆盖") })
     }
 
     @Test fun newAssetResponsesDistinguishSecuritiesOnlyAndUseCurrentValuations() {

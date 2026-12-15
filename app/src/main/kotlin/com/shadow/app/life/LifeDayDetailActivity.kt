@@ -275,7 +275,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                                         Text("查看商品与售后")
                                     }
                                 } }
-                                if (target.kind == "money_entry") item {
+                                if (canVoid && target.kind == "money_entry") item {
                                     OutlinedButton(onClick = { launchChild(LifeMoneyCorrectionActivity.intent(this@LifeDayDetailActivity, session, target.id)) }) {
                                         Text("更正收支")
                                     }
@@ -287,7 +287,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                                 }
                                 if (canVoid) item {
                                     val type=if(target.kind=="purchase")VoidKind.Purchase else VoidKind.Money
-                                    TextButton(onClick={startActivity(LifeRecordVoidActivity.intent(this@LifeDayDetailActivity,type,target.id,session.accountId,session.subjectId,session.generation))}){Text("作废这条${type.title}记录")}
+                                    TextButton(onClick={launchChild(LifeRecordVoidActivity.intent(this@LifeDayDetailActivity,type,target.id,session.accountId,session.subjectId,session.generation))}){Text("作废这条${type.title}记录")}
                                 }
                                 if (record.refundable != null) item {
                                     DailyEntryButton(DailyEntry.Refund, session, record.refundable.id, record.refundable.currency, open = launchChild)

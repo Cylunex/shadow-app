@@ -492,6 +492,8 @@ class BotRepositoryTest {
         api.detail = api.detail.copy(work = api.detail.work.copy(version = 9))
         repo.submitWork("work.resume", "new requirement")
         assertTrue(api.commands.isEmpty()); assertEquals(1L, store.saved.pending.single().expectedVersion)
+        assertTrue(store.saved.pending.single().versionConflict)
+        assertEquals(9L, repo.state.value.workDetail?.work?.version)
         repo.poll(); assertNotNull(repo.state.value.error)
         repo.retry(store.saved.pending.single().id)
         assertTrue(api.commands.isEmpty()); assertEquals(1L, store.saved.pending.single().expectedVersion)
@@ -974,6 +976,11 @@ class BotRepositoryTest {
         }
         val repo = BotRepository(api, store, initialEntry = "losna")
         repo.refresh()
+        assertEquals(0, marks)
+        repo.markVisible("other", "old")
+        repo.markVisible("losna", "stale")
+        assertEquals(0, marks)
+        repo.markVisible("losna", "old")
         api.beforeSnapshot = { api.epoch = 1 - api.epoch }
         repeat(2) {
             repo.refresh()
@@ -985,7 +992,7 @@ class BotRepositoryTest {
         api.beforeSnapshot = {}
         api.rows.clear()
         repo.poll()
-        assertEquals(2, marks)
+        assertEquals(1, marks)
         assertEquals(api.epoch, saved.cache?.epoch)
     }
 

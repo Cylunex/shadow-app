@@ -79,7 +79,7 @@ import com.shadow.app.life.DataCaption
                             Text(pnl.date + pnl.coverage, style = MaterialTheme.typography.labelSmall,
                                 color = colors.onSurfaceVariant, autoSize = TextAutoSize.StepBased(10.sp, 12.sp), maxLines = 1)
                             val change = if (stacked) pnl.amount.signedInvestmentAmount() else pnl.amount.compactInvestmentAmount(signed = true)
-                            Text("盈亏 $change 元", style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            Text("${pnl.metric} $change 元", style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 color = investmentChangeColor(pnl.amount))
                         } else if (amount != null) {
                             val date = shortDay(row.folioText("as_of_to"))

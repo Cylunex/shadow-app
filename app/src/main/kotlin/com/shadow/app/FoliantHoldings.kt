@@ -260,7 +260,7 @@ private enum class HoldingSort(val title: String, val field: String = "") {
     MARKET("市值", "mv"),
     PNL("累计盈亏", "pnl"),
     RETURN("累计收益率", "pnl_pct"),
-    DAILY_PNL("报价日盈亏", "today_pnl"),
+    DAILY_PNL("现持仓较昨收变动", "today_pnl"),
     FUND_DAILY_PNL("披露日盈亏", "today_pnl"),
     DAILY_CHANGE("报价日涨跌幅", "today_change_pct"),
     QUANTITY("数量", "quantity"),
@@ -398,6 +398,7 @@ private fun BigDecimal.unitPrice(): String {
     val name = row.folioText("name")
     val snapshot = row.folioText("valuation_basis") == "snapshot"
     val quotes = listOfNotNull(
+        row.stockEstimateNote(),
         row.folioNumber("price")?.let { (if (snapshot) "快照价 " else "现价 ") + it.unitPrice() },
         shortDay(row.folioText("valuation_date"))?.takeIf { snapshot }?.let { "估值于 $it" },
         row.folioNumber("cost_price")?.let { "成本价 " + it.unitPrice() },
@@ -418,7 +419,7 @@ private fun BigDecimal.unitPrice(): String {
                 MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
         })
         HoldingChanges("累计", row.folioNumber("pnl"), row.folioNumber("pnl_pct")?.movePointRight(2))
-        HoldingChanges("报价日", row.folioNumber("today_pnl"), row.folioNumber("today_change_pct")?.movePointRight(2), badge = true)
+        HoldingChanges("现持仓较昨收", row.folioNumber("today_pnl"), row.folioNumber("today_change_pct")?.movePointRight(2), badge = true)
         when (sort) {
             HoldingSort.COST -> Text("持仓成本 " + (row.costAmount()?.compactInvestmentAmount()?.plus(" 元") ?: "—"),
                 style = MaterialTheme.typography.bodySmall)
@@ -455,7 +456,8 @@ private fun BigDecimal.unitPrice(): String {
     val list = rememberLazyListState()
     LazyColumn(state = list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (query.isBlank()) item(key = "totals") {
-            FolioBanner("已估值基金市值", data.folioNumber("total_mv")?.let { "¥" + it.investmentAmount() }, listOfNotNull(
+            FolioBanner(if (data.folioNumber("total_mv") == null && data.folioNumber("known_mv") != null) "基金已知市值（部分）" else "已估值基金市值",
+                (data.folioNumber("total_mv") ?: data.folioNumber("known_mv"))?.let { "¥" + it.investmentAmount() }, listOfNotNull(
                 shortDay(data.folioText("as_of"))?.let { "核算日期 · $it" },
                 "有估值 ${data.folioValue("valuation_count")} / ${data.folioValue("total_count")} 只"),
                 emptyLabel = "暂无估值", emphasizedAmount = true) {
@@ -585,7 +587,7 @@ private fun BigDecimal.unitPrice(): String {
                 if (funds && unit != "元") row.fundMarketCny()?.let { "折合 ${it.investmentAmount()} 元" } ?: "暂无人民币折算" else null), emphasizedAmount = true, highlight = hero != null) {
                 if (!funds) {
                     HoldingChanges("累计", row.folioNumber("pnl"), row.folioNumber("pnl_pct")?.movePointRight(2))
-                    HoldingChanges("报价日", row.folioNumber("today_pnl"), row.folioNumber("today_change_pct")?.movePointRight(2), badge = true)
+                    HoldingChanges("现持仓较昨收", row.folioNumber("today_pnl"), row.folioNumber("today_change_pct")?.movePointRight(2), badge = true)
                 }
             }
         }
@@ -622,7 +624,13 @@ private fun BigDecimal.unitPrice(): String {
     }
 }
 
+private fun JSONObject.stockEstimateNote(): String? = listOfNotNull(
+    "报价异常，已忽略".takeIf { optBoolean("quote_anomaly") },
+    folioNumber("estimated_mv")?.let { "按 ${folioText("estimate_date")} 价格估算 ${it.investmentAmount()} 元，未计入市值" }
+).joinToString(" · ").ifEmpty { null }
+
 @Composable private fun StockQuoteDetails(row: JSONObject) {
+    row.stockEstimateNote()?.let { DataCaption(it) }
     val saved = row.folioText("valuation_basis") == "snapshot"
     val stamp = row.folioText("quote_as_of")?.let(TradeTime::parse)
     val caption = if (saved) shortDay(row.folioText("valuation_date"))

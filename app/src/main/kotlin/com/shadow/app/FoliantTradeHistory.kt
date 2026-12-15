@@ -365,7 +365,7 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
                 val netSide = when (difference.signum()) { 1 -> "买入"; -1 -> "卖出"; else -> "" }
                 val label = if (netSide.isEmpty()) "买卖成交额差" else "净${netSide}成交额"
                 val scope = if (canHaveMore) "已载入 · " else ""
-                Text("$scope$label ${difference.abs().moneyText()} 元", style = MaterialTheme.typography.titleMedium,
+                Text("$scope$label ${difference.abs().investmentAmount()} 元", style = MaterialTheme.typography.titleMedium,
                     color = investmentTradeColor(netSide))
                 Row(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape)) {
                     for ((amount, side) in listOf(buy to "买入", sell to "卖出")) {
@@ -497,7 +497,7 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
                             Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 if (side == "卖出") {
                                     val realized = row.folioNumber("profit_loss")
-                                    InvestmentFact("已实现盈亏（元）", realized?.signedInvestmentAmount() ?: "暂无",
+                                    InvestmentFact(if (row.optBoolean("profit_loss_estimated")) "推算已实现盈亏（元）" else "已实现盈亏（元）", realized?.signedInvestmentAmount() ?: "暂无",
                                         investmentChangeColor(realized))
                                 }
                                 row.folioText("source")?.let { source ->

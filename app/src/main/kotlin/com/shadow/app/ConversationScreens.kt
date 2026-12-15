@@ -233,6 +233,20 @@ import kotlinx.coroutines.launch
     val showJump by remember(scroll, latestThreshold) {
         derivedStateOf { scroll.firstVisibleItemIndex > 1 || scroll.firstVisibleItemScrollOffset > latestThreshold }
     }
+    val lifecycle by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val latest = messages.firstOrNull()
+    val visible by remember(scroll, latest?.id, latest?.role) {
+        derivedStateOf {
+            latest != null && !scroll.isScrollInProgress && scroll.layoutInfo.visibleItemsInfo.any {
+                it.key == "${latest.role}:${latest.id}"
+            }
+        }
+    }
+    LaunchedEffect(lifecycle, visible, followingLatest, bot.selected, latest?.id, bot.offline, state.destination) {
+        val entry = bot.selected ?: return@LaunchedEffect
+        if (lifecycle == androidx.lifecycle.Lifecycle.State.RESUMED && state.destination == Destination.Chat &&
+            visible && followingLatest && latest != null && !bot.offline) vm.markVisible(entry, latest.id)
+    }
     // Reverse layout anchors existing message keys while newer messages arrive. Only a user's
     // scroll changes follow mode; a snapshot changing the list size cannot pull them out of history.
     LaunchedEffect(scroll, latestThreshold) {
@@ -283,8 +297,13 @@ import kotlinx.coroutines.launch
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (awaiting) item(key = "waiting-for-reply") {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        BusyMark(Mark.Assistant, 16.dp)
-                        Text("等待伙伴回复…", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (state.replyWait?.delayed == true) {
+                            Text("暂未收到回复，可稍后查看。", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                            TextButton(onClick = vm::refresh, enabled = !bot.busy) { Text("刷新") }
+                        } else {
+                            BusyMark(Mark.Assistant, 16.dp)
+                            Text("等待伙伴回复…", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
                 bot.liveReply?.let { live -> item(key = "live:${live.id}") {
@@ -363,6 +382,7 @@ import kotlinx.coroutines.launch
     canPickResource: Boolean, hasResource: Boolean, onPickResource: () -> Unit, onChange: (String) -> Unit, onSend: () -> Unit,
     onFiles: (List<android.net.Uri>) -> Unit, onDictate: (String) -> Unit, onVoiceStart: () -> Unit, onVoiceError: (String) -> Unit) {
     var tooLong by remember { mutableStateOf(false) }
+    LaunchedEffect(text) { if (text.isBlank()) tooLong = false }
     var attachmentMenu by remember { mutableStateOf(false) }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(8), onFiles)
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), onFiles)

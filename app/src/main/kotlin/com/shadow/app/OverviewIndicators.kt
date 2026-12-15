@@ -120,7 +120,7 @@ internal fun lifeReading(kind: Indicator, card: HomeCard): Reading {
     require(kind == Indicator.Steps || kind == Indicator.Spending)
     val values = card.metrics.filter { (name, _) ->
         if (kind == Indicator.Steps) name.substringBefore(" · ") == "步数" else name == "净支出"
-    }
+    }.sortedBy { if (kind == Indicator.Spending && it.second.endsWith(" CNY")) 0 else 1 }
     val first = values.firstOrNull()?.second
     val number = first?.substringBefore(' ')?.toBigDecimalOrNull()
     if (number == null) return Reading(note = when {

@@ -345,7 +345,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
         }?.folioText("code")
         navigate(if (holding != null) "stock/${Uri.encode(holding)}" else "trades/${Uri.encode(code)}")
     }
-    val primaryRoutes = setOf("overview", "stocks", "funds", "trades")
+    val primaryRoutes = setOf("overview", "stocks", "funds", "trades") + researchTabs.keys
     fun selectPage(page: String) {
         stack = when {
             page == start -> listOf(start)

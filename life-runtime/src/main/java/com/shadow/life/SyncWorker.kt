@@ -377,7 +377,9 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
   private fun showWriteFence(app:ShadowApp,command:PendingCommand){when{command.commandId.startsWith("cmd_scale_")->app.deviceSync.updateScale(command.accountId,"error","Life 健康写入正在迁移保护中，读数已安全保留")}}
   private suspend fun recordRejection(app:ShadowApp,command:PendingCommand,state:String,status:Int,body:String){
     val code=runCatching{JSONObject(body).optString("code")}.getOrDefault("")
-    app.database.commands().setCommandState(command.commandId,state,queueHttpIssue(status,code))
+    app.database.commands().setCommandState(command.commandId,state,
+      if (command.commandId.startsWith("cmd_shadow_journal_")) journalHttpIssue(status, code, body)
+      else queueHttpIssue(status, code))
     val message=when(code){"conflict"->"服务器拒绝了旧版本或冲突数据，请重新发起同步";"validation"->"数据字段与服务器不兼容，请升级后重新同步";"permission_denied"->"当前账户没有健康数据写入权限";else->"数据上传失败（HTTP $status），请在数据状态中重试"}
     when{command.commandId.startsWith("cmd_scale_")->app.deviceSync.updateScale(command.accountId,"error",message)}
     Log.w(TAG,"command rejected status=$status code=${code.ifBlank{"unknown"}} capability=${command.capability}")
@@ -451,3 +453,17 @@ internal fun healthCommandBatches(commands:List<Pair<PendingCommand,String>>,max
 }
 
 private class CaptureSyncPaused:java.io.IOException()
+
+
+// Persist only known schema fields and a bounded row number, never response text or submitted values.
+internal fun journalHttpIssue(status: Int, code: String, body: String): String {
+    val issue = queueHttpIssue(status, code)
+    if (issue != "validation") return issue
+    val error = runCatching { JSONObject(body) }.getOrNull() ?: return issue
+    val path = error.optJSONArray("fields")?.optString(0).orEmpty().split('.')
+    val field = path.last()
+    if (field !in setOf("amount", "currency", "source_scale", "occurred_at", "occurred_on", "payment", "value",
+            "quantity", "unit", "name", "raw_name", "line_amount", "energy_kcal", "amount_g", "note", "time_zone")) return issue
+    val index = path.getOrNull(path.lastIndex - 1)?.toIntOrNull()?.takeIf { it in 0..999 }
+    return "validation:$field" + (index?.let { ":$it" } ?: "")
+}

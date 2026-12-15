@@ -63,7 +63,7 @@ internal val Destination.isHomeTab: Boolean
 internal val Destination.clearsChatSelection: Boolean
     get() = isHomeTab || this == Destination.OverviewSearch || this is Destination.Module
 typealias AttachmentDraft = com.shadow.bot.AttachmentDraft
-data class ReplyWait(val entryId: String, val lastReplyId: String?)
+data class ReplyWait(val entryId: String, val lastReplyId: String?, val delayed: Boolean = false)
 
 data class ScreenState(val bot: BotState = BotState(), val destination: Destination = Destination.Ecosystem,
     val baseUrl: String = "", val loginName: String? = null, val directGateway: Boolean = false, val connecting: Boolean = false, val notice: String? = null,
@@ -850,7 +850,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     fun foreground(active: Boolean) {
         if (foreground == active) return
         foreground = active
-        BackgroundChecks.foreground = active
+        BackgroundChecks.visibility(getApplication(), active)
         if (!active) {
             attachedSession?.let { owner -> viewModelScope.launch { flushText(owner) } }
             stopSpeaking()
@@ -907,7 +907,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             while (isActive) {
                 val ui = mutable.value
                 val streaming = ui.destination == Destination.Chat && "liveReplies" in ui.bot.capabilities &&
-                    (ui.bot.liveReply != null || ui.replyWait?.entryId?.let { it == ui.bot.selected } == true)
+                    (ui.bot.liveReply != null || ui.replyWait?.let { !it.delayed && it.entryId == ui.bot.selected } == true)
                 val interval = when {
                     failures > 0 -> minOf(60_000L, 4_000L shl minOf(failures, 4))
                     streaming -> 1_000L
@@ -1173,6 +1173,25 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         val repo = repository ?: return
         load { repo.openWork(work, artifact) }
     }
+    suspend fun markVisible(entry: String, messageId: String) {
+        if (foreground && mutable.value.destination == Destination.Chat) repository?.markVisible(entry, messageId)
+    }
+
+    fun recoverWorkDraft(command: com.shadow.bot.PendingCommand) {
+        val owner = attachedSession ?: return
+        val repo = repository ?: return
+        val state = mutable.value
+        val id = state.bot.workDetail?.work?.id ?: return
+        if (command.workId != id || !command.versionConflict || command.action != "work.resume" ||
+            command !in state.bot.pending || state.workDrafts[id].orEmpty().isNotBlank() ||
+            state.connecting || mutation?.isActive == true) return
+        workDraft(command.text)
+        mutation = viewModelScope.launch {
+            if (flushText(owner) && owner === attachedSession && repo === repository &&
+                mutable.value.workDrafts[id] == command.text) repo.removePending(command.id)
+        }
+    }
+
     fun workDraft(value: String) {
         val id = mutable.value.bot.workDetail?.work?.id ?: return
         bufferText(DraftField.Work, id, value, mutable.value.copy(workDrafts = mutable.value.workDrafts + (id to value)))
@@ -1523,7 +1542,9 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 replyTimeout?.cancel()
                 replyTimeout = viewModelScope.launch {
                     delay(45_000)
-                    if (mutable.value.replyWait === waiting) mutable.value = mutable.value.copy(replyWait = null)
+                    if (mutable.value.replyWait === waiting) {
+                        mutable.value = mutable.value.copy(replyWait = waiting.copy(delayed = true))
+                    }
                 }
                 if (foreground) startPolling()
             }

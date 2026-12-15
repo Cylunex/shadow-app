@@ -158,8 +158,10 @@ class LifeMealItemsActivity : ComponentActivity() {
 @Composable private fun MealItemsEditor(model: MealItemsModel,takePhoto: ()->Unit,pickPhoto: ()->Unit) {
     var picker by rememberSaveable { mutableStateOf<String?>(null) }
     val mode = model.mode ?: return
-    // Rotate removed keys to the end of the 100-row pool so surviving fields keep focus.
-    var foodKeys by rememberSaveable(mode) { mutableStateOf((0 until 100).toList()) }
+    // Older saved drafts can exceed the current input limit. Keep every row editable for recovery.
+    val rowCount = model.draft.optJSONArray("foods")?.length() ?: 0
+    var savedKeys by rememberSaveable(mode) { mutableStateOf((0 until 100).toList()) }
+    val foodKeys = if (rowCount > savedKeys.size) savedKeys + (savedKeys.size until rowCount) else savedKeys
     var toggledFoods by rememberSaveable(mode) { mutableStateOf(emptyList<Int>()) }
     val draft = model.draft
     val editable = !model.busy
@@ -207,9 +209,9 @@ class LifeMealItemsActivity : ComponentActivity() {
             val key = foodKeys[row]
             toggledFoods = if (mode == MealAction.Create) (toggledFoods - key) + key else toggledFoods - key
         }
-        // The meal header and payment settings precede the editable rows in Create mode.
+        // The meal header precedes the editable rows in Create mode.
         val offset = when (mode) {
-            MealAction.Create -> 2
+            MealAction.Create -> 1
             MealAction.EditFood -> 1
             MealAction.AddFood -> if (draft.getJSONArray("foods").getJSONObject(0).optString("name").isBlank()) 1 else 0
             else -> 0
@@ -236,7 +238,7 @@ class LifeMealItemsActivity : ComponentActivity() {
                     }, enabled = editable) { Text("改用人民币并重填") }
                 }
             }
-            MealField(if (currency == "CNY") "实付金额（元）" else "实付金额（$currency）", draft, "amount", editable, number = true, error = paymentError) {
+            MealField(if (currency == "CNY") "实付金额（元）" else "实付金额（$currency）", draft, "amount", editable, number = true, error = paymentError?.takeIf { draft.optString("amount").isNotBlank() || currency != "CNY" && !support.available }) {
                 model.change("amount", normalizeLifeAmountInput(it))
             }
             Text("付款日期")
@@ -253,7 +255,7 @@ class LifeMealItemsActivity : ComponentActivity() {
         if (needsLedger) {
             draft.mealText("recordLabel")?.let { Text(it) }
             OutlinedButton(onClick = { picker = "ledger" }, enabled = editable) { Text("从账本选择实付记录") }
-            if (missingLedger) Text("请先从账本选择一笔支出。", color = MaterialTheme.colorScheme.error)
+            if (missingLedger) Text("请选择要关联的支出。")
         }
     }
     @Composable fun PhotoActions() {
@@ -288,12 +290,6 @@ class LifeMealItemsActivity : ComponentActivity() {
                         }
                     }
                 }
-                item {
-                    Text("本餐付款", style = MaterialTheme.typography.titleMedium)
-                    MealChoiceRow(mapOf("none" to "不记录", "existing" to "关联已有支出", "new" to "新增实付"),
-                        draft.optString("paymentMode", "none"), editable) { model.change("paymentMode", it) }
-                    PaymentFields()
-                }
             }
             if (mode == MealAction.RemoveFood) item {
                 val food = JSONObject(draft.getString("originalFood"))
@@ -319,6 +315,16 @@ class LifeMealItemsActivity : ComponentActivity() {
                         if (draft.optBoolean("fractionOnly")) {
                             MealPercentField(row, editable) { model.changeFood(index, "consumed_percent", it) }
                         } else {
+                            if (row.has("food_ref_id") || row.optString("provenance") == "reference_snapshot") {
+                                ShadowCheckRow("仅改显示名，保留原菜品和营养", row.optBoolean("_renameOnly"),
+                                    { model.changeFood(index, "_renameOnly", it) }, enabled = editable)
+                                if (!row.optBoolean("_renameOnly")) Text("修改名称会清除原菜品自动带入的数据。", style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (!expanded) {
+                                val summary = listOfNotNull(row.mealText("quantity")?.plus(row.mealText("unit").orEmpty()),
+                                    row.mealText("amount_g")?.plus(" 克"), row.mealText("energy_kcal")?.plus(" 千卡"))
+                                if (summary.isNotEmpty()) Text(summary.joinToString(" · "))
+                            }
                             MealField("菜品名称", row, "name", editable, next = true, modifier = focus("name"), error = errorText("name")) { model.changeFood(index, "name", it) }
                             TextButton(onClick = {
                                 toggledFoods = if (foodKey in toggledFoods) toggledFoods - foodKey else toggledFoods + foodKey
@@ -338,7 +344,7 @@ class LifeMealItemsActivity : ComponentActivity() {
                             }
                             if (mode == MealAction.Create && foods.length() > 1) TextButton(onClick = {
                                 model.removeDraftFood(index)
-                                foodKeys = foodKeys.toMutableList().apply { add(removeAt(index)) }
+                                savedKeys = foodKeys.toMutableList().apply { add(removeAt(index)) }
                                 toggledFoods = toggledFoods - foodKey
                             }, enabled = editable) { Text("移除此行") }
                         }
@@ -346,6 +352,12 @@ class LifeMealItemsActivity : ComponentActivity() {
                     }
                 }
                 if (mode == MealAction.Create) item { OutlinedButton(onClick = model::addFood, enabled = editable) { Text("再加一道菜") } }
+            }
+            if (mode == MealAction.Create) item {
+                Text("本餐付款", style = MaterialTheme.typography.titleMedium)
+                MealChoiceRow(mapOf("none" to "不记录", "existing" to "关联已有支出", "new" to "新增实付"),
+                    draft.optString("paymentMode", "none"), editable) { model.change("paymentMode", it) }
+                PaymentFields()
             }
             if (mode == MealAction.Create) item {
                 MealField("餐食备注", draft, "note", editable) { model.change("note", it) }

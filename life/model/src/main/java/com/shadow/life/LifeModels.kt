@@ -215,9 +215,9 @@ data class DetailAsset(val versionId:String,val mediaType:String,val title:Strin
 data class DetailMetric(val id:String,val key:String,val label:String,val value:String,val unit:String,val derived:Boolean)
 data class SleepStage(val label:String,val minutes:Int)
 data class SleepRecording(val zone:String,val start:String?,val end:String?,val score:Long?,
-  val intervals:List<HealthRecordResultDtoSleepSessionFactStageIntervalsEntry>)
+  val intervals:List<HealthRecordResultDtoSleepSessionFactStageIntervalsEntry>, val localZoneFallback:Boolean=false)
 data class WorkoutRecording(val zone:String,val route:List<HealthRecordResultDtoWorkoutSessionFactRoutePointsEntry>,
-  val samples:List<HealthRecordResultDtoWorkoutSessionFactExerciseSamplesEntry>)
+  val samples:List<HealthRecordResultDtoWorkoutSessionFactExerciseSamplesEntry>, val localZoneFallback:Boolean=false)
 data class WorkoutExerciseReference(val id:String,val unit:String,val equipment:String)
 data class DishPurchase(val shop:String,val source:String,val items:List<Pair<String,String>>)
 data class MealDetailInfo(val id:String,val type:String,val date:String?,val time:String?,val note:String?)

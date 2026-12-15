@@ -634,7 +634,6 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
             historyCursor = if (historyExpanded) previous.historyCursor else snapshot.historyCursor
             works = if (boundSession?.gateway == null || "work" in hello.capabilities) snapshot.works.filter { it.entryId == selected } else emptyList()
             if ("browserHandoff" in hello.capabilities) browserHandoffCount = snapshot.browserHandoffCount
-            boundSession?.let { session -> withContext(Dispatchers.IO) { runCatching { store.markRead(session, selected, snapshot.messages.lastOrNull()?.id.orEmpty(), snapshot.cursor) } } }
         }
         if (!currentSession()) return
         generation = hello.generation
@@ -673,6 +672,16 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
     private suspend fun clearSessionCache() = withContext(Dispatchers.IO) {
         boundSession?.let(store::clearCacheFor)
     }
+    suspend fun markVisible(entry: String, messageId: String) = mutex.withLock {
+        val session = boundSession ?: return@withLock
+        val state = mutable.value
+        if (!currentSession() || state.offline || state.needsLogin || !state.connected ||
+            state.selected != entry || state.messages.lastOrNull()?.id != messageId) return@withLock
+        withContext(Dispatchers.IO) {
+            runCatching { store.markRead(session, entry, messageId, cursor) }
+        }
+    }
+
     suspend fun refresh(silent: Boolean = false) = operation(silent = silent && mutable.value.connected) { refreshLocked() }
     suspend fun select(entryId: String?, stillRequested: () -> Boolean = { true },
         beforeSelect: (BotState) -> Boolean = { true }, onSelected: () -> Unit = {}) = operation {
@@ -875,6 +884,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
     }
     suspend fun retry(id: String) = operation {
         val message = mutable.value.pending.first { it.id == id }
+        require(!message.versionConflict) { "事项版本已变化，请取回内容后重新提交。" }
         transmit(message)
     }
     private suspend fun transmit(message: PendingCommand) {
@@ -885,6 +895,13 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         try {
             api.send(message, requireNotNull(generation))
         } catch (error: ApiFailure) {
+            if (error.status == 409 && message.workId != null) {
+                if (openWorkId == message.workId) refreshWorkLocked()
+                val latest = mutable.value.workDetail?.work
+                if (latest?.id == message.workId && latest.version != message.expectedVersion) {
+                    persist(mutable.value.pending.map { if (it.id == message.id) it.copy(versionConflict = true) else it })
+                }
+            }
             if (message.resource == null || error.status != 403 || error.accountDenied) throw error
             // A domain grant can be withdrawn while this chat is still accessible.
             refreshLocked(refreshDetails = false)

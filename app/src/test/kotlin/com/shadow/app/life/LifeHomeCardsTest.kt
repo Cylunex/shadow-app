@@ -19,6 +19,15 @@ import java.util.concurrent.CopyOnWriteArrayList
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[34])
 class LifeHomeCardsTest {
+    @Test fun scaleDataStaysPrivateUntilPreferencesAndSubjectAreKnown() {
+        val data = com.shadow.life.DeviceSyncStatus(scaleLastWeight = "62.3", scaleMeasurementSubject = "a")
+        val shown = HomeHealthSettings(emptySet(), emptyMap())
+        check(homeScaleCard(data, "a", null).metrics.isEmpty())
+        check(homeScaleCard(data, "a", shown.copy(hidden = setOf("weight"))).metrics.isEmpty())
+        check(homeScaleCard(data, "b", shown).metrics.isEmpty())
+        check(homeScaleCard(data, "a", shown).metrics.isNotEmpty())
+    }
+
     private val date=LocalDate.parse("2026-11-30")
 
     @Test

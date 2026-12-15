@@ -26,6 +26,21 @@ internal object BackgroundChecks {
     private const val NAME = "bot-background-checks"
     val ledgerLock = Mutex()
     @Volatile var foreground = false
+        private set
+    private var deferred = false
+
+    @Synchronized fun deferIfVisible(): Boolean {
+        if (foreground) deferred = true
+        return foreground
+    }
+
+    @Synchronized fun visibility(context: Context, active: Boolean) {
+        foreground = active
+        if (!active && deferred) {
+            deferred = false
+            RealtimePush.enqueueCheck(context)
+        }
+    }
     fun enabled(context: Context): Boolean {
         val prefs = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
         val owner = prefs.getString("session", null) ?: return false
@@ -88,18 +103,21 @@ class BotNotificationWorker(context: Context, parameters: WorkerParameters) : Co
             if (!stillEnabled()) return Result.success()
             val manager = context.getSystemService(NotificationManager::class.java)
             if (!sameServer) manager.clearAssistantNotifications()
-            if (!sameServer || BackgroundChecks.foreground) {
+            if (!sameServer) {
                 store.writeNotificationLedger(session, hello.memoryEpoch, next)
                 return Result.success()
             }
+            if (BackgroundChecks.deferIfVisible()) return Result.success()
             val readMarks = store.readPrivate("read-marks")?.let(::JSONObject)?.takeIf { matchesNotificationSession(it, session) }?.optJSONObject("entries") ?: JSONObject()
             val activeRoles = hello.roles.filterNot { it.archived }.mapTo(mutableSetOf()) { it.id }
             manager.createNotificationChannel(NotificationChannel(ASSISTANT_NOTIFICATION_CHANNEL, "伙伴消息与事项", NotificationManager.IMPORTANCE_DEFAULT))
             for (item in inbox.items) {
-                if (item.entryId !in activeRoles || BackgroundChecks.foreground) continue
+                if (item.entryId !in activeRoles) continue
+                if (BackgroundChecks.deferIfVisible()) return Result.success()
                 val old = previous?.optJSONObject(item.entryId)
                 val read = readMarks.optJSONObject(item.entryId)
-                val kind = notificationKind(item, old?.optString("message").orEmpty(), old?.optLong("workSequence") ?: 0, read?.optString("message"), read?.optLong("sequence") ?: 0) ?: continue
+                val kind = notificationKind(item, old?.optString("message").orEmpty(), old?.optLong("workSequence") ?: 0, read?.optString("message"), read?.optLong("sequence") ?: 0,
+                    old?.optLong("attentionSequence") ?: 0) ?: continue
                 // Recheck session and opt-in immediately before posting; never include private message text.
                 if (!stillEnabled()) return Result.success()
                 val intent = Intent(context, MainActivity::class.java).putExtra("bot-entry", item.entryId).putExtra("bot-session", session.id)
@@ -107,7 +125,7 @@ class BotNotificationWorker(context: Context, parameters: WorkerParameters) : Co
                 val content = PendingIntent.getActivity(context, item.entryId.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                 manager.postAssistantUpdate(item.entryId, NotificationCompat.Builder(context, ASSISTANT_NOTIFICATION_CHANNEL)
                     .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Shadow")
-                    .setContentText(if (kind == "message") "伙伴有新回复，打开聊天查看。" else "事项有新进展，打开聊天查看。")
+                    .setContentText(if (kind == "message") "伙伴有新回复，打开聊天查看。" else if (kind == "attention") "有持续事项更新或操作待处理。" else "事项有新进展，打开聊天查看。")
                     .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setAutoCancel(true).setOnlyAlertOnce(true).setContentIntent(content).build())
             }
             if (BackgroundChecks.anyEnabled(context, session)) store.writeNotificationLedger(session, hello.memoryEpoch, next)
@@ -129,10 +147,12 @@ internal const val ASSISTANT_NOTIFICATION_CHANNEL = "bot-updates"
 internal fun changedNotificationEntries(previous: JSONObject?, items: List<InboxItem>): JSONObject? {
     if (previous != null && previous.length() == items.size && items.all { item ->
         val old = previous.optJSONObject(item.entryId)
-        old != null && old.optString("message") == item.messageId && old.optLong("workSequence") == item.workSequence
+        old != null && old.optString("message") == item.messageId && old.optLong("workSequence") == item.workSequence &&
+            old.optLong("attentionSequence") == item.attentionSequence
     }) return null
     return JSONObject().apply {
-        for (item in items) put(item.entryId, JSONObject().put("message", item.messageId).put("workSequence", item.workSequence))
+        for (item in items) put(item.entryId, JSONObject().put("message", item.messageId).put("workSequence", item.workSequence)
+            .put("attentionSequence", item.attentionSequence))
     }
 }
 
@@ -153,8 +173,9 @@ internal fun NotificationManager.postAssistantUpdate(entryId: String, notificati
 internal fun matchesNotificationSession(row: JSONObject, session: Session): Boolean =
     row.has("session") && row.optString("session") == session.id && row.optString("server") == session.baseUrl
 
-internal fun notificationKind(item: InboxItem, previousMessage: String, previousWork: Long, readMessage: String?, readWork: Long): String? = when {
+internal fun notificationKind(item: InboxItem, previousMessage: String, previousWork: Long, readMessage: String?, readWork: Long, previousAttention: Long = 0): String? = when {
     item.messageRole == "assistant" && item.messageId.isNotEmpty() && item.messageId != previousMessage && item.messageId != readMessage -> "message"
+    item.attentionSequence > previousAttention -> "attention"
     item.workSequence > previousWork && item.workSequence > readWork -> "work"
     else -> null
 }

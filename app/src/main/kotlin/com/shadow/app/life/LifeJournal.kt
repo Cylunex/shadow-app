@@ -87,14 +87,15 @@ internal data class JournalCommand(val capability: String, val input: JSONObject
             return JournalCommand("life.record_meal", input)
         }
 
-        fun weight(date: LocalDate, zone: ZoneId, kilograms: String): JournalCommand {
+        fun weight(date: LocalDate, zone: ZoneId, kilograms: String, note: String = ""): JournalCommand {
             val text = normalizeLifeAmountInput(kilograms).trim()
             require(text.matches(Regex("[0-9]{1,18}(?:\\.[0-9]{1,6})?"))) { "请填写公斤数，最多 6 位小数。" }
             val value = text.toBigDecimal()
             require(value.signum() > 0) { "体重须大于零。" }
+            require(note.length <= 2000) { "备注最多 2000 字。" }
             return JournalCommand("health.record_measurement", JSONObject()
                 .put("occurred_on", date.toString()).put("time_zone", zone.id)
-                .put("metric", "weight").put("value", value.stripTrailingZeros().toPlainString()).put("unit", "kg"))
+                .put("metric", "weight").put("value", value.stripTrailingZeros().toPlainString()).put("unit", "kg").put("note", note.trim().ifEmpty { null }))
         }
     }
 }

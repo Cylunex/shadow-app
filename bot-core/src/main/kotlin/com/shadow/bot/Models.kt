@@ -22,13 +22,15 @@ data class ResourceDraft(val ref: ResourceRef, val title: String = "") {
 
 internal fun ResourceRef.wireJson() = JSONObject().put("kind", kind).put("id", id).put("parentId", parentId)
 data class Work(val id: String, val entryId: String, val goal: String, val state: String, val result: String, val nextStep: String,
-    val version: Long = 0, val paused: Boolean = false, val match: String = "", val waitingReason: String = "", val artifactCount: Int = 0)
+    val version: Long = 0, val paused: Boolean = false, val match: String = "", val waitingReason: String = "", val artifactCount: Int = 0,
+    val projectId: String = "", val inputQuestion: String = "", val waitKind: String = "",
+    val planId: String = "", val stopReason: String = "")
 data class WorkPage(val generation: String, val epoch: Long, val entryId: String, val query: String, val status: String,
     val revision: String, val items: List<Work>, val next: String?, val total: Int, val unchanged: Boolean = false)
 data class WorkBrowserState(val active: Boolean = false, val query: String = "", val status: String = "",
     val items: List<Work> = emptyList(), val next: String? = null, val revision: String? = null, val total: Int = 0,
     val loading: Boolean = false, val loaded: Boolean = false, val error: String? = null)
-data class MemoryItem(val id: String, val text: String, val kind: String, val version: Long = 0)
+data class MemoryItem(val id: String, val text: String, val kind: String, val version: Long = 0, val validTo: String = "", val overridden: Boolean = false)
 data class MemorySource(val id: String, val text: String, val at: String, val truncated: Boolean)
 data class MemoryDetail(val item: MemoryItem, val sources: List<MemorySource>)
 data class MemoryPage(val generation: String, val epoch: Long, val query: String, val kind: String,
@@ -48,7 +50,7 @@ data class LiveReplyState(val generation: String, val entryId: String, val reply
 data class Events(val generation: String, val cursor: Long, val changed: Boolean, val resetRequired: Boolean, val hasMore: Boolean)
 data class PendingCommand(val id: String, val entryId: String, val text: String, val createdAt: Long,
     val action: String = "message", val workId: String? = null, val expectedVersion: Long? = null, val attachments: List<Attachment> = emptyList(), val memoryId: String? = null, val commitmentId: String? = null,
-    val resource: ResourceDraft? = null) {
+    val resource: ResourceDraft? = null, val versionConflict: Boolean = false) {
     init {
         require(action in setOf("message", "work.resume", "work.cancel", "memory.correct", "memory.quiet", "memory.forget") + commitmentActions)
         require(when {
@@ -62,7 +64,7 @@ data class PendingCommand(val id: String, val entryId: String, val text: String,
     }
     val label: String get() = when (action) { "work.resume" -> "继续事项"; "work.cancel" -> "取消事项"; "memory.correct" -> "更正记忆"; "memory.quiet" -> "以后少提"; "memory.forget" -> "遗忘记忆"; else -> if (action.startsWith("commitment.")) commitmentActionLabel(action) else "消息" }
 }
-data class InboxItem(val entryId: String, val text: String, val at: Long, val activeWorks: Int, val messageId: String = "", val messageRole: String = "", val workSequence: Long = 0)
+data class InboxItem(val entryId: String, val text: String, val at: Long, val activeWorks: Int, val messageId: String = "", val messageRole: String = "", val workSequence: Long = 0, val attentionSequence: Long = 0)
 fun PendingCommand.supportedBy(capabilities: Set<String>, directGateway: Boolean): Boolean = when {
     action == "message" -> (!directGateway || "chat" in capabilities) && (attachments.isEmpty() || "attachments" in capabilities) &&
         (resource == null || "nativeResources" in capabilities && (resource.ref.lifeSourceScope == null || "lifeSource" in capabilities) &&
@@ -176,7 +178,7 @@ object StateCodec {
             session.device?.let { put("device", JSONObject().put("id", it.id).put("token", it.token).put("expiresAt", it.expiresAt)) }
             session.oidc?.let { put("oidc", JSONObject().put("issuer", it.issuer).put("subject", it.subject).put("clientId", it.clientId).put("name", it.name).put("authState", it.authState)) }
         }) }
-        put("pending", JSONArray(state.pending.map { JSONObject().put("id", it.id).put("entryId", it.entryId).put("text", it.text).put("createdAt", it.createdAt).put("action", it.action).put("workId", it.workId).put("expectedVersion", it.expectedVersion).put("memoryId", it.memoryId).put("commitmentId", it.commitmentId).put("resource", it.resource?.let(::resourceJson)).put("attachments", JSONArray(it.attachments.map(::attachmentJson))) }))
+        put("pending", JSONArray(state.pending.map { JSONObject().put("id", it.id).put("entryId", it.entryId).put("text", it.text).put("createdAt", it.createdAt).put("versionConflict", it.versionConflict).put("action", it.action).put("workId", it.workId).put("expectedVersion", it.expectedVersion).put("memoryId", it.memoryId).put("commitmentId", it.commitmentId).put("resource", it.resource?.let(::resourceJson)).put("attachments", JSONArray(it.attachments.map(::attachmentJson))) }))
         put("resourceDrafts", JSONObject().apply { state.resourceDrafts.forEach { (entry, card) -> put(entry, resourceJson(card)) } })
         put("drafts", JSONObject(state.drafts)); put("workDrafts", JSONObject(state.workDrafts)); put("commitmentDrafts", JSONObject(state.commitmentDrafts))
         put("attachmentDrafts", JSONObject().apply { state.attachmentDrafts.forEach { (entry, drafts) ->
@@ -199,7 +201,7 @@ object StateCodec {
             PendingCommand(it.getString("id"), it.getString("entryId"), it.getString("text"), it.getLong("createdAt"), it.optString("action", "message"),
                 it.string("workId").takeIf(String::isNotEmpty), if (it.has("expectedVersion") && !it.isNull("expectedVersion")) it.getLong("expectedVersion") else null,
                 (it.optJSONArray("attachments") ?: JSONArray()).objects().map(::parseAttachment), it.string("memoryId").takeIf(String::isNotEmpty), it.string("commitmentId").takeIf(String::isNotEmpty),
-                if (it.isNull("resource")) null else readCard(it.getJSONObject("resource")))
+                if (it.isNull("resource")) null else readCard(it.getJSONObject("resource")), it.optBoolean("versionConflict"))
         }, parked = stringMap(json.optJSONObject("parked")), drafts = stringMap(json.optJSONObject("drafts")), workDrafts = stringMap(json.optJSONObject("workDrafts")), commitmentDrafts = stringMap(json.optJSONObject("commitmentDrafts")),
             resourceDrafts = json.optJSONObject("resourceDrafts")?.let { cards -> cards.keys().asSequence().associateWith { readCard(cards.getJSONObject(it)) } }.orEmpty(),
             attachmentDrafts = json.optJSONObject("attachmentDrafts")?.let { entries -> entries.keys().asSequence().associateWith { entry ->

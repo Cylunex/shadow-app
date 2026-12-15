@@ -19,6 +19,11 @@ class LifeJournalTest {
     private val zone = ZoneId.of("Asia/Shanghai")
     private val id = journalCommandId("04c39ef5-6e9b-4f62-bbba-2e8d498c1812")
 
+    @Test fun optionalWeightNoteIsTrimmedAndBlankIsOmitted() {
+        assertEquals("晨起", JournalCommand.weight(day, zone, "62", " 晨起 ").input.getString("note"))
+        assertFalse(JournalCommand.weight(day, zone, "62", " ").input.has("note"))
+    }
+
     @Test fun writesUseThePublicCommandContractAndKeepUnknownQuantitiesAndTimesUnspecified() {
         val meal = JournalCommand.meal(day, zone, "lunch", listOf(" 米饭 ", "豆腐"), " 少盐 ")
         val envelope = meal.envelope(id)

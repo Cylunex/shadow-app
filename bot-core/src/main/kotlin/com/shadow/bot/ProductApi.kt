@@ -355,19 +355,35 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         message.memoryId?.let { body.put("memoryId", it).put("expectedVersion", message.expectedVersion) }
         if (message.attachments.isNotEmpty()) body.put("attachmentIds", JSONArray(message.attachments.map { it.id }))
         message.resource?.let { body.put("resourceRef", it.ref.wireJson()).put("lifeSourceScope", it.ref.lifeSourceScope) }
-        val result = request("commands", body)
+        val result = try {
+            request("commands", body)
+        } catch (error: IOException) {
+            if (error is ApiFailure && error.status < 500 ||
+                message.action !in setOf("message", "work.resume", "commitment.resume", "commitment.update")) throw error
+            // A lost response may follow a committed write. Only a positive, matching receipt resolves it.
+            val receipt = try {
+                request("receipt?entryId=${encode(message.entryId)}&requestId=${encode(message.id)}", timeout = 8)
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (failure: ApiFailure) { if (failure.status in setOf(401, 403)) throw failure else throw error }
+            catch (_: Exception) { throw error }
+            if (!receipt.optBoolean("accepted") || receipt.string("requestId") != message.id ||
+                receipt.string("entryId") != message.entryId || receipt.string("sourceId").isBlank()) throw error
+            receipt
+        }
         check(result.optBoolean("accepted")) { "消息尚未被接收。" }
         return result.getString("sourceId")
     }
     override suspend fun inbox(): Inbox = request("inbox").let { row ->
         Inbox(row.getString("generation"), row.getJSONArray("items").objects().map {
             val last = it.optJSONObject("lastMessage")
-            InboxItem(it.getString("entryId"), last?.string("text").orEmpty(), last?.optLong("at") ?: 0, it.optInt("activeWorks"), last?.string("id").orEmpty(), last?.string("role").orEmpty(), it.optLong("workSequence"))
+            InboxItem(it.getString("entryId"), last?.string("text").orEmpty(), last?.optLong("at") ?: 0, it.optInt("activeWorks"), last?.string("id").orEmpty(), last?.string("role").orEmpty(), it.optLong("workSequence"), it.optLong("attentionSequence"))
         })
     }
     private fun parseWork(row: JSONObject) = Work(row.getString("id"), row.optString("entryId", "losna"), row.string("goal"), row.string("state"),
         row.string("result"), row.string("nextStep"), row.optLong("version"), row.optBoolean("paused"), row.string("match"),
-        row.string("waitingReason").take(400), row.optInt("artifactCount").coerceAtLeast(0))
+        row.string("waitingReason").ifBlank { row.optJSONObject("wait")?.string("reason").orEmpty() }.take(400),
+        row.optInt("artifactCount").coerceAtLeast(0), row.string("projectId"), row.string("inputQuestion").take(400),
+        row.optJSONObject("wait")?.string("kind").orEmpty(), row.string("planId"), row.string("stopReason"))
     override suspend fun workPage(entryId: String, query: String, status: String, before: String?, ifRevision: String?, limit: Int): WorkPage {
         val row = request("work-page?entryId=${encode(entryId)}&query=${encode(query)}&status=${encode(status)}&limit=$limit" +
             (before?.let { "&before=${encode(it)}" } ?: "") + (ifRevision?.let { "&ifRevision=${encode(it)}" } ?: ""))
@@ -389,19 +405,21 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         .put("entryId", settings.entryId).put("revision", settings.revision).put("active", settings.active).put("contactEnabled", settings.contactEnabled)
         .put("cards", JSONArray(settings.cards.map { JSONObject().put("id", it.id).put("name", it.name).put("displayName", it.displayName)
             .put("instructions", it.instructions).put("inheritIdentity", it.inheritIdentity) }))))
+    private fun parseMemory(row: JSONObject) = MemoryItem(row.getString("id"), row.getString("text"),
+        row.getString("kind"), row.optLong("version"), row.string("validTo"), row.optBoolean("overridden"))
     override suspend fun memories(): List<MemoryItem> = request("memories").getJSONArray("items").objects().map {
-        MemoryItem(it.getString("id"), it.getString("text"), it.getString("kind"), it.optLong("version"))
+        parseMemory(it)
     }
     override suspend fun memoryPage(query: String, kind: String, before: String?, ifRevision: String?, limit: Int): MemoryPage {
         val row = request("memories?query=${encode(query)}&kind=${encode(kind)}&limit=$limit" +
             (before?.let { "&before=${encode(it)}" } ?: "") + (ifRevision?.let { "&ifRevision=${encode(it)}" } ?: ""))
         return MemoryPage(row.getString("generation"), row.getLong("epoch"), row.getString("query"), row.getString("kind"),
             row.getString("revision"), row.getJSONArray("items").objects().map {
-                MemoryItem(it.getString("id"), it.getString("text"), it.getString("kind"), it.getLong("version"))
+                parseMemory(it)
             }, row.string("next").takeIf(String::isNotEmpty), row.optBoolean("unchanged"))
     }
     override suspend fun memory(id: String): MemoryDetail = request("memory/${encode(id)}").let { row ->
-        MemoryDetail(MemoryItem(row.getString("id"), row.getString("text"), row.getString("kind"), row.getLong("version")),
+        MemoryDetail(parseMemory(row),
             row.getJSONArray("sources").objects().map { MemorySource(it.getString("id"), it.string("text"), it.string("at"), it.optBoolean("truncated")) })
     }
     override suspend fun saveContact(role: BotRole, archived: Boolean) {

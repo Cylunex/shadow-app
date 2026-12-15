@@ -33,6 +33,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
+@Composable internal fun rememberJournalDateSelection(
+    state: LifeJournalState, today: LocalDate, visible: Boolean, datedLink: Boolean,
+    editing: Boolean, onDate: (LocalDate) -> Unit,
+): (LocalDate) -> Unit {
+    var followToday by rememberSaveable { mutableStateOf(!datedLink && state.date == today) }
+    val ready = visible && followToday && !editing && !state.verifyingOwner && !state.saving && state.accountId != null
+    LaunchedEffect(today, ready) {
+        if (ready && state.date != today) onDate(today)
+    }
+    return { selected ->
+        followToday = selected == today
+        onDate(selected)
+    }
+}
+
 internal enum class LifeWorkspacePage(val title: String) {
     Today("生活"), Meals("饮食记录"), Weight("体重趋势"), QuickRecord("快速记录")
 }
@@ -112,7 +127,7 @@ internal fun LifeWorkspaceContent(
     onDate: (LocalDate) -> Unit,
     onRefresh: () -> Unit,
     onSaveMeal: (String, List<String>, String, String) -> Unit,
-    onSaveWeight: (String, String) -> Unit,
+    onSaveWeight: (String, String, String) -> Unit,
     onRetry: (String) -> Unit,
     onDiscuss: ((ResourceRef, String) -> Unit)?,
     onDevices: (() -> Unit)? = null,
@@ -170,6 +185,9 @@ internal fun LifeWorkspaceContent(
         }
         val homeLifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
         val homeVisible = homeLifecycle.isAtLeast(Lifecycle.State.RESUMED)
+        val today by com.shadow.app.rememberOverviewDay(homeVisible)
+        val selectDate = rememberJournalDateSelection(state, today, homeVisible, initialDate != null || initialMealId != null,
+            editing = form != null || mealId != null, onDate)
         val showWeight = page == LifeWorkspacePage.Weight || page == LifeWorkspacePage.Today &&
             (HomeSection.Summary in activeTiles || HomeSection.Scale in activeTiles)
         val weightSettings = if (showWeight &&
@@ -185,12 +203,15 @@ internal fun LifeWorkspaceContent(
             catch(e:Exception){homeCards.putAll(remoteTiles.associateWith{HomeCard("无法读取此账号的首页数据。",error=true)})}
         }
         val showScaleReading = onHome && HomeSection.Scale in activeTiles
-        LaunchedEffect(showScaleReading, homeRevision, state.accountId, state.subjectId, state.sessionGeneration, state.date, weightSettings) {
+        val currentSettings by rememberUpdatedState(weightSettings)
+        LaunchedEffect(showScaleReading, state.accountId, state.subjectId, state.sessionGeneration, state.date) {
             val account = state.accountId ?: return@LaunchedEffect
             val subject = state.subjectId ?: return@LaunchedEffect
             if (showScaleReading && homeApp != null) {
                 try {
-                    homeApp.deviceSync.observe(account).collect { status -> homeCards[HomeSection.Scale] = homeScaleCard(status, subject, weightSettings) }
+                    kotlinx.coroutines.flow.combine(homeApp.deviceSync.observe(account), snapshotFlow { currentSettings }) { status, settings ->
+                        homeScaleCard(status, subject, settings)
+                    }.collect { homeCards[HomeSection.Scale] = it }
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
@@ -368,7 +389,7 @@ internal fun LifeWorkspaceContent(
                     val listState = pagePositions.getValue(page)
                     val openForm = form
                     if (openForm != null) {
-                        JournalRecordEditor(openForm, state, onDate, onSaveMeal, onSaveWeight, onRetry, { formDirty = it },
+                        JournalRecordEditor(openForm, state, selectDate, onSaveMeal, onSaveWeight, onRetry, { formDirty = it },
                             onTemplate = onQuick?.let { { it(LifeQuickAction.MealTemplates) } }) {
                             form = null
                             if (page == LifeWorkspacePage.QuickRecord) {
@@ -450,7 +471,7 @@ internal fun LifeWorkspaceContent(
                                             ), columns = 4)
                                         }
                                     }
-                                    item("home-date") { JournalDateSelector(state.date, onDate) }
+                                    item("home-date") { JournalDateSelector(state.date, selectDate) }
                                     tiles.filter(HomeTile::visible).forEach { tile ->
                                         when (tile.section) {
                                             HomeSection.Summary -> {
@@ -500,7 +521,13 @@ internal fun LifeWorkspaceContent(
                                                 }
                                             }
                                             else -> if(onOpenHome!=null)item(key="home-"+tile.section.name){
-                                                HomeDomainCard(tile,homeCards[tile.section],{target->
+                                                val card = when {
+                                                    tile.section != HomeSection.Scale -> homeCards[tile.section]
+                                                    weightSettings == null -> HomeCard("体重显示设置暂未就绪。")
+                                                    "weight" in weightSettings.hidden -> HomeCard("已在健康设置中隐藏体重。")
+                                                    else -> homeCards[tile.section]
+                                                }
+                                                HomeDomainCard(tile,card,{target->
                                                     if (tile.section == HomeSection.Scale && target == null) page = LifeWorkspacePage.Weight
                                                     else onOpenHome(tile.section,target)
                                                 },{homeRevision++})
@@ -510,17 +537,17 @@ internal fun LifeWorkspaceContent(
                                     if (tiles.none(HomeTile::visible)) item { TextButton(onClick = { editingHome=true }) { Text("选择首页内容") } }
                                 }
                                 LifeWorkspacePage.Meals -> {
-                                    item { JournalDateSelector(state.date, onDate) }
+                                    item { JournalDateSelector(state.date, selectDate) }
                                     item { MealDayOverview(state, { form = JournalForm.Meal }, onQuick) }
                                     mealList(state, onRefresh, onMeal = { mealId = it }, showCoverage = false, photoPreview = photoPreview)
                                 }
                                 LifeWorkspacePage.Weight -> {
                                     if (homeApp != null && scaleOwner != null) item(key = "weigh") { InlineScaleCard(homeApp, scaleOwner) }
-                                    item { JournalDateSelector(state.date, onDate) }
+                                    item { JournalDateSelector(state.date, selectDate) }
                                     weightHistory(state, onRefresh, onRecord = { form = JournalForm.Weight }, onDiscuss.takeIf { state.weightsCachedAt == null }, onWeightSample, datedWeightTrend, weightSettings, onWeightDays)
                                 }
                                 LifeWorkspacePage.QuickRecord -> {
-                                    item { JournalDateSelector(state.date, onDate) }
+                                    item { JournalDateSelector(state.date, selectDate) }
                                     item { RecordActions({ form = it }) }
                                     if (onQuick != null) item {
                                         LifeShortcutGroup("更多记录方式", quickRecordTools.map { (tool, mark) -> LifeShortcut(mark, tool.title) { onQuick(tool) } })

@@ -27,6 +27,35 @@ import java.util.UUID
 @Config(sdk = [34], application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
     shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
 class LifeMealItemsTest {
+    @Test fun replacingLinkedFoodKeepsOnlyManualFieldsAndExplicitRenameKeepsTheLink() {
+        fun linked() = JSONObject("""{"name":"米饭","food_ref_id":"dish_example","provenance":"reference_snapshot",
+            "amount_g":"200","energy_kcal":"230","estimate":true,"evidence_note":"档案"}""")
+        val row = linked()
+        updateMealDraftFood(row, "amount_g", "150")
+        updateMealDraftFood(row, "name", "青菜")
+        val result = mealFoodInput(row)
+        assertEquals("150", result.getString("amount_g"))
+        for (key in listOf("food_ref_id","energy_kcal","provenance","evidence_note","_manual")) assertFalse(result.has(key))
+        assertFalse(result.getBoolean("estimate"))
+        val rename = linked()
+        updateMealDraftFood(rename, "_renameOnly", true)
+        updateMealDraftFood(rename, "name", "白米饭")
+        assertEquals("dish_example", mealFoodInput(rename).getString("food_ref_id"))
+        assertEquals("230", mealFoodInput(rename).getString("energy_kcal"))
+    }
+
+    @Test fun quickTransferChecksBoundsBeforeOpeningEditor() {
+        assertNull(quickMealTransferError(List(100) { "菜".repeat(200) }))
+        assertTrue(quickMealTransferError(List(101) { "菜" })!!.contains("101"))
+        assertTrue(quickMealTransferError(listOf("饭", "菜".repeat(201)))!!.contains("第 2"))
+    }
+
+    @Test fun validationPathsKeepCorrectionAndPointToTheRightRow() {
+        val result = journalSubmission("id", "life.record_dining", "blocked", 1, "validation:quantity:2")
+        assertTrue(result.canCorrect)
+        assertTrue(result.message.contains("第 3 项的份量"))
+    }
+
     @get:Rule val compose = createEmptyComposeRule()
     private val app get() = RuntimeEnvironment.getApplication() as ShadowApp
     private val day = LocalDate.parse("2026-11-21")
@@ -171,7 +200,8 @@ class LifeMealItemsTest {
             val intent = LifeMealItemsActivity.intent(app, owner.accountId, owner.subjectId, owner.generation, day)
                 .putStringArrayListExtra("names", arrayListOf("面条"))
             ActivityScenario.launch<LifeMealItemsActivity>(intent).use { scene ->
-                awaitText("新增实付")
+                awaitText("保存这餐")
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("新增实付"))
                 compose.onNodeWithText("新增实付").performScrollTo().performClick()
                 awaitText("重新检查原币支持")
                 compose.onNodeWithText("实付金额（元）").performScrollTo().performTextInput("15.12")
@@ -213,7 +243,8 @@ class LifeMealItemsTest {
             val intent = LifeMealItemsActivity.intent(app, owner.accountId, owner.subjectId, owner.generation, day)
                 .putStringArrayListExtra("names", arrayListOf("面条"))
             ActivityScenario.launch<LifeMealItemsActivity>(intent).use { scene ->
-                awaitText("新增实付")
+                awaitText("保存这餐")
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("新增实付"))
                 compose.onNodeWithText("新增实付").performScrollTo().performClick()
                 awaitText("实付币种 · CNY")
                 compose.onNodeWithText("实付币种 · CNY").performScrollTo().performClick()

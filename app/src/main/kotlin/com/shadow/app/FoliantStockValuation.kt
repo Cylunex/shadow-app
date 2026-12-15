@@ -51,6 +51,8 @@ internal fun JSONObject.stockValuation(): StockValuation {
     val saved = valued.filter { it.first.folioText("valuation_basis") == "snapshot" }.map { it.first }
     val savedDay = saved.map { it.folioText("valuation_date") ?: snapshotDay }.distinct().singleOrNull()
     val notes = buildList {
+        val abnormal = rows.count { it?.optBoolean("quote_anomaly") == true }
+        if (abnormal > 0) add("已忽略 $abnormal 只异常报价")
         if (empty) add("暂无股票持仓")
         else if (!useRows) add(shortDay(snapshotDay)?.let { "组合快照 $it" } ?: "快照日期未提供")
         else {
@@ -63,7 +65,7 @@ internal fun JSONObject.stockValuation(): StockValuation {
                 })
                 if (quoted.size < count) add("报价 ${quoted.size}/$count 只")
                 if (dailyValues.isNotEmpty() && dailyValues.size < quoted.size) {
-                    add("${shortDay(newestQuoteDay)} 盈亏覆盖 ${dailyValues.size}/$count 只")
+                    add("${shortDay(newestQuoteDay)} 较昨收变动覆盖 ${dailyValues.size}/$count 只")
                 }
             }
             if (saved.isNotEmpty()) {
@@ -79,6 +81,6 @@ internal fun JSONObject.stockValuation(): StockValuation {
         holdingPnl = pnlValues.takeIf { it.isNotEmpty() }?.sumOf { it },
         holdingPnlLabel = if (pnlValues.size == count) "持仓盈亏" else "已知持仓盈亏",
         dailyPnl = dailyPnl,
-        dailyLabel = if (dailyValues.size == count) "报价日盈亏" else "已报价日盈亏",
+        dailyLabel = if (dailyValues.size == count) "现持仓较昨收变动" else "已报价持仓较昨收变动",
     )
 }

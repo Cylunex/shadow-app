@@ -67,10 +67,14 @@ internal class MoneyCorrectionRecord private constructor(
 
     fun correct(draft: Map<String,String>): JournalCommand {
         fun field(key: String) = draft.getValue(key).trim()
-        val amount = field("amount")
+        var amount = field("amount")
         val currency = field("currency").uppercase(java.util.Locale.ROOT)
         require(correctionAmount.matches(amount) && amount.toBigDecimal().signum() > 0) { "金额须大于零，最多 18 位整数和 6 位小数。" }
         require(correctionCurrency.matches(currency)) { "请填写三位币种代码。" }
+        if (currency == "CNY" && (fields["currency"] != currency || fields["amount"] != amount)) {
+            require(amount.substringAfter('.', "").length <= 2) { "人民币金额最多填写两位小数。" }
+            amount = amount.toBigDecimal().setScale(2).toPlainString()
+        }
         require(!refundLinked || currency == fields["currency"]) { "关联退款和原交易必须使用同一币种。" }
         val date = runCatching { LocalDate.parse(field("date")) }.getOrElse { throw IllegalArgumentException("请选择有效的交易日期。") }
         val reason = field("reason")
