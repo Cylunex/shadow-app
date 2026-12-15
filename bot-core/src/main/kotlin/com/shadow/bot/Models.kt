@@ -45,7 +45,7 @@ data class MessagePage(val generation: String, val entryId: String, val epoch: L
 data class MessageRef(val id: String, val role: String)
 data class MessageContextPage(val generation: String, val entryId: String, val epoch: Long, val anchor: MessageRef,
     val items: List<Message>, val before: String?, val after: String?)
-data class LiveReply(val id: String, val text: String)
+data class LiveReply(val id: String, val text: String, val state: String = "generating")
 data class LiveReplyState(val generation: String, val entryId: String, val reply: LiveReply?)
 data class Events(val generation: String, val cursor: Long, val changed: Boolean, val resetRequired: Boolean, val hasMore: Boolean)
 data class PendingCommand(val id: String, val entryId: String, val text: String, val createdAt: Long,

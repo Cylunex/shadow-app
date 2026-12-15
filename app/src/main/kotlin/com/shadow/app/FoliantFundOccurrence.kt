@@ -33,6 +33,7 @@ internal enum class FundOccurrenceAction(val wire: String, val title: String) {
 internal data class FundOccurrenceTarget(
     val id: String, val revision: String, val name: String, val execution: LocalDate, val remaining: BigDecimal,
     val actions: List<FundOccurrenceAction>,
+    val unit: String = "元",
 )
 
 private val fingerprint = Regex("[a-f0-9]{64}")
@@ -46,7 +47,7 @@ internal fun JSONObject.fundOccurrenceTarget(): FundOccurrenceTarget? {
     val actions = FundOccurrenceAction.entries.filter { action ->
         (0 until capabilities.length()).any { capabilities.optString(it) == action.wire }
     }
-    return FundOccurrenceTarget(id, revision, folioText("name") ?: folioText("code") ?: "基金定投", execution, remaining, actions)
+    return FundOccurrenceTarget(id, revision, folioText("name") ?: folioText("code") ?: "基金定投", execution, remaining, actions, planUnit())
         .takeIf { it.actions.isNotEmpty() }
 }
 
@@ -56,13 +57,14 @@ internal val fundSelectionSaver = listSaver<FundOccurrenceSelection?, String>(
     save = { selection ->
         selection?.let { (target, action) ->
             listOf(target.id, target.revision, target.name, target.execution.toString(), target.remaining.toPlainString(),
-                target.actions.joinToString(",") { it.name }, action.name)
+                target.actions.joinToString(",") { it.name }, action.name, target.unit)
         }.orEmpty()
     },
     restore = { values ->
         if (values.isEmpty()) null else FundOccurrenceSelection(
             FundOccurrenceTarget(values[0], values[1], values[2], LocalDate.parse(values[3]), BigDecimal(values[4]),
-                values[5].split(",").map(FundOccurrenceAction::valueOf)), FundOccurrenceAction.valueOf(values[6]))
+                values[5].split(",").map(FundOccurrenceAction::valueOf), values.getOrNull(7) ?: "元"),
+            FundOccurrenceAction.valueOf(values[6]))
     },
 )
 
@@ -202,10 +204,10 @@ private val fundReceiptSaver = listSaver<FundReceiptDraft, String>(
             Text(action.title, style = MaterialTheme.typography.headlineSmall)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(installment, style = MaterialTheme.typography.titleSmall)
-                Text("剩余待确认 ${target.remaining.investmentAmount()} 元。请按渠道回执核对预填值。",
+                Text("剩余待确认 ${target.remaining.investmentAmount()} ${target.unit}。请按渠道回执核对预填值。",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                number(draft.amount, "实际金额（元，含费用）") { draft = draft.copy(amount = it) }
-                number(draft.fee, "费用（元）") { draft = draft.copy(fee = it) }
+                number(draft.amount, "实际金额（${target.unit}，含费用）") { draft = draft.copy(amount = it) }
+                number(draft.fee, "费用（${target.unit}）") { draft = draft.copy(fee = it) }
                 number(draft.nav, "成交净值") { draft = draft.copy(nav = it) }
                 number(draft.shares, "成交份额") { draft = draft.copy(shares = it) }
                 draft.unfilledSuggestedShares()?.let { estimate ->

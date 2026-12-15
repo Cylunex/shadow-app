@@ -308,7 +308,14 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
             (row.optJSONArray("entryWorks") ?: row.getJSONArray("works")).objects().map(::parseWork), row.getLong("cursor"), row.string("historyCursor").takeIf(String::isNotEmpty), row.optLong("memoryEpoch"), handoffs)
     }
     override suspend fun live(entryId: String): LiveReplyState = request("live?entryId=${encode(entryId)}").let { row ->
-        LiveReplyState(row.getString("generation"), row.getString("entryId"), row.optJSONObject("reply")?.let { LiveReply(it.getString("id"), it.getString("text")) })
+        LiveReplyState(row.getString("generation"), row.getString("entryId"), row.optJSONObject("reply")?.let {
+            val stage = when (val value = it.string("state")) {
+                "", "generating" -> "generating"
+                "queued", "tool_running" -> value
+                else -> "thinking"
+            }
+            LiveReply(it.getString("id"), if (stage == "generating") it.getString("text") else "", stage)
+        })
     }
     private fun parseMessage(it: JSONObject) = Message(it.getString("id"), it.getString("role"), it.string("text"), it.optLong("at"), it.string("personaName"), it.string("state"),
         (it.optJSONArray("attachments") ?: JSONArray()).objects().map(::parseAttachment), parseResourceRef(it.optJSONObject("resourceRef"), it.opt("lifeSourceScope")),

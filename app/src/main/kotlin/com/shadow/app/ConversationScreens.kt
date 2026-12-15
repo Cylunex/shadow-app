@@ -257,7 +257,12 @@ import kotlinx.coroutines.launch
         if (followingLatest && !scroll.isScrollInProgress && (messages.isNotEmpty() || pending.isNotEmpty() || bot.liveReply != null || awaiting)) scroll.scrollToItem(0)
     }
     Column(Modifier.fillMaxSize()) {
-        if (bot.offline) Text("离线副本 · 连接后核对最新内容", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (bot.offline || bot.syncIssue != null) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(if (bot.offline) "离线副本 · 连接后核对最新内容" else "连接暂时中断", Modifier.weight(1f),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = vm::refresh, enabled = !bot.busy && !state.connecting) { Text("重试") }
+        }
         if (state.assistantOnline && bot.pending.isNotEmpty()) {
             val others = bot.pending.size - pending.size
             TextButton(onClick = {
@@ -311,7 +316,12 @@ import kotlinx.coroutines.launch
                         if (live.text.isNotBlank()) MarkdownText(live.text, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 27.sp))
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             BusyMark(Mark.Assistant, 16.dp)
-                            Text("正在生成…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(when (live.state) {
+                                "queued" -> "正在准备…"
+                                "thinking" -> "正在处理…"
+                                "tool_running" -> "正在使用工具…"
+                                else -> "正在生成…"
+                            }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 } }

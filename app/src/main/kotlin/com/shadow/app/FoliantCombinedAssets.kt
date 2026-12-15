@@ -1,5 +1,7 @@
 package com.shadow.app
 
+import com.shadow.app.life.DataCaption
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -62,6 +64,7 @@ internal data class AssetChange(val date: String, val amount: BigDecimal, val co
 
 internal fun JSONObject?.assetChange(): AssetChange? {
     val row = this ?: return null
+    if (row.optString("kind") == "stocks") row.tradingChange()?.let { return it }
     val day = shortDay(row.folioText("daily_pnl_on")) ?: return null
     val amount = row.folioNumber("daily_pnl") ?: return null
     val coverage = row.optInt("daily_pnl_count")
@@ -163,7 +166,7 @@ internal fun allocationShare(amount: BigDecimal, total: BigDecimal): String {
                     val note = combinedComponentNote(kind, row)
                     if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     row.combinedDailyPnl()?.let { change ->
-                        Text(change, style = MaterialTheme.typography.bodySmall, color = investmentChangeColor(row?.folioNumber("daily_pnl")))
+                        Text(change, style = MaterialTheme.typography.bodySmall, color = investmentChangeColor(row.assetChange()?.amount))
                     }
                 }, trailing = {
                     Text(amount?.let { "¥" + it.investmentAmount() } ?: "待核对",
@@ -186,6 +189,14 @@ internal fun allocationShare(amount: BigDecimal, total: BigDecimal): String {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
         FolioBanner("账本现金余额", row?.folioNumber("amount")?.let { "¥" + it.investmentAmount() },
             listOf(combinedComponentNote("cash", row)), emptyLabel = "暂无可汇总金额")
+        row?.optJSONObject("cash_events")?.let { events ->
+            ShadowCard(padding = 14.dp) {
+                Text("${events.folioText("date")} · 账户已确认流水", style = MaterialTheme.typography.titleMedium)
+                events.folioNumber("dividend")?.let { InvestmentFact("分红", "${it.investmentAmount()} 元") }
+                events.folioNumber("fee")?.let { InvestmentFact("账户费用", "${it.investmentAmount()} 元") }
+                DataCaption("按账本已记录的流水列示，未计入股票损益。")
+            }
+        }
     }
 }
 

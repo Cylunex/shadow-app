@@ -27,6 +27,21 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w320dp-h640dp-mdpi", application = Application::class)
 class FoliantWorkspaceTest {
+    @Test fun tradingResultTakesPriorityOverPrePurchaseGainsAndSurvivesClosingAllPositions() {
+        val data = JSONObject("""{"kind":"stocks","daily_pnl":"100.00","daily_pnl_on":"2026-12-15",
+            "holdings":[{"code":"000001","mv":1100,"valuation_basis":"quote","quote_as_of":"2026-12-15T15:00:00+08:00","today_pnl":100}],
+            "trading_day":{"date":"2026-12-15","net":"-2.00","trade_count":1}}""")
+        assertEquals("-2.00", data.assetChange()?.amount?.toPlainString())
+        assertEquals(data.assetChange()?.amount, data.stockValuation().dailyPnl)
+        data.put("holdings", org.json.JSONArray())
+        data.getJSONObject("trading_day").put("net", "197.00")
+        val closed = data.stockValuation()
+        assertEquals(0.toBigDecimal(), closed.marketValue)
+        assertEquals("197.00", closed.dailyPnl?.toPlainString())
+        assertTrue(closed.dailyLabel.contains("费税"))
+        assertEquals(closed.dailyPnl, data.assetChange()?.amount)
+    }
+
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
     private val portfolio = """{"mobile_views":["funds","fund-history","fund-plans","snapshots","intraday","market-briefing"],"holdings_count":2,"total_cost":60,"valuation":{"total_mv":74.36,"snap_date":"2026-11-20"},"holdings":[
         {"code":"111111","name":"证券甲","quantity":10,"cost_price":2},{"code":"222222","name":"证券乙","quantity":8,"cost_price":5}]}"""
@@ -201,7 +216,7 @@ class FoliantWorkspaceTest {
             "fund-plans" -> {
                 reads++
                 val pending = if (captured.isEmpty()) """[{"occurrence_id":"$occurrence","revision":"$revision","name":"示例定投",
-                    "execution_date":"2024-01-02","amount":100,"status":"pending","actions":["confirm","skip"]}]""" else "[]"
+                    "execution_date":"2024-01-02","currency":"USD","amount":100,"status":"pending","actions":["confirm","skip"]}]""" else "[]"
                 JSONObject("""{"plans":[],"pending":$pending}""")
             }
             else -> error(path)
@@ -213,6 +228,7 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("待确认").performClick()
         scroll("确认实际成交")
         ui.onNodeWithText("确认实际成交").performClick()
+        ui.onNodeWithText("实际金额（USD，含费用）").assertExists()
         ui.onNodeWithText("确认入账").performClick()
         ui.onNodeWithText("请填写有效的成交净值", substring = true).assertIsDisplayed()
         ui.onNodeWithText("取消").performClick()

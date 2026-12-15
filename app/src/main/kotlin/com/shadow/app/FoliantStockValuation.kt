@@ -13,6 +13,14 @@ internal data class StockValuation(
     val dailyLabel: String,
 )
 
+internal fun JSONObject.tradingChange(): AssetChange? {
+    val trading = optJSONObject("trading_day") ?: return null
+    val day = shortDay(trading.folioText("date")) ?: return null
+    val net = trading.folioNumber("net") ?: return null
+    if (trading.optInt("trade_count") <= 0) return null
+    return AssetChange(day, net, "", "股票损益（已扣成交费税）")
+}
+
 internal fun JSONObject.stockValuation(): StockValuation {
     val holdings = optJSONArray("holdings")
     val rows = holdings?.let { array -> List(array.length(), array::optJSONObject) }.orEmpty()
@@ -47,12 +55,14 @@ internal fun JSONObject.stockValuation(): StockValuation {
     val dailyValues = quoted.zip(quoteTimes).mapNotNull { (row, stamp) ->
         row.folioNumber("today_pnl").takeIf { stamp != null && stamp.day == newestQuoteDay }
     }
-    val dailyPnl = dailyValues.takeIf { it.isNotEmpty() }?.sumOf { it }
+    val trading = tradingChange()
+    val dailyPnl = trading?.amount ?: dailyValues.takeIf { it.isNotEmpty() }?.sumOf { it }
     val saved = valued.filter { it.first.folioText("valuation_basis") == "snapshot" }.map { it.first }
     val savedDay = saved.map { it.folioText("valuation_date") ?: snapshotDay }.distinct().singleOrNull()
     val notes = buildList {
         val abnormal = rows.count { it?.optBoolean("quote_anomaly") == true }
         if (abnormal > 0) add("已忽略 $abnormal 只异常报价")
+        if (trading != null) add("${trading.date} · 按实际成交核算，不含账户分红和其他费用")
         if (empty) add("暂无股票持仓")
         else if (!useRows) add(shortDay(snapshotDay)?.let { "组合快照 $it" } ?: "快照日期未提供")
         else {
@@ -81,6 +91,6 @@ internal fun JSONObject.stockValuation(): StockValuation {
         holdingPnl = pnlValues.takeIf { it.isNotEmpty() }?.sumOf { it },
         holdingPnlLabel = if (pnlValues.size == count) "持仓盈亏" else "已知持仓盈亏",
         dailyPnl = dailyPnl,
-        dailyLabel = if (dailyValues.size == count) "现持仓较昨收变动" else "已报价持仓较昨收变动",
+        dailyLabel = trading?.metric ?: if (dailyValues.size == count) "现持仓较昨收变动" else "已报价持仓较昨收变动",
     )
 }

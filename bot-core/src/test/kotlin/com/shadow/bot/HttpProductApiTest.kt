@@ -7,6 +7,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HttpProductApiTest {
+    @Test fun liveStagesHaveNoMessageTextAndOldRepliesStillRender() = runBlocking {
+        MockWebServer().use { server ->
+            val api = HttpProductApi.fixture(server.url("/"))
+            for (stage in listOf("queued", "thinking", "tool_running", "generating", "unknown")) {
+                server.enqueue(MockResponse().setHeader("Content-Type","application/json").setBody(
+                    """{"entryId":"losna","generation":"host","reply":{"id":"id","state":"$stage","text":"preview"}}"""))
+                val reply = requireNotNull(api.live("losna").reply)
+                assertEquals(if (stage == "unknown") "thinking" else stage, reply.state)
+                assertEquals(if (stage == "generating") "preview" else "", reply.text)
+            }
+        }
+    }
+
     @Test fun uncertainSendAcceptsOnlyAnExactPositiveReceipt() = runBlocking {
         MockWebServer().use { server ->
             val api = HttpProductApi.fixture(server.url("/"))

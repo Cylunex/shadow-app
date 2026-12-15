@@ -364,6 +364,20 @@ private enum class HoldingSort(val title: String, val field: String = "") {
         MetricGrid(listOf(market, metric), MaterialTheme.typography.titleLarge,
             valueColors = mapOf(dailyLabel to investmentChangeColor(dailyPnl)))
         HoldingChanges(valuation.holdingPnlLabel, valuation.holdingPnl, holdingRate)
+        if (data.tradingChange() != null) {
+            val breakdown = data.getJSONObject("trading_day")
+            var expanded by rememberSaveable(breakdown.optString("date")) { mutableStateOf(false) }
+            TextButton(onClick = { expanded = !expanded }) {
+                Text(if (expanded) "收起损益明细" else "查看损益明细 · ${breakdown.optInt("trade_count")} 笔成交")
+            }
+            if (expanded) {
+                for ((key, label) in listOf("opening_mv" to "期初市值", "closing_mv" to "当前市值",
+                        "purchases" to "买入金额", "sales" to "卖出金额", "fees" to "成交费税")) {
+                    breakdown.folioNumber(key)?.let { InvestmentFact(label, "${it.investmentAmount()} 元") }
+                }
+                DataCaption("股票损益 = 当前市值 − 期初市值 − 买入金额 + 卖出金额 − 成交费税")
+            }
+        }
         if (caption.isNotEmpty()) Text(caption.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

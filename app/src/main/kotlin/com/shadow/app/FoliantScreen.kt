@@ -290,6 +290,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
     }
     fun submitOccurrence(decision: FundOccurrenceDecision) {
         val resolve = resolveInstallment ?: return
+        val unit = selectedOccurrence?.target?.takeIf { it.id == decision.occurrenceId }?.unit ?: return
         if (handling || receiptConflict) return
         handling = true
         receiptError = null
@@ -306,7 +307,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                     FundOccurrenceAction.Confirm -> {
                         check(status == "confirmed" || status == "partial")
                         val paid = checkNotNull(reply.folioNumber("confirmed_amount")).investmentAmount()
-                        if (status == "confirmed") "本期已确认入账，共 $paid 元。" else "回执已入账，本期累计确认 $paid 元。"
+                        if (status == "confirmed") "本期已确认入账，共 $paid $unit。" else "回执已入账，本期累计确认 $paid $unit。"
                     }
                 }
                 finishOccurrence(message)

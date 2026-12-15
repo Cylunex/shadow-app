@@ -32,6 +32,8 @@ private fun JSONObject.scheduleLabel(): String {
     }
 }
 
+internal fun JSONObject.planUnit() = if (folioText("currency_source") == "invalid") "（币种待核对）" else fundUnit()
+
 private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true")
 
 @Composable internal fun FundPlanPages(id: String, data: JSONObject, open: (String) -> Unit, back: () -> Unit,
@@ -54,6 +56,9 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
                 }
             }
         }
+        if ((plans + due).any { it.folioText("currency_source") == "legacy_default" }) {
+            item { DataCaption("未记录扣款币种的计划或期次按人民币显示。") }
+        }
         when {
             id.isNotBlank() && selected == null -> item {
                 Text("这项计划已不存在。")
@@ -73,7 +78,7 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
                             FundPlanIdentity(selected.folioText("name"), selected.folioText("code"))
                             Text(selected.scheduleLabel(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }, trailing = {
-                            Text(selected.folioValue("amount", " 元"), style = MaterialTheme.typography.headlineSmall)
+                            Text(selected.folioValue("amount", " ${selected.planUnit()}"), style = MaterialTheme.typography.headlineSmall)
                             FolioBadge(if (enabled) "执行中" else "已停用", enabled)
                         })
                         HorizontalDivider(thickness = .5.dp)
@@ -117,7 +122,7 @@ private fun JSONObject.planEnabled() = folioText("enabled") in setOf("1", "true"
                                     "pending_calendar", "needs_calendar" -> DataCaption("待交易日历")
                                 }
                             }, trailing = {
-                                Text("每期 " + row.folioValue("amount", " 元"), style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+                                Text("每期 " + row.folioValue("amount", " ${row.planUnit()}"), style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
                                 FolioBadge(if (enabled) "执行中" else "已停用", enabled)
                             })
                         }
@@ -162,11 +167,11 @@ private fun LazyListScope.installmentAgenda(rows: List<JSONObject>, plans: Map<S
     ShadowCard(onClick = open, padding = 16.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             FundPlanIdentity(row.folioText("name") ?: plan?.folioText("name"), row.folioText("code") ?: plan?.folioText("code"))
-            Text(row.folioValue("amount", " 元") + " · " + status, style = MaterialTheme.typography.bodyLarge)
+            Text(row.folioValue("amount", " ${row.planUnit()}") + " · " + status, style = MaterialTheme.typography.bodyLarge)
             if (scheduled != null && scheduled != execution) Text("原计划 $scheduled", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             row.folioNumber("confirmed_amount")?.takeIf { it.signum() > 0 }?.let {
-                DataCaption("已确认 ${it.investmentAmount()} 元")
+                DataCaption("已确认 ${it.investmentAmount()} ${row.planUnit()}")
             }
             val target = remember(row) { row.fundOccurrenceTarget() }
             if (choose != null && target != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

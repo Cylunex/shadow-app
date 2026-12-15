@@ -177,7 +177,7 @@ internal data class WorkArtifactTarget(val entry: String, val workId: String, va
     val pending = state.bot.pending.filter { it.workId == work.id }
     val draft = state.workDrafts[work.id].orEmpty()
     var runsExpanded by rememberSaveable(work.id) { mutableStateOf(false) }
-    LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    val content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 WorkStatusPill(if (work.paused) "已暂停" else workState(work.state))
@@ -317,6 +317,11 @@ internal data class WorkArtifactTarget(val entry: String, val workId: String, va
                 if (run.truncated) Text("本次结果已截短。", style = MaterialTheme.typography.labelSmall)
             }
         }
+    }
+    ShadowRefresh(state.bot.busy, vm::reloadWorkDetail, "刷新事项详情", Modifier.fillMaxSize(),
+        enabled = !state.connecting && !state.bot.needsLogin) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
     }
 }
 

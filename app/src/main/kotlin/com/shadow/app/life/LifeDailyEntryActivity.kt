@@ -201,7 +201,18 @@ class LifeDailyEntryActivity : ComponentActivity() {
         }
     }
     val keyboard = LocalSoftwareKeyboardController.current
-    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(20.dp),
+    val measurementFocus = remember { FocusRequester() }
+    var focusNext by rememberSaveable { mutableStateOf(false) }
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(focusNext, draft.checking, draft.observationError, receipt) {
+        if (focusNext && !draft.checking && !draft.observationError && receipt == null) {
+            if (list.layoutInfo.visibleItemsInfo.none { it.key == "measurement-value" }) {
+                // Date and metric picker precede the value, plus label and unit for custom measurements.
+                list.scrollToItem(if (metric == "custom") 4 else 2)
+            }
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize().imePadding(), state = list, contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when {
             draft.checking -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -228,6 +239,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                 }
                 if (form == DailyEntry.Measurement && receipt.status == JournalStatus.COMMITTED) {
                     OutlinedButton(onClick = {
+                        focusNext = true
                         amount = ""
                         note = ""
                         error = null
@@ -321,9 +333,18 @@ class LifeDailyEntryActivity : ComponentActivity() {
                         item { DailyField("指标名称", name, { name = it }, next = true) }
                         item { DailyField("单位", unit, { unit = it }, next = true) }
                     }
-                    item {
+                    item("measurement-value") {
                         DailyField(if (metric == "custom") "测量值" else "测量值（" + healthMeasures.getValue(metric).second + "）",
-                            amount, { amount = normalizeLifeAmountInput(it) }, KeyboardType.Decimal, next = true)
+                            amount, { amount = normalizeLifeAmountInput(it) }, KeyboardType.Decimal, next = true,
+                            modifier = Modifier.focusRequester(measurementFocus))
+                        LaunchedEffect(focusNext) {
+                            if (focusNext) {
+                                withFrameNanos { }
+                                measurementFocus.requestFocus()
+                                keyboard?.show()
+                                focusNext = false
+                            }
+                        }
                     }
                 }
                 if (form == DailyEntry.Library) item { DailyField("网页链接（选填）", url, { url = it }, KeyboardType.Uri, next = true) }
@@ -432,8 +453,9 @@ class LifeDailyEntryActivity : ComponentActivity() {
 
 @Composable private fun DailyField(
     label: String, value: String, change: (String) -> Unit, keyboard: KeyboardType = KeyboardType.Text, multiline: Boolean = false, next: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
-    ShadowTextField(value, change, Modifier.fillMaxWidth(), label = { Text(label) },
+    ShadowTextField(value, change, modifier.fillMaxWidth(), label = { Text(label) },
         keyboardOptions = KeyboardOptions(keyboardType = keyboard), singleLine = !multiline,
         imeAction = if (next) ImeAction.Next else ImeAction.Unspecified)
 }
