@@ -62,7 +62,7 @@ internal class LifeReviewStore(private val app: ShadowApp, private val owner: Pr
             LifeReviewSection.Recovery -> get("/api/health/morning-window?to=$day&time_zone=$tz")
             LifeReviewSection.Private -> get("/api/health/releases?from=${day.withDayOfMonth(1)}&to=${day.withDayOfMonth(day.lengthOfMonth())}&limit=1000")
             LifeReviewSection.Wellness -> {
-                require(days in listOf(7,30,90))
+                require(days in 1..com.shadow.app.MAX_TREND_DAYS)
                 return ReviewPage(emptyList(),info=get("/api/life/wellness-review?to=$day&days=$days"))
             }
         }

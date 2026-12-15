@@ -55,10 +55,32 @@ class FoliantResearchTest {
         "model_orders":[{"baseline":"top5","state":"partially_filled","count":3}]
     }""")
 
+    @Test fun archiveUsesTheSelectedEndDateAndRejectsMismatchedCoverage() {
+        val through = LocalDate.parse("2024-02-29")
+        val latest = JSONObject().put("code", "000002")
+        val calls = mutableListOf<String>()
+        val offset = mutableIntStateOf(0)
+        ui.setContent {
+            val history = datedHistory(latest, through.minusDays(offset.intValue.toLong()), "funds/000002/history", { path, _ ->
+                calls.add(path)
+                JSONObject().put("through", through.toString()).put("code", "000002")
+            }, { throw it })
+            Text(history.error ?: history.page?.folioText("through") ?: "加载中")
+        }
+        ui.onNodeWithText("2024-02-29").assertExists()
+        ui.runOnIdle { offset.intValue++ }
+        ui.onNodeWithText("无法读取更早的历史，请刷新重试。").assertExists()
+        assertEquals(listOf("funds/000002/history?to=2024-02-29","funds/000002/history?to=2024-02-28"),calls)
+        assertTrue(calls.all(::validDatedHistoryPath))
+        assertTrue(validDatedHistoryPath("snapshots?to=2024-02-29"))
+        assertFalse(validDatedHistoryPath("snapshots?to=2025-02-29"))
+        assertFalse(validDatedHistoryPath("funds/000002/history?to=2024-02-29&extra=1"))
+    }
+
     @Test fun strictlyBoundedReadPathsAndNoProbeOnAnOlderServer() {
-        listOf("decision-loop", "selection-review?days=90&horizon=20", "weekly-contribution?week_of=2026-12-08")
+        listOf("decision-loop", "selection-review?days=90&horizon=20", "selection-review?days=1096&horizon=10&to=2024-02-29", "weekly-contribution?week_of=2026-12-08")
             .forEach { assertTrue(it, validFoliantResearchPath(it)) }
-        listOf("decision-loop?admin=true", "selection-review?days=0&horizon=1",
+        listOf("decision-loop?admin=true", "selection-review?days=1097&horizon=5", "selection-review?days=90&horizon=5&to=2025-02-29", "selection-review?days=0&horizon=1",
             "selection-review?days=30&horizon=1&horizon=5", "weekly-contribution?week_of=2026-02-30",
             "weekly-contribution?week_of=2026-12-08#x", "../research/decision-loop")
             .forEach { assertFalse(it, validFoliantResearchPath(it)) }

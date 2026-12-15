@@ -64,7 +64,7 @@ class PortfolioSummaryTest {
 
     @Test fun groupedAssetsKeepSeparateReturnDatesCoverageAndLinks() {
         val opened = render()
-        ui.onAllNodes(hasText("12月11日 · 4/5 只", substring = true) and hasText("盈亏 +345.62 元")).onFirst().assertIsDisplayed()
+        ui.onAllNodes(hasText("12月11日 · 4/5 只", substring = true) and hasText("现持仓较昨收变动 +345.62 元")).onFirst().assertIsDisplayed()
         ui.onAllNodes(hasText("12月10日", substring = true) and hasText("盈亏 -52.04 元")).onFirst().assertIsDisplayed()
         ui.onNodeWithText("已知资产合计").assertIsDisplayed()
         ui.onNodeWithText("未记录").assertIsDisplayed()

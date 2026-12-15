@@ -97,6 +97,31 @@ class LifeHealthTravelDisplayTest {
         return JSONObject().put("to",end.toString()).put("days",rows)
     }
 
+    @Test fun sleepAndActivityChartsFollowTheChosenWindow() {
+        val requests = java.util.concurrent.CopyOnWriteArrayList<String>()
+        serve({ uri ->
+            val n = uri.getQueryParameter("days")?.toInt() ?: 7
+            requests += "${uri.path}:$n"
+            val page = week(uri) { JSONObject().put("activity",JSONObject().put("steps",5000)) }
+            if (uri.path == "/api/health/week") page.put("period_days", n)
+            page
+        }) { owner ->
+            ActivityScenario.launch<LifeHealthInsightsActivity>(LifeHealthInsightsActivity.intent(app,owner,"activity",day)).use {
+                await("近七天 · 步数")
+                ui.onNodeWithText("更多").performClick()
+                ui.onNodeWithText("3 年").performClick()
+                await("近 1096 天 · 步数")
+                ui.onNodeWithText("睡眠").performClick()
+                await("睡眠概览")
+                ui.onNodeWithText("90 天").performClick()
+                await("近 90 天 · 主睡眠分钟")
+                ui.waitUntil(5000) { "/api/health/sleep-insights:90" in requests }
+                assertTrue("/api/health/week:1096" in requests)
+                assertTrue("/api/health/week:90" in requests)
+            }
+        }
+    }
+
     @Test fun openHealthInsightsClearsThePreviousAccountAfterADifferentLogin() = serve({ uri ->
         week(uri){JSONObject().put("activity", JSONObject().put("steps", 7843))}
     }) { owner ->

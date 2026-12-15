@@ -29,7 +29,6 @@ internal data class JournalSubmission(
 }
 
 internal const val DEFAULT_WEIGHT_DAYS = 30
-internal val bodyTrendPeriods = listOf(7, DEFAULT_WEIGHT_DAYS, 90)
 
 internal data class LifeJournalState(
     val date: LocalDate = LocalDate.now(),
@@ -126,10 +125,9 @@ internal suspend fun readJournalMeals(date: LocalDate, get: suspend (String) -> 
 internal suspend fun readJournalWeights(
     to: LocalDate, period: Int = DEFAULT_WEIGHT_DAYS, get: suspend (String) -> JSONObject,
 ): WeightHistory {
-    require(period in bodyTrendPeriods)
-    val from = to.minusDays(period - 1L)
-    val page = get("/api/health/trend?metric_key=weight&from=$from&to=$to&limit=1000")
-    check(page.getString("metric_key") == "weight") { "服务返回了不同的指标。" }
+    val page = readTrendRange(to, period, listOf("weight")) { range ->
+        listOf(get("/api/health/trend?metric_key=weight&$range"))
+    }.getValue("weight")
     val rows = page.getJSONArray("points")
     val days = sortedMapOf<LocalDate, JournalWeight>()
     val measurements = mutableListOf<JournalWeight>()
@@ -138,7 +136,6 @@ internal suspend fun readJournalWeights(
     for (i in 0 until rows.length()) {
         val row = rows.getJSONObject(i)
         val day = LocalDate.parse(row.getString("occurred_on"))
-        if (day < from || day > to) continue
         val value = row.getString("value").toDouble()
         val kg = when (row.getString("unit").trim().lowercase(Locale.ROOT)) {
             "kg", "公斤", "千克" -> value

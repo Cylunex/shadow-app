@@ -92,11 +92,12 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
 @Composable internal fun FoliantPerformanceView(read: suspend (String, String) -> JSONObject, onDenied: (ApiFailure) -> Unit,
     onBack: (() -> Unit)? = null, revision: Int = 0) {
     val prefs = LocalFoliantPreferences.current
-    var days by rememberSaveable { mutableIntStateOf(prefs?.getInt("days", 30) ?: 30) }
+    var period by rememberSaveable { mutableIntStateOf(prefs?.getInt("days", 30) ?: 30) }
+    var customEnd by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     val choices = listOf("市值", "持仓成本", "持仓盈亏率")
     var series by rememberSaveable { mutableStateOf(prefs?.getString("series", null)?.takeIf { it in choices } ?: choices.first()) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    val list = key(days) { rememberLazyListState() }
+    val list = key(period, customEnd) { rememberLazyListState() }
     BackHandler(selected != null) { selected = null }
     val scroll = key(selected != null) { TopAppBarDefaults.pinnedScrollBehavior() }
     Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
@@ -106,11 +107,26 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                 backLabel = if (selected != null) "返回估值历史" else "返回", scrollBehavior = scroll,
                 actions = { ShadowRefreshButton("刷新估值", canRefresh, refresh) })
         }) { data, _, _ ->
-            val history = remember(data) { runCatching { snapshotHistory(data) }.getOrNull() }
-            if (history == null || history.isEmpty()) {
+            val base = remember(data) { runCatching { snapshotHistory(data) }.getOrNull() }
+            val through = customEnd?.takeIf { date ->
+                !base.isNullOrEmpty() && data.optBoolean("truncated") && date.minusDays(period - 1L) < base.first().day
+            }
+            val archive = datedHistory(data, through, "snapshots", read, onDenied)
+            val history = remember(archive.page, base) {
+                if (through == null) base.orEmpty()
+                else archive.page?.let { runCatching { snapshotHistory(it) }.getOrNull() }
+            }
+            if (base.isNullOrEmpty()) {
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (history == null) item { Text("暂时无法解析这份估值记录。") }
+                    if (base == null) item { Text("暂时无法解析这份估值记录。") }
                     else item { ShadowEmptyState(Mark.Investment, "还没有股票组合估值记录。") }
+                }
+            } else if (history == null) {
+                Column(Modifier.padding(16.dp)) {
+                    if (archive.page != null) DataCaption("暂时无法解析这份估值记录。")
+                    else if (archive.error != null) DataCaption(archive.error)
+                    else LinearProgressIndicator(Modifier.fillMaxWidth())
+                    TextButton(onClick = { selected = null; customEnd = null; period = 30 }) { Text("返回最近 30 天") }
                 }
             } else if (selected != null) {
                 val index = history.indexOfFirst { it.day.toString() == selected }
@@ -142,20 +158,19 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                     }
                 }
             } else {
-                val latest = history.last().day
-                val visible = remember(history, days) {
-                    val from = when (days) {
-                        0 -> history.first().day
-                        -1 -> LocalDate.now(ZoneId.of("Asia/Shanghai")).withDayOfYear(1)
-                        180 -> latest.minusMonths(6).plusDays(1)
-                        365 -> latest.minusYears(1).plusDays(1)
-                        else -> latest.minusDays(days.toLong() - 1)
-                    }
-                    history.dropWhile { it.day < from }
+                val latest = base.last().day
+                val end = customEnd ?: latest
+                val days = if (customEnd == null && period in listOf(180,365,730,1095))
+                    calendarDays(latest, if (period == 180) 6 else period / 365 * 12) else period
+                val from = when (days) {
+                    0 -> base.first().day
+                    -1 -> LocalDate.now(ZoneId.of("Asia/Shanghai")).withDayOfYear(1)
+                    else -> end.minusDays(days - 1L)
                 }
+                val visible = remember(history, from, end) { history.filter { it.day in from..end } }
                 LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    item(key = "latest") { SnapshotHeader(history.last()) }
+                    item(key = "latest") { visible.lastOrNull()?.let { SnapshotHeader(it) } }
                     item(key = "range") {
                         var choosing by remember { mutableStateOf(false) }
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -170,17 +185,23 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                                 }
                             }
                         }
-                        ShadowChipRow {
-                            for ((period, label) in listOf(7 to "近7天", 30 to "近30天", 90 to "近90天",
-                                180 to "近半年", -1 to "今年以来", 365 to "近1年", 0 to "全部")) {
-                                ShadowFilterChip(selected = days == period, onClick = {
-                                    days = period
-                                    selected = null
-                                    prefs?.edit()?.putInt("days", period)?.apply()
-                                }, label = { Text(label) })
+                        TrendRangePicker(end, days, extra = mapOf(-1 to "今年以来", 0 to "全部"),
+                            extraStart = from, presetEnd = latest) { date, n ->
+                            val code = when (n) {
+                                calendarDays(latest, 6) -> 180
+                                calendarDays(latest, 12) -> 365
+                                calendarDays(latest, 24) -> 730
+                                calendarDays(latest, 36) -> 1095
+                                in listOf(-1, 0, 7, 30, 90) -> n
+                                else -> null
                             }
+                            customEnd = date.takeUnless { it == latest && code != null }
+                            period = if (customEnd == null) requireNotNull(code) else n
+                            if (customEnd == null) prefs?.edit()?.putInt("days", period)?.apply()
+                            selected = null
                         }
-                        if (days == 0 && history.size >= 365) DataCaption("已显示服务端最近的 365 条估值记录")
+                        if (through == null && data.optBoolean("truncated", base.size >= 365) && from <= base.first().day)
+                            DataCaption("服务返回的估值最早到 ${base.first().day}，更早记录未载入")
                         val points = remember(visible, series) {
                             visible.map { point -> point.day to when (series) {
                                 "持仓成本" -> point.cost

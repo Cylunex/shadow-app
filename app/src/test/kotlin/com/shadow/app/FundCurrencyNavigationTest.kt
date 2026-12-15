@@ -41,7 +41,7 @@ class FundCurrencyNavigationTest {
     }
     @Test fun historyPrefersKnownHoldingCurrencyWithLegacyServer() {
         val history = JSONObject("""{"code":"000002","currency":"CNY","transactions":[{"amount":80,"fee":1}]}""")
-        ui.setContent { BotTheme { FundHistoryPage(history, "000002", "USD") } }
+        ui.setContent { BotTheme { FundHistoryPage(history, "000002", { _, _ -> error("unexpected read") }, { throw it }, "USD") } }
         ui.onNodeWithText("基金流水").performClick()
         ui.onNodeWithText("金额（USD）").assertExists()
         ui.onNodeWithText("费用（USD）").assertExists()

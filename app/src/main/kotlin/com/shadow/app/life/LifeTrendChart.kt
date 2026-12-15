@@ -35,12 +35,13 @@ internal data class TrendBucket(
     val low: Double, val high: Double, val mean: Double,
 )
 
-internal fun trendBuckets(sorted: List<Pair<LocalDate, Double>>, days: Int): List<TrendBucket> {
+internal fun trendBuckets(sorted: List<Pair<LocalDate, Double>>, days: Int, months: Int = 0): List<TrendBucket> {
     require(days > 0)
     if (sorted.isEmpty()) return emptyList()
     // Align backwards so that the most recent period is complete. Never invent a reading on a missing day.
     val end = sorted.last().first.toEpochDay()
-    fun bin(day: LocalDate) = (end - day.toEpochDay()) / days
+    fun bin(day: LocalDate) = if (months == 0) (end - day.toEpochDay()) / days
+        else (day.year * 12L + day.monthValue - 1) / months
     return buildList {
         var start = 0
         for (i in sorted.indices) {
@@ -69,8 +70,14 @@ private const val PAGE_SIZE = 14
     val ordered = remember(values) { sourceIndices.map { values[it] } }
     val span = ordered.last().first.toEpochDay() - ordered.first().first.toEpochDay() + 1
     val days = ((span + PAGE_SIZE - 1) / PAGE_SIZE).toInt().coerceAtLeast(1)
-    val groups = remember(ordered, daily) {
-        if (!daily && ordered.size > PAGE_SIZE) trendBuckets(ordered, days) else emptyList()
+    val months = when {
+        span > 731 -> 3
+        span > 366 -> 2
+        span >= 180 -> 1
+        else -> 0
+    }
+    val groups = remember(ordered) {
+        if (ordered.size > PAGE_SIZE) trendBuckets(ordered, days, months) else emptyList()
     }
     val dense = groups.isNotEmpty()
     val haptics = LocalHapticFeedback.current
@@ -89,8 +96,9 @@ private const val PAGE_SIZE = 14
     val observed = remember(ordered, visible, overview) {
         if (overview) groups.map { it.first to it.mean } else ordered.subList(visible.first, visible.last + 1)
     }
-    val first = if (!dense) dateRange?.start ?: observed.first().first else ordered[visible.first].first
-    val last = if (!dense) dateRange?.endInclusive ?: observed.last().first else ordered[visible.last].first
+    val shownDates = dateRange.takeUnless { dense && detail }
+    val first = shownDates?.start ?: ordered[visible.first].first
+    val last = shownDates?.endInclusive ?: ordered[visible.last].first
     val low = remember(ordered, visible) { visible.minOf { ordered[it].second } }
     val high = remember(ordered, visible) { visible.maxOf { ordered[it].second } }
     val limits = remember(metric, settings, valueUnit, low, high) {
@@ -109,7 +117,8 @@ private const val PAGE_SIZE = 14
     }
     fun number(value: Double) = if (metric.isEmpty()) insightNumber(value)
         else value.toString().healthNumberText(metric, settings, valueUnit)
-    fun short(date: LocalDate) = "${date.monthValue}/${date.dayOfMonth}"
+    val multiYear = ordered.first().first.year != ordered.last().first.year
+    fun short(date: LocalDate) = if (multiYear) date.toString() else "${date.monthValue}/${date.dayOfMonth}"
     val largeText = LocalDensity.current.fontScale > 1.25f
     val reading = if (overview && group != null) {
         val period = if (group.first == group.last) short(group.first) else "${short(group.first)} – ${short(group.last)}"
@@ -121,7 +130,8 @@ private const val PAGE_SIZE = 14
         "$period$count\n均值 $mean $valueUnit$spread".trimEnd()
     } else observed.getOrNull(active)?.takeIf { dense || focus >= 0 || statuses[active] != null }?.let { (day, value) ->
         val separator = if (dense && largeText) "\n" else " · "
-        val label = "${day.monthValue}月${day.dayOfMonth}日$separator${number(value)} $valueUnit".trimEnd()
+        val dateLabel = if (multiYear) day.toString() else "${day.monthValue}月${day.dayOfMonth}日"
+        val label = "$dateLabel$separator${number(value)} $valueUnit".trimEnd()
         listOfNotNull(label, statuses[active]?.label).joinToString(" · ")
     }
     fun inspect(index: Int): Boolean {
@@ -141,7 +151,13 @@ private const val PAGE_SIZE = 14
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 if (overview) {
-                    LegendMark(ink, if (days == 1) "每日均值" else "${days} 天均值", false)
+                    val legend = when (months) {
+                        3 -> "季度均值"
+                        2 -> "每两个月均值"
+                        1 -> "月均值"
+                        else -> if (days == 1) "每日均值" else "${days} 天均值"
+                    }
+                    LegendMark(ink, legend, false)
                     LegendMark(ink, "最低至最高", true)
                 } else DataCaption("第 ${rawIndex + 1} / ${ordered.size} 次")
             }
@@ -164,7 +180,7 @@ private const val PAGE_SIZE = 14
             for (tick in ticks) Text(tick, style = axis, color = muted, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         Column(Modifier.weight(1f)) {
-            TrendPlot(observed, if (overview) groups else emptyList(), if (overview) days else 1,
+            TrendPlot(observed, if (overview) groups else emptyList(), if (overview) maxOf(days, months * 31) else 1,
                 first..last, daily, low..high, limits, referenceInk, colors, active, dense || focus >= 0,
                 Modifier.fillMaxWidth().height(height).padding(horizontal = 5.dp, vertical = 8.dp).semantics {
                     contentDescription = description ?: "趋势图，${values.size} 个观测值"
@@ -293,7 +309,7 @@ private const val PAGE_SIZE = 14
         }
         for (i in 1 until observed.size) {
             val gap = observed[i].first.toEpochDay() - (groups.getOrNull(i - 1)?.last ?: observed[i - 1].first).toEpochDay()
-            if (daily && gap != 1L) continue
+            if (daily && gap > period) continue
             val line = if (colors[i - 1] == colors[i]) colors[i] else muted
             drawLine(line, point(i - 1), point(i), 2.dp.toPx(), StrokeCap.Round, pathEffect = if (gap > period) dash else null)
         }

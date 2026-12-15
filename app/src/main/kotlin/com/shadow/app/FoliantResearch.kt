@@ -22,14 +22,19 @@ internal val foliantResearchPages = linkedMapOf(
     "weekly" to FoliantResearchPage("周度对照", "weekly-contribution", "核对 Losna 盲提名与同池正式组"),
 )
 internal val foliantResearchPaths = foliantResearchPages.values.map { it.path }.toSet()
-private val reviewDays = listOf(30, 90, 180)
 private val reviewHorizons = listOf(1, 3, 5, 10, 20)
-private fun selectionPath(days: Int, horizon: Int) = "selection-review?days=$days&horizon=$horizon"
-private val selectionPaths = reviewDays.flatMap { days -> reviewHorizons.map { selectionPath(days, it) } }.toSet()
+private fun selectionPath(days: Int, horizon: Int, end: LocalDate?) =
+    "selection-review?days=$days&horizon=$horizon" + (end?.let { "&to=$it" } ?: "")
+private val selectionPattern = Regex("""selection-review[?]days=([1-9][0-9]{0,3})&horizon=([0-9]{1,2})(?:&to=([0-9]{4}-[0-9]{2}-[0-9]{2}))?""")
 private const val weekPrefix = "weekly-contribution?week_of="
 
 internal fun validFoliantResearchPath(path: String): Boolean {
-    if (path in foliantResearchPaths || path in selectionPaths) return true
+    if (path in foliantResearchPaths) return true
+    selectionPattern.matchEntire(path)?.let {
+        val (days, horizon, end) = it.destructured
+        return days.toInt() <= MAX_TREND_DAYS && horizon.toInt() in reviewHorizons &&
+            horizon == horizon.toInt().toString() && (end.isEmpty() || runCatching { LocalDate.parse(end) }.isSuccess)
+    }
     if (!path.startsWith(weekPrefix)) return false
     val date = path.removePrefix(weekPrefix)
     return date.length == 10 && runCatching { LocalDate.parse(date) }.isSuccess
@@ -40,11 +45,13 @@ internal fun validFoliantResearchPath(path: String): Boolean {
 ) {
     val page = foliantResearchPages.getValue(kind)
     var days by rememberSaveable { mutableIntStateOf(30) }
+    val today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
+    var end by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     var horizon by rememberSaveable { mutableIntStateOf(5) }
     var comparison by rememberSaveable { mutableStateOf("gap") }
     var week by rememberSaveable { mutableStateOf("") }
     val path = when (kind) {
-        "research" -> selectionPath(days, horizon)
+        "research" -> selectionPath(days, horizon, end)
         "weekly" -> if (week.isEmpty()) page.path else weekPrefix + week
         else -> page.path
     }
@@ -53,7 +60,10 @@ internal fun validFoliantResearchPath(path: String): Boolean {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             when (kind) {
                 "research" -> FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FoliantFilterMenu(days, reviewDays, { "近 $it 天" }) { days = it }
+                    TrendRangePicker(end ?: today, days, presetEnd = today, menuOnly = true, latestAllowed = today) { date, n ->
+                        days = n
+                        end = date.takeUnless { it == today }
+                    }
                     FoliantFilterMenu(horizon, reviewHorizons, { "$it 个交易日" }) { horizon = it }
                 }
                 "weekly" -> Box(Modifier.weight(1f)) {
@@ -68,7 +78,9 @@ internal fun validFoliantResearchPath(path: String): Boolean {
         key(path) {
             when (kind) {
                 "settlement" -> SettlementPage(data)
-                "research" -> SelectionReviewPage(data, comparison) { comparison = it }
+                "research" -> if (end != null && data.folioText("end") != end.toString()) {
+                    Text("投资服务未返回所选日期，请更新服务后重试。", Modifier.padding(16.dp))
+                } else SelectionReviewPage(data, comparison) { comparison = it }
                 "weekly" -> WeeklyResearchPage(data, openStock)
             }
         }

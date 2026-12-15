@@ -60,7 +60,7 @@ class LifeWorkspaceScreenTest {
             }, onRefresh, onSaveMeal, onSaveWeight, onRetry, onDiscuss, initialDate = targetDate, initialMealId = targetId,
                 initialAccountId = targetOwner, onQuick = onQuick, onOpenHome = onOpenHome, onFeatures = onFeatures,
                 datedWeightTrend = datedTrend, photoPreview = photoPreview,
-                onWeightDays = { state.value = state.value.copy(weightDays = it) })
+                onWeightDays = { date, n -> state.value = state.value.copy(date = date, weightDays = n) })
         }
     }
 

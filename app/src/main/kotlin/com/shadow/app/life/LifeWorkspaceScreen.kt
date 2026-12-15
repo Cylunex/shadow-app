@@ -113,7 +113,7 @@ internal fun LifeWorkspaceScreen(
     }
     LifeWorkspaceContent(initialPage, state, onExit, onLogin, onLogout, model::selectDate,
         model::refresh, model::saveMeal, model::saveWeight, { model.retrySync(it) }, onDiscuss, onDevices, initialDate, initialMealId, initialAccountId, onTimeline, onInbox, onCollections, initialSubjectId, onSearch, onQuick, onOpenSubmission, onWeightSample, onOpenHome, onFeatures, datedWeightTrend, editHomeLayout,
-        onWeightDays = model::selectWeightDays, photoPreview = model::previewMealPhoto, cachedHomeCards = { model.homeCards(state.date) }, shellNavigation = shellNavigation)
+        onWeightDays = model::selectWeightRange, photoPreview = model::previewMealPhoto, cachedHomeCards = { model.homeCards(state.date) }, shellNavigation = shellNavigation)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -148,7 +148,7 @@ internal fun LifeWorkspaceContent(
     editHomeLayout: Boolean = false,
     photoPreview: (suspend (String, String, Int) -> android.graphics.Bitmap)? = null,
     cachedHomeCards: (() -> MutableMap<HomeSection, HomeCard>)? = null,
-    onWeightDays: (Int) -> Unit,
+    onWeightDays: (LocalDate, Int) -> Unit,
     shellNavigation: (@Composable () -> Unit)? = null,
 ) {
     // An incoming record belongs to the first account that opens it. Signing in to another

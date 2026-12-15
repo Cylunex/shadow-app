@@ -157,7 +157,7 @@ class JournalRecoveryTest {
         withLifeTestServer({ path ->
             when {
                 path.startsWith("/api/health/trend?metric_key=weight") -> {
-                    val period = listOf(7, 30, 90).single { path.contains("from=${day.minusDays(it - 1L)}&to=$day&limit=1000") }
+                    val period = listOf(7, 30, 90, 1096).single { path.contains("from=${day.minusDays(it - 1L)}&to=$day&limit=1000") }
                     ranges.add(period)
                     val points = JSONArray()
                     if (period != 7) repeat(period) { i ->
@@ -196,7 +196,20 @@ class JournalRecoveryTest {
                 awaitText("每日末次测量 · 最近 $day · 30 天有记录")
                 compose.waitUntil(5000) { ranges.lastOrNull() == 30 }
                 compose.onNodeWithText("逐次查看").assertExists()
-                assertTrue(ranges.containsAll(listOf(7, 30, 90)))
+                compose.onNodeWithText("更多").performScrollTo().performClick()
+                for (name in listOf("半年", "1 年", "2 年", "3 年", "自定义范围")) compose.onNodeWithText(name).assertExists()
+                compose.onNodeWithText("3 年").performClick()
+                awaitText("每日末次测量 · 最近 $day · 1096 天有记录")
+                awaitText("2023-12-15 至 2026-12-14")
+                awaitText("季度均值")
+                awaitText("26/12/14")
+                scene.captureTrend("scale-three-years.png")
+                compose.onNodeWithText("3 年").performScrollTo().performClick()
+                compose.onNodeWithText("自定义范围").performClick()
+                compose.onNodeWithText("共 1096 天，包含起止日期").assertExists()
+                compose.onNodeWithText("取消").performClick()
+                compose.onNodeWithText("3 年").assertIsSelected()
+                assertTrue(ranges.containsAll(listOf(7, 30, 90, 1096)))
             }
         }
     }

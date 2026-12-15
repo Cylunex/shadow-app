@@ -2816,6 +2816,7 @@ enum class TravelWorkspaceResultDtoVisitsEntryVisibility(val wireValue: String) 
 @Serializable
 data class TravelWorkspaceResultDtoVisitsEntry(
   @SerialName("id") val id: String,
+  @SerialName("can_edit") val canEdit: Boolean? = null,
   @SerialName("trip_id") val tripId: String?,
   @SerialName("place_name") val placeName: String,
   @SerialName("latitude") val latitude: String?,
@@ -3464,7 +3465,8 @@ data class TravelTripResultDtoVisitsEntry(
   @SerialName("revision") val revision: Long,
   @SerialName("created_at") val createdAt: String,
   @SerialName("source_id") val sourceId: String? = null,
-  @SerialName("note") val note: String? = null
+  @SerialName("note") val note: String? = null,
+  @SerialName("can_edit") val canEdit: Boolean? = null
 )
 
 @Serializable
@@ -4640,6 +4642,7 @@ enum class HealthRecordResultDtoMeasurementFactMetric(val wireValue: String) {
 
 @Serializable
 data class HealthRecordResultDtoMeasurementFact(
+  @SerialName("can_void") val canVoid: Boolean? = null,
   @SerialName("id") val id: String,
   @SerialName("metric") val metric: HealthRecordResultDtoMeasurementFactMetric,
   @SerialName("value") val value: String,
@@ -5629,6 +5632,7 @@ data class HealthWeekResultDtoDaysEntry(
 @Serializable
 data class HealthWeekResultDto(
   @SerialName("to") val to: String,
+  @SerialName("period_days") val periodDays: Long? = null,
   @SerialName("days") val days: List<HealthWeekResultDtoDaysEntry>
 )
 

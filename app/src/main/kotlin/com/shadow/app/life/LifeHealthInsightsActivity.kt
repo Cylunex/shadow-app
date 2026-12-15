@@ -9,6 +9,7 @@ import com.shadow.app.MarkTile
 import com.shadow.app.ShadowCard
 import com.shadow.app.ShadowTone
 
+import com.shadow.app.TrendRangePicker
 import com.shadow.app.ShadowFilterChip
 import com.shadow.app.ShadowTabs
 
@@ -116,6 +117,7 @@ class LifeHealthInsightsActivity:ComponentActivity() {
                     var tab by rememberSaveable{mutableStateOf(intent.getStringExtra("tab")?.takeIf{it in insightTabs} ?: "body")}
                     var date by rememberSaveable{mutableStateOf(intent.getStringExtra("date") ?: LocalDate.now().toString())}
                     val day=LocalDate.parse(date)
+                    val setEnd: (LocalDate) -> Unit = { date = it.toString() }
                     if(meal==null){
                         ShadowTabs(insightTabs, tab, { tab = it }, Modifier.padding(horizontal = 20.dp))
                         if (tab != "labs") Box(Modifier.padding(horizontal = 20.dp)) {
@@ -145,15 +147,15 @@ class LifeHealthInsightsActivity:ComponentActivity() {
                                 tabs.SaveableStateProvider(tab) { when(tab){
                                     "body"->InsightRead(libraryOwnerKey(s, "health-preferences"),
                                         { withContext(Dispatchers.IO) { HomeHealthPreferences(app,s).read() } }, revision = visible) { prefs ->
-                                        BodyTrends(store,prefs,day,revision=visible,record={record("weight_sample",it)},configure={k,u->
+                                        BodyTrends(store,prefs,day,setEnd,revision=visible,record={record("weight_sample",it)},configure={k,u->
                                             open(LifeHomeHealthSettingsActivity.intent(this@LifeHealthInsightsActivity,s,k,u))
                                         })
                                     }
-                                    "activity","sleep"->InsightDaily(store,day,tab=="sleep",record,training={
+                                    "activity","sleep"->InsightDaily(store,day,setEnd,tab=="sleep",record,training={
                                         open(LifeTrainingActivity.intent(this@LifeHealthInsightsActivity,s,date=it))
                                     },recovery={open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Recovery,date=it))}, revision=visible, settings=settings)
                                     "diet"->if(meal!=null)Column(Modifier.padding(horizontal = 20.dp)) { InsightRead(meal,{store.meal(meal)},visible){MealNutritionRead(it)} }
-                                        else DietPeriodRead(store,day,ZoneId.systemDefault(),{base,refresh->DietDiaryActions(app,s,base,refresh)},revision=visible,settings=settings){id->
+                                        else DietPeriodRead(store,day,setEnd,ZoneId.systemDefault(),{base,refresh->DietDiaryActions(app,s,base,refresh)},revision=visible,settings=settings){id->
                                             open(intent(this@LifeHealthInsightsActivity,s,"diet",day,id))
                                         }
                                     "labs"->Column(Modifier.padding(horizontal = 20.dp)) { LabArchiveRead(store,{id->open(LifeReviewActivity.intent(this@LifeHealthInsightsActivity,s,LifeReviewSection.Labs,id))},
@@ -214,23 +216,20 @@ private val LocalInsightRequests = staticCompositionLocalOf<MutableIntState?> { 
         }
     }
 }
-@Composable internal fun InsightWindow(days:Int,options:List<Int>, inset: androidx.compose.ui.unit.Dp = 20.dp, pick:(Int)->Unit){
-    InsightChoices(options.associate{it.toString() to if(it==1)"当天" else "$it 天"},days.toString(), inset){pick(it.toInt())}
-}
 internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value).trimEnd('0').trimEnd('.')
-@Composable private fun BodyTrends(store:LifeInsightStore,prefs:HomeHealthSettings,day:LocalDate,revision:Int,record:(String)->Unit,configure:(String?,String?)->Unit){
+@Composable private fun BodyTrends(store:LifeInsightStore,prefs:HomeHealthSettings,day:LocalDate,setEnd:(LocalDate)->Unit,revision:Int,record:(String)->Unit,configure:(String?,String?)->Unit){
     val visible=bodyMetrics.filterKeys{it !in prefs.hidden}
     var chosen by rememberSaveable{mutableStateOf("weight")}
-    var days by rememberSaveable{mutableIntStateOf(30)}
+    val (days, pickRange) = rememberTrendDays(day, 30, setEnd)
     val metric=chosen.takeIf{it in visible} ?: visible.keys.firstOrNull()
     BodyMetricPicker(visible, metric, configure = { configure(null, null) }) { chosen = it }
     if(metric==null){Text("当前已隐藏全部身体指标。");return}
-    InsightWindow(days, bodyTrendPeriods) { days = it }
+    TrendRangePicker(day, days, Modifier.padding(horizontal = 20.dp), onPick = pickRange)
     InsightRead(Triple(metric,day,days),{store.trend(metric,day,days)},revision){trend->
         val strips=trend.series.filter{it.key !in prefs.hidden && it.points.isNotEmpty()}
         LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(start=20.dp, end=20.dp, bottom=18.dp)){
             if(strips.isEmpty())item{ShadowEmptyState(Mark.Health, "本期没有可显示的${visible[metric]}记录。")}
-            if(trend.truncated)item{Text("本期记录超过 1000 次，仅显示最近 1000 次。")}
+            if(trend.truncated)item{Text("部分日期的记录超过上限，仅显示可读取的测量。")}
             for(series in strips){
                 val p=series.points
                 fun reading(value: Double) = value.toString().healthNumberText(series.key, prefs, series.unit) + " " + series.unit

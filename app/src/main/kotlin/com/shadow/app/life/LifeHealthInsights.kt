@@ -101,16 +101,18 @@ internal fun nutrientSummary(key:String,r:JSONObject):String {
 }
 internal data class InsightDay(val date:LocalDate,val data:JSONObject?,val error:String?=null)
 
-internal fun parseInsightWeek(end:LocalDate,raw:JSONObject):List<InsightDay>{
+internal fun parseInsightWeek(end:LocalDate,raw:JSONObject, period:Int = 7):List<InsightDay>{
+    require(period in 1..com.shadow.app.MAX_TREND_DAYS)
+    check(raw.optInt("period_days", 7) == period) { "当前服务只返回了部分日期，请更新服务后重试。" }
     require(raw.getString("to")==end.toString())
-    val days=(6L downTo 0L).map{end.minusDays(it)}
+    val days=(period-1L downTo 0L).map{end.minusDays(it)}
     val results=mutableMapOf<LocalDate,JSONObject>()
     val rows=raw.getJSONArray("days")
-    require(rows.length()<=7)
+    require(rows.length()<=period)
     for(index in 0 until rows.length()){
         val row=rows.getJSONObject(index)
         val day=LocalDate.parse(row.getString("occurred_on"))
-        require(day in days && day !in results)
+        require(day in days.first()..end && day !in results)
         val result=row.getJSONObject("result")
         for(key in listOf("activity","sleep"))require(result.has(key) && (result.isNull(key) || result.optJSONObject(key)!=null))
         results[day]=result
@@ -140,21 +142,28 @@ internal suspend fun readInsightWeek(end:LocalDate,read:suspend (String)->JSONOb
 }
 
 internal class LifeInsightStore(private val app:ShadowApp,private val owner:ProductSession) {
-    private suspend fun get(path:String)=readLifeApi(app,owner,path){it.readLifeJson()}
+    private suspend fun get(path:String)=readLifeApi(app,owner,path){
+        if (path.startsWith("/api/life/diet-review?")) it.readLifeJson(12 * 1024 * 1024) else it.readLifeJson()
+    }
     suspend fun trend(key:String,day:LocalDate,days:Int):InsightTrend = withContext(Dispatchers.Default) {
-        require(key in bodyMetrics && days in bodyTrendPeriods)
+        require(key in bodyMetrics)
         suspend fun trends(keys:List<String>):Map<String,InsightTrend>{
-            val range="from=${day.minusDays(days-1L)}&to=$day&limit=1000"
-            val raw=try{get("/api/health/trends?"+keys.joinToString("&"){"metric_key=$it"}+"&$range").reviewRows("items")}
+            return readTrendRange(day, days, keys) { range ->
+                try { get("/api/health/trends?"+keys.joinToString("&"){"metric_key=$it"}+"&$range").reviewRows("items") }
                 catch(e:LifeHttpFailure){if(e.status!=404)throw e;keys.map{k->get("/api/health/trend?metric_key=$k&$range")}}
-            return keys.associateWith {k->insightTrend(k,raw.single{it.getString("metric_key")==k})}
+            }.mapValues { (key, page) -> insightTrend(key, page) }
         }
         val pair=derivedSources[key]
         val all=trends(listOfNotNull(key,pair?.first,pair?.second))
         val direct=all.getValue(key)
         if(direct.series.isNotEmpty() || pair==null)direct else deriveTrend(key,all.getValue(pair.first),all.getValue(pair.second))
     }
-    suspend fun week(end:LocalDate)=readInsightWeek(end,::get).also{app.checkLifeAccount(owner)}
+    suspend fun daily(end:LocalDate, days:Int): List<InsightDay> {
+        val rows = if (days == 7) readInsightWeek(end,::get)
+            else parseInsightWeek(end,get("/api/health/week?to=$end&days=$days"),days)
+        app.checkLifeAccount(owner)
+        return rows
+    }
     suspend fun sleep(day:LocalDate,days:Int)=get("/api/health/sleep-insights?to=$day&days=$days").also{require(it.getString("to")==day.toString())}
     suspend fun diet(day:LocalDate,days:Int,zone:ZoneId)=get("/api/life/diet-review?to=$day&days=$days&time_zone=${Uri.encode(zone.id)}").also{
         require(it.getJSONObject("wellness").getJSONObject("current").getString("to")==day.toString() && it.getString("time_zone")==zone.id)

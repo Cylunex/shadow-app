@@ -227,7 +227,7 @@ internal object FoliantClient {
         require(uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null && uri.query == null && uri.fragment == null)
         if (body == null) {
             require(path in setOf("config", "me", "portfolio", "portfolio/combined", "snapshots", "funds", "fund-plans", "intraday", "market-briefing") ||
-                validFoliantTradePagePath(path) || validFoliantResearchPath(path) || path.matches(Regex("funds/[0-9]{6}/history|trades/[1-9][0-9]{0,18}")))
+                validFoliantTradePagePath(path) || validDatedHistoryPath(path) || validFoliantResearchPath(path) || path.matches(Regex("funds/[0-9]{6}/history|trades/[1-9][0-9]{0,18}")))
         } else {
             require(path.matches(Regex("fund-occurrences/[a-f0-9]{64}/action")) && bearer != null && ledger != null &&
                 requestKey?.matches(Regex("dca_[a-f0-9]{32}")) == true)

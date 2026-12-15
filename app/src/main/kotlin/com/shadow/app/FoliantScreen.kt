@@ -479,7 +479,7 @@ internal class FoliantBrowseReader(initialViews: Set<String>? = null, private va
                                             openCash = { navigate("cash") }) { combinedAttempt++ }
                                     }) else null)
                                 "stocks", "stock", "funds", "fund" -> HoldingPages(kind, argument, result, refresh, ::navigate, ::back, canReload, endpoint in snapshots)
-                                "fund-history" -> FundHistoryPage(result, argument, holding?.takeIf { it.folioText("currency") != null }?.fundUnit())
+                                "fund-history" -> FundHistoryPage(result, argument, reader::read, onDenied, holding?.takeIf { it.folioText("currency") != null }?.fundUnit())
                                 "plans", "plan" -> FundPlanPages(argument, result, ::navigate, ::back, receiptNotice,
                                     dismissFeedback = { receiptNotice = null },
                                     choose = if (resolveInstallment != null && current && !handling) ::selectOccurrence else null)

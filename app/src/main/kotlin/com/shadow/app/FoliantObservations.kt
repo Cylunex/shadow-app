@@ -332,13 +332,30 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
     }
 }
 
-@Composable internal fun FundHistoryPage(result: JSONObject, code: String, holdingUnit: String? = null) {
+@Composable internal fun FundHistoryPage(result: JSONObject, code: String, read: FoliantRead, onDenied: (com.shadow.bot.ApiFailure) -> Unit, holdingUnit: String? = null) {
     if (result.folioText("code") != code) {
         Text("基金代码已变化，请返回持仓重新选择。", Modifier.padding(18.dp))
         return
     }
     var values by rememberSaveable { mutableStateOf(true) }
-    val rows = remember(result, values) { result.folioRows(if (values) "navs" else "transactions") }
+    val source = remember(result, values) { result.folioRows(if (values) "navs" else "transactions") }
+    val dates = remember(source) { source.associateWith { runCatching { LocalDate.parse(it.folioText("nav_date")) }.getOrNull() } }
+    val latest = dates.values.filterNotNull().maxOrNull()
+    val first = dates.values.filterNotNull().minOrNull()
+    var customEnd by rememberSaveable(code) { mutableStateOf<LocalDate?>(null) }
+    var days by rememberSaveable(code) { mutableIntStateOf(0) }
+    val end = customEnd ?: latest
+    val through = customEnd?.takeIf { values && first != null && result.optBoolean("navs_truncated") && it.minusDays(days - 1L) < first }
+    val history = datedHistory(result, through, "funds/$code/history", read, onDenied)
+    val rows = remember(source, end, days, values, history.page) {
+        if (!values || days == 0 || end == null) source else {
+            val range = end.minusDays(days - 1L)..end
+            if (through == null) source.filter { row -> dates[row]?.let { it in range } == true }
+            else history.page?.folioRows("navs").orEmpty().filter { row ->
+                runCatching { LocalDate.parse(row.folioText("nav_date")) in range }.getOrDefault(false)
+            }
+        }
+    }
     val navPosition = rememberLazyListState()
     val tradePosition = rememberLazyListState()
     LazyColumn(state = if (values) navPosition else tradePosition, contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -348,12 +365,23 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
                     ShadowFilterChip(values, { values = true }, label = { Text("历史披露") })
                     ShadowFilterChip(!values, { values = false }, label = { Text("基金流水") })
                 }
-                Text(if (values) "最近 ${rows.size} 次已存披露" else
+                if (values && latest != null && end != null && first != null) {
+                    TrendRangePicker(end, days, extra = mapOf(0 to "全部"), extraStart = first.takeIf { days == 0 },
+                        presetEnd = latest) { date, n ->
+                        customEnd = date.takeUnless { it == latest }
+                        days = n
+                    }
+                    if (through == null && result.optBoolean("navs_truncated", source.size >= 90) && (days == 0 || end.minusDays(days - 1L) < first))
+                        DataCaption("服务返回的披露最早到 $first，更早记录未载入")
+                }
+                if (history.page != null) Text(if (values) "区间内 ${rows.size} 次已存披露" else
                     "最近 ${rows.size} 笔 · 共 ${result.folioValue("transaction_count")} 笔", style = MaterialTheme.typography.labelLarge)
             }
         }
         if (values && rows.isNotEmpty()) item { Column(Modifier.padding(bottom = 8.dp)) { FundChart(rows) } }
-        if (rows.isEmpty()) item { ShadowEmptyState(Mark.Investment, if (values) "尚无已保存的披露。" else "这只基金暂无流水。") }
+        if (history.page == null) item {
+            if (history.error != null) DataCaption(history.error) else LinearProgressIndicator(Modifier.fillMaxWidth())
+        } else if (rows.isEmpty()) item { ShadowEmptyState(Mark.Investment, if (values) (if (source.isEmpty()) "尚无已保存的披露。" else "所选区间暂无披露。") else "这只基金暂无流水。") }
         items(rows) { row ->
             if (values) {
                 ShadowCard(padding = 0.dp) {

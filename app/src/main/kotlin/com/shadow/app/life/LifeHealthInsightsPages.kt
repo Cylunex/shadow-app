@@ -7,6 +7,7 @@ import com.shadow.app.shortDay
 import com.shadow.app.ShadowEmptyState
 
 import com.shadow.app.ShadowCard
+import com.shadow.app.TrendRangePicker
 import com.shadow.app.ShadowFilterChip
 
 import androidx.compose.foundation.layout.*
@@ -34,25 +35,26 @@ private fun sleepDurationReading(record: JSONObject) =
     durationLabel(asleepMinutes(record)?.toString())?.let { "入睡时长" to it }
         ?: durationLabel(record.reviewText("total_minutes"))?.let { "记录时段" to it }
 
-@Composable internal fun InsightDaily(store:LifeInsightStore,day:LocalDate,sleep:Boolean,record:(String,String)->Unit,training:(LocalDate)->Unit,recovery:(LocalDate)->Unit,revision:Int=0,settings:HomeHealthSettings?=null){
+@Composable internal fun InsightDaily(store:LifeInsightStore,day:LocalDate,setEnd:(LocalDate)->Unit,sleep:Boolean,record:(String,String)->Unit,training:(LocalDate)->Unit,recovery:(LocalDate)->Unit,revision:Int=0,settings:HomeHealthSettings?=null){
     var metric by rememberSaveable{mutableStateOf("steps")}
     var sleepMetric by rememberSaveable { mutableStateOf("total") }
-    var days by rememberSaveable{mutableIntStateOf(30)}
+    val (days, pickRange) = rememberTrendDays(day, if (sleep) 30 else 7, setEnd)
+    val period = if (days == 7) "近七天" else "近 $days 天"
     var retry by remember{mutableIntStateOf(0)}
     val stats=linkedMapOf("steps" to "步数","active_minutes" to "活动分钟","calories_kcal" to "活动千卡")
     LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=20.dp)){
         if (!sleep) item { InsightChoices(stats, metric) { metric = it } }
+        item { TrendRangePicker(day, days, Modifier.padding(horizontal = 20.dp), onPick = pickRange) }
         if (sleep) item {
             ShadowCard(Modifier.padding(horizontal = 20.dp), padding = 16.dp) {
                 LifeSectionTitle("睡眠概览")
-                InsightWindow(days, listOf(7, 30, 90), inset = 0.dp) { days = it }
                 InsightRead(day to days, { store.sleep(day, days) }, revision) { v ->
                     val summary = listOfNotNull(durationLabel(v.reviewText("average_minutes"))?.let { "平均主睡眠" to it }) +
                         v.readings(Triple("at_least_seven_hours","满七小时","晚"),
                         Triple("average_efficiency_percent","平均睡眠效率","%"),Triple("efficiency_nights","有效效率记录","晚"),
                         Triple("deep_percent","深睡占比","%"),Triple("rem_percent","快速眼动占比","%"),Triple("average_bedtime","平均入睡",""),
                         Triple("bedtime_variation_minutes","入睡时间波动","分钟"))
-                    DataCaption("${v.getString("from")} 至 ${v.getString("to")} · 共 ${v.getInt("nights")} 晚")
+                    DataCaption("共 ${v.getInt("nights")} 晚")
                     LifeMetricGrid(summary, itemColors = summary.map { (label, _) ->
                         when (label) {
                             "快速眼动占比" -> sleepBandTone("REM").ink
@@ -63,7 +65,7 @@ private fun sleepDurationReading(record: JSONObject) =
                 }
             }
         }
-        item{InsightRead(day,{store.week(day)},revision + retry){week->
+        item{InsightRead(day to days,{store.daily(day,days)},revision + retry){week->
             val hasTotals = sleep && week.any { it.data?.optJSONObject("sleep")?.reviewText("total_day_minutes") != null }
             val totalSleep = hasTotals && sleepMetric == "total"
             val points=week.mapNotNull{r->
@@ -75,7 +77,7 @@ private fun sleepDurationReading(record: JSONObject) =
                 v?.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { r.date to it }
             }
             ShadowCard(Modifier.padding(horizontal = 20.dp), padding = 16.dp) {
-                LifeSectionTitle("近七天 · ${if (totalSleep) "总睡眠分钟" else if (sleep) "主睡眠分钟" else stats[metric]}")
+                LifeSectionTitle("$period · ${if (totalSleep) "总睡眠分钟" else if (sleep) "主睡眠分钟" else stats[metric]}")
                 if (hasTotals) InsightChoices(mapOf("total" to "含小睡", "main" to "仅主睡眠"), sleepMetric, 0.dp) { sleepMetric = it }
                 val ink = when {
                     sleep -> ShadowTone.Purple.ink
@@ -83,14 +85,14 @@ private fun sleepDurationReading(record: JSONObject) =
                     metric == "active_minutes" -> ShadowTone.Blue.ink
                     else -> ShadowTone.Cyan.ink
                 }
-                if (points.isEmpty()) DataCaption("近七天暂无该指标的可显示数据。")
+                if (points.isEmpty()) DataCaption("${period}暂无该指标的可显示数据。")
                 else {
                     DataCaption("${points.size} 天有记录")
                     val unit = if (sleep || metric == "active_minutes") "分钟" else if (metric == "calories_kcal") "kcal" else "步"
                     // Daily references do not apply to a single main sleep or nap.
                     val key = if (totalSleep) "sleep_minutes" else if (metric == "calories_kcal") "active_calories" else metric
                     val references = settings.takeUnless { sleep && !totalSleep }
-                    InsightChart(points, daily = true, ink = ink, selected = day, dateRange = day.minusDays(6)..day,
+                    InsightChart(points, daily = true, ink = ink, selected = day, dateRange = day.minusDays(days - 1L)..day,
                         valueUnit = unit, settings = references, metric = key)
                     references?.reference(key)?.takeIf { it.unit.equals(unit, true) }?.let { DataCaption(it.description()) }
                     if (points.size < week.size) DataCaption("未记录的日期留白")
@@ -100,7 +102,7 @@ private fun sleepDurationReading(record: JSONObject) =
                 for(r in week.filter { it.date == day }) {
                     HorizontalDivider(Modifier.padding(vertical=8.dp))
                     Text(r.date.toString(),style=MaterialTheme.typography.titleMedium)
-                    if(r.error!=null){Text(r.error);TextButton(onClick={retry++}){Text("重读当周")};continue}
+                    if(r.error!=null){Text(r.error);TextButton(onClick={retry++}){Text("重新读取")};continue}
                     val data=r.data
                     if(sleep){
                         val main=data?.optJSONObject("sleep")
@@ -209,10 +211,10 @@ private fun sleepDurationReading(record: JSONObject) =
         } }
     }
 }
-@Composable internal fun DietPeriodRead(store:LifeInsightStore,day:LocalDate,zone:ZoneId,diary:@Composable (DietDiaryBase,()->Unit)->Unit,revision:Int=0,settings:HomeHealthSettings?=null,meal:(String)->Unit){
-    var days by rememberSaveable{mutableIntStateOf(7)}
+@Composable internal fun DietPeriodRead(store:LifeInsightStore,day:LocalDate,setEnd:(LocalDate)->Unit,zone:ZoneId,diary:@Composable (DietDiaryBase,()->Unit)->Unit,revision:Int=0,settings:HomeHealthSettings?=null,meal:(String)->Unit){
+    val (days, pickRange) = rememberTrendDays(day, 7, setEnd)
     var refresh by remember {mutableIntStateOf(0)}
-    InsightWindow(days, listOf(1,7,30)) { days = it }
+    TrendRangePicker(day, days, Modifier.padding(horizontal = 20.dp), includeDay = true, onPick = pickRange)
     InsightRead(Triple(day,days,zone),{store.diet(day,days,zone)},revision + refresh){r->
         val wellness=r.getJSONObject("wellness")
         val curr=wellness.getJSONObject("current");val nutrients=curr.getJSONObject("nutrients")
@@ -280,7 +282,9 @@ private fun sleepDurationReading(record: JSONObject) =
             r.optJSONObject("weight_followup")?.let{w->item{Text(w.getString("text"))}}
             if(weight!=null) {
                 for((key,title) in mapOf("morning" to "同秤晨重","evening" to "同秤晚重")){
-                    val points=weight.reviewRows(key).map{LocalDate.parse(it.getString("date")) to it.getDouble("kg")}
+                    val period = day.minusDays(days - 1L)..day
+                    val points = weight.reviewRows(key).map { LocalDate.parse(it.getString("date")) to it.getDouble("kg") }
+                        .filter { it.first in period }
                     if (points.isNotEmpty()) item {
                         val latest = points.last()
                         val status = settings?.status("weight", latest.second, "kg")

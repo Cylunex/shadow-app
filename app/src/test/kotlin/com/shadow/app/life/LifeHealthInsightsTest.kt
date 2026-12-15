@@ -12,6 +12,49 @@ import java.time.LocalDate
 @RunWith(RobolectricTestRunner::class) @Config(sdk=[34])
 class LifeHealthInsightsTest {
     private val day=LocalDate.parse("2026-11-30")
+    @Test fun rollingAndCustomWindowsIncludeBothDates() {
+        val end = LocalDate.parse("2026-12-15")
+        assertEquals(183, com.shadow.app.calendarDays(end, 6))
+        assertEquals(365, com.shadow.app.calendarDays(end, 12))
+        assertEquals(730, com.shadow.app.calendarDays(end, 24))
+        assertEquals(1096, com.shadow.app.calendarDays(end, 36))
+        assertEquals(366, com.shadow.app.shiftTrendDays(365, end, LocalDate.parse("2024-03-01")))
+        assertNull(com.shadow.app.rangeError(end, end))
+        assertNotNull(com.shadow.app.rangeError(end, end.minusDays(1)))
+        assertNull(com.shadow.app.rangeError(end.minusYears(3).plusDays(1), end))
+        assertNotNull(com.shadow.app.rangeError(end.minusYears(3), end))
+    }
+
+    @Test fun dailyRangeRejectsOldWeeklyResponsesAndLeavesGaps() {
+        val result = JSONObject().put("activity", JSONObject().put("steps", 0)).put("sleep", JSONObject.NULL)
+        val rows = JSONArray().put(JSONObject().put("occurred_on", day.minusDays(1095).toString()).put("result", result))
+        val page = JSONObject().put("to", day.toString()).put("days", rows)
+        assertTrue(runCatching { parseInsightWeek(day, page, 1096) }.isFailure)
+        val range = parseInsightWeek(day, page.put("period_days",1096), 1096)
+        assertEquals(1096, range.size)
+        assertEquals(0, range.first().data!!.getJSONObject("activity").getInt("steps"))
+        assertNull(range.last().data)
+    }
+
+    @Test fun threeYearsReadPastTheThousandPointLimitWithoutLosingTheBoundary() = kotlinx.coroutines.runBlocking {
+        val calls = mutableListOf<String>()
+        val history = readJournalWeights(day, 1096) { url ->
+            calls += url
+            val first = LocalDate.parse(url.substringAfter("from=").substringBefore('&'))
+            val last = LocalDate.parse(url.substringAfter("to=").substringBefore('&'))
+            val rows = JSONArray()
+            val count = com.shadow.app.trendDays(first, last)
+            for (i in minOf(1000,count) - 1 downTo 0) {
+                val date = last.minusDays(i.toLong())
+                rows.put(JSONObject().put("id","sample_$date").put("occurred_on",date.toString()).put("unit","kg").put("value","65"))
+            }
+            JSONObject().put("metric_key","weight").put("points",rows).put("coverage", JSONObject().put("truncated",count > 1000))
+        }
+        assertEquals(3, calls.size)
+        assertFalse(history.truncated)
+        assertEquals((1095L downTo 0L).map(day::minusDays), history.measurements.map { it.date })
+    }
+
     @Test fun weekUsesOneReadAndKeepsMissingDaysDistinctFromZero()=kotlinx.coroutines.runBlocking {
         val row=JSONObject().put("occurred_on",day.toString()).put("result",JSONObject()
             .put("sleep",JSONObject.NULL).put("activity",JSONObject().put("steps",0)))

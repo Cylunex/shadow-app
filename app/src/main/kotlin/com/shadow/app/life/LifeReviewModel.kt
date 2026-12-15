@@ -110,12 +110,15 @@ internal class LifeReviewModel(app: Application, private val saved: SavedStateHa
     private fun fail(e: Exception) { error = e.localizedMessage ?: "操作未完成，请重试。"; busy = false }
     fun selectDay(day: LocalDate) {
         if (edit != null || date == day) return
+        if (section == LifeReviewSection.Wellness) return window(day, com.shadow.app.shiftTrendDays(days, date, day))
         date = day
         saved["date"] = day.toString()
         paginate(null)
     }
-    fun window(n: Int) {
-        if (edit != null || n == days) return
+    fun window(day: LocalDate, n: Int) {
+        if (edit != null || (n == days && day == date)) return
+        date = day
+        saved["date"] = day.toString()
         days = n
         saved["days"] = n
         paginate(null)

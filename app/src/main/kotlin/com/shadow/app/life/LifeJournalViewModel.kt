@@ -57,9 +57,15 @@ internal class LifeJournalViewModel internal constructor(
 
     fun refresh() = load(reloadMeals = true)
 
-    fun selectWeightDays(period: Int) {
-        require(period in bodyTrendPeriods)
+    fun selectWeightDays(period: Int) = selectWeightRange(mutable.value.date, period)
+
+    fun selectWeightRange(end: LocalDate, period: Int) {
+        require(period in 1..com.shadow.app.MAX_TREND_DAYS)
         val current = mutable.value
+        if (current.date != end) {
+            changeDate(end, period)
+            return
+        }
         if (current.weightDays == period) return
         saved["weight-days"] = period
         val cached = days[DayKey(current.date, period)]
@@ -128,9 +134,14 @@ internal class LifeJournalViewModel internal constructor(
 
     fun selectDate(date: LocalDate) {
         if (date == mutable.value.date) return
+        changeDate(date, com.shadow.app.shiftTrendDays(mutable.value.weightDays, mutable.value.date, date))
+    }
+
+    private fun changeDate(date: LocalDate, period: Int) {
+        saved["weight-days"] = period
         saved["life-day"] = date.toString()
-        val cached = days[DayKey(date, mutable.value.weightDays)]
-        mutable.update { it.copy(date = date, mealsCachedAt = cached?.mealTime, meals = cached?.meals.orEmpty(),
+        val cached = days[DayKey(date, period)]
+        mutable.update { it.copy(date = date, weightDays = period, mealsCachedAt = cached?.mealTime, meals = cached?.meals.orEmpty(),
             weightsCachedAt = cached?.weightTime, weights = cached?.weights.orEmpty(), measurements = cached?.measurements.orEmpty(),
             weightsTruncated = cached?.truncated ?: false, weightOtherUnits = cached?.otherUnits ?: 0, mealError = null, weightError = null, formError = null) }
         refresh()
@@ -221,7 +232,7 @@ internal class LifeJournalViewModel internal constructor(
         session = active
         statusJob?.cancel()
         mutable.value = LifeJournalState(date = initialDay(active), accountId = active?.accountId,
-            weightDays = saved.get<Int>("weight-days")?.takeIf { it in bodyTrendPeriods } ?: DEFAULT_WEIGHT_DAYS,
+            weightDays = saved.get<Int>("weight-days")?.takeIf { it in 1..com.shadow.app.MAX_TREND_DAYS } ?: DEFAULT_WEIGHT_DAYS,
             accountName = active?.displayName, subjectId = active?.subjectId, sessionGeneration = active?.generation)
         if (active == null) return
         statusJob = viewModelScope.launch {

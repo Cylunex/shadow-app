@@ -60,14 +60,18 @@ class JournalViewModelTest {
             assertEquals(day, vm.state.value.date)
             assertEquals("first", vm.state.value.accountId)
             vm.saveWeight("65", UUID.randomUUID().toString())
-            until { vm.state.value.weights.isNotEmpty() }
+            until { !vm.state.value.loading && vm.state.value.weights.isNotEmpty() }
             assertEquals(65.0, vm.state.value.weights.single().kilograms, 0.0)
             assertEquals(JournalStatus.COMMITTED, vm.state.value.submission?.status)
+            // Observe the pre-load state deterministically, even when the fake read completes inline.
+            store.ownerRead = CountDownLatch(1)
             vm.selectDate(day.minusDays(1))
-            assertTrue(vm.state.value.weights.isEmpty())
+            try { assertTrue(vm.state.value.weights.isEmpty()) } finally { store.ownerRead.countDown() }
             until { !vm.state.value.loading }
+            assertEquals(day.minusDays(1), vm.state.value.weights.single().date)
+            store.ownerRead = CountDownLatch(1)
             vm.selectDate(day)
-            assertEquals(day, vm.state.value.weights.single().date)
+            try { assertEquals(day, vm.state.value.weights.single().date) } finally { store.ownerRead.countDown() }
             until { !vm.state.value.loading }
             store.owner = store.owner.copy(accountId = "second", subjectId = "other", generation = 2)
             store.ownerRead = CountDownLatch(1)
@@ -102,6 +106,14 @@ class JournalViewModelTest {
             until { !vm.state.value.loading }
             assertEquals(listOf(30, 90, 90, 7, 7, 7), store.periods)
             assertEquals(7, saved.get<Int>("weight-days"))
+            val end = day.minusYears(2)
+            val reads = store.periods.size
+            vm.selectWeightRange(end, 43)
+            until { !vm.state.value.loading }
+            assertEquals(listOf(43), store.periods.drop(reads))
+            assertEquals(end.toString(), saved.get<String>("life-day"))
+            assertEquals(43, saved.get<Int>("weight-days"))
+            assertEquals(listOf(end, end), store.requestedDays.takeLast(2))
             store.owner = store.owner.copy(accountId = "another", generation = 2)
             vm.onForeground()
             until { !vm.state.value.loading }

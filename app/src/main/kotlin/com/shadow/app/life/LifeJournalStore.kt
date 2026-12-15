@@ -45,7 +45,7 @@ internal class AndroidLifeJournalStore(private val application: Application) : L
         var cachedAt: Long? = null
         val history = readJournalWeights(date, period) { path ->
             val page = readLifeBrowseJson(app, session, path)
-            cachedAt = page.cachedAt
+            page.cachedAt?.let { cachedAt = minOf(cachedAt ?: it, it) }
             page.value
         }
         return LifeBrowseSnapshot(history, cachedAt)

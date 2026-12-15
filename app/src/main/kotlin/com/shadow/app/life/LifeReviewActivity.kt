@@ -171,9 +171,7 @@ class LifeReviewActivity : ComponentActivity() {
                 TextButton(onClick = { model.selectDay(start.plusWeeks(1)) }) { Text("下一周") }
             }
         } else if (section == LifeReviewSection.Wellness) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (n in listOf(7,30,90)) com.shadow.app.ShadowFilterChip(n == model.days, { model.window(n) }, { Text("$n 天") })
-            }
+            com.shadow.app.TrendRangePicker(model.date, model.days, onPick = model::window)
         }
     }
     if (model.page == null && model.paginated) TextButton(onClick = { model.paginate(null) }) { Text("回到第一页") }

@@ -1,7 +1,6 @@
 package com.shadow.app.life
 
 import com.shadow.app.ShadowDatePicker
-import com.shadow.app.ShadowFilterChip
 
 import com.shadow.app.ShadowEmptyState
 
@@ -269,17 +268,12 @@ internal fun LazyListScope.weightHistory(
     onSample: ((JournalWeight) -> Unit)? = null,
     datedWeightTrend: Boolean = false,
     settings: HomeHealthSettings? = null,
-    onWeightDays: (Int) -> Unit,
+    onWeightDays: (LocalDate, Int) -> Unit,
     fullEntry: (() -> Unit)? = null,
 ) {
     val period = state.weightDays
     item(key = "weight-period") {
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (days in bodyTrendPeriods) {
-                ShadowFilterChip(period == days, { onWeightDays(days) }, label = { Text("$days 天") })
-            }
-        }
-        DataCaption("${state.date.minusDays(period - 1L)} 至 ${state.date}")
+        com.shadow.app.TrendRangePicker(state.date, period, onPick = onWeightDays)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton(onClick = fullEntry ?: onRecord) { Text(LifeQuickAction.Weight.title) }
             if (fullEntry != null) TextButton(onClick = onRecord) { Text(JournalForm.Weight.title) }
