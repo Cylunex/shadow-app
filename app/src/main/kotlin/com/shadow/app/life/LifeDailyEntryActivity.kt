@@ -172,6 +172,39 @@ class LifeDailyEntryActivity : ComponentActivity() {
     var choosingCurrency by rememberSaveable { mutableStateOf(false) }
     var currencyDraft by rememberSaveable { mutableStateOf("CNY") }
     val usesMealSource = form == DailyEntry.RecipeMeal || form == DailyEntry.TemplateMeal
+    var error by remember { mutableStateOf<String?>(null) }
+    var includePayment by rememberSaveable { mutableStateOf(false) }
+    var paymentDate by rememberSaveable { mutableStateOf<String?>(null) }
+    var paymentCheck by remember { mutableIntStateOf(0) }
+    val life = LocalContext.current.applicationContext as ShadowApp
+    var verifiedPayment by rememberSaveable { mutableStateOf<String?>(null) }
+    val support by produceState(MealCurrencySupport.Checking, includePayment, owner, paymentCheck, draft.receipt, draft.draftId) {
+        value = MealCurrencySupport.Checking
+        if (includePayment && form == DailyEntry.TemplateMeal && draft.receipt == null) {
+            val scope = mealPaymentScope(owner, form.capability, draft.draftId)
+            val supported = readMealCurrencySupport(life, owner, form.capability)
+            if (supported == false || supported == null && verifiedPayment != scope) choosingCurrency = false
+            if (supported != null) verifiedPayment = scope.takeIf { supported }
+            value = when (supported) {
+                true -> MealCurrencySupport.Supported
+                false -> MealCurrencySupport.Unsupported
+                null -> if (verifiedPayment == scope) MealCurrencySupport.Cached else MealCurrencySupport.Unavailable
+            }
+        }
+    }
+    val paymentBlocked = includePayment && purchaseCurrency != "CNY" && !support.available
+    @Composable fun CurrencyPicker() {
+        if (!choosingCurrency) return
+        LifeCurrencyOptions(currencyDraft) { currencyDraft = it }
+        Row {
+            TextButton(onClick = { choosingCurrency = false }) { Text("取消") }
+            TextButton(onClick = {
+                purchaseCurrency = currencyDraft
+                choosingCurrency = false
+                error = null
+            }, enabled = isLifeCurrency(currencyDraft)) { Text("应用") }
+        }
+    }
     val initialChoice = rememberSaveable {
         if (usesMealSource) suggestedMeal(java.time.LocalTime.now(runCatching { ZoneId.of(zone) }.getOrDefault(ZoneId.systemDefault())).hour) else "offline_purchase"
     }
@@ -181,7 +214,6 @@ class LifeDailyEntryActivity : ComponentActivity() {
     var metric by rememberSaveable { mutableStateOf(initialMetric) }
     var unit by rememberSaveable { mutableStateOf("") }
     var distance by rememberSaveable { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val receipt = draft.receipt
@@ -189,7 +221,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
     val initialAmount = if (form == DailyEntry.RecipeMeal) "100" else ""
     val dirty = receipt == null && (zone != (originZone ?: ZoneId.systemDefault().id) || date != initialDate ||
         end != initialDate || name != initialName || note.isNotEmpty() || lines.isNotEmpty() || amount != initialAmount ||
-        purchaseCurrency != "CNY" || choice != initialChoice || minutes.isNotEmpty() || url.isNotEmpty() || metric != initialMetric || unit.isNotEmpty() || distance.isNotEmpty())
+        includePayment || paymentDate != null || purchaseCurrency != "CNY" || choice != initialChoice || minutes.isNotEmpty() || url.isNotEmpty() || metric != initialMetric || unit.isNotEmpty() || distance.isNotEmpty())
     androidx.compose.runtime.SideEffect { editing(dirty, busy) }
     var destination by remember(receipt) { mutableStateOf<DayRecordTarget?>(null) }
     LaunchedEffect(receipt, owner) {
@@ -279,6 +311,47 @@ class LifeDailyEntryActivity : ComponentActivity() {
                     }
                     if (form == DailyEntry.RecipeMeal) item { DailyField("吃了整份食谱的百分之几（%）", amount, { amount = normalizeLifeAmountInput(it) }, KeyboardType.Decimal, next = true) }
                 }
+                if (form == DailyEntry.TemplateMeal) {
+                    item {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ShadowFilterChip(!includePayment, { includePayment = false; choosingCurrency = false; error = null }, { Text("不记实付") }, enabled = !busy)
+                            ShadowFilterChip(includePayment, { includePayment = true; error = null }, { Text("新增实付") }, enabled = !busy)
+                        }
+                    }
+                    if (includePayment) item {
+                        ShadowCard(padding = 14.dp) {
+                            when {
+                                support.available -> {
+                                    TextButton(onClick = {
+                                        currencyDraft = purchaseCurrency
+                                        choosingCurrency = !choosingCurrency
+                                    }, enabled = !busy) { Text("实付币种 · $purchaseCurrency") }
+                                    CurrencyPicker()
+                                }
+                                support == MealCurrencySupport.Checking -> DataCaption("正在检查原币支持…")
+                                else -> {
+                                    DataCaption(if (support == MealCurrencySupport.Unsupported) "当前服务仅支持人民币实付。"
+                                        else "暂时无法核对原币支持，仍可记录人民币实付。")
+                                    TextButton(onClick = { paymentCheck++ }) { Text("重新检查原币支持") }
+                                    if (paymentBlocked) TextButton(onClick = {
+                                        purchaseCurrency = "CNY"
+                                        amount = ""
+                                        error = null
+                                    }) { Text("改用人民币并重填") }
+                                }
+                            }
+                            if (support == MealCurrencySupport.Cached) DataCaption("暂时无法联网核实，沿用本次已确认的原币设置。")
+                            DailyField("实付金额（$purchaseCurrency）", amount, {
+                                amount = normalizeLifeAmountInput(it)
+                                error = null
+                            }, KeyboardType.Decimal)
+                            Text("付款日期")
+                            JournalDateSelector(LocalDate.parse(paymentDate ?: date), {
+                                paymentDate = it.toString().takeUnless { day -> day == date }
+                            }, step = false)
+                        }
+                    }
+                }
                 if (!usesMealSource && form !in setOf(DailyEntry.Purchase, DailyEntry.Refund, DailyEntry.Measurement)) item {
                     DailyField(when (form) {
                         DailyEntry.Workout -> "训练名称"
@@ -293,16 +366,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                             currencyDraft = purchaseCurrency
                             choosingCurrency = !choosingCurrency
                         }
-                        if (choosingCurrency) {
-                            LifeCurrencyOptions(currencyDraft) { currencyDraft = it }
-                            Row {
-                                TextButton(onClick = { choosingCurrency = false }) { Text("取消") }
-                                TextButton(onClick = {
-                                    purchaseCurrency = currencyDraft
-                                    choosingCurrency = false
-                                }, enabled = isLifeCurrency(currencyDraft)) { Text("应用") }
-                            }
-                        }
+                        CurrencyPicker()
                     }
                     item { PurchaseContext(LocalDate.parse(date), { date = it.toString() }, choice, { choice = it }) }
                     item {
@@ -356,13 +420,14 @@ class LifeDailyEntryActivity : ComponentActivity() {
                 }
                 error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
                 item {
-                    Button(enabled = !busy && !choosingCurrency, onClick = {
+                    Button(enabled = !busy && !choosingCurrency && !paymentBlocked, onClick = {
                         keyboard?.hide()
                         if (runCatching { ZoneId.of(zone) }.isFailure) {
                             error = "时区无效，请选择有效时区。"
                             return@Button
                         }
-                        val input = DailyEntryInput(LocalDate.parse(date), zone, name, note, amount, lines, choice, minutes, distance, LocalDate.parse(end), metric, unit, url, recipeRevision, purchaseCurrency)
+                        val input = DailyEntryInput(LocalDate.parse(date), zone, name, note, amount, lines, choice, minutes, distance, LocalDate.parse(end), metric, unit, url, recipeRevision, purchaseCurrency,
+                            templatePaymentDate = if (includePayment) LocalDate.parse(paymentDate ?: date) else null)
                         busy = true
                         scope.launch {
                             try { store.enqueue(owner, draft.draftId, input.command(form, parent, currency)); error = null }

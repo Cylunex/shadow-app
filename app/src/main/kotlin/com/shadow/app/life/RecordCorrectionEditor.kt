@@ -66,7 +66,7 @@ internal fun visitCorrection(target: DayRecordTarget, record: JSONObject): Recov
         val title = values.getValue("primary").trim()
         require(title.length in 1..200) { "请填写地点名称，最多 200 字。" }
         val input = editIdentity(target, defaults, values.getValue("reason")).put("place_name", title)
-        values["note"]?.trim()?.takeIf { it.isNotEmpty() }?.let { input.put("note", it) }
+        values["note"]?.trim()?.let { input.put("note", it) }
         JournalCommand("travel.correct_visit", input)
     }
 }

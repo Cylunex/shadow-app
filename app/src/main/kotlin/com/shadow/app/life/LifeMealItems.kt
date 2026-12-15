@@ -143,6 +143,15 @@ internal fun mealFoodInput(draft: JSONObject): JSONObject {
 
 internal enum class MealAction { Create, AddFood, EditFood, RemoveFood, Payment, LinkPayment, Photo }
 
+internal fun mealPaymentInput(amount: String, currency: String, date: LocalDate, zone: ZoneId): JSONObject {
+    require(amount.isNotBlank()) { "请填写实付金额。" }
+    val parsed = LifeMoneyInput(date, "expense", normalizeLifeAmountInput(amount), currency).command(zone).input
+    val payment = JSONObject().put("amount", parsed.getString("amount")).put("currency", parsed.getString("currency"))
+        .put("occurred_on", parsed.getString("occurred_on")).put("time_zone", zone.id)
+    if (parsed.has("source_scale")) payment.put("source_scale", parsed.getInt("source_scale"))
+    return payment
+}
+
 internal fun mealItemsCommand(mode: MealAction, draft: JSONObject): JournalCommand {
     val date = LocalDate.parse(draft.getString("date")).toString()
     val zone = ZoneId.of(draft.getString("zone")).id
@@ -150,11 +159,8 @@ internal fun mealItemsCommand(mode: MealAction, draft: JSONObject): JournalComma
     val revision = draft.optInt("revision")
     fun base() = JSONObject().put("meal_id", meal).put("expected_meal_revision", revision.also { require(it > 0) })
     fun payment(): JSONObject {
-        require(draft.mealText("amount") != null) { "请填写实付金额。" }
-        val parsed = LifeMoneyInput(LocalDate.parse(draft.getString("paymentDate")), "expense", normalizeLifeAmountInput(draft.optString("amount")), draft.optString("paymentCurrency", "CNY")).command(ZoneId.of(zone)).input
-        val value = JSONObject().put("amount", parsed.getString("amount")).put("currency", parsed.getString("currency"))
-            .put("occurred_on", parsed.getString("occurred_on")).put("time_zone", zone)
-        if (parsed.has("source_scale")) value.put("source_scale", parsed.getInt("source_scale"))
+        val value = mealPaymentInput(draft.optString("amount"), draft.optString("paymentCurrency", "CNY"),
+            LocalDate.parse(draft.getString("paymentDate")), ZoneId.of(zone))
         draft.mealText("method")?.let { require(it in mealPaymentMethods); value.put("payment_method", it) }
         return value
     }

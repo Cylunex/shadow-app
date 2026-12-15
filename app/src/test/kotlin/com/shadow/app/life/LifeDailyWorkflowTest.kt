@@ -141,6 +141,27 @@ class LifeDailyWorkflowTest {
         assertEquals(2, entry.getInt("expected_template_revision"))
         assertEquals("breakfast", entry.getString("meal_type"))
         assertFalse(entry.has("payment"))
+        val paid = DailyEntryInput(date, "Asia/Shanghai", choice = "breakfast", mealSourceRevision = 2,
+            amount = "12.3400", purchaseCurrency = "USD", templatePaymentDate = date.minusDays(1))
+        fun payment(input: DailyEntryInput) = input.command(DailyEntry.TemplateMeal, template.id, null).input.getJSONObject("payment")
+        val foreign = payment(paid)
+        assertEquals("USD", foreign.getString("currency"))
+        assertEquals("12.3400", foreign.getString("amount"))
+        assertEquals(4, foreign.getInt("source_scale"))
+        assertEquals(date.minusDays(1).toString(), foreign.getString("occurred_on"))
+        assertEquals("12.00", payment(paid.copy(amount = "12", purchaseCurrency = "CNY")).getString("amount"))
+        assertThrows(IllegalArgumentException::class.java) { payment(paid.copy(amount = "")) }
+    }
+
+    @Test fun visitCorrectionDistinguishesClearedAndUnspecifiedNotes() {
+        val target = DayRecordTarget("travel", "visit", "visit_sample", null)
+        val record = JSONObject("""{"id":"visit_sample","revision":1,"place_name":"公园","note":"个人备注","can_edit":true}""")
+        val form = requireNotNull(visitCorrection(target, record))
+        val fields = form.defaults + ("reason" to "核对")
+        assertEquals("个人备注", form.command(fields).input.getString("note"))
+        assertEquals("", form.command(fields + ("note" to "  ")).input.getString("note"))
+        assertFalse(form.command(fields - "note").input.has("note"))
+        assertNull(visitCorrection(target, record.put("can_edit", false)))
     }
 
     @Test fun editingAnImportRuleKeepsTheSourceMatchAndVersionSeparateFromTheReplacement() {

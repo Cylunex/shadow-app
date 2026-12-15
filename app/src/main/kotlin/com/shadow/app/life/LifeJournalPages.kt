@@ -159,8 +159,9 @@ private fun Double.weightText(settings: HomeHealthSettings?) = toString().health
             MealMacros(foods)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = record) { Text("记一餐") }
+            Button(onClick = { onQuick?.invoke(LifeQuickAction.Meal) ?: record() }) { Text(LifeQuickAction.Meal.title) }
             if (onQuick != null) {
+                TextButton(onClick = record) { Text(JournalForm.Meal.title) }
                 FilledTonalButton(onClick = { onQuick(LifeQuickAction.MealTemplates) }) { Text("按模板记录") }
                 var expanded by remember { mutableStateOf(false) }
                 Box {
@@ -269,6 +270,7 @@ internal fun LazyListScope.weightHistory(
     datedWeightTrend: Boolean = false,
     settings: HomeHealthSettings? = null,
     onWeightDays: (Int) -> Unit,
+    fullEntry: (() -> Unit)? = null,
 ) {
     val period = state.weightDays
     item(key = "weight-period") {
@@ -277,9 +279,10 @@ internal fun LazyListScope.weightHistory(
                 ShadowFilterChip(period == days, { onWeightDays(days) }, label = { Text("$days 天") })
             }
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.weight(1f)) { DataCaption("${state.date.minusDays(period - 1L)} 至 ${state.date}") }
-            FilledTonalButton(onClick = onRecord) { Text("记体重") }
+        DataCaption("${state.date.minusDays(period - 1L)} 至 ${state.date}")
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(onClick = fullEntry ?: onRecord) { Text(LifeQuickAction.Weight.title) }
+            if (fullEntry != null) TextButton(onClick = onRecord) { Text(JournalForm.Weight.title) }
         }
     }
     when {

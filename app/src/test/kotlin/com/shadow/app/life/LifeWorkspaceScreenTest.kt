@@ -162,6 +162,19 @@ class LifeWorkspaceScreenTest {
         compose.onNodeWithText("乌冬面").assertDoesNotExist()
     }
 
+    @Test fun fullAndQuickRecordsHaveDistinctEntries() {
+        val actions = mutableListOf<LifeQuickAction>()
+        val state = mutableStateOf(signedIn())
+        compose.setContent { Screen(state, LifeWorkspacePage.QuickRecord, onQuick = { actions.add(it) }) }
+        scrollTo("记一餐").performClick()
+        scrollTo("记体重").performClick()
+        assertEquals(listOf(LifeQuickAction.Meal, LifeQuickAction.Weight), actions)
+        scrollTo("快速记体重").assertIsDisplayed()
+        scrollTo("快速记餐").performClick()
+        scrollTo("食物").assertIsDisplayed()
+        assertEquals(2, actions.size)
+    }
+
     @Test fun openTrainingReturnsAndKitchenFromTheLivingWorkspaceWithoutAnAssistant() {
         val chosen = mutableListOf<LifeQuickAction>()
         val state = mutableStateOf(signedIn())

@@ -31,7 +31,7 @@ internal data class DailyEntryInput(
     val amount: String = "", val lines: String = "", val choice: String = "offline_purchase",
     val minutes: String = "", val distance: String = "", val end: LocalDate = date,
     val metric: String = "heart_rate", val unit: String = "", val url: String = "", val mealSourceRevision: Int? = null,
-    val purchaseCurrency: String = "CNY",
+    val purchaseCurrency: String = "CNY", val templatePaymentDate: LocalDate? = null,
 ) {
     fun command(form: DailyEntry, parent: String?, currency: String?): JournalCommand {
         form.checkOrigin(parent, currency)
@@ -62,6 +62,7 @@ internal data class DailyEntryInput(
             DailyEntry.TemplateMeal -> {
                 require(mealSourceRevision != null && mealSourceRevision > 0 && choice in mealLabels) { "请重新选择模板和餐别。" }
                 input.put("template_id", parent).put("expected_template_revision", mealSourceRevision).put("meal_type", choice)
+                templatePaymentDate?.let { input.put("payment", mealPaymentInput(amount, purchaseCurrency, it, zone)) }
             }
             DailyEntry.Purchase -> {
                 text("merchant_name_raw", name, 200)

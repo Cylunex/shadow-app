@@ -88,6 +88,45 @@ class LifeDailyEntryActivityTest {
         }
     }
 
+    @Test fun templateMealKeepsVerifiedCurrencyAndPaymentAcrossRecreation() {
+        val app = RuntimeEnvironment.getApplication() as ShadowApp
+        val offline = java.util.concurrent.atomic.AtomicBoolean(false)
+        val schema = """{"name":"life.record_meal_from_template","input_schema":{"properties":{"payment":{
+            "anyOf":[{"properties":{"source_scale":{"type":"integer"}}}]}}}}"""
+        withLifeTestServer({ path ->
+            if (path == "/api/capabilities/life.record_meal_from_template" && !offline.get()) 200 to schema else 503 to "{}"
+        }) { server ->
+            val owner = testLifeSession(app, "template-pay").copy(apiBase = server)
+            app.sessions.save(owner)
+            val template = MealTemplate("template_oats", 2, "早饭", listOf(JSONObject().put("name", "燕麦")))
+            val intent = LifeDailyEntryActivity.templateIntent(app, owner, template, LocalDate.parse("2026-12-09"))
+            ActivityScenario.launch<LifeDailyEntryActivity>(intent).use { scene ->
+                awaitText("新增实付")
+                compose.onNodeWithText("新增实付").performScrollTo().performClick()
+                awaitText("实付币种 · CNY")
+                compose.onNodeWithText("实付币种 · CNY").performScrollTo().performClick()
+                compose.onNodeWithText("USD").performScrollTo().performClick()
+                compose.onNodeWithText("应用").performScrollTo().performClick()
+                compose.onNodeWithText("实付金额（USD）").performScrollTo().performTextInput("１５。１２３４")
+                offline.set(true)
+                scene.recreate()
+                awaitText("实付币种 · USD")
+                compose.onNodeWithText("暂时无法联网核实，沿用本次已确认的原币设置。").assertExists()
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存记录"))
+                compose.onNodeWithText("保存记录").performClick()
+                val row = runBlocking {
+                    val item = AndroidLifeJournalStore(app).submissions(owner).first { it.isNotEmpty() }.single()
+                    requireNotNull(app.database.commands().command(item.commandId))
+                }
+                val payment = JSONObject(app.queue.commandBody(row)).getJSONObject("input").getJSONObject("payment")
+                assertEquals("USD", payment.getString("currency"))
+                assertEquals("15.1234", payment.getString("amount"))
+                assertEquals(4, payment.getInt("source_scale"))
+                assertEquals("2026-12-09", payment.getString("occurred_on"))
+            }
+        }
+    }
+
     @Test fun voidingAManualMeasurementRequiresReasonAndQueuesOnce() {
         val app = RuntimeEnvironment.getApplication() as ShadowApp
         withLifeTestServer({ path ->

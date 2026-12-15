@@ -56,7 +56,7 @@ internal enum class LifeQuickAction(val title: String) {
     Directory("关联项目"), Finance("消费规划"), Assistant("生活助手"), Capture("采集与归档"), Dining("食堂与饮食偏好"),
     Personal("个人记录"), Import("账单导入"), Travel("旅行地图"), Review("复盘与健康档案"),
     Training("训练计划"), AfterSale("购买售后"), Kitchen("厨房"), MealTemplates("餐食模板"),
-    Money("记收支"), Purchase("记购买"), Refund("选支出记退款"), Workout("记训练"),
+    Meal("记一餐"), Weight("记体重"), Money("记收支"), Purchase("记购买"), Refund("选支出记退款"), Workout("记训练"),
     Trip("新建旅程"), Visit("记录到访"), Measurement("记健康指标"), Library("收存资料"), Item("新建物品"), Project("新建项目")
 }
 
@@ -74,7 +74,7 @@ private val quickRecordTools = linkedMapOf(
     LifeQuickAction.Item to Mark.More, LifeQuickAction.Project to Mark.Life,
 )
 
-internal enum class JournalForm(val title: String) { Meal("记一餐"), Weight("记体重") }
+internal enum class JournalForm(val title: String) { Meal("快速记餐"), Weight("快速记体重") }
 
 @Composable
 internal fun LifeWorkspaceScreen(
@@ -489,7 +489,7 @@ internal fun LifeWorkspaceContent(
                                                 item("record-actions") {
                                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                         LifeSectionTitle("快速记录")
-                                                        RecordActions({ form = it }, onQuick?.let { { page = LifeWorkspacePage.QuickRecord } })
+                                                        RecordActions({ form = it }, onQuick, onQuick?.let { { page = LifeWorkspacePage.QuickRecord } })
                                                     }
                                                 }
                                             }
@@ -544,13 +544,18 @@ internal fun LifeWorkspaceContent(
                                 LifeWorkspacePage.Weight -> {
                                     if (homeApp != null && scaleOwner != null) item(key = "weigh") { InlineScaleCard(homeApp, scaleOwner) }
                                     item { JournalDateSelector(state.date, selectDate) }
-                                    weightHistory(state, onRefresh, onRecord = { form = JournalForm.Weight }, onDiscuss.takeIf { state.weightsCachedAt == null }, onWeightSample, datedWeightTrend, weightSettings, onWeightDays)
+                                    weightHistory(state, onRefresh, onRecord = { form = JournalForm.Weight }, onDiscuss.takeIf { state.weightsCachedAt == null }, onWeightSample, datedWeightTrend, weightSettings, onWeightDays,
+                                        fullEntry = onQuick?.let { open -> { open(LifeQuickAction.Weight) } })
                                 }
                                 LifeWorkspacePage.QuickRecord -> {
                                     item { JournalDateSelector(state.date, selectDate) }
-                                    item { RecordActions({ form = it }) }
+                                    item { RecordActions({ form = it }, onQuick) }
                                     if (onQuick != null) item {
-                                        LifeShortcutGroup("更多记录方式", quickRecordTools.map { (tool, mark) -> LifeShortcut(mark, tool.title) { onQuick(tool) } })
+                                        val quickForms = listOf(
+                                            LifeShortcut(Mark.Meal, JournalForm.Meal.title) { form = JournalForm.Meal },
+                                            LifeShortcut(Mark.Scale, JournalForm.Weight.title) { form = JournalForm.Weight },
+                                        )
+                                        LifeShortcutGroup("更多记录方式", quickForms + quickRecordTools.map { (tool, mark) -> LifeShortcut(mark, tool.title) { onQuick(tool) } })
                                     }
                                 }
                             }
@@ -611,10 +616,10 @@ internal fun LifeWorkspaceContent(
     }
 }
 
-@Composable private fun RecordActions(onRecord: (JournalForm) -> Unit, more: (() -> Unit)? = null) {
+@Composable private fun RecordActions(onRecord: (JournalForm) -> Unit, onQuick: ((LifeQuickAction) -> Unit)?, more: (() -> Unit)? = null) {
     LifeShortcutGrid(listOfNotNull(
-        LifeShortcut(Mark.Meal, JournalForm.Meal.title) { onRecord(JournalForm.Meal) },
-        LifeShortcut(Mark.Scale, JournalForm.Weight.title) { onRecord(JournalForm.Weight) },
+        LifeShortcut(Mark.Meal, LifeQuickAction.Meal.title) { onQuick?.invoke(LifeQuickAction.Meal) ?: onRecord(JournalForm.Meal) },
+        LifeShortcut(Mark.Scale, LifeQuickAction.Weight.title) { onQuick?.invoke(LifeQuickAction.Weight) ?: onRecord(JournalForm.Weight) },
         more?.let { LifeShortcut(Mark.Quick, "更多记录方式", it) },
     ), columns = if (more == null) 2 else 3)
 }

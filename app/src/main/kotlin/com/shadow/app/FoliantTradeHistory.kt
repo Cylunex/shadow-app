@@ -325,7 +325,7 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
     val identity = listOfNotNull(code?.takeUnless { it == name }, trade.stamp.time).joinToString(" · ")
     val price = row.folioNumber("price").investmentText()
     val quantity = row.folioNumber("quantity").investmentText()
-    val amount = row.folioNumber("amount").investmentText()
+    val amount = row.folioNumber("amount")?.investmentAmount() ?: "—"
     Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).heightIn(min = 50.dp).padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -376,7 +376,7 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
             }
             for ((side, trades) in sides) {
                 val amount = amounts[side]
-                val label = amount?.let { "${it.investmentText()} 元" } ?: "金额未完整"
+                val label = amount?.let { "${it.investmentAmount()} 元" } ?: "金额未完整"
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Spacer(Modifier.size(8.dp).background(investmentTradeColor(side), CircleShape))
                     Text("$side ${trades.size} 笔 · $label", style = MaterialTheme.typography.bodyMedium,
@@ -492,8 +492,8 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
                             }
                             FolioMetrics("成交价（元）" to row.folioNumber("price").investmentText(),
                                 "成交数量" to row.folioNumber("quantity").investmentText())
-                            FolioMetrics("佣金（元）" to row.folioNumber("commission").investmentText(),
-                                "税费（元）" to row.folioNumber("tax").investmentText())
+                            FolioMetrics("佣金（元）" to (row.folioNumber("commission")?.investmentAmount() ?: "—"),
+                                "税费（元）" to (row.folioNumber("tax")?.investmentAmount() ?: "—"))
                             Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 if (side == "卖出") {
                                     val realized = row.folioNumber("profit_loss")

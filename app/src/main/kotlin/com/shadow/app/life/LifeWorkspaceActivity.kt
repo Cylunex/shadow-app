@@ -218,6 +218,8 @@ class LifeWorkspaceActivity : ComponentActivity() {
                                             LifeQuickAction.Training -> LifeTrainingActivity.intent(host, owner, date = selected.date)
                                             LifeQuickAction.AfterSale -> LifeAfterSaleActivity.intent(host, owner)
                                             LifeQuickAction.Kitchen -> LifeKitchenActivity.intent(host, owner, day = selected.date)
+                                            LifeQuickAction.Meal -> LifeMealItemsActivity.intent(host, owner.accountId, owner.subjectId, owner.generation, selected.date)
+                                            LifeQuickAction.Weight -> LifeDailyEntryActivity.weightIntent(host, owner, selected.date)
                                             LifeQuickAction.MealTemplates -> LifeMealTemplatesActivity.intent(host, owner, selected.date)
                                             LifeQuickAction.Money -> LifeMoneyEntryActivity.intent(host, owner, selected.date)
                                             LifeQuickAction.Purchase -> LifeDailyEntryActivity.intent(host, owner, DailyEntry.Purchase, date = selected.date)

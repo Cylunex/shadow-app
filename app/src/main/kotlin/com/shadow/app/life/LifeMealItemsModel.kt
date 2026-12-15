@@ -23,6 +23,21 @@ internal enum class MealCurrencySupport(val available: Boolean = false) {
     Checking, Supported(true), Cached(true), Unavailable, Unsupported
 }
 
+internal fun mealPaymentScope(account: ProductSession, capability: String, command: String) =
+    JSONArray(listOf(account.accountId, account.subjectId, account.generation, account.apiBase, capability, command)).toString()
+
+internal suspend fun readMealCurrencySupport(life: ShadowApp, account: ProductSession, capability: String): Boolean? = try {
+    readLifeApi(life, account, "/api/capabilities/$capability", readTimeoutMillis = 5000) { stream ->
+        val info = stream.readLifeJson()
+        info.optString("name") == capability && info.optJSONObject("input_schema")
+            ?.optJSONObject("properties")?.optJSONObject("payment")?.optJSONArray("anyOf")
+            ?.mealRows()?.any { it.optJSONObject("properties")?.has("source_scale") == true } == true
+    }
+} catch (cancel: CancellationException) { throw cancel }
+catch (failure: Exception) {
+    if (failure.isTemporaryLifeReadFailure()) null else false
+}
+
 internal class MealItemsModel(app: Application, private val saved: SavedStateHandle) : AndroidViewModel(app) {
     private val life = app as ShadowApp
     private val store = AndroidLifeJournalStore(app)
@@ -256,18 +271,8 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         val capability = if (action == MealAction.Create) "life.record_meal" else "life.add_meal_payment"
         val command = commandId
         // Only reuse a successful check for this very draft, after a temporary read failure.
-        val scope = JSONArray(listOf(account.accountId, account.subjectId, account.generation, account.apiBase, capability, command)).toString()
-        val supported = try {
-            readLifeApi(life, account, "/api/capabilities/$capability", readTimeoutMillis = 5000) { stream ->
-                val info = stream.readLifeJson()
-                info.optString("name") == capability && info.optJSONObject("input_schema")
-                    ?.optJSONObject("properties")?.optJSONObject("payment")?.optJSONArray("anyOf")
-                    ?.mealRows()?.any { it.optJSONObject("properties")?.has("source_scale") == true } == true
-            }
-        } catch (cancel: CancellationException) { throw cancel }
-        catch (failure: Exception) {
-            if (failure.isTemporaryLifeReadFailure()) null else false
-        }
+        val scope = mealPaymentScope(account, capability, command)
+        val supported = readMealCurrencySupport(life, account, capability)
         if (owner != account || mode != action || commandId != command) return MealCurrencySupport.Unavailable
         return when (supported) {
             true -> {

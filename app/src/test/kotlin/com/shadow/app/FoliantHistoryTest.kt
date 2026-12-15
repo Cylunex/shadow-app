@@ -49,11 +49,15 @@ class FoliantHistoryTest {
 
     @Test fun sellShowsRealizedResultSourceAndNoteOnSmallScreen() {
         val row = trade(19).put("trade_type","卖出").put("profit_loss",-17.28)
+            .put("commission", "1.2").put("tax", "0")
             .put("source","ui_manual").put("note","分批卖出")
         ui.setContent { BotTheme { FoliantTradeDetail(19L, { _, _ -> row }, {}, {}, {}) } }
         ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("分批卖出"))
         ui.onNodeWithText("手动录入").assertExists()
         ui.onNodeWithText("已实现盈亏（元）").assertExists()
+        ui.onNodeWithText("1.20").assertExists()
+        ui.onNodeWithText("0.00").assertExists()
+        ui.onNodeWithText("8.1265").assertExists()
         ui.onNodeWithText("17.28", substring = true).assertExists()
         capture("sell-details")
     }
@@ -112,7 +116,7 @@ class FoliantHistoryTest {
             BotTheme { FoliantTradesBrowser("", { _, _ -> JSONObject().put("records", orders) },
                 { opened = it }, { fail(it.message) }) }
         } }
-        ui.onNodeWithText("买入 1 笔 · 1,200 元").assertIsDisplayed()
+        ui.onNodeWithText("买入 1 笔 · 1,200.00 元").assertIsDisplayed()
         ui.onNodeWithText("卖出 1 笔 · 金额未完整").assertIsDisplayed()
         ui.onNodeWithText("净买入成交额", substring = true).assertDoesNotExist()
         ui.onNodeWithText("示例股票 33").assertDoesNotExist()
@@ -293,7 +297,7 @@ class FoliantHistoryTest {
             }, {}, { fail(it.message) })
         } }
         ui.onNodeWithText("更多成交").performScrollTo().performClick()
-        ui.onNodeWithText("买入 2 笔 · 1,625.3 元").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("买入 2 笔 · 1,625.30 元").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("更多成交").assertDoesNotExist()
     }
 
