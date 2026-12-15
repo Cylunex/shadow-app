@@ -5,6 +5,9 @@ import com.shadow.app.ShadowEmptyState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.shadow.app.TrendNavigator
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
@@ -209,7 +212,7 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun LedgerDayBreakdown(days: List<JSONObject>, currency: String, open: (LocalDate) -> Unit) {
+@Composable internal fun LedgerDayBreakdown(days: List<JSONObject>, currency: String, open: (LocalDate) -> Unit) {
     val byDate = days.associateBy { LocalDate.parse(it.getString("on")) }
     val latest = byDate.keys.max()
     var selected by rememberSaveable(currency, YearMonth.from(latest).toString()) { mutableStateOf(latest.toString()) }
@@ -220,6 +223,10 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
     ShadowCard(padding = 14.dp) {
         val month = YearMonth.from(date)
         Text("${month.year} 年 ${month.monthValue} 月", style = MaterialTheme.typography.titleMedium)
+        fun select(day: LocalDate) {
+            if (day != date) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+            selected = day.toString()
+        }
         fun description(day: LocalDate, entry: JSONObject): String {
             val amount = entry.getString("net_spending").toBigDecimal()
             return "$day · ${ledgerNetLabel(amount)} ${amount.abs().stripTrailingZeros().toPlainString()} $currency"
@@ -227,11 +234,40 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
             if (maxWidth / 7 < (21f * scale + 7f).dp) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((day, entry) in byDate) ShadowFilterChip(day == date, { selected = day.toString() },
-                        label = { Text("${day.monthValue}/${day.dayOfMonth}") }, modifier = Modifier.semantics {
-                            contentDescription = description(day, entry)
-                        })
+                val dates = byDate.keys.sorted()
+                val index = dates.indexOf(date)
+                val list = rememberLazyListState(index)
+                LaunchedEffect(index, dates) {
+                    val layout = list.layoutInfo
+                    if (layout.visibleItemsInfo.none { it.index == index && it.offset >= 0 && it.offset + it.size <= layout.viewportEndOffset }) {
+                        list.scrollToItem((index - 1).coerceAtLeast(0))
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LazyRow(Modifier.fillMaxWidth(), state = list, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(dates, key = { it.toString() }) { day ->
+                            val entry = byDate.getValue(day)
+                            val amount = entry.getString("net_spending").toBigDecimal()
+                            val active = day == date
+                            val ink = if (amount.signum() < 0) ShadowTone.Blue.accent else Mark.Money.accent
+                            val background = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+                            Column(Modifier.width(maxOf(54.dp, 34.dp * scale)).clip(MaterialTheme.shapes.small)
+                                .background(background).selectable(active, role = Role.Button) { select(day) }
+                                .semantics { contentDescription = description(day, entry) }
+                                .padding(horizontal = 5.dp, vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Text(day.dayOfMonth.toString(), style = MaterialTheme.typography.labelMedium)
+                                LedgerDayBar(amount.abs(), peak, ink)
+                            }
+                        }
+                    }
+                    TrendNavigator("记账日", index > 0, index < dates.lastIndex, { select(dates[index + it]) }) {
+                        Text("${date.dayOfMonth}日", style = MaterialTheme.typography.titleMedium)
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        LedgerLegendKey(Mark.Money.accent, "净支出")
+                        LedgerLegendKey(ShadowTone.Blue.accent, "净退款")
+                    }
                 }
             } else Column {
                 Row(Modifier.fillMaxWidth()) {
@@ -252,10 +288,7 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
                             val isSelected = day == date
                             val ink = if (amount != null && amount.signum() < 0) ShadowTone.Blue.accent else Mark.Money.accent
                             val shape = MaterialTheme.shapes.small
-                            val modifier = if (entry == null) Modifier else Modifier.selectable(isSelected, role = Role.Button) {
-                                if (!isSelected) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                selected = day.toString()
-                            }
+                            val modifier = if (entry == null) Modifier else Modifier.selectable(isSelected, role = Role.Button) { select(day) }
                                 .semantics { contentDescription = description(day, entry) }
                             Column(Modifier.weight(1f).clip(shape).then(when {
                                 isSelected -> Modifier.background(MaterialTheme.colorScheme.primaryContainer)
@@ -267,12 +300,7 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
                                     entry != null -> MaterialTheme.colorScheme.onSurface
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 })
-                                val fraction = valueFraction(amount?.abs(), peak)
-                                Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp).height(3.dp), contentAlignment = Alignment.Center) {
-                                    if (fraction != null && fraction > 0f) {
-                                        Spacer(Modifier.widthIn(min = 8.dp).fillMaxWidth(fraction).fillMaxHeight().clip(shape).background(ink))
-                                    }
-                                }
+                                Box(Modifier.padding(horizontal = 4.dp)) { LedgerDayBar(amount?.abs(), peak, ink) }
                             }
                         }
                     }
@@ -292,6 +320,14 @@ internal fun budgetRemainingLabel(remaining: BigDecimal, currency: String): Stri
             color = if (amount.signum() < 0) ShadowTone.Blue.ink else Mark.Money.ink,
             style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"))
         TextButton(onClick = { open(date) }) { Text("查看当日收支明细") }
+    }
+}
+
+@Composable private fun LedgerDayBar(amount: BigDecimal?, peak: BigDecimal, ink: Color) {
+    val fraction = valueFraction(amount, peak) ?: 0f
+    Box(Modifier.fillMaxWidth().height(4.dp), contentAlignment = Alignment.Center) {
+        if (fraction > 0f) Spacer(Modifier.widthIn(min = 2.dp).fillMaxWidth(fraction).fillMaxHeight()
+            .clip(MaterialTheme.shapes.small).background(ink))
     }
 }
 

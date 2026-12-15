@@ -15,6 +15,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.shadow.life.ProductSession
@@ -415,40 +417,65 @@ internal fun journalMealsHomeCard(state: LifeJournalState): HomeCard? {
     }
 }
 
-@Composable private fun HomeWeek(days:List<HomePoint>,unit:String){
+@Composable internal fun HomeWeek(days: List<HomePoint>, unit: String) {
+    if (days.isEmpty()) return
     val max=days.mapNotNull(HomePoint::value).maxOrNull()?.coerceAtLeast(1.0) ?: 1.0
     Text("近七天 · "+unit,style=MaterialTheme.typography.labelMedium)
     val fallback = if (unit == "分钟") ShadowTone.Purple.ink else ShadowTone.Cyan.ink
-    if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f) {
-        days.forEach { point ->
-            val number = point.value
-            val label = listOfNotNull(shortDay(point.date.toString()) ?: point.date.toString(), point.healthStatus?.label).joinToString(" · ")
-            LabelValue(label, number?.let { "${it.toLong()} $unit" } ?: if (point.failed) "读取失败" else "未记录")
-            if (number != null) LinearProgressIndicator(progress = { (number / max).toFloat().coerceIn(0f,1f) },
-                modifier = Modifier.fillMaxWidth(), color = point.healthStatus?.ink ?: fallback)
-        }
-        return
+    val style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+    val measurer = rememberTextMeasurer()
+    val labels = days.map { point ->
+        val n = point.value
+        if (n == null) "" else if (n >= 10_000) String.format(java.util.Locale.CHINA, "%.1f万", n / 10_000) else n.toLong().toString()
     }
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(3.dp)){
-        for(point in days)Column(Modifier.weight(1f).semantics(mergeDescendants = true) {
-            point.healthStatus?.let { stateDescription = it.label }
-        },horizontalAlignment=Alignment.CenterHorizontally){
-            val n=point.value
-            val ink = point.healthStatus?.ink ?: fallback
-            Box(Modifier.height(76.dp).padding(bottom = 4.dp), contentAlignment = Alignment.BottomCenter) {
-                if (n != null) {
-                    val bar = point.healthStatus?.accent ?: fallback
-                    Spacer(Modifier.fillMaxWidth(.5f).height((2 + 70 * n / max).toFloat().dp)
-                        .background(bar, MaterialTheme.shapes.small))
-                } else Text(if(point.failed)"?" else "—",style=MaterialTheme.typography.labelSmall)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val cell = (maxWidth + 3.dp) / days.size - 3.dp
+        val density = LocalDensity.current
+        val fits = density.fontScale <= 1.25f && (labels + "28日").all {
+            measurer.measure(it, style, softWrap = false).size.width <= with(density) { cell.roundToPx() }
+        }
+        if (!fits) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val numbers = days.map { point ->
+                point.value?.let { "${it.toLong()} $unit" } ?: if (point.failed) "读取失败" else "未记录"
             }
-            Text(point.date.dayOfMonth.toString()+"日",style=MaterialTheme.typography.labelSmall)
-            if (n != null) {
-                val label = if (n >= 10_000) String.format(java.util.Locale.CHINA, "%.1f万", n / 10_000) else n.toLong().toString()
-                Text(label, style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = ink, maxLines = 1)
+            val dateWidth = with(density) { measurer.measure("28日", style).size.width.toDp() }
+            val labelWidth = with(density) { numbers.maxOf { measurer.measure(it, style).size.width }.toDp() }
+            for ((index, point) in days.withIndex()) {
+                val n = point.value
+                val ink = point.healthStatus?.ink ?: fallback
+                Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
+                    point.healthStatus?.let { stateDescription = it.label }
+                }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("${point.date.dayOfMonth}日", Modifier.width(dateWidth),
+                        style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(Modifier.weight(1f).height(7.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small)) {
+                        if (n != null && n > 0) Spacer(Modifier.fillMaxWidth((n / max).toFloat()).fillMaxHeight()
+                            .background(point.healthStatus?.accent ?: fallback, MaterialTheme.shapes.small))
+                    }
+                    Text(numbers[index], Modifier.width(labelWidth), textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                        style = style, color = if (n == null) MaterialTheme.colorScheme.onSurfaceVariant else ink)
+                }
             }
+        } else Column {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                days.forEachIndexed { index, point ->
+                    Column(Modifier.weight(1f).semantics(mergeDescendants = true) {
+                        point.healthStatus?.let { stateDescription = it.label }
+                    }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        val n = point.value
+                        Box(Modifier.height(76.dp).padding(bottom = 4.dp), contentAlignment = Alignment.BottomCenter) {
+                            if (n != null) {
+                                if (n > 0) Spacer(Modifier.fillMaxWidth(.5f).height((2 + 70 * n / max).toFloat().dp)
+                                    .background(point.healthStatus?.accent ?: fallback, MaterialTheme.shapes.small))
+                            } else Text(if (point.failed) "?" else "—", style = style)
+                        }
+                        Text("${point.date.dayOfMonth}日", style = style)
+                        if (n != null) Text(labels[index], style = style, color = point.healthStatus?.ink ?: fallback)
+                    }
+                }
+            }
+            if (days.any { it.failed }) DataCaption("问号表示该日读取失败。")
         }
     }
     HealthStatusLegend(days.map { it.healthStatus })
-    if(days.any{it.failed})Text("问号表示该日读取失败。",style=MaterialTheme.typography.bodySmall)
 }

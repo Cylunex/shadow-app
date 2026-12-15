@@ -230,22 +230,31 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
 
 @Composable internal fun DatedInvestmentChart(points: List<Pair<LocalDate, BigDecimal?>>, label: String, unit: String,
     showZero: Boolean = false, openDay: ((LocalDate) -> Unit)? = null, format: (BigDecimal) -> String = { it.investmentText() }) {
-    val samples = remember(points) { points.mapNotNull { (day, value) -> value?.let { day to it } } }
-    if (samples.isEmpty()) {
+    val valid = remember(points) { points.indices.filter { points[it].second != null } }
+    if (valid.isEmpty()) {
         DataCaption("所选区间暂无${label}记录")
         return
     }
-    if (samples.size < MIN_TREND_POINTS) {
+    if (valid.size < MIN_TREND_POINTS) {
         DataCaption("记录不足，暂不绘图")
         return
     }
+    var selection by rememberSaveable(points, label) { mutableIntStateOf(valid.lastIndex) }
+    val selected = selection.coerceIn(valid.indices)
+    var zoomed by rememberSaveable(points, label) { mutableStateOf(false) }
+    val window = trendWindow(valid.size, selected, zoomed)
+    // Slice by observed values but retain all missing records inside the window for dashed gaps.
+    val visible = remember(points, window) {
+        if (window == valid.indices) points else points.subList(valid[window.first], valid[window.last] + 1)
+    }
+    val samples = remember(visible) { visible.mapNotNull { (day, value) -> value?.let { day to it } } }
     val low = remember(samples) { samples.minOf { it.second } }
     val high = remember(samples) { samples.maxOf { it.second } }
     val floor = if (showZero) minOf(low, BigDecimal.ZERO) else low
     val ceiling = if (showZero) maxOf(high, BigDecimal.ZERO) else high
     val span = ceiling - floor
-    val first = points.first().first
-    val last = points.last().first
+    val first = visible.first().first
+    val last = visible.last().first
     val days = last.toEpochDay() - first.toEpochDay()
     val sampleDays = remember(samples) { DoubleArray(samples.size) { samples[it].first.toEpochDay().toDouble() } }
     fun normalizedY(amount: BigDecimal): Float {
@@ -253,16 +262,16 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
         return .12f + .76f * fraction
     }
     // Scrubbing changes the selection, not the high-precision scale or the trading-day gaps.
-    val coordinates = remember(points, floor, ceiling) {
+    val coordinates = remember(visible, floor, ceiling) {
         val start = first.toEpochDay()
-        points.map { (date, amount) -> amount?.let {
+        visible.map { (date, amount) -> amount?.let {
             val x = if (days == 0L) .5f else (date.toEpochDay() - start).toFloat() / days
             Offset(x, normalizedY(it))
         } }
     }
     val zero = remember(floor, ceiling, showZero) { if (showZero) normalizedY(BigDecimal.ZERO) else null }
-    val observed = remember(points) { points.indices.filter { points[it].second != null } }
-    val (segments, bridges) = remember(points) {
+    val observed = remember(visible) { visible.indices.filter { visible[it].second != null } }
+    val (segments, bridges) = remember(visible) {
         // The response has no trading calendar. Only a returned date with a missing value confirms a gap.
         observed.zipWithNext().partition { (left, right) -> right == left + 1 }
     }
@@ -282,14 +291,15 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
     val measure = rememberTextMeasurer()
     val axisLabels = remember(floor, ceiling, unit, format) {
         val values = if (span.signum() == 0) listOf(floor) else listOf(ceiling, (ceiling + floor).divide(BigDecimal(2)), floor)
-        values.map { (if (unit == " 元" && it.abs() >= BigDecimal(10_000)) it.compactInvestmentAmount() else format(it)) + unit }
+        val labels = values.map { (if (unit == " 元" && it.abs() >= BigDecimal(10_000)) it.compactInvestmentAmount() else format(it)) + unit }
+        // Small price changes can disappear when all three ticks round to the same number of 万 or 亿.
+        if (labels.distinct().size == labels.size) labels else values.map { format(it) + unit }
     }
     val desiredGutter = remember(axisLabels, measure, axisText, density) {
         with(density) {
             (axisLabels.maxOfOrNull { measure.measure(it, axisText, maxLines = 1, softWrap = false).size.width } ?: 0).toDp()
         }
     }
-    var selected by remember(samples, label) { mutableIntStateOf(samples.lastIndex) }
     var dragging by remember(samples, label) { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     val zeroLine = MaterialTheme.colorScheme.outline
@@ -301,15 +311,16 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
         -1 -> negative
         else -> neutral
     }
-    val pointColors = remember(points, showZero, color, positive, negative, neutral) {
-        points.map { it.second?.let(::pointInk) }
+    val pointColors = remember(visible, showZero, color, positive, negative, neutral) {
+        visible.map { it.second?.let(::pointInk) }
     }
-    val (day, value) = samples[selected]
+    val localIndex = selected - window.first
+    val (day, value) = samples[localIndex]
     val formattedValue = format(value) + unit
     val reading = "$day · $label $formattedValue"
     fun select(next: Int): Boolean {
-        if (next !in samples.indices || next == selected) return false
-        selected = next
+        if (next !in valid.indices || next == selection) return false
+        selection = next
         haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
         return true
     }
@@ -317,7 +328,7 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
     fun scrub(x: Float, width: Float, inset: Float) {
         val fraction = ((x - inset) / (width - 2 * inset).coerceAtLeast(1f)).coerceIn(0f, 1f)
         val target = first.toEpochDay() + days * fraction.toDouble()
-        select(nearestInvestmentSample(sampleDays, target))
+        select(window.first + nearestInvestmentSample(sampleDays, target))
     }
     val description = "${label}趋势，$first 至 $last，最低 ${format(low)}$unit，最高 ${format(high)}$unit。" +
         gapNote?.let { "$it。" }.orEmpty()
@@ -337,17 +348,18 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
                 }
             }
         }
-        if (samples.size > 24) {
-            TrendNavigator("数据点", selected > 0, selected < samples.lastIndex, { step(it) }, header)
+        if (valid.size > TREND_ZOOM_THRESHOLD) {
+            TrendNavigator("数据点", selected > 0, selected < valid.lastIndex, { step(it) }, header)
+            TrendZoomControl(window, valid.size) { zoomed = !zoomed }
         } else header()
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val gutter = minOf(desiredGutter, maxWidth * .38f)
+            val gutter = if (desiredGutter <= maxWidth * .38f) desiredGutter else 0.dp
             val chartHeight = 160.dp
             val inset = 6.dp
             Canvas(Modifier.fillMaxWidth().height(chartHeight + axisHeight * 2).padding(start = gutter)
-                .pointerInput(samples, label, first, days, haptics, gutter) {
+                .pointerInput(samples, label, first, days, haptics, gutter, window) {
                 detectTapGestures { position -> scrub(position.x, size.width.toFloat(), inset.toPx()) }
-            }.pointerInput(samples, label, first, days, haptics, gutter) {
+            }.pointerInput(samples, label, first, days, haptics, gutter, window) {
                 detectHorizontalDragGestures(
                     onDragStart = {
                         dragging = true
@@ -371,7 +383,7 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
                 stateDescription = reading
                 customActions = buildList {
                     if (selected > 0) add(CustomAccessibilityAction("上一个数据点") { step(-1) })
-                    if (selected < samples.lastIndex) add(CustomAccessibilityAction("下一个数据点") { step(1) })
+                    if (selected < valid.lastIndex) add(CustomAccessibilityAction("下一个数据点") { step(1) })
                 }
             }) {
                 val plotLeft = inset.toPx()
@@ -429,7 +441,7 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
                         drawCircle(requireNotNull(pointColors[index]), 2.8.dp.toPx(), position)
                     }
                 }
-                val index = observed[selected]
+                val index = observed[localIndex]
                 val position = requireNotNull(positions[index])
                 val dot = requireNotNull(pointColors[index])
                 drawLine(dot, Offset(position.x, top), Offset(position.x, bottom), 1.dp.toPx(),
@@ -438,12 +450,17 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
                 drawCircle(dot, 4.8.dp.toPx(), position)
                 drawCircle(surface, 2.4.dp.toPx(), position)
             }
-            val tickOffset = axisHeight / 2 + chartHeight * .12f
-            val ticks = listOf(Alignment.TopStart to tickOffset, Alignment.CenterStart to 0.dp, Alignment.BottomStart to -tickOffset)
-            val labelPositions = if (axisLabels.size == 1) listOf(ticks[1]) else ticks
-            for ((value, tick) in axisLabels.zip(labelPositions)) {
-                Text(value, Modifier.align(tick.first).offset(y = tick.second).width(gutter), style = axisText, color = muted,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (gutter == 0.dp) {
+                // Wide labels use the top and bottom margins instead of truncating their significant digits.
+                Text(axisLabels.first(), Modifier.align(Alignment.TopStart), style = axisText, color = muted)
+                if (axisLabels.size > 1) Text(axisLabels.last(), Modifier.align(Alignment.BottomStart), style = axisText, color = muted)
+            } else {
+                val tickOffset = axisHeight / 2 + chartHeight * .12f
+                val ticks = listOf(Alignment.TopStart to tickOffset, Alignment.CenterStart to 0.dp, Alignment.BottomStart to -tickOffset)
+                val labelPositions = if (axisLabels.size == 1) listOf(ticks[1]) else ticks
+                for ((value, tick) in axisLabels.zip(labelPositions)) {
+                    Text(value, Modifier.align(tick.first).offset(y = tick.second).width(gutter), style = axisText, color = muted)
+                }
             }
             if (dragging && days > 0) {
                 val caption = "${day.monthValue}/${day.dayOfMonth}  $formattedValue"
@@ -460,7 +477,7 @@ internal fun nearestInvestmentSample(days: DoubleArray, target: Double): Int {
         }
         if (first != last) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val gutter = minOf(desiredGutter, maxWidth * .38f)
+                val gutter = if (desiredGutter <= maxWidth * .38f) desiredGutter else 0.dp
                 Box(Modifier.fillMaxWidth().padding(start = gutter + 6.dp, end = 6.dp)) {
                     TrendDates(first, last, dense = true)
                 }

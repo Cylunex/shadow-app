@@ -50,3 +50,29 @@ import java.time.LocalDate
         }
     }
 }
+
+internal const val TREND_ZOOM_THRESHOLD = 24
+private const val TREND_WINDOW_SIZE = 14
+
+/** Split into similarly sized pages so the last page never consists of a single orphan point.
+ * The page stays fixed while dragging, and follows keyboard, slider or arrow selection across a boundary.
+ */
+internal fun trendWindow(count: Int, selected: Int, zoomed: Boolean): IntRange {
+    require(selected in 0 until count)
+    if (!zoomed || count <= TREND_ZOOM_THRESHOLD) return 0 until count
+    val pages = (count - 1) / TREND_WINDOW_SIZE + 1
+    val page = selected.toLong() * pages / count
+    fun boundary(index: Long) = ((index * count + pages - 1) / pages).toInt()
+    return boundary(page) until boundary(page + 1)
+}
+
+@Composable internal fun TrendZoomControl(window: IntRange, count: Int, unit: String = "数据点", toggle: () -> Unit) {
+    if (count <= TREND_ZOOM_THRESHOLD) return
+    val zoomed = window.count() < count
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (zoomed) "${window.first + 1}–${window.last + 1} / $count" else "共 $count 个$unit",
+            Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = toggle) { Text(if (zoomed) "查看全段" else "放大时段") }
+    }
+}

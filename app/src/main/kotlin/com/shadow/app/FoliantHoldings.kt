@@ -26,6 +26,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -88,7 +89,7 @@ private fun allocationTotal(rows: List<JSONObject>, amount: (JSONObject) -> BigD
             val known = (0 until rows.length()).mapNotNull { rows.optJSONObject(it)?.costAmount() }
             when {
                 known.size == rows.length() -> reported
-                known.isEmpty() -> "持仓成本待补 · 0 / ${rows.length()} 只"
+                known.isEmpty() -> "${rows.length()} 只待补成本"
                 else -> "已知持仓成本 · ${known.fold(BigDecimal.ZERO, BigDecimal::add).display(2)} 元（${known.size} / ${rows.length()} 只）"
             }
         }
@@ -164,7 +165,8 @@ private fun allocationTotal(rows: List<JSONObject>, amount: (JSONObject) -> BigD
                     if (total != null) {
                         val values = leaders.map { requireNotNull(amount(it)) } + listOfNotNull(remainder?.takeIf { it.signum() > 0 })
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Canvas(Modifier.size(102.dp).padding(7.dp)) {
+                            val scale = LocalDensity.current.fontScale
+                            Canvas(Modifier.size(maxOf(102.dp, 44.dp + 48.dp * scale)).padding(7.dp)) {
                                 var start = -90f
                                 for ((index, value) in values.withIndex()) {
                                     val sweep = value.divide(total, java.math.MathContext.DECIMAL64).toFloat() * 360f
@@ -206,15 +208,17 @@ private fun allocationTotal(rows: List<JSONObject>, amount: (JSONObject) -> BigD
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Spacer(Modifier.size(8.dp).background(color, CircleShape))
-        Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.titleSmall)
+        val share = if (value != null && total != null) allocationShare(value, total) else null
+        val largeText = LocalDensity.current.fontScale > 1.3f
+        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                if (largeText && share != null) Text(share, style = MaterialTheme.typography.labelLarge)
+            }
             Text(value?.investmentAmount()?.plus(" 元") ?: "金额待补", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (value != null && total != null) {
-            val share = value.movePointRight(2).divide(total, 1, RoundingMode.HALF_UP)
-            Text("${share.investmentText()}%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
-        }
+        if (!largeText && share != null) Text(share, style = MaterialTheme.typography.labelLarge)
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline)
     }
 }
@@ -514,8 +518,8 @@ private fun BigDecimal.unitPrice(): String {
                             style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
                     }
                     if (unit != "元") DataCaption(amount?.let { "折合 ${it.investmentAmount()} 元" } ?: "暂无人民币折算")
-                    if (share != null) {
-                        Text("已估值市值占比 " + share.movePointRight(2).display(1) + "%",
+                    if (share != null && amount != null && denominator != null) {
+                        Text("已估值市值占比 " + allocationShare(amount, denominator),
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
                         CostShareBar(share)
                     }

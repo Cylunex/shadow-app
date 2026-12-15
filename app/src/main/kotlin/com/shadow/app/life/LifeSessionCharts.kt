@@ -3,7 +3,12 @@ package com.shadow.app.life
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 
 import com.shadow.app.ShadowFilterChip
+import com.shadow.app.TREND_ZOOM_THRESHOLD
 import com.shadow.app.TrendNavigator
+import com.shadow.app.TrendZoomControl
+import com.shadow.app.trendWindow
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import com.shadow.life.HealthRecordResultDtoWorkoutSessionFactRoutePointsEntry
 import com.shadow.life.HealthRecordResultDtoWorkoutSessionFactExerciseSamplesEntry
 import com.shadow.life.HealthRecordResultDtoSleepSessionFactStageIntervalsEntry
@@ -83,7 +88,13 @@ internal fun sleepBandTone(label: String) = when (label) {
 }
 private fun epoch(value:String)=Instant.parse(value).toEpochMilli()
 private fun stamp(value:String,zone:String)=DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.of(zone)).format(Instant.parse(value))
-private fun localDateTime(value:String,zone:String)=DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.of(zone)).format(Instant.parse(value))
+private fun sleepTimeRange(left: Long, right: Long, zone: String, full: Boolean): String {
+  val from = Instant.ofEpochMilli(left).atZone(ZoneId.of(zone))
+  val to = Instant.ofEpochMilli(right).atZone(ZoneId.of(zone))
+  val pattern = if (full) "MM-dd HH:mm" else if (from.toLocalDate() == to.toLocalDate()) "HH:mm:ss" else "MM-dd HH:mm:ss"
+  val formatter = DateTimeFormatter.ofPattern(pattern)
+  return "${from.format(formatter)} — ${to.format(formatter)}"
+}
 private fun chartNumber(value:Double)=NumberFormat.getNumberInstance().apply{maximumFractionDigits=1}.format(value)
 private fun fraction(value:Long,from:Long,to:Long)=if(to>from)((value-from).toDouble()/(to-from)).toFloat() else .5f
 
@@ -93,11 +104,16 @@ private fun fraction(value:Long,from:Long,to:Long)=if(to>from)((value-from).toDo
     record.score?.let{Text("设备睡眠评分  $it / 100",style=MaterialTheme.typography.titleMedium,color=ShadowTone.Purple.ink)}
     return
   }
-  val left=minOf(record.start?.let(::epoch)?:Long.MAX_VALUE,epoch(stages.first().start))
-  val right=maxOf(record.end?.let(::epoch)?:Long.MIN_VALUE,stages.maxOf { epoch(it.end) })
-  val times=remember(stages){stages.map{epoch(it.start) to epoch(it.end)}}
-  var selected by rememberSaveable(record.start,stages.first().start){mutableIntStateOf(0)}
-  val index=selected.coerceIn(stages.indices)
+  val times = remember(stages) { stages.map { epoch(it.start) to epoch(it.end) } }
+  var selected by rememberSaveable(record.start, stages.first().start) { mutableIntStateOf(0) }
+  val index = selected.coerceIn(stages.indices)
+  var zoomed by rememberSaveable(record.start, stages.first().start) { mutableStateOf(false) }
+  val window = trendWindow(stages.size, index, zoomed)
+  val full = window == stages.indices
+  val left = if (full) minOf(record.start?.let(::epoch) ?: Long.MAX_VALUE, times.first().first) else times[window.first].first
+  val right = remember(times, record.end, window) {
+    maxOf(if (full) record.end?.let(::epoch) ?: Long.MIN_VALUE else Long.MIN_VALUE, window.maxOf { times[it].second })
+  }
   val selectedStage=stages[index]
   val grid=MaterialTheme.colorScheme.outlineVariant
   val cursor=MaterialTheme.colorScheme.onSurface
@@ -105,22 +121,23 @@ private fun fraction(value:Long,from:Long,to:Long)=if(to>from)((value-from).toDo
   val colors = labels.associateWith { sleepBandTone(it).ink }
   val selectedLabel = stageNames.getValue(selectedStage.stage.wireValue)
   RecordingCard{
-    Text("整晚睡眠阶段",style=MaterialTheme.typography.titleLarge)
+    Text(if (full) "整晚睡眠阶段" else "睡眠阶段详情",style=MaterialTheme.typography.titleLarge)
     record.score?.let{Text("设备睡眠评分  $it / 100",style=MaterialTheme.typography.labelLarge,color=ShadowTone.Purple.ink)}
-    Text("${localDateTime(Instant.ofEpochMilli(left).toString(),record.zone)} — ${localDateTime(Instant.ofEpochMilli(right).toString(),record.zone)}",style=MaterialTheme.typography.bodySmall)
-    Row(Modifier.fillMaxWidth().height(136.dp),verticalAlignment=Alignment.CenterVertically){
+    Text(sleepTimeRange(left, right, record.zone, full), style = MaterialTheme.typography.bodySmall)
+    TrendZoomControl(window, stages.size, "时段") { zoomed = !zoomed }
+    Row(Modifier.fillMaxWidth().height(158.dp),verticalAlignment=Alignment.CenterVertically){
       Column(Modifier.fillMaxHeight().padding(end=8.dp),verticalArrangement=Arrangement.SpaceAround){
         labels.forEach{Text(it,style=MaterialTheme.typography.labelSmall,color=colors.getValue(it))}
       }
       fun selectStage(x: Float, width: Int) {
         val time = left + ((right - left) * (x / width.coerceAtLeast(1)).coerceIn(0f, 1f)).toLong()
-        val hit = times.indexOfFirst { (start, end) -> time in start until end }
-        if (hit >= 0) selected = hit
+        val hit = window.firstOrNull { time >= times[it].first && (time < times[it].second || time == right && times[it].second == right) }
+        if (hit != null) selected = hit
       }
-      Canvas(Modifier.weight(1f).fillMaxHeight().semantics { contentDescription = "睡眠阶段时间图" }
-        .pointerInput(times, left, right) {
+      Canvas(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 5.dp).semantics { contentDescription = "睡眠阶段时间图" }
+        .pointerInput(times, left, right, window) {
           detectTapGestures { selectStage(it.x, size.width) }
-        }.pointerInput(times, left, right) {
+        }.pointerInput(times, left, right, window) {
           detectHorizontalDragGestures(onDragStart = { selectStage(it.x, size.width) }) { change, _ ->
             change.consume()
             selectStage(change.position.x, size.width)
@@ -129,23 +146,48 @@ private fun fraction(value:Long,from:Long,to:Long)=if(to>from)((value-from).toDo
         val band=size.height/4
         fun y(i:Int)=(labels.indexOf(stageNames[stages[i].stage.wireValue])+.5f)*band
         labels.indices.forEach{row->val y=(row+.5f)*band;drawLine(grid,Offset(0f,y),Offset(size.width,y))}
-        times.forEachIndexed{i,(a,b)->
+        val crowded = window.count() * 5.dp.toPx() > size.width
+        for (i in window) {
+          val (a, b) = times[i]
           val x=fraction(a,left,right)*size.width
           val end=fraction(b,left,right)*size.width
           val color=colors.getValue(stageNames.getValue(stages[i].stage.wireValue))
-          if(i>0&&times[i-1].second==a)drawLine(color,Offset(x,y(i-1)),Offset(x,y(i)),1.5.dp.toPx())
+          if (!crowded && i > window.first && times[i - 1].second == a)
+            drawLine(color.copy(alpha = .55f), Offset(x, y(i - 1)), Offset(x, y(i)), 1.dp.toPx())
           drawLine(color,Offset(x,y(i)),Offset(end,y(i)),7.dp.toPx())
         }
-        val x=fraction(times[index].first+(times[index].second-times[index].first)/2,left,right)*size.width
-        drawCircle(cursor,4.dp.toPx(),Offset(x,y(index)))
+        val marker = fraction(times[index].first+(times[index].second-times[index].first)/2,left,right)*size.width
+        drawLine(cursor.copy(alpha = .45f), Offset(marker, 0f), Offset(marker, size.height), 1.dp.toPx())
+        drawCircle(cursor, 4.dp.toPx(), Offset(marker, y(index)))
       }
     }
-    SampleSelector(index,stages.size,{selected=it},
-      "$selectedLabel  ${stamp(selectedStage.start,record.zone)}–${stamp(selectedStage.end,record.zone)}","时段",colors.getValue(selectedLabel))
+    val from = stamp(selectedStage.start, record.zone)
+    val to = stamp(selectedStage.end, record.zone)
+    val reading = if (stages.size > TREND_ZOOM_THRESHOLD) "$selectedLabel\n$from\n至 $to" else "$selectedLabel  $from–$to"
+    SampleSelector(index, stages.size, { selected = it }, reading, "时段", colors.getValue(selectedLabel))
   }
 }
 
 private data class SessionPoint(val at:Long,val x:Double,val y:Double)
+private data class WorkoutBand(val center: SessionPoint, val low: Double, val high: Double, val afterGap: Boolean)
+
+// Bound the number of marks in long sensor recordings. Break before pooling across a missing interval.
+private fun workoutBands(points: List<SessionPoint>): List<WorkoutBand> = buildList {
+  val origin = points.first().at
+  val width = (points.last().at - origin) / 48 + 1
+  var start = 0
+  for (i in points.indices) {
+    if (i < points.lastIndex && points[i + 1].at - points[i].at <= 300_000L &&
+        (points[i + 1].at - origin) / width == (points[i].at - origin) / width) continue
+    val segment = points.subList(start, i + 1)
+    val middle = segment.first().at + (segment.last().at - segment.first().at) / 2
+    val average = segment.sumOf { it.y } / segment.size
+    add(WorkoutBand(SessionPoint(middle, middle.toDouble(), average), segment.minOf { it.y }, segment.maxOf { it.y },
+      start > 0 && points[start].at - points[start - 1].at > 300_000L))
+    start = i + 1
+  }
+}
+
 private enum class WorkoutView(val title:String){Route("轨迹"),Heart("心率"),Speed("速度")}
 
 private fun routePlot(record:WorkoutRecording):List<SessionPoint>{
@@ -172,16 +214,20 @@ private fun routePlot(record:WorkoutRecording):List<SessionPoint>{
   var choice by rememberSaveable{mutableStateOf(views.first().name)}
   val view=views.firstOrNull{it.name==choice}?:views.first()
   val route=view==WorkoutView.Route
-  val points=remember(record,view){
+  val allPoints=remember(record,view){
     if(route)routePlot(record) else record.samples.mapNotNull{sample->
       val value=if(view==WorkoutView.Heart)sample.heartRate else sample.speedMps?.times(3.6)
       value?.let{val time=epoch(sample.at);SessionPoint(time,time.toDouble(),it)}
     }
   }
-  val bounds=remember(points){listOf(points.minOf{it.x},points.maxOf{it.x},points.minOf{it.y},points.maxOf{it.y})}
-  var picked by rememberSaveable(view.name,points.first().at,points.size){mutableIntStateOf(0)}
-  val index=picked.coerceIn(points.indices)
-  val current=points[index]
+  var picked by rememberSaveable(view.name, allPoints.first().at, allPoints.size) { mutableIntStateOf(0) }
+  val index = picked.coerceIn(allPoints.indices)
+  val current = allPoints[index]
+  var zoomed by rememberSaveable(view.name, allPoints.first().at, allPoints.size) { mutableStateOf(false) }
+  val window = trendWindow(allPoints.size, index, zoomed && !route)
+  val points = remember(allPoints, window) { allPoints.subList(window.first, window.last + 1) }
+  val bounds = remember(points) { listOf(points.minOf { it.x }, points.maxOf { it.x }, points.minOf { it.y }, points.maxOf { it.y }) }
+  val summary = remember(points, route) { if (route || points.size <= 100) emptyList() else workoutBands(points) }
   fun plot(point: SessionPoint, canvasWidth: Float, canvasHeight: Float, padding: Float): Offset {
     val width = (canvasWidth - padding * 2).coerceAtLeast(1f)
     val height = (canvasHeight - padding * 2).coerceAtLeast(1f)
@@ -194,7 +240,7 @@ private fun routePlot(record:WorkoutRecording):List<SessionPoint>{
     return Offset(canvasWidth / 2 + x.toFloat(), canvasHeight / 2 - y.toFloat())
   }
   fun select(offset: Offset, width: Float, height: Float, padding: Float) {
-    picked = points.indices.minBy { i ->
+    picked = window.first + points.indices.minBy { i ->
       val point = plot(points[i], width, height, padding)
       if (route) (point - offset).getDistanceSquared() else kotlin.math.abs(point.x - offset.x)
     }
@@ -212,12 +258,14 @@ private fun routePlot(record:WorkoutRecording):List<SessionPoint>{
       views.forEach{option->ShadowFilterChip(view==option,{choice=option.name},{Text(option.title)})}
     }
     val subtitle=if(route)"GPS 轨迹 · 北向上" else "${chartNumber(bounds[2])}–${chartNumber(bounds[3])} $unit"
+    if (!route) TrendZoomControl(window, allPoints.size) { zoomed = !zoomed }
     Text(subtitle,style=MaterialTheme.typography.labelMedium,color=color)
+    if (summary.isNotEmpty()) DataCaption("实线为分段均值，浅色为测量范围")
     Canvas(Modifier.fillMaxWidth().height(170.dp).semantics { contentDescription = subtitle }
-      .pointerInput(points, route) {
+      .pointerInput(points, route, window) {
         detectTapGestures { select(it, size.width.toFloat(), size.height.toFloat(), 9.dp.toPx()) }
       }
-      .pointerInput(points, route) {
+      .pointerInput(points, route, window) {
         detectHorizontalDragGestures(
           onDragStart = { select(it, size.width.toFloat(), size.height.toFloat(), 9.dp.toPx()) },
           onHorizontalDrag = { change, _ ->
@@ -230,30 +278,59 @@ private fun routePlot(record:WorkoutRecording):List<SessionPoint>{
       val height = (size.height - pad * 2).coerceAtLeast(1f)
       fun position(point: SessionPoint) = plot(point, size.width, size.height, pad)
       if(!route)repeat(3){val y=pad+height*it/2;drawLine(grid,Offset(pad,y),Offset(size.width-pad,y))}
-      val crowded = points.size * 6.dp.toPx() > size.width
-      val stroke = if (crowded && !route) 1.35.dp.toPx() else 2.dp.toPx()
-      var previous = position(points.first())
-      points.forEachIndexed { i, point ->
-        val pos = position(point)
-        val connected = i > 0 && point.at - points[i - 1].at <= 300_000L
-        if (connected) drawLine(color, previous, pos, stroke, StrokeCap.Round)
-        val isolated = !connected && (i == points.lastIndex || points[i + 1].at - point.at > 300_000L)
-        if (!crowded || isolated) drawCircle(color, 1.5.dp.toPx(), pos)
-        previous = pos
+      if (summary.isNotEmpty()) {
+        var previous: Offset? = null
+        for (band in summary) {
+          val pos = position(band.center)
+          val top = position(band.center.copy(y = band.high))
+          val bottom = position(band.center.copy(y = band.low))
+          drawLine(color.copy(alpha = .3f), top, bottom, 3.dp.toPx(), StrokeCap.Round)
+          if (previous != null && !band.afterGap) drawLine(color, previous, pos, 1.8.dp.toPx(), StrokeCap.Round)
+          else drawCircle(color, 1.5.dp.toPx(), pos)
+          previous = pos
+        }
+      } else {
+        val crowded = points.size * 6.dp.toPx() > size.width
+        val stroke = if (crowded && !route) 1.35.dp.toPx() else 2.dp.toPx()
+        var previous = position(points.first())
+        points.forEachIndexed { i, point ->
+          val pos = position(point)
+          val connected = i > 0 && point.at - points[i - 1].at <= 300_000L
+          if (connected) drawLine(color, previous, pos, stroke, StrokeCap.Round)
+          val isolated = !connected && (i == points.lastIndex || points[i + 1].at - point.at > 300_000L)
+          if (!crowded || isolated) drawCircle(color, 1.5.dp.toPx(), pos)
+          previous = pos
+        }
       }
       val pos=position(current)
       if(!route)drawLine(grid,Offset(pos.x,pad),Offset(pos.x,size.height-pad))
       drawCircle(color,5.dp.toPx(),pos)
     }
     val value=if(route)"轨迹点" else "${chartNumber(current.y)} $unit"
-    SampleSelector(index,points.size,{picked=it},"${stamp(Instant.ofEpochMilli(current.at).toString(),record.zone)} · $value","采样点",color)
+    if (!route) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+      for (point in listOf(points.first(), points.last()).distinctBy { it.at }) {
+        DataCaption(stamp(Instant.ofEpochMilli(point.at).toString(), record.zone))
+      }
+    }
+    val time = stamp(Instant.ofEpochMilli(current.at).toString(), record.zone)
+    SampleSelector(index, allPoints.size, { picked = it }, "$time · $value", "采样点", color,
+      narrowLabel = "$time\n$value", widthHint = if (route) null else "00:00:00 · 100.0 $unit")
   }
 }
 
-@Composable private fun SampleSelector(index:Int,count:Int,onSelect:(Int)->Unit,label:String,kind:String,color:Color){
-  if (count > 24) {
+@Composable private fun SampleSelector(
+  index: Int, count: Int, onSelect: (Int) -> Unit, label: String, kind: String, color: Color,
+  narrowLabel: String = label, widthHint: String? = null,
+) {
+  if (count > TREND_ZOOM_THRESHOLD) {
     TrendNavigator(kind, index > 0, index < count - 1, { onSelect(index + it) }) {
-      Text(label, style = MaterialTheme.typography.titleMedium, color = color)
+      val style = MaterialTheme.typography.bodyLarge
+      val measurer = rememberTextMeasurer()
+      BoxWithConstraints {
+        // Keep the slider still when moving between whole numbers and fractional readings.
+        val wrap = widthHint != null && measurer.measure(widthHint, style, softWrap = false).size.width > constraints.maxWidth
+        Text(if (wrap) narrowLabel else label, style = style, color = color, textAlign = TextAlign.Center)
+      }
     }
   } else Text(label, style = MaterialTheme.typography.titleMedium, color = color)
   if(count>1)Slider(value=index.toFloat(),onValueChange={onSelect(it.roundToInt().coerceIn(0,count-1))},

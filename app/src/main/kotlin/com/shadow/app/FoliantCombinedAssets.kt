@@ -90,6 +90,16 @@ internal class AssetAllocation(summary: CombinedAssetSummary) {
     }
 }
 
+// Preserve the distinction between a small holding and a missing or zero amount.
+internal fun allocationShare(amount: BigDecimal, total: BigDecimal): String {
+    val percent = amount.movePointRight(2).divide(total, 1, RoundingMode.HALF_UP)
+    return when {
+        amount.signum() > 0 && percent.signum() == 0 -> "<0.1%"
+        amount < total && percent >= BigDecimal(100) -> ">99.9%"
+        else -> "${percent.investmentText()}%"
+    }
+}
+
 @Composable internal fun AssetBar(allocation: AssetAllocation) {
     val palette = allocation.tones.map { it.accent }
     with(allocation) {
@@ -137,7 +147,7 @@ internal class AssetAllocation(summary: CombinedAssetSummary) {
             val (kind, label) = entry
             val row = summary.rows[kind]
             val amount = row?.folioNumber("amount")
-            val weight = if (segmentTotal.signum() > 0 && amount != null && amount.signum() >= 0) amount.movePointRight(2).divide(segmentTotal, 1, RoundingMode.HALF_UP) else null
+            val weight = if (segmentTotal.signum() > 0 && amount != null && amount.signum() >= 0) allocationShare(amount, segmentTotal) else null
             val open = when (kind) { "stocks" -> openStocks; "funds" -> openFunds; else -> openCash }
             val action = if (open == null) Modifier else Modifier.clip(MaterialTheme.shapes.small)
                 .clickable(role = Role.Button, onClickLabel = if (kind == "cash") "查看现金余额" else "查看${label}持仓",
@@ -157,7 +167,7 @@ internal class AssetAllocation(summary: CombinedAssetSummary) {
                 }, trailing = {
                     Text(amount?.let { "¥" + it.investmentAmount() } ?: "待核对",
                         style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
-                    if (weight != null) Text("${weight.investmentText()}%",
+                    if (weight != null) Text(weight,
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = colors.onSurfaceVariant)
                 })
             }
