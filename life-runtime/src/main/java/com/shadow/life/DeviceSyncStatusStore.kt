@@ -24,7 +24,8 @@ data class DeviceSyncStatus(
   val scaleState:String="idle",val scaleMessage:String="尚未开始称重",val scaleUpdatedAt:Long=0,
   val scaleLastWeight:String?=null,val scaleLastModel:String?=null,val scaleMeasuredAt:Long=0,
   val scalePendingWeight:String?=null,val samsungLastReadAt:Long=0,val samsungLastUploadedAt:Long=0,
-  val scaleMeasurementSubject:String?=null,val scaleLastCommandId:String?=null,val samsungConnected:Boolean=false
+  val scaleMeasurementSubject:String?=null,val scaleLastCommandId:String?=null,val samsungConnected:Boolean=false,
+  val healthConnectSubject:String?=null,val healthConnectUploadedAt:Long=0
 ){
   val samsungReading get()=samsungState in setOf("authorizing","syncing")
   val scaleActive get()=scaleState in setOf("starting","scanning","detected","collecting","reading","needs_config","key_mismatch")
@@ -59,6 +60,8 @@ class DeviceSyncStatusStore(context:Context){
       scalePendingWeight=values.getString(key(accountId,"scale_pending_weight"),null),
       samsungLastReadAt=values.getLong(key(accountId,"samsung_last_read_at"),0),
       samsungLastUploadedAt=values.getLong(key(accountId,"samsung_last_uploaded_at"),if(state=="committed")updatedAt else 0),
+      healthConnectSubject=values.getString(key(accountId,"hc_subject"),null),
+      healthConnectUploadedAt=values.getLong(key(accountId,"hc_uploaded_at"),0),
       samsungConnected=samsungConnected(accountId)
     )
   }
@@ -75,6 +78,12 @@ class DeviceSyncStatusStore(context:Context){
       putLong(key(accountId,"samsung_updated_at"),now)
       records?.let{putInt(key(accountId,"samsung_records"),it)}
       if(readCompleted)putLong(key(accountId,"samsung_last_read_at"),now)
+    }
+  }
+  internal fun recordHealthConnectUpload(accountId:String,subjectId:String) {
+    writeStatus {
+      putString(key(accountId,"hc_subject"),subjectId)
+      putLong(key(accountId,"hc_uploaded_at"),System.currentTimeMillis())
     }
   }
   fun recordSamsungUpload(accountId:String){

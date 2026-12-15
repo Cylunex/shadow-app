@@ -1073,6 +1073,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         var queued = false
         operation {
             require(action in setOf("memory.correct", "memory.quiet", "memory.forget"))
+            require(action != "memory.correct" || text.trim() != item.text.trim()) { "请先修改记忆内容。" }
             require(action != "memory.correct" || text.isNotBlank() && text.length <= 2000) { "更正内容须为 1–2000 字。" }
             require(mutable.value.pending.size < 20) { "请先处理已有待发记录。" }
             val entry = requireNotNull(mutable.value.selected)

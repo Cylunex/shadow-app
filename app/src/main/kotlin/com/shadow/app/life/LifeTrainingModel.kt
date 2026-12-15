@@ -56,6 +56,20 @@ internal class TrainingModel(application: Application, private val saved: SavedS
     private var persistedDraft: JSONObject? = null
     private var persistedSource: JSONObject? = null
     private var draftSave: Job? = null
+    private var undoRows by mutableStateOf<JSONArray?>(null)
+    val canUndoRows get() = undoRows != null && ready && !busy && receipt == null && draft?.has("frozen") == false
+
+    // One reversible change, invalidated by any subsequent edit so newer sets cannot be overwritten.
+    fun changeRows(edit: (JSONObject) -> Unit) {
+        val before = draft ?: return
+        change(edit)
+        if (before !== draft) undoRows = before.getJSONArray("rows")
+    }
+
+    fun undoRowChange() {
+        val previous = undoRows ?: return
+        if (canUndoRows) change { it.put("rows", previous) }
+    }
     private val draftWrite = Mutex()
     private val slot get() = screen.name + "/" + (id ?: "new")
     fun navigate(to: TrainingScreen, target: String? = null) {
@@ -78,6 +92,7 @@ internal class TrainingModel(application: Application, private val saved: SavedS
         reload()
     }
     private fun resetLoadedEditor() {
+        undoRows = null
         observing?.cancel()
         verification?.cancel()
         draftSave?.cancel()
@@ -144,6 +159,7 @@ internal class TrainingModel(application: Application, private val saved: SavedS
         if (loadedSlot != slot || !ready || busy || receipt != null || draft?.has("frozen") == true) return
         try {
             draft = draft?.trainingCopy()?.also(edit)
+            undoRows = null
         } catch (failed: Exception) {
             error = message(failed)
             return

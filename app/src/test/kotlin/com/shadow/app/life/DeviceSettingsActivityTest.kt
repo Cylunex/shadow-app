@@ -211,6 +211,14 @@ class DeviceSettingsActivityTest {
         }
     }
 
+    @Test fun healthConnectUploadTimeRequiresTheSameSubjectAndAReceipt() {
+        val owner = DeviceOwner("one", 1, "current")
+        val status = DeviceSyncStatus(healthConnectSubject = owner.subject, healthConnectUploadedAt = 1234L)
+        assertEquals(1234L, status.healthUploadFor(owner))
+        assertNull(status.healthUploadFor(owner.copy(subject = "other")))
+        assertNull(status.copy(healthConnectUploadedAt = 0).healthUploadFor(owner))
+    }
+
     @Test fun nativeBodyProfileFormSavesOnlyTheCurrentPersonsFields() {
         login("first")
         val owner = checkNotNull(app.sessions.active())
@@ -218,7 +226,7 @@ class DeviceSettingsActivityTest {
             compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
             return compose.onNodeWithText(label)
         }
-        ActivityScenario.launch(DeviceSettingsActivity::class.java).use {
+        ActivityScenario.launch(DeviceSettingsActivity::class.java).use { scene ->
             go("设置本账号档案").performClick()
             go("女").performClick()
             go("出生日期").performTextInput("19930229")
@@ -238,10 +246,15 @@ class DeviceSettingsActivityTest {
             compose.onNodeWithText("已保存本账号的体成分档案。").assertIsDisplayed()
             assertEquals("165", com.shadow.life.ScalePreferences(app).bodyProfile(owner).heightCm)
             go("编辑本账号档案").performClick()
-            login("second")
+            go("身高（厘米）").performTextReplacement("300")
+            go("身高应在 50 至 250 厘米之间。").assertIsDisplayed()
+            go("保存档案").assertIsNotEnabled()
             go("身高（厘米）").performTextReplacement("180")
-            go("保存档案").performClick()
-            compose.onNodeWithText("生活账号已变化，请在当前账号重新操作。").assertIsDisplayed()
+            scene.recreate()
+            go("身高（厘米）").assertTextContains("180")
+            login("second")
+            compose.waitUntil(5000) { compose.onAllNodesWithText("身高（厘米）").fetchSemanticsNodes().isEmpty() }
+            go("设置本账号档案").assertIsDisplayed()
             assertEquals("", com.shadow.life.ScalePreferences(app).bodyProfile(checkNotNull(app.sessions.active())).heightCm)
             assertEquals("165", com.shadow.life.ScalePreferences(app).bodyProfile(owner).heightCm)
         }
@@ -453,6 +466,25 @@ class DeviceSettingsActivityTest {
         assertEquals(0, dao.inFlight(other.accountId, other.subjectId, "life.ingest_activity"))
     }
 
+    @Test fun pairingKeyValidatesBeforeSavingAndDefaultsToHidden() {
+        login("key-input")
+        ActivityScenario.launch(DeviceSettingsActivity::class.java).use {
+            val list = compose.onNode(hasScrollToIndexAction())
+            list.performScrollToNode(hasText("设置 S400 配对密钥"))
+            compose.onNodeWithText("设置 S400 配对密钥").performClick()
+            list.performScrollToNode(hasText("保存密钥"))
+            val input = compose.onNodeWithText("S400 配对密钥")
+            input.performTextReplacement("Z".repeat(32))
+            compose.onNodeWithText("保存密钥").assertIsNotEnabled()
+            input.performTextReplacement("A".repeat(32))
+            compose.onNodeWithText("32 / 32").assertExists()
+            compose.onNodeWithText("保存密钥").assertIsEnabled()
+            compose.onNodeWithText("显示").performClick()
+            compose.onNodeWithText("隐藏").performClick()
+            compose.onNodeWithText("显示").assertExists()
+        }
+    }
+
     @Test fun recordingStartsOnlyAfterTheUserTapsAndAChangedAccountCannotStartCapture() {
         com.shadow.life.LifeRecordingState.status = "idle"
         com.shadow.life.LifeRecordingState.accountId = null
@@ -468,10 +500,17 @@ class DeviceSettingsActivityTest {
             assertEquals(ComponentName(app, LifeRecordingService::class.java), started.component)
             assertEquals(owner.id, started.getStringExtra(ScaleScanService.EXTRA_ACCOUNT_ID))
             assertEquals(owner.generation, started.getLongExtra("account_generation", -1))
-            login("second")
-            compose.onNode(button).assertIsEnabled().performClick()
-            assertNull(shadowOf(app).nextStartedService)
+            val oldClick = checkNotNull(compose.onNode(button).fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action)
+            compose.runOnIdle {
+                login("second")
+                oldClick()
+            }
+            compose.waitUntil(5000) {
+                compose.onAllNodesWithText("生活账号已变化，请在当前账号重新操作。").fetchSemanticsNodes().isNotEmpty()
+            }
             compose.onNodeWithText("生活账号已变化，请在当前账号重新操作。").assertIsDisplayed()
+            assertNull(shadowOf(app).nextStartedService)
         }
     }
 }

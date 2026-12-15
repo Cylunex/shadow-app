@@ -24,6 +24,13 @@ import kotlinx.coroutines.delay
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+internal fun agendaWorks(works: List<Work>, entryId: String) = works.filter { it.entryId == entryId }
+    .sortedBy { when {
+        !it.isOngoing() -> 2
+        it.paused -> 1
+        else -> 0
+    } }.take(3)
+
 private val calendarDate = DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.CHINA)
 private val AgendaKind.label get() = if (this == AgendaKind.Reminder) "提醒" else "定时跟进"
 private val AgendaKind.mark get() = if (this == AgendaKind.Reminder) Mark.Calendar else Mark.CheckList
@@ -127,7 +134,7 @@ internal fun agendaDueLabel(remainingMs: Long): String {
     val page = data.page
     val enabled = bot.canReadAgenda(role.id) && !state.connecting
     val works = if (enabled && (!state.directGateway || "work" in bot.capabilities))
-        bot.works.filter { it.entryId == role.id }.take(3) else emptyList()
+        agendaWorks(bot.works, role.id) else emptyList()
     val first = page?.items?.firstOrNull()?.occurrence
     var expanded by rememberSaveable(role.id, first) { mutableStateOf(first) }
     ShadowRefresh(data.loading && page != null, vm::refreshAgenda, "刷新今日安排", Modifier.fillMaxSize(), enabled = enabled) {
@@ -165,7 +172,10 @@ internal fun agendaDueLabel(remainingMs: Long): String {
             }
             if (works.isNotEmpty()) item {
                 ShadowCard(padding = 16.dp) {
-                    Text("工作动态", style = MaterialTheme.typography.titleLarge)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("工作动态", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                        TextButton(onClick = { vm.navigate(Destination.Progress) }) { Text("查看全部事项") }
+                    }
                     works.forEachIndexed { index, work ->
                         if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         val label = if (work.paused) "已暂停" else workState(work.state)

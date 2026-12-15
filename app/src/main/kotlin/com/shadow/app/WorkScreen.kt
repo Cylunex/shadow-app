@@ -78,7 +78,7 @@ import kotlinx.coroutines.launch
                     val openGroup = boardState !in collapsed
                     item(key = "group:$boardState") {
                         val label = if (boardState == "paused") "已暂停" else workState(boardState)
-                        AssistantGroupHeading("$label · 已载入 ${group.size} 项", workStatusColors(label).first, openGroup) {
+                        AssistantGroupHeading("$label · 已载入 ${group.size} 项", workStatusTone(label).ink, openGroup) {
                             collapsed = if (openGroup) collapsed + boardState else collapsed - boardState
                         }
                     }
@@ -122,19 +122,19 @@ import kotlinx.coroutines.launch
     }
 }
 
-@Composable private fun workStatusColors(label: String): Pair<androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.Color> {
-    val colors = MaterialTheme.colorScheme
-    return when (label) {
-        "已完成", "已核对" -> ShadowTone.Green.onAccent to ShadowTone.Green.accent
-        "等待处理", "等待继续", "等待条件", "已暂停", "待补充" -> ShadowTone.Gold.onAccent to ShadowTone.Gold.accent
-        "暂未完成", "执行中断" -> ShadowTone.Red.onAccent to ShadowTone.Red.accent
-        "正在处理", "跟进中" -> Mark.Assistant.onAccent to Mark.Assistant.accent
-        else -> colors.onSurfaceVariant to colors.surfaceContainerLow
-    }
+private fun workStatusTone(label: String): ShadowTone = when (label) {
+    "已完成", "已核对" -> ShadowTone.Green
+    "等待处理", "等待继续", "等待条件", "已暂停", "待补充" -> ShadowTone.Gold
+    "暂未完成", "执行中断" -> ShadowTone.Red
+    "正在处理", "跟进中" -> ShadowTone.Purple
+    else -> ShadowTone.Neutral
 }
 
 @Composable internal fun WorkStatusPill(label: String) {
-    val (foreground, background) = workStatusColors(label)
+    val tone = workStatusTone(label)
+    val (foreground, background) = if (tone == ShadowTone.Neutral)
+        MaterialTheme.colorScheme.onSurfaceVariant to MaterialTheme.colorScheme.surfaceContainerLow
+    else tone.onAccent to tone.accent
     Surface(color = background, contentColor = foreground, shape = RoundedCornerShape(50)) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -254,11 +254,7 @@ internal data class WorkArtifactTarget(val entry: String, val workId: String, va
         items(pending, key = { it.id }) { command ->
             ShadowCard(padding = 14.dp) {
                 Text(command.label + command.text.takeIf(String::isNotBlank)?.let { "：$it" }.orEmpty())
-                Row {
-                    TextButton(onClick = { vm.retry(command.id) }, enabled = !state.bot.busy && !state.bot.needsLogin) { Text("重试原操作") }
-                    TextButton(onClick = { vm.removePending(command.id) }, enabled = !state.bot.busy) { Text("移除记录") }
-                }
-                Text("移除本机记录不撤回已执行的操作。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                PendingCommandActions(command, state, vm, "重试原操作")
             }
         }
         if ("work.resume" in detail.allowedActions) item {

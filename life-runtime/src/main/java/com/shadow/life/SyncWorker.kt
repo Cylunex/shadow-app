@@ -274,7 +274,12 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
       usagePreferences(app).edit().putLong(usageReceiptKey(session), System.currentTimeMillis()).apply()
     }
     if (command.capability=="life.capture_screenshot" && command.commandId.startsWith("cmd_order_")) Log.i(TAG,"Order part receipt verified; command=${command.commandId}")
-    when{command.commandId.startsWith("cmd_scale_")->app.deviceSync.updateScale(command.accountId,"committed","称重数据已同步到 Life");command.commandId.startsWith("cmd_samsung_")->app.deviceSync.recordSamsungUpload(command.accountId)}
+    when {
+      command.commandId.startsWith("cmd_scale_") -> app.deviceSync.updateScale(command.accountId,"committed","称重数据已同步到 Life")
+      command.commandId.startsWith("cmd_samsung_") -> app.deviceSync.recordSamsungUpload(command.accountId)
+      command.commandId.startsWith("cmd_hc_") && command.capability == "health.ingest_batch" ->
+        app.deviceSync.recordHealthConnectUpload(command.accountId, command.subjectId)
+    }
   }
 
   private suspend fun uploadHealthBatch(app:ShadowApp,session:ProductSession,accessToken:String,batch:List<Pair<PendingCommand,String>>):BatchUploadOutcome{

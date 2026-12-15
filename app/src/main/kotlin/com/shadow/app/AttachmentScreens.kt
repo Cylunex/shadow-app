@@ -1,6 +1,6 @@
 package com.shadow.app
 
-import android.graphics.BitmapFactory
+import androidx.compose.ui.draw.clip
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -61,11 +61,11 @@ internal fun attachmentMark(mediaType: String) = if (mediaType.startsWith("image
 internal val AttachmentDraft.canRetryUpload: Boolean
     get() = status == "failed" && uploaded == null && (localReady || uri.isNotBlank())
 
-@Composable internal fun AttachmentCard(attachment: Attachment, onClick: () -> Unit) {
+@Composable internal fun AttachmentCard(attachment: Attachment, vm: BotViewModel? = null, onClick: () -> Unit) {
     Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(18.dp),
         border = shadowCardBorder(), modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            AttachmentIcon(attachment.mediaType, 38.dp)
+            AttachmentIcon(attachment.mediaType, 38.dp, vm, attachment)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(attachment.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text("${attachmentSize(attachment.bytes)} · ${if (attachmentMark(attachment.mediaType) == Mark.Photo) "查看图片" else "查看文件"}",
@@ -75,19 +75,70 @@ internal val AttachmentDraft.canRetryUpload: Boolean
     }
 }
 
-@Composable private fun AttachmentIcon(mediaType: String, size: androidx.compose.ui.unit.Dp) {
+@Composable private fun AttachmentIcon(mediaType: String, size: androidx.compose.ui.unit.Dp,
+    vm: BotViewModel? = null, file: Attachment? = null, draft: AttachmentDraft? = null) {
+    if (vm != null && attachmentMark(mediaType) == Mark.Photo) {
+        val thumbnail by key(vm.overviewSessionKey, file, draft?.id, draft?.localReady) {
+            produceState<ImageBitmap?>(null) {
+                try {
+                    val bitmap = if (draft?.localReady == true) vm.draftImage(draft, 144)
+                        else file?.let { vm.attachmentThumbnail(it) }
+                    value = bitmap?.asImageBitmap()
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { /* The file icon remains available when decoding fails. */ }
+            }
+        }
+        if (thumbnail != null) {
+            Image(requireNotNull(thumbnail), null, Modifier.size(size).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+            return
+        }
+    }
     MarkTile(attachmentMark(mediaType), size)
 }
 
+@Composable private fun DraftImagePreview(vm: BotViewModel, draft: AttachmentDraft, close: () -> Unit) {
+    val image by produceState<Result<ImageBitmap>?>(null, draft.id) {
+        value = try { Result.success(requireNotNull(vm.draftImage(draft, 2048)).asImageBitmap()) }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (failure: Exception) { Result.failure(failure) }
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = close, properties = androidx.compose.ui.window.DialogProperties(
+        usePlatformDefaultWidth = false, securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.safeDrawingPadding().padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(draft.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    IconButton(onClick = close) { Icon(Icons.Outlined.Close, "关闭预览") }
+                }
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    val bitmap = image?.getOrNull()
+                    when {
+                        bitmap != null -> Image(bitmap, draft.name, Modifier.fillMaxSize().previewZoom(draft.id), contentScale = ContentScale.Fit)
+                        image == null -> BusyMark(Mark.Photo, 28.dp)
+                        else -> Text("暂时无法预览本机图片。")
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable internal fun AttachmentDrafts(attachments: List<AttachmentDraft>, vm: BotViewModel) {
+    var previewId by remember { mutableStateOf<String?>(null) }
+    attachments.firstOrNull { it.id == previewId && it.localReady }?.let { draft ->
+        key(draft.id) { DraftImagePreview(vm, draft) { previewId = null } }
+    }
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 160.dp).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         items(attachments, key = { it.id }) { draft ->
             Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(16.dp), border = shadowCardBorder()) {
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).clickable(enabled = draft.uploaded != null) { draft.uploaded?.let(vm::previewAttachment) }
+                    val localPhoto = draft.localReady && attachmentMark(draft.mediaType) == Mark.Photo
+                    Row(Modifier.weight(1f).clickable(enabled = localPhoto || draft.uploaded != null) {
+                        if (localPhoto && draft.uploaded == null) previewId = draft.id else draft.uploaded?.let(vm::previewAttachment)
+                    }
                         .padding(vertical = 8.dp, horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AttachmentIcon(draft.uploaded?.mediaType ?: draft.mediaType, 30.dp)
+                        AttachmentIcon(draft.uploaded?.mediaType ?: draft.mediaType, 38.dp, vm, draft.uploaded, draft)
                         Column(Modifier.weight(1f)) {
                             Text(draft.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(when (draft.status) {
@@ -127,20 +178,15 @@ internal val AttachmentDraft.canRetryUpload: Boolean
     val decoded by key(preview) {
         produceState<Result<ImageBitmap>?>(null) {
             if (!isImage) return@produceState
-            value = withContext(Dispatchers.Default) {
-                try {
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    preview.input().use { BitmapFactory.decodeStream(it, null, bounds) }
-                    require(bounds.outWidth > 0 && bounds.outHeight > 0)
-                    val options = BitmapFactory.Options().apply {
-                        var sample = 1
-                        while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) sample *= 2
-                        inSampleSize = sample
-                    }
-                    Result.success(requireNotNull(preview.input().use { BitmapFactory.decodeStream(it, null, options) }).asImageBitmap())
-                } catch (cancel: CancellationException) { throw cancel }
-                catch (failure: Exception) { Result.failure(failure) }
-            }
+            value = try {
+                val (image, thumbnail) = withContext(Dispatchers.IO) {
+                    val bitmap = decodeAttachmentImage(2048, preview::input)
+                    bitmap.asImageBitmap() to bitmap.attachmentThumbnail()
+                }
+                vm.cachePreviewThumbnail(preview, thumbnail)
+                Result.success(image)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (failure: Exception) { Result.failure(failure) }
         }
     }
     if (!isImage || decoded?.isFailure == true) {

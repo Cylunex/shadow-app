@@ -181,25 +181,14 @@ class LifeTravelActivity:ComponentActivity(){
     val positions = choices.keys.associateWith { page ->
         key(page) { androidx.compose.foundation.lazy.rememberLazyListState() }
     }
+    ShadowTabs(choices, tab, { savedTab = it })
     LazyColumn(state = positions.getValue(tab), contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{
-            trip?.let {
-                val dates = "${it.getString("starts_on")} 至 ${it.getString("ends_on")}"
-                com.shadow.app.ShadowCard(padding = 14.dp) {
-                    Text(dates, style = MaterialTheme.typography.titleMedium)
-                    if (data.zone != java.time.ZoneId.systemDefault()) DataCaption(data.zone.id)
-                    discussion()
-                }
-            }
-            if (trip == null) ShadowTabs(choices, tab, { savedTab = it })
-            else {
-                FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    choices.forEach { (key, label) ->
-                        ShadowFilterChip(tab == key, { savedTab = key }, compact = true,
-                            label = { Text(label, style = MaterialTheme.typography.labelMedium) })
-                    }
-                }
-                HorizontalDivider(Modifier.padding(top = 4.dp), thickness = .5.dp)
+        if (trip != null) item("trip-summary") {
+            val dates = "${trip.getString("starts_on")} 至 ${trip.getString("ends_on")}"
+            com.shadow.app.ShadowCard(padding = 14.dp) {
+                Text(dates, style = MaterialTheme.typography.titleMedium)
+                if (data.zone != java.time.ZoneId.systemDefault()) DataCaption(data.zone.id)
+                discussion()
             }
         }
         when(tab){

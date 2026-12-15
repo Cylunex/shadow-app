@@ -184,6 +184,11 @@ class MainActivity : ComponentActivity() {
     }
     val chatListState = remember(state.baseUrl, state.bot.selected, state.bot.projectDirectory?.connectionId) { LazyListState() }
     val searchListState = rememberLazyListState()
+    val contextPage = state.bot.messageContext
+    val contextList = remember(state.bot.selected, contextPage?.anchor, contextPage?.generation, contextPage?.epoch) {
+        val index = contextPage?.items?.indexOfFirst { it.id == contextPage.anchor.id && it.role == contextPage.anchor.role } ?: -1
+        LazyListState(index + 1)
+    }
     val workListState = rememberLazyListState()
     LaunchedEffect(state.bot.selected, state.bot.workBrowser.query, state.bot.workBrowser.status) { workListState.scrollToItem(0) }
     LaunchedEffect(state.bot.selected, state.bot.searchQuery) { searchListState.scrollToItem(0) }
@@ -206,7 +211,8 @@ class MainActivity : ComponentActivity() {
         Destination.MessageContext -> state.messageContextOrigin
         Destination.WorkDetail -> state.workOrigin
         Destination.ArtifactPreview -> state.artifactOrigin
-        Destination.Search, Destination.AttachmentPreview -> Destination.Chat
+        Destination.Search -> Destination.Chat
+        Destination.AttachmentPreview -> state.attachmentOrigin
         Destination.Commitments -> if (state.agendaCommitmentId != null) Destination.Agenda else state.toolOrigin
         Destination.Agenda, Destination.Progress, Destination.Persona, Destination.Memories, Destination.Browser, Destination.Growth -> state.toolOrigin
         else -> Destination.Conversations
@@ -382,7 +388,7 @@ class MainActivity : ComponentActivity() {
                     Destination.WorkDetail -> WorkDetailScreen(state, vm)
                     Destination.ArtifactPreview -> ArtifactScreen(state, vm)
                     Destination.Search -> MessageSearchScreen(state, vm, searchListState)
-                    Destination.MessageContext -> MessageContextScreen(state, vm, back)
+                    Destination.MessageContext -> MessageContextScreen(state, vm, back, contextList)
                     Destination.AttachmentPreview -> AttachmentPreviewScreen(state, vm)
                     Destination.Memories -> MemoryScreen(state, vm) { memoryDraftDirty = it }
                     Destination.Browser -> BrowserScreen(state, vm)
@@ -621,10 +627,7 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
         items(state.bot.pending, key = { it.id }) { pending ->
             Column {
                 Text("${pending.label}：${pending.text.ifBlank { "等待服务端确认" }}", maxLines = 3)
-                Row {
-                    TextButton(onClick = { vm.retry(pending.id) }, enabled = !state.bot.busy && !state.connecting && !state.bot.needsLogin && pending.supportedBy(state.bot.capabilities, state.directGateway)) { Text("重试") }
-                    TextButton(onClick = { vm.removePending(pending.id) }, enabled = !state.bot.busy && !state.connecting) { Text("移除待发记录") }
-                }
+                PendingCommandActions(pending, state, vm, removeLabel = "移除待发记录")
             }
         }
         if (state.bot.pending.isNotEmpty()) item { Text("移除本机记录不会撤回服务端已接收的消息。", style = MaterialTheme.typography.bodySmall) }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.*
@@ -55,21 +56,28 @@ class LifeReviewActivity : ComponentActivity() {
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent { BotTheme {
-            WatchLifeBrowseOwner(application as ShadowApp) { model.reload() }
+            WatchLifeBrowseOwner(application as ShadowApp, model::ownerChanged)
             val launchChild = rememberLifeChildLauncher(this@LifeReviewActivity)
-            val back = com.shadow.app.rememberDraftBack(model.draftChanged && model.receipt == null, model.edit != null && model.busy) {
+            val back = com.shadow.app.rememberDraftBack(model.owner != null && model.draftChanged && model.receipt == null, model.edit != null && model.busy) {
                 if (model.edit != null && model.owner != null) model.discard() else finish()
             }
             BackHandler(onBack=back)
             Scaffold(topBar={ ShadowTopAppBar(title={ Text(model.edit?.title ?: model.section.title) },navigationIcon={
                 IconButton(onClick=back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"返回") }
+            }, actions = {
+                if (model.edit == null && model.receipt == null) {
+                    IconButton(onClick = model::reload, enabled = !model.busy) { Icon(Icons.Outlined.Refresh, "刷新记录") }
+                }
             }) }) { padding ->
                 val owner=model.owner
                 key(model.section,model.id,model.edit,model.date,model.days,model.metric,model.cursor,model.domain,model.on) {
                     Column(Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
                         verticalArrangement=Arrangement.spacedBy(14.dp)) {
                         if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        if (model.error != null) JournalError(requireNotNull(model.error),model::reload)
+                        model.error?.let {
+                            JournalError(it, model::reload)
+                            if (model.page != null && model.edit == null) DataCaption("刷新失败，显示上次读取的内容。")
+                        }
                         if (owner != null && model.edit == null) ReviewNavigation(model)
                         if (owner != null && (model.page != null || model.edit != null || model.receipt != null)) {
                             val store=remember(owner) { LifeReviewStore(application as ShadowApp,owner) }
@@ -127,7 +135,11 @@ class LifeReviewActivity : ComponentActivity() {
 }
 
 @Composable private fun SectionHeading(title:String) { Text(title,style=MaterialTheme.typography.titleLarge) }
-@Composable internal fun ReviewRow(title:String, info:String, onClick:(()->Unit)?=null) {
+@Composable internal fun ReviewRow(title: String, info: String, onClick: (() -> Unit)? = null) {
+    ReviewCard(title, info, {}, onClick)
+}
+
+@Composable private fun ReviewCard(title: String, info: String, extra: @Composable () -> Unit, onClick: (() -> Unit)?) {
     ShadowCard(onClick = onClick, padding = 14.dp) {
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -137,6 +149,7 @@ class LifeReviewActivity : ComponentActivity() {
             if (onClick != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp),
                 tint = MaterialTheme.colorScheme.outline)
         }
+        extra()
     }
 }
 
@@ -281,8 +294,13 @@ class LifeReviewActivity : ComponentActivity() {
                 val c=r.optJSONObject("checkin")
                 val info=listOfNotNull(durationLabel(r.optJSONObject("sleep")?.reviewText("minutes"))?.let { "睡眠 $it" },
                     c?.reviewText("energy_level")?.let {"精力 $it/10"},c?.reviewText("sleep_quality")?.let {"睡眠质量 $it/10"},c?.reviewText("notes"))
-                ReviewRow(r.getString("wake_date"),info.joinToString(" · ").ifEmpty{"填写晨起感受"}) { model.begin(ReviewEdit.Morning,r) }
-                r.optJSONObject("sleep")?.let{night->TextButton(onClick={project(DayRecordTarget("health","sleep_session",night.getString("id"),null))}){Text("查看当晚睡眠阶段")}}
+                ReviewCard(r.getString("wake_date"), info.joinToString(" · ").ifEmpty { "填写晨起感受" }, extra = {
+                    r.optJSONObject("sleep")?.let { night ->
+                        TextButton(onClick = { project(DayRecordTarget("health", "sleep_session", night.getString("id"), null)) }) {
+                            Text("查看当晚睡眠阶段")
+                        }
+                    }
+                }) { model.begin(ReviewEdit.Morning, r) }
             }
             LifeShortcutGroup("健康档案", listOf(
                 LifeShortcut(Mark.Health, "晚间训练与次晨睡眠") { open(LifeReviewSection.Evening, null, model.date) },

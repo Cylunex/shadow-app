@@ -596,6 +596,20 @@ class BotScreenTest {
         screenshot("commitments-actions-320")
         compose.onNodeWithText("查看关联工作与成果").performScrollTo().assertIsDisplayed()
     }
+    @Test fun pendingTextCanBeCopiedAndRetainedWithoutRequeueing() {
+        val vm = model()
+        val command = PendingCommand("command-one", "assistant", "原消息", 1)
+        compose.setContent { BotTheme { PendingCommandActions(command, ScreenState(bot = bot), vm) } }
+        compose.onNodeWithText("移除记录").performClick()
+        compose.onNodeWithText("复制内容").performClick()
+        compose.onNodeWithText("已复制").assertExists()
+        val clipboard = compose.activity.getSystemService(android.content.ClipboardManager::class.java)
+        assertEquals("原消息", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        compose.onNodeWithText("保留记录").performClick()
+        compose.onNodeWithText("确认移除本机记录").assertDoesNotExist()
+        compose.onNodeWithText("重试").assertExists()
+    }
+
     @Test fun commitmentRefreshKeepsExpandedControlsAndWithdrawsStaleContentButNotPendingReceipt() {
         val vm = model(); val page = commitmentPage()
         val screen = mutableStateOf(ScreenState(destination = Destination.Commitments,
@@ -608,7 +622,10 @@ class BotScreenTest {
             PendingCommand("command-one", "assistant", "", 1, action = "commitment.pause", commitmentId = "c", expectedVersion = 1)))) }
         compose.onNodeWithText("一起读完这本书").assertDoesNotExist()
         compose.onNodeWithText("重试原操作").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("移除待发记录").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("移除待发记录").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("确认移除本机记录").assertExists()
+        compose.onNodeWithText("保留记录").performScrollTo().performClick()
+        compose.onNodeWithText("移除待发记录").assertExists()
     }
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi") fun commitmentFiltersAndEmptyStateFitLargeType() {
         val vm = model()
@@ -732,7 +749,15 @@ class BotScreenTest {
             memoryBrowser = MemoryBrowserState(items = listOf(item), detail = MemoryDetail(item, listOf(MemorySource("source", "周末我想读一点历史。", "2026-11-06", false))))), destination = Destination.Memories)
         compose.setContent { BotTheme { BotScreen(state, vm) } }
         compose.onNodeWithText("更正").performClick()
-        compose.onNodeWithText("保存更正").assertIsDisplayed()
+        compose.onNodeWithText("保存更正").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).performTextReplacement("  周末喜欢读历史书。 ")
+        compose.onNodeWithText("保存更正").assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).performTextReplacement("周末喜欢读小说。")
+        compose.onNodeWithText("保存更正").assertIsEnabled()
+        compose.onNodeWithText("少提").performClick()
+        compose.onNodeWithText("有未保存的更正", substring = true).assertExists()
+        compose.onNodeWithText("更正").performClick()
+        compose.onNodeWithText("周末喜欢读小说。").assertExists()
         screenshot("memory-edit-320")
         compose.onNodeWithText("遗忘").performClick()
         compose.onNodeWithText("遗忘相关内容").assertIsDisplayed()

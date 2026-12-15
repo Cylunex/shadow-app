@@ -56,7 +56,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
 import com.shadow.bot.BotRole
-import com.shadow.bot.supportedBy
 import com.shadow.bot.Attachment
 import com.shadow.bot.ResourceRef
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -301,12 +300,7 @@ import kotlinx.coroutines.launch
                     Column(horizontalAlignment = Alignment.End, modifier = Modifier.fillMaxWidth()) {
                         MessageBubble(command.text, true, "${command.label} · 等待确认", command.attachments, vm,
                             resourceRef = command.resource?.ref, resourceTitle = command.resource?.title.orEmpty())
-                        Row {
-                            TextButton(onClick = { vm.retry(command.id) }, enabled = !bot.busy && !bot.needsLogin && command.supportedBy(bot.capabilities, state.directGateway)) { Text("重试") }
-                            TextButton(onClick = { vm.removePending(command.id) }, enabled = !bot.busy) { Text("移除记录") }
-                        }
-                        Text("移除本机记录不会撤回已接收的操作。", style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        PendingCommandActions(command, state, vm)
                     }
                 }
                 itemsIndexed(messages, key = { _, message -> "${message.role}:${message.id}" }) { index, message ->
@@ -319,6 +313,13 @@ import kotlinx.coroutines.launch
                         val sameMinute = older != null && older.at > 0 && message.at > 0 && older.at / 60_000 == message.at / 60_000
                         val author = message.personaName.takeUnless { message.role == "user" || sameMinute && older?.role == message.role && older?.personaName == it }
                         val caption = listOfNotNull(author?.takeIf(String::isNotBlank), if (sameMinute) null else messageTime(message.at).ifBlank { null }).joinToString(" · ")
+                        if (message.role == "assistant" && message.id == state.speakingMessageId) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (state.speechPhase == SpeechPhase.Preparing) BusyMark(Mark.Assistant, 16.dp)
+                                Text(if (state.speechPhase == SpeechPhase.Preparing) "正在准备语音…" else "正在朗读",
+                                    color = Mark.Assistant.ink, style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
                         MessageBubble(message.text, message.role == "user", caption, message.attachments, vm, message.id, state.deviceManaged && "companionVoice" in state.bot.capabilities,
                             message.resourceRef, message.resourceTitle, canQuote = !state.directGateway || "chat" in bot.capabilities)
                         if (message.role == "assistant" && message.artifactId != null && "artifactText" in bot.capabilities &&
@@ -341,7 +342,9 @@ import kotlinx.coroutines.launch
                 }
             }
         }
-        if (state.speaking) TextButton(onClick = vm::stopSpeaking, modifier = Modifier.fillMaxWidth()) { Text("停止朗读") }
+        if (state.speechPhase != SpeechPhase.Idle) TextButton(onClick = vm::stopSpeaking, modifier = Modifier.fillMaxWidth()) {
+            Text(if (state.speechPhase == SpeechPhase.Preparing) "正在准备语音 · 取消" else "停止朗读")
+        }
         val attachments = state.attachmentDrafts[bot.selected].orEmpty()
         val resource = state.resourceDrafts[bot.selected]
         if (resource != null) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -463,7 +466,7 @@ import kotlinx.coroutines.launch
                 if (text.isNotBlank() || attachments.isNotEmpty()) Spacer(Modifier.height(8.dp))
             }
             attachments.forEach { attachment ->
-                AttachmentCard(attachment) { vm.previewAttachment(attachment) }
+                AttachmentCard(attachment, vm) { vm.previewAttachment(attachment) }
                 Spacer(Modifier.height(6.dp))
             }
             if (text.isNotBlank()) {
@@ -490,7 +493,7 @@ import kotlinx.coroutines.launch
                             onClick = { actions = false; vm.quoteMessage(messageId, own) })
                         if (!own && messageId != null && companionVoice) DropdownMenuItem(text = { Text("伙伴音色 · 播放或接续") }, onClick = { actions = false; vm.companionVoice(messageId) })
                         if (!own && companionVoice) DropdownMenuItem(text = { Text("停止各设备伙伴语音") }, onClick = { actions = false; vm.interruptCompanionVoice() })
-                        if (!own && text.isNotBlank()) DropdownMenuItem(text = { Text("手机朗读") }, onClick = { actions = false; vm.speak(text) })
+                        if (!own && text.isNotBlank()) DropdownMenuItem(text = { Text("手机朗读") }, onClick = { actions = false; vm.speak(text, messageId) })
                         if (messageId != null && text.isNotBlank()) DropdownMenuItem(text = { Text("存入我的资料") }, onClick = { actions = false; vm.collectMessage(messageId, own) })
                         if (text.isNotBlank()) DropdownMenuItem(text = { Text("选择文字") }, onClick = { actions = false; selecting = true })
                         DropdownMenuItem(text = { Text("复制全文") }, onClick = {

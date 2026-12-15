@@ -43,4 +43,21 @@ class MobileLifecycleTest {
         row.put("enabled", false)
         assertFalse(RealtimePush.accepts(row, "new-session", "new-session"))
     }
+
+    private fun api(fn: (String)->Any) = java.lang.reflect.Proxy.newProxyInstance(ProductApi::class.java.classLoader, arrayOf(ProductApi::class.java)) { _, m, _ -> fn(m.name) } as ProductApi
+    @Test fun playbackWithoutCurrentLeaseResetsPreparingState() {
+        val api=api { name -> when(name) {
+            "playback","playbackCommand" -> Playback("losna","host",3,"preparing","m","phone","audio")
+            else -> error(name)
+        } }
+        val updates=mutableListOf<SpeechPhase>()
+        kotlinx.coroutines.runBlocking {
+            val p=CompanionPlayback(org.robolectric.RuntimeEnvironment.getApplication(),api,DeviceGrant("phone","synthetic",1),this){ active, _ -> updates.add(active) }
+            p.play("losna","m")
+            kotlinx.coroutines.yield()
+            assertTrue(SpeechPhase.Preparing in updates)
+            assertEquals(SpeechPhase.Idle, updates.last())
+            p.stop()
+        }
+    }
 }

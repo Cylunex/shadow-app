@@ -72,7 +72,9 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
     val commitmentDrafts: Map<String, String> = emptyMap(), val workOrigin: Destination = Destination.Progress,
     val persona: PersonaSettings? = null, val personaDraft: PersonaSettings? = null, val storageError: Boolean = false,
     val attachmentDrafts: Map<String, List<AttachmentDraft>> = emptyMap(), val sharedUris: List<String> = emptyList(),
-    val attachmentPreview: AttachmentPreviewData? = null, val attachmentLoading: Boolean = false, val speaking: Boolean = false, val devices: List<BotDevice> = emptyList(), val deviceManaged: Boolean = false, val deviceBusy: Boolean = false, val deviceLoading: Boolean = false,
+    val attachmentPreview: AttachmentPreviewData? = null, val attachmentLoading: Boolean = false, val speechPhase: SpeechPhase = SpeechPhase.Idle,
+    val speakingMessageId: String? = null, val attachmentOrigin: Destination = Destination.Chat,
+    val devices: List<BotDevice> = emptyList(), val deviceManaged: Boolean = false, val deviceBusy: Boolean = false, val deviceLoading: Boolean = false,
     val investmentOrigin: Destination = Destination.Ecosystem, val chatOrigin: Destination = Destination.Conversations, val settingsOrigin: Destination = Destination.Ecosystem, val libraryIncomingText: String? = null, val systemShare: Boolean = false,
     val confirmingDraftRemoval: Boolean = false, val resourceDrafts: Map<String, ResourceDraft> = emptyMap(),
     val sharedResource: ResourceDraft? = null, val libraryOrigin: Destination = Destination.Profile, val libraryNoteId: String? = null,
@@ -431,12 +433,22 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         saveDrafts(state.copy(resourceDrafts = state.resourceDrafts - entry))
     }
     fun beginDictation() { stopSpeaking(); dictationEntry = mutable.value.bot.selected; dictationServer = mutable.value.baseUrl }
-    fun speak(text: String) {
+    private fun speechStatus(phase: SpeechPhase, error: String?) {
+        mutable.value = mutable.value.copy(speechPhase = phase,
+            speakingMessageId = spokenMessage.takeUnless { phase == SpeechPhase.Idle }, notice = error ?: mutable.value.notice)
+    }
+
+    fun speak(text: String, messageId: String? = null) {
         if (text.isBlank()) return
         stopSpeaking()
-        if (speech == null) speech = DeviceSpeech(getApplication()) { active, error ->
-            mutable.value = mutable.value.copy(speaking = active, notice = error ?: mutable.value.notice)
+        if (speech?.failed == true) {
+            speech?.close()
+            speech = null
         }
+        if (speech == null) speech = DeviceSpeech(getApplication()) { active, error ->
+            if (spokenText != null) speechStatus(active, error)
+        }
+        spokenMessage = messageId
         spokenText = text
         speech?.speak(text)
     }
@@ -446,10 +458,17 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         val grant = session.device ?: run { shareError("请重新连接，以启用设备会话和伙伴音色。"); return }
         stopSpeaking(); spokenMessage = messageId
         companionPlayback = CompanionPlayback(getApplication(), authenticatedApi(getApplication(), store, session), grant, viewModelScope) { active, error ->
-            mutable.value = mutable.value.copy(speaking = active, notice = error ?: mutable.value.notice)
+            if (spokenMessage == messageId && spokenText == null) speechStatus(active, error)
         }.also { it.play(entry, messageId) }
     }
-    fun stopSpeaking() { spokenText = null; spokenMessage = null; speech?.stop(); companionPlayback?.stop(); companionPlayback = null }
+    fun stopSpeaking() {
+        spokenText = null
+        spokenMessage = null
+        speech?.stop()
+        companionPlayback?.stop()
+        companionPlayback = null
+        if (mutable.value.speechPhase != SpeechPhase.Idle) speechStatus(SpeechPhase.Idle, null)
+    }
     fun interruptCompanionVoice() {
         val entry = mutable.value.bot.selected ?: return
         val session = store.read().session ?: return
@@ -508,11 +527,14 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     override fun onCleared() { if (monitoringNetwork) runCatching { connectivity.unregisterNetworkCallback(networkCallback) }; mutable.value.attachmentPreview?.close(); attachedSession?.let { runCatching { textBuffer.flush(it) } }; companionPlayback?.stop(); speech?.close(); super.onCleared() }
     private val uploads = mutableMapOf<String, Job>()
     private val uploadLimit = Semaphore(1)
+    private val imageReads = Semaphore(2)
+    private val thumbnails = android.util.LruCache<Attachment, android.graphics.Bitmap>(32)
     init {
         restoreConnection(coldStart = true)
         LifeReturn.read(savedNavigation[lifeResultKey])?.let(::consumeLife)
     }
     private fun clearAttachedConnection() {
+        thumbnails.evictAll()
         mutable.value.attachmentPreview?.close()
         collector?.cancel()
         attachRead?.cancel()
@@ -550,6 +572,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         }
     }
     private fun attach(saved: SavedState, coldStart: Boolean, reconnecting: Boolean) {
+        thumbnails.evictAll()
         stopSpeaking()
         val session = requireNotNull(saved.session)
         val api = authenticatedApi(getApplication(), store, session)
@@ -620,6 +643,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         collector = viewModelScope.launch { repo.state.collect { bot ->
             if (!bot.needsLogin && !mutable.value.destination.clearsChatSelection) lastSelectedEntry = bot.selected
             if (bot.needsLogin || bot.projectDirectory != recentDirectory) summaries.clear()
+            if (bot.needsLogin || mutable.value.bot.selected != bot.selected || "attachments" !in bot.capabilities) thumbnails.evictAll()
             if (bot.needsLogin || spokenText != null && bot.messages.none { it.text == spokenText } || spokenMessage != null && bot.messages.none { it.id == spokenMessage && it.role == "assistant" }) stopSpeaking()
             val current = if (bot.needsLogin) mutable.value.copy(bot = bot, devices = emptyList(), persona = null, personaDraft = null)
                 else mutable.value.copy(bot = bot)
@@ -1201,7 +1225,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         navigationEpoch++
         stopSpeaking()
         val current = mutable.value
-        if (current.destination == Destination.Search && destination == Destination.Chat) clearMessageSearch()
+        if (current.destination in setOf(Destination.Search, Destination.MessageContext) && destination == Destination.Chat) clearMessageSearch()
         // Saving a reference keeps the underlying conversation and resource context open.
         if (destination == Destination.Library) {
             if (current.destination != Destination.Library) {
@@ -1237,11 +1261,14 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         mutable.value.attachmentPreview?.close()
         mutable.value = mutable.value.copy(destination = destination,
             agendaCommitmentId = current.agendaCommitmentId.takeIf { destination in setOf(Destination.Commitments, Destination.WorkDetail, Destination.ArtifactPreview) },
+            attachmentOrigin = if (destination == Destination.AttachmentPreview && current.destination == Destination.MessageContext)
+                Destination.MessageContext else Destination.Chat,
             confirmingDraftRemoval = false, notice = null, persona = null, personaDraft = null, attachmentPreview = null, attachmentLoading = false)
         if (destination.clearsChatSelection) lastSelectedEntry = null
         if (current.connecting) return
         val activeRepo = repository
-        if (destination != Destination.MessageContext && (destination as? Destination.Resource)?.origin != Destination.MessageContext) activeRepo?.clearMessageContext()
+        if (destination != Destination.MessageContext && (destination as? Destination.Resource)?.origin != Destination.MessageContext &&
+            !(destination == Destination.AttachmentPreview && current.destination == Destination.MessageContext)) activeRepo?.clearMessageContext()
         if (destination == Destination.WorkDetail) viewModelScope.launch { activeRepo?.closeArtifact() }
         if (destination !in listOf(Destination.WorkDetail, Destination.ArtifactPreview)) viewModelScope.launch { activeRepo?.closeWork() }
         if (destination == Destination.Settings && "deviceSessions" in mutable.value.bot.capabilities) loadDevices()
@@ -1566,9 +1593,50 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         uploads.remove(id)?.cancel()
         store.removeDraftFile(id)
     }
+    internal suspend fun draftImage(draft: AttachmentDraft, edge: Int): android.graphics.Bitmap? {
+        val entry = mutable.value.bot.selected ?: return null
+        val repo = repository ?: return null
+        fun visible() = repository === repo && !mutable.value.bot.needsLogin && mutable.value.bot.selected == entry &&
+            mutable.value.attachmentDrafts[entry].orEmpty().any { it.id == draft.id && it.localReady }
+        if (!visible()) return null
+        val image = imageReads.withPermit {
+            withContext(Dispatchers.IO) { decodeAttachmentImage(edge, store.draftSource(draft.id).open) }
+        }
+        if (!visible()) return null
+        if (edge == 144) mutable.value.attachmentDrafts[entry]?.find { it.id == draft.id }?.uploaded?.let { thumbnails.put(it, image) }
+        return image
+    }
+
+    internal suspend fun attachmentThumbnail(file: Attachment): android.graphics.Bitmap? {
+        val repo = repository ?: return null
+        val entry = mutable.value.bot.selected ?: return null
+        fun visible() = repository === repo && "attachments" in mutable.value.bot.capabilities &&
+            visibleAttachment(mutable.value, file, entry)
+        if (!visible()) return null
+        thumbnails.get(file)?.let { return it }
+        // There is no remote thumbnail endpoint. Large photos become available after explicit preview.
+        if (file.bytes > 256 * 1024 || mutable.value.bot.offline || mutable.value.connecting) return null
+        delay(250)
+        return imageReads.withPermit {
+            if (!visible()) return@withPermit null
+            thumbnails.get(file)?.let { return@withPermit it }
+            val bytes = repo.attachmentContent(file, entry)
+            val bitmap = withContext(Dispatchers.Default) { decodeAttachmentImage(144) { bytes.inputStream() } }
+            if (!visible()) return@withPermit null
+            thumbnails.put(file, bitmap)
+            bitmap
+        }
+    }
+
+    internal fun cachePreviewThumbnail(preview: AttachmentPreviewData, thumbnail: android.graphics.Bitmap) {
+        if (mutable.value.attachmentPreview === preview && visibleAttachment(mutable.value, preview.attachment, mutable.value.bot.selected))
+            thumbnails.put(preview.attachment, thumbnail)
+    }
+
     fun previewAttachment(attachment: Attachment) {
         val entry = mutable.value.bot.selected ?: return
         val repo = repository ?: return
+        if (!visibleAttachment(mutable.value, attachment, entry)) return
         navigate(Destination.AttachmentPreview)
         val epoch = navigationEpoch
         mutable.value = mutable.value.copy(attachmentLoading = true)

@@ -38,6 +38,34 @@ import org.robolectric.annotation.Config
 class AttachmentPreviewTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun previewHonorsExifRotationAndMirrorWithoutChangingOriginalBytes() {
+        val file = java.io.File.createTempFile("preview-test-", ".jpg", compose.activity.cacheDir)
+        try {
+            val bitmap = android.graphics.Bitmap.createBitmap(160, 80, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bitmap)
+            canvas.drawColor(android.graphics.Color.BLUE)
+            canvas.drawRect(0f, 0f, 80f, 80f, android.graphics.Paint().apply { color = android.graphics.Color.RED })
+            file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 98, it) }
+            fun read(orientation: Int): android.graphics.Bitmap {
+                android.media.ExifInterface(file.path).apply {
+                    setAttribute(android.media.ExifInterface.TAG_ORIENTATION, orientation.toString())
+                    saveAttributes()
+                }
+                val original = file.readBytes()
+                val image = decodeAttachmentImage(80, file::inputStream)
+                assertArrayEquals(original, file.readBytes())
+                return image
+            }
+            val portrait = read(android.media.ExifInterface.ORIENTATION_ROTATE_90)
+            assertEquals(40, portrait.width)
+            assertEquals(80, portrait.height)
+            assertTrue(android.graphics.Color.red(portrait.getPixel(20,10)) > 200)
+            val mirror = read(android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL)
+            assertTrue(android.graphics.Color.blue(mirror.getPixel(10,20)) > 200)
+        } finally { file.delete() }
+    }
+
     @Test fun artifactPickerRejectsReplacementWithdrawalAndMismatchedWorkOrContact() {
         val artifact = com.shadow.bot.Artifact("item", "成果.txt", 30, "text/plain", true, "a".repeat(64), true)
         val target = WorkArtifactTarget("one", "work", artifact)

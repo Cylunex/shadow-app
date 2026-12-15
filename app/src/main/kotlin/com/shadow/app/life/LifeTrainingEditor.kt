@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -45,7 +47,7 @@ import java.time.LocalDate
     fun toggle(row: JSONObject) {
         val itemId = row.getString("id")
         if (!isPlan && replacing >= 0) {
-            model.change { it.put("rows",alternativeExercise(it.getJSONArray("rows"),replacing,row)) }
+            model.changeRows { it.put("rows",alternativeExercise(it.getJSONArray("rows"),replacing,row)) }
             if(model.error==null)replacing=-1
             return
         }
@@ -64,6 +66,7 @@ import java.time.LocalDate
         var match by rememberSaveable(replacing){mutableStateOf("")}
         AlertDialog(onDismissRequest={replacing=-1}, title={Text("替换未完成的组次")}, text={
             Column {
+                Text("保留已完成的组，替换后的组需要重新填写。", style = MaterialTheme.typography.bodySmall)
                 ShadowSearchBar(match, { match = it }, "搜索动作")
                 LazyColumn(Modifier.heightIn(max=320.dp)) {
                     val options=choices.filter { row -> row.getString("id")!=selected.getOrNull(replacing) &&
@@ -138,22 +141,47 @@ import java.time.LocalDate
                 }
             }
             item { TrainingRestOptions(draft, enabled, model::change) }
-            if (restSeconds > 0) stickyHeader("rest-timer") {
-                TrainingRestTimer(restSeconds, enabled, model::change)
+            if (restSeconds > 0 || model.canUndoRows) stickyHeader("training-controls") {
+                Column {
+                    if (restSeconds > 0) TrainingRestTimer(restSeconds, enabled, model::change)
+                    if (model.canUndoRows) Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.secondaryContainer) {
+                        TextButton(onClick = model::undoRowChange) { Text("撤销上次动作或组次调整") }
+                    }
+                }
             }
             val rows = draft.getJSONArray("rows").mealRows()
             items(rows,key = { "actual/" + it.getJSONObject("exercise").getString("id") }) { row ->
                 val exercise = row.getJSONObject("exercise")
                 val index = rows.indexOf(row)
-                TrainingSets(model,draft,exercise,row,index,enabled)
-                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick={replacing=index},enabled=enabled){Text("换动作")}
-                    for((offset,label) in listOf(-1 to "上移",1 to "下移")) {
-                        if(index+offset in rows.indices)TextButton(onClick={model.change { copy ->
-                            val ordered=copy.getJSONArray("rows").mealRows().toMutableList()
-                            ordered.add(index+offset,ordered.removeAt(index)); copy.put("rows",JSONArray(ordered))
-                            replacing=-1
-                        }},enabled=enabled){Text(label)}
+                TrainingSets(model, draft, exercise, row, index, enabled) {
+                    val sets = row.getJSONArray("sets").mealRows()
+                    val allowReplace = sets.any { !it.optBoolean("done") }
+                    if (allowReplace || rows.size > 1) {
+                        var menuOpen by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { menuOpen = true }, enabled = enabled) {
+                                Icon(Icons.Outlined.MoreVert, "${exercise.getString("name")} 的操作")
+                            }
+                            DropdownMenu(menuOpen, { menuOpen = false }) {
+                                if (allowReplace) DropdownMenuItem(text = { Text("换动作") }, onClick = {
+                                    menuOpen = false
+                                    replacing = index
+                                })
+                                for ((offset, label) in listOf(-1 to "上移", 1 to "下移")) {
+                                    if (index + offset in rows.indices) DropdownMenuItem(text = { Text(label) }, onClick = {
+                                        menuOpen = false
+                                        model.changeRows { copy ->
+                                            val ordered = copy.getJSONArray("rows").mealRows().toMutableList()
+                                            ordered.add(index + offset, ordered.removeAt(index))
+                                            copy.put("rows", JSONArray(ordered))
+                                        }
+                                    })
+                                }
+                                if (sets.none { it.optBoolean("done") }) DropdownMenuItem(
+                                    text = { Text("移除动作", color = MaterialTheme.colorScheme.error) },
+                                    onClick = { menuOpen = false; model.changeRows { it.getJSONArray("rows").remove(index) } })
+                            }
+                        }
                     }
                 }
                 HorizontalDivider()
@@ -194,12 +222,15 @@ import java.time.LocalDate
     }
 }
 
-@Composable private fun TrainingSets(model: TrainingModel, draft: JSONObject, exercise: JSONObject, row: JSONObject, index: Int, enabled: Boolean) {
+@Composable private fun TrainingSets(model: TrainingModel, draft: JSONObject, exercise: JSONObject, row: JSONObject, index: Int, enabled: Boolean, actions: @Composable () -> Unit) {
     fun edit(change: (JSONArray) -> Unit) = model.change { copy -> change(copy.getJSONArray("rows").getJSONObject(index).getJSONArray("sets")) }
     val sets = row.getJSONArray("sets").mealRows()
     var history by rememberSaveable { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        TrainingExerciseInfo(exercise)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            TrainingExerciseInfo(exercise, Modifier.weight(1f))
+            actions()
+        }
         TextButton(onClick={history=!history}) { Text(if (history) "收起动作记录" else "查看以往组次") }
         if (history) ExerciseHistory(model,exercise,LocalDate.parse(draft.getString("date")),
             if(enabled && sets.size==1 && sets.single().optString("value").isBlank() && sets.single().optString("load").isBlank()) { previous -> model.change { copy ->
@@ -252,7 +283,9 @@ import java.time.LocalDate
                 }
             }
             problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-            if (sets.size>1 && !marked) TextButton(onClick={edit {it.remove(number)}},enabled=enabled) { Text("移除此组") }
+            if (sets.size>1 && !marked) TextButton(onClick = {
+                model.changeRows { it.getJSONArray("rows").getJSONObject(index).getJSONArray("sets").remove(number) }
+            }, enabled = enabled) { Text("移除此组") }
         }
         Row {
             TextButton(onClick = {
@@ -263,7 +296,6 @@ import java.time.LocalDate
                         .put("value", previous?.optString("value").orEmpty()))
                 }
             }, enabled = enabled && sets.size < 30) { Text("添加一组") }
-            if (sets.none { it.optBoolean("done") }) TextButton(onClick={model.change { it.getJSONArray("rows").remove(index) }},enabled=enabled) { Text("移除动作") }
         }
     }
 }

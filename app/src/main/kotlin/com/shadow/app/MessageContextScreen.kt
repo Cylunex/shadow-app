@@ -2,6 +2,7 @@ package com.shadow.app
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -19,7 +20,7 @@ import com.shadow.bot.ResourceRef
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun MessageContextScreen(state: ScreenState, vm: BotViewModel, onBack: () -> Unit) {
+@Composable internal fun MessageContextScreen(state: ScreenState, vm: BotViewModel, onBack: () -> Unit, list: LazyListState) {
     val page = state.bot.messageContext
     if (page == null) {
         Column {
@@ -32,7 +33,8 @@ import kotlinx.coroutines.launch
         return
     }
     MessageContextView(page, state.bot.searchQuery, state.bot.contextBusy, state.bot.offline || state.bot.syncIssue != null,
-        vm::moreMessageContext, vm::resetMessageContext, vm::openResource, onBack)
+        vm::moreMessageContext, vm::resetMessageContext, vm::openResource, onBack, list, vm::previewAttachment,
+        onChat = { vm.navigate(Destination.Chat) })
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -48,15 +50,18 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun MessageContextView(page: MessageContextPage, query: String, busy: Boolean, offline: Boolean,
-    onMore: (Boolean) -> Unit, onReset: () -> Unit, onResource: (ResourceRef) -> Unit, onBack: (() -> Unit)? = null) {
-    val list = rememberLazyListState()
+    onMore: (Boolean) -> Unit, onReset: () -> Unit, onResource: (ResourceRef) -> Unit, onBack: (() -> Unit)? = null,
+    retainedList: LazyListState? = null, onAttachment: ((com.shadow.bot.Attachment) -> Unit)? = null,
+    onChat: (() -> Unit)? = null) {
+    val list = retainedList ?: rememberLazyListState()
     val scope = rememberCoroutineScope()
     val anchorIndex = page.items.indexOfFirst { it.id == page.anchor.id && it.role == page.anchor.role }
     // The initial jump is keyed by identity, not by page size or background refresh.
-    LaunchedEffect(page.entryId, page.anchor) { if (anchorIndex >= 0) list.scrollToItem(anchorIndex + 1) }
+    if (retainedList == null) LaunchedEffect(page.entryId, page.anchor) { if (anchorIndex >= 0) list.scrollToItem(anchorIndex + 1) }
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
         ContextTopBar(onBack, scroll) {
+            if (onChat != null) TextButton(onClick = onChat) { Text("打开对话") }
             IconButton(onClick = { scope.launch { list.animateScrollToItem(anchorIndex + 1) } }, enabled = anchorIndex >= 0) {
                 Box(Modifier.fillMaxSize().semantics { contentDescription = "定位消息" }, contentAlignment = Alignment.Center) {
                     MarkIcon(Mark.Travel, tint = LocalContentColor.current)
@@ -80,7 +85,10 @@ import kotlinx.coroutines.launch
                             Text("${if (message.role == "user") "你" else message.personaName.ifBlank { "伙伴" }} · ${time(message.at)}${if (anchor) " · 定位消息" else ""}", style = MaterialTheme.typography.labelSmall)
                             if (message.text.isNotBlank()) SearchMessageText(message.text, query)
                             message.resourceRef?.let { ChatResourceCard(it, message.resourceTitle, onResource) }
-                            message.attachments.forEach { Text("附件 · ${it.name}", style = MaterialTheme.typography.bodySmall) }
+                            message.attachments.forEach { attachment ->
+                                if (onAttachment != null) AttachmentCard(attachment) { onAttachment(attachment) }
+                                else Text("附件 · ${attachment.name}", style = MaterialTheme.typography.bodySmall)
+                            }
                     }
                 }
             }

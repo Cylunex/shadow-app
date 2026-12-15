@@ -23,6 +23,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -339,7 +343,12 @@ class LifeTrainingActivity : ComponentActivity() {
 @Composable internal fun TrainingExerciseInfo(exercise: JSONObject, modifier: Modifier = Modifier) {
     var expanded by rememberSaveable(exercise.getString("id")) { mutableStateOf(false) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        TextButton(onClick = { expanded = !expanded }) { Text(exercise.getString("name")) }
+        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.semantics {
+            stateDescription = if (expanded) "动作指导已展开" else "动作指导已收起"
+        }) {
+            Text(exercise.getString("name"), Modifier.weight(1f, fill = false))
+            Icon(if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown, null)
+        }
         if (expanded) {
             Text(listOfNotNull(trainingFocus[exercise.getString("focus")],if (exercise.getString("equipment") == "dumbbell") "哑铃" else "徒手",
                 if (exercise.getString("unit") == "seconds") "按秒记录" else "按次记录").joinToString(" · "))

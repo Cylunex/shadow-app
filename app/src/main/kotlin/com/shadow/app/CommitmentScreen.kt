@@ -132,9 +132,7 @@ import java.time.ZoneId
         items(pending, key = { "pending:${it.id}" }) { command ->
             Column {
                 Text(command.label + command.text.takeIf(String::isNotBlank)?.let { "：$it" }.orEmpty())
-                TextButton(onClick = { vm.retry(command.id) }, enabled = enabled) { Text("重试原操作") }
-                TextButton(onClick = { vm.removePending(command.id) }, enabled = !state.bot.busy) { Text("移除待发记录") }
-                Text("移除本机记录不会撤回服务端已执行的操作；版本冲突时先刷新核对。", style = MaterialTheme.typography.bodySmall)
+                PendingCommandActions(command, state, vm, "重试原操作", "移除待发记录", enabled)
             }
         }
     }

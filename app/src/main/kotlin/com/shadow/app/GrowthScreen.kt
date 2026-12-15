@@ -40,6 +40,10 @@ import androidx.compose.ui.unit.dp
             } }
             if (page == null && growth.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             if (page == null && growth.error == null && state.bot.syncIssue != null) item { Text("连接暂时不可用，恢复后会重新读取手记。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (page == null && growth.error == null && !growth.loading && state.bot.syncIssue == null) item {
+                ShadowEmptyState(Mark.Assistant, if (canRead) "暂未读取到成长手记。" else "连接伙伴后查看成长手记。")
+                if (canRead) TextButton(onClick = vm::reloadGrowth) { Text("重新读取") }
+            }
             if (page != null) {
                 if (!reading) {
                     if (page.habits.isEmpty()) item { ShadowEmptyState(Mark.Assistant, "还没有可沿用的相处习惯。") }

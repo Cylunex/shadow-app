@@ -145,7 +145,44 @@ internal class CorrectionPanel(val dirty: Boolean, val busy: Boolean, val conten
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { checked = false; error = "暂时无法核对提交结果，请重新打开记录。" }
     }
-    if (form == null) return CorrectionPanel(dirty, busy) {}
+    fun discard() {
+        original = null
+        primary = ""
+        note = ""
+        voiding = false
+        collapsed = false
+        reason = ""
+        error = null
+        refreshed = false
+        id = journalCommandId(UUID.randomUUID().toString())
+    }
+    if (form == null) {
+        val result = receipt
+        LaunchedEffect(result?.status, voiding) {
+            if (voiding && result?.status == JournalStatus.COMMITTED) currentClose()
+        }
+        return CorrectionPanel(dirty, busy) {
+            if (editing && (dirty || busy || result != null)) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("原记录已无法编辑，不能继续提交修改。")
+                if (result != null) {
+                    Text("提交记录 · " + result.message)
+                } else if (busy) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else {
+                    Text("未提交的内容可长按复制。", style = MaterialTheme.typography.bodySmall)
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Column {
+                            if (primaryEdited && primary.isNotBlank()) Text(primary)
+                            if (noteEdited && note.isNotBlank()) Text(note)
+                            if (reason.isNotBlank()) Text(reason)
+                        }
+                    }
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (dirty && !busy) TextButton(onClick = ::discard) { Text("放弃修改") }
+            }
+        }
+    }
     val base = form.defaults
     val revision = base.getValue("revision")
     val title = if (form.source?.kind == "visit") "到访" else "手动测量"
@@ -159,15 +196,8 @@ internal class CorrectionPanel(val dirty: Boolean, val busy: Boolean, val conten
         error = null
     }
     fun reset(keepChanges: Boolean) {
-        if (keepChanges) bind(true) else {
-            original = null
-            primary = ""
-            note = ""
-            voiding = false
-            collapsed = false
-            reason = ""
-            error = null
-        }
+        if (!keepChanges) return discard()
+        bind(true)
         refreshed = false
         id = journalCommandId(UUID.randomUUID().toString())
     }

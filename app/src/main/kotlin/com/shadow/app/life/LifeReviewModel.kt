@@ -64,6 +64,15 @@ internal class LifeReviewModel(app: Application, private val saved: SavedStateHa
 
     val draftChanged get() = draft?.let { it.toString() != saved.get<String>("initialDraft") } == true
 
+    fun ownerChanged() {
+        owner = null
+        page = null
+        receipt = null
+        observation?.cancel()
+        work?.cancel()
+        reload()
+    }
+
     fun reload() {
         if (edit != null && work?.isActive == true) return
         work?.cancel()
@@ -84,7 +93,17 @@ internal class LifeReviewModel(app: Application, private val saved: SavedStateHa
                     page = archivePage(session); busy = false
                 }
             } catch (cancel: CancellationException) { throw cancel }
-            catch (e: Exception) { if (isActive) fail(e) }
+            catch (e: Exception) {
+                if (!isActive) return@launch
+                if (!e.isTemporaryLifeReadFailure()) {
+                    page = null
+                    // A missing week has no editable record, but adjacent weeks remain accessible.
+                    if (section != LifeReviewSection.Weekly || (e as? LifeHttpFailure)?.status != 404) owner = null
+                    receipt = null
+                    observation?.cancel()
+                }
+                fail(e)
+            }
         }
     }
     private suspend fun archivePage(session: ProductSession) = LifeReviewStore(life,session).page(section,date,zone,cursor,id,days,metric,saved.get<String>("unit"),domain,on)

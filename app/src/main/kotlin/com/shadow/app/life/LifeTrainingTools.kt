@@ -67,7 +67,8 @@ internal fun alternativeExercise(rows: JSONArray, index:Int, replacement:JSONObj
     val target=rows.mealRows().firstOrNull { it.getJSONObject("exercise").getString("id")==id }
     val originals=source.getJSONArray("sets").mealRows()
     val completed=originals.filter{it.optBoolean("done")}
-    val count=maxOf(1,originals.size-completed.size)
+    val count = originals.size - completed.size
+    require(count > 0) { "这个动作已全部完成，请从动作库添加新动作。" }
     require((target?.getJSONArray("sets")?.length() ?: 0) + count <= 30) { "替代动作最多 30 组。" }
     require(completed.isEmpty() || target!=null || rows.length()<30) { "一次训练最多 30 个动作。" }
     val blanks=List(count){JSONObject().put("done",false)}

@@ -109,6 +109,7 @@ class LifeDayDetailActivity : ComponentActivity() {
             }
             LaunchedEffect(visibility, attempt) {
                 loading = true
+                var verified: ProductSession? = null
                 try {
                     error = null
                     val path = checkNotNull(target.path) { "记录链接无效。" }
@@ -117,6 +118,7 @@ class LifeDayDetailActivity : ComponentActivity() {
                         session.subjectId == intent.getStringExtra("subject") && session.generation == intent.getLongExtra("generation", -1)) {
                         "生活账号已切换，请从当前账号重新打开记录。"
                     }
+                    verified = session
                     val selectingExpense = intent.getBooleanExtra("selectExpense", false)
                     val snapshot = if (selectingExpense) {
                         LifeBrowseSnapshot(readLifeApi(app, session, path) { it.readLifeJson() })
@@ -129,6 +131,11 @@ class LifeDayDetailActivity : ComponentActivity() {
                         target.copy(kind = kind)
                     } else target
                     canVoid = target.kind in setOf("purchase","money_entry") && record.optString("state")=="confirmed"
+                    if (target.kind == "visit" && target.parentId != null &&
+                        record.optJSONObject("trip")?.optString("id") == target.parentId &&
+                        record.optJSONArray("visits")?.mealRows()?.none { it.optString("id") == target.id } == true) {
+                        throw LifeHttpFailure(404, "这条到访已不在当前行程中。")
+                    }
                     var value = canonical.readDetail(record)
                     selectedTarget = canonical
                     correction = if (snapshot.cachedAt != null) null else when (canonical.kind) {
@@ -182,7 +189,10 @@ class LifeDayDetailActivity : ComponentActivity() {
                 } catch (failed: Exception) {
                     if (failed is CancellationException) throw failed
                     if (!failed.isTemporaryLifeReadFailure()) {
-                        owner = null; detail = null; cachedAt = null; canVoid = false
+                        // Only a missing record may retain the user's own unsent edits. Never reuse the old detail.
+                        owner = verified?.takeIf { failed is LifeHttpFailure && failed.status == 404 &&
+                            withContext(Dispatchers.IO) { runCatching { app.checkLifeAccount(it) }.isSuccess } }
+                        detail = null; cachedAt = null; canVoid = false
                         correction = null; sleepFact = null; purchaseRecordId = null
                     }
                     error = (failed as? IllegalStateException)?.message ?: "暂时无法读取这条记录。"
@@ -220,6 +230,12 @@ class LifeDayDetailActivity : ComponentActivity() {
                     LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(20.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         error?.let { message -> item { JournalError(message, ::refresh) } }
+                        if (panel != null && correction == null && cachedAt == null && !loading && owner != null) {
+                            item("unavailable-correction") { panel.content() }
+                        }
+                        if (error != null && panel?.dirty == true && correction != null) {
+                            item { Text("已保留未提交的修改，重新读取后可继续编辑。") }
+                        }
                         if (error == null && detail == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                         detail?.let { record ->
                             if (cachedAt != null) item {

@@ -278,12 +278,14 @@ class LifeHealthTravelDisplayTest {
                 await("08:15")
                 ui.onNodeWithText("海岸列车").assertIsDisplayed()
                 ui.onNodeWithText("港口步道").assertIsDisplayed()
-                listOf("行程", "地图", "行李", "旅记", "账目票据", "离线").forEach { ui.onNodeWithText(it).assertIsDisplayed() }
+                listOf("行程", "地图", "行李", "旅记", "账目票据", "离线").forEach { ui.onNodeWithText(it).assertExists() }
                 shot(scenario,"life-trip-itinerary.png")
                 val itinerary = ui.onNode(hasScrollToIndexAction() and
                     SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange))
                 itinerary.performScrollToNode(hasText("日期未记录"))
                 ui.onNodeWithText("日期未记录").assertIsDisplayed()
+                ui.onNodeWithText("行程").assertIsSelected().assertIsDisplayed()
+                ui.onNodeWithText("地图").assertIsDisplayed()
                 itinerary.performScrollToNode(hasText("未定日期"))
                 ui.onNodeWithText("未定日期").performClick()
                 itinerary.performScrollToNode(hasText("日期未记录"))

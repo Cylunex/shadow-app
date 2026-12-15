@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -154,7 +156,7 @@ class DeviceSettingsActivity : ComponentActivity() {
         }
         setContent {
             BotTheme { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                if (measuring || healthOnly) WatchLifeBrowseOwner(app) { refreshOwner() }
+                WatchLifeBrowseOwner(app) { refreshOwner() }
                 val current = owner
                 if (current == null) Column(Modifier.safeDrawingPadding()) {
                     LifePageHeading(if (measuring) "小米体脂秤" else if (healthOnly) "健康同步" else "设备与采集", ::finish, "返回生活")
@@ -284,7 +286,7 @@ class DeviceSettingsActivity : ComponentActivity() {
             notice = if (healthOnly) "生活账号已变化，请从当前账号重新进入健康同步。" else "生活账号已变化，请从当前账号重新进入称重。"
             return
         }
-        if (owner != current) notice = null
+        if (owner != current) notice = if (owner != null && current != null) "生活账号已变化，请在当前账号重新操作。" else null
         owner = current
         val preferences = if (session == null) null else runCatching { ScalePreferences(this) }.getOrNull()
         hasScaleKey = preferences?.let { runCatching { !it.s400Bindkey().isNullOrEmpty() }.getOrNull() }
@@ -477,7 +479,9 @@ class DeviceSettingsActivity : ComponentActivity() {
     val locationRunning = LifeLocationState.running && locationOwner
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         LifePageHeading(if (healthOnly) "健康同步" else "设备与采集", onBack, if (healthOnly) "返回健康" else "返回生活")
-        if (notice != null) Text(notice, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (notice != null) Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+            Text(notice, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
+        }
         LazyColumn(
             Modifier.imePadding(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -496,23 +500,24 @@ class DeviceSettingsActivity : ComponentActivity() {
                     ScaleKeySettings(hasScaleKey, onKey)
                 }
             }
+            if (!healthOnly) item("body-profile") {
+                DeviceSection("体成分档案") {
+                    if (bodyProfile == null) Text("暂时无法读取本账号的本机档案。")
+                    else ScaleProfileEditor(bodyProfile, onProfile)
+                }
+            }
             if (samsungAvailable) item {
                 SamsungHealthSection(devices, onSamsung)
             }
             if (healthAvailable) item {
                 DeviceSection("Health Connect", Mark.Health) {
+                    HealthConnectStatus(owner, devices)
                     OutlinedButton(onClick = onHealth) { Text("授权并同步") }
                 }
             }
             if (healthOnly) {
                 if (!samsungAvailable && !healthAvailable) item { Text("当前版本未启用健康数据同步。") }
                 return@LazyColumn
-            }
-            item {
-                DeviceSection("体成分档案") {
-                    if (bodyProfile == null) Text("暂时无法读取本账号的本机档案。")
-                    else ScaleProfileEditor(bodyProfile, onProfile)
-                }
             }
             item {
                 DeviceSection("录音", Mark.Library) {
@@ -546,20 +551,58 @@ class DeviceSettingsActivity : ComponentActivity() {
     }
 }
 
+internal fun DeviceSyncStatus.healthUploadFor(owner: DeviceOwner): Long? =
+    healthConnectUploadedAt.takeIf { healthConnectSubject == owner.subject && it > 0 }
+
+@Composable private fun HealthConnectStatus(owner: DeviceOwner, devices: DeviceSyncStatus) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var refresh by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(owner) {
+        refresh++
+        onPauseOrDispose { }
+    }
+    val label by produceState("正在读取授权状态…", owner, refresh) {
+        value = try {
+            if (!HealthConnectSync.available(context)) "当前设备无法连接 Health Connect"
+            else {
+                val granted = HealthConnectClient.getOrCreate(context).permissionController.getGrantedPermissions()
+                val permissions = HealthConnectSync.permissions
+                val count = permissions.count { it in granted }
+                if (count == 0) "尚未授权读取健康数据" else "已授权读取 $count / ${permissions.size} 类数据"
+            }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { "暂时无法读取授权状态" }
+    }
+    Text(label)
+    val last = devices.healthUploadFor(owner)
+    Text("最近上传  " + (last?.let { com.shadow.app.time(it) } ?: "暂无记录"), style = MaterialTheme.typography.bodyMedium)
+}
+
 @Composable private fun ScaleKeySettings(hasScaleKey: Boolean?, onKey: (String) -> Boolean) {
     var editingKey by remember { mutableStateOf(false) }
     var keyInput by remember { mutableStateOf("") }
+    var reveal by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        onPauseOrDispose { reveal = false }
+    }
     if (hasScaleKey != null) {
-        TextButton(onClick = { editingKey = !editingKey; keyInput = "" }) {
+        TextButton(onClick = { editingKey = !editingKey; keyInput = ""; reveal = false }) {
             Text(if (hasScaleKey) "更换 S400 配对密钥" else "设置 S400 配对密钥")
         }
         if (editingKey) {
-            ShadowTextField(value = keyInput, onValueChange = { keyInput = it },
+            val valid = keyInput.matches(Regex("(?i)[0-9a-f]{32}"))
+            val invalid = keyInput.length > 32 || keyInput.any { it !in "0123456789abcdefABCDEF" }
+            ShadowTextField(value = keyInput, onValueChange = { keyInput = it.trim() },
+                isError = invalid,
+                supportingText = { Text(if (invalid) "需要 32 位十六进制字符 · ${keyInput.length} / 32" else "${keyInput.length} / 32") },
+                trailingIcon = {
+                    TextButton(onClick = { reveal = !reveal }) { Text(if (reveal) "隐藏" else "显示") }
+                },
                 modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("S400 配对密钥") },
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false),
-                visualTransformation = PasswordVisualTransformation())
-            OutlinedButton(onClick = { if (onKey(keyInput.trim())) { keyInput = ""; editingKey = false } }) { Text("保存密钥") }
+                visualTransformation = if (reveal) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation())
+            OutlinedButton(enabled = valid, onClick = { if (onKey(keyInput)) { keyInput = ""; editingKey = false; reveal = false } }) { Text("保存密钥") }
         }
     } else Text("暂时无法读取本机秤档案。")
 }
@@ -575,10 +618,10 @@ private fun scaleBirthdayIso(input: String): String {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun ScaleProfileEditor(profile: ScaleProfileSettings, onSave: (ScaleProfileSettings) -> Boolean) {
-    var editing by remember { mutableStateOf(false) }
-    var sex by remember(profile, editing) { mutableStateOf(profile.sex) }
-    var birthday by remember(profile, editing) { mutableStateOf(profile.birthDate) }
-    var height by remember(profile, editing) { mutableStateOf(profile.heightCm) }
+    var editing by rememberSaveable(profile.sex, profile.birthDate, profile.heightCm) { mutableStateOf(false) }
+    var sex by rememberSaveable(profile.sex, profile.birthDate, profile.heightCm, editing) { mutableStateOf(profile.sex) }
+    var birthday by rememberSaveable(profile.sex, profile.birthDate, profile.heightCm, editing) { mutableStateOf(profile.birthDate) }
+    var height by rememberSaveable(profile.sex, profile.birthDate, profile.heightCm, editing) { mutableStateOf(profile.heightCm) }
     var confirmClear by remember(profile, editing) { mutableStateOf(false) }
     var saveRejected by remember(profile, editing) { mutableStateOf(false) }
     val configured = profile.sex.isNotBlank()
@@ -608,11 +651,13 @@ private fun scaleBirthdayIso(input: String): String {
                 keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
                 imeAction = androidx.compose.ui.text.input.ImeAction.Next))
 
-        ShadowTextField(height, { height = it.take(8) }, Modifier.fillMaxWidth(), singleLine = true,
+        val heightError = height.isNotBlank() && height.trim().toDoubleOrNull()?.let { it in 50.0..250.0 } != true
+        ShadowTextField(height, { height = normalizeLifeAmountInput(it).take(8) }, Modifier.fillMaxWidth(), singleLine = true,
+            isError = heightError, supportingText = if (heightError) ({ Text("身高应在 50 至 250 厘米之间。") }) else null,
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
             label = { Text("身高（厘米）") })
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(enabled = sex.isNotBlank() && birthday.isNotBlank() && height.isNotBlank(), onClick = {
+            Button(enabled = sex.isNotBlank() && birthday.isNotBlank() && height.isNotBlank() && !heightError, onClick = {
                 if (onSave(ScaleProfileSettings(sex, iso, height.trim()))) editing = false else saveRejected = true
             }) { Text("保存档案") }
             TextButton(onClick = { editing = false }) { Text("取消") }

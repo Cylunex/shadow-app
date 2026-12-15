@@ -53,7 +53,12 @@ internal fun localTimestampLabel(raw: String?, zone: ZoneId = ZoneId.systemDefau
 }
 
 internal fun visibleAttachment(state: ScreenState, attachment: Attachment, entry: String?): Boolean {
-    if (entry == null || state.bot.selected != entry) return false
+    if (entry == null || state.bot.selected != entry || state.bot.needsLogin) return false
+    if (state.destination == Destination.MessageContext ||
+        state.destination == Destination.AttachmentPreview && state.attachmentOrigin == Destination.MessageContext) {
+        val page = state.bot.messageContext ?: return false
+        return page.entryId == entry && page.items.any { attachment in it.attachments }
+    }
     return state.attachmentDrafts[entry].orEmpty().any { it.uploaded == attachment } ||
         state.bot.pending.any { it.entryId == entry && attachment in it.attachments } ||
         state.bot.messages.any { attachment in it.attachments }

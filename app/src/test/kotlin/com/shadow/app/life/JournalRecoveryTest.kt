@@ -319,4 +319,84 @@ class JournalRecoveryTest {
             }
         }
     }
+
+    @Test fun missingMeasurementOffersUnsubmittedNoteWithoutAllowingSubmit() {
+        val app = RuntimeEnvironment.getApplication() as ShadowApp
+        val code = java.util.concurrent.atomic.AtomicInteger(200)
+        withLifeTestServer({ path -> if (path.startsWith("/api/health/records/")) code.get() to """
+            {"kind":"measurement","fact":{"id":"measurement_sample","metric":"weight","value":"63","unit":"kg","effective":true,"revision":1,"time_zone":"Asia/Shanghai","occurred_on":"2026-12-14"}}
+        """ else 404 to "{}" }) { server ->
+            val owner = testLifeSession(app, "review-missing").copy(apiBase = server)
+            app.sessions.save(owner)
+            val intent = LifeDayDetailActivity.intent(app, owner, DayRecordTarget("health", "measurement", "measurement_sample", null))
+            ActivityScenario.launch<LifeDayDetailActivity>(intent).use { scene ->
+                awaitText("更正手动测量")
+                compose.onNodeWithText("更正手动测量").performScrollTo().performClick()
+                compose.onNodeWithText("备注").performTextReplacement("补录")
+                scene.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+                code.set(404)
+                scene.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                awaitText("这条生活记录已不存在。")
+                compose.onNodeWithText("保存更正").assertDoesNotExist()
+                compose.onNodeWithText("补录").assertExists()
+                compose.onNodeWithText("放弃修改").performClick()
+                compose.onNodeWithText("补录").assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test fun visitLosingEditRightMakesDraftVisible() {
+        val app = RuntimeEnvironment.getApplication() as ShadowApp
+        val canEdit = java.util.concurrent.atomic.AtomicBoolean(true)
+        withLifeTestServer({ path -> if (path.startsWith("/api/travel/trips/")) 200 to """
+            {"trip":{"id":"trip_sample","title":"本地","time_zone":"Asia/Shanghai"},"visits":[{"id":"visit_sample","trip_id":"trip_sample","can_edit":${canEdit.get()},"revision":1,"place_name":"公园","time_zone":"Asia/Shanghai","occurred_on":"2026-12-14"}]}
+        """ else 404 to "{}" }) { server ->
+            val owner = testLifeSession(app, "review-readonly").copy(apiBase = server)
+            app.sessions.save(owner)
+            val intent = LifeDayDetailActivity.intent(app, owner, DayRecordTarget("travel", "visit", "visit_sample", "trip_sample"))
+            ActivityScenario.launch<LifeDayDetailActivity>(intent).use { scene ->
+                awaitText("更正到访")
+                compose.onNodeWithText("更正到访").performScrollTo().performClick()
+                compose.onNodeWithText("地点名称").performTextReplacement("城市公园")
+                canEdit.set(false)
+                scene.recreate()
+                awaitText("原记录已无法编辑，不能继续提交修改。")
+                compose.onNodeWithText("城市公园").assertExists()
+                compose.onNodeWithText("保存更正").assertDoesNotExist()
+                scene.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                compose.onNodeWithText("放弃未保存的更改？").assertExists()
+            }
+        }
+    }
+
+    @Test fun replaceAfterLastCompletedSetCannotAddBlank() {
+        val origin = trainingExerciseDraft(JSONObject().put("id", "pushups").put("unit", "reps").put("equipment", "bodyweight"))
+        origin.getJSONArray("sets").getJSONObject(0).put("done", true).put("value", "8")
+        val target = JSONObject().put("id", "floor_press").put("unit", "reps").put("equipment", "dumbbell")
+        assertThrows(IllegalArgumentException::class.java) { alternativeExercise(JSONArray().put(origin), 0, target) }
+    }
+
+    @Test fun revokedLabClearsReadingAndEdit() {
+        val app = RuntimeEnvironment.getApplication() as ShadowApp
+        val code = java.util.concurrent.atomic.AtomicInteger(200)
+        withLifeTestServer({ path -> if (path.startsWith("/api/health/lab-results")) code.get() to """
+            {"items":[{"id":"labobs_new","revision":1,"raw_name":"样例指标","tested_on":"2026-12-14","value":"3.25","unit":"mg","report_title":"样例报告","report_revision":1,"page":1,"report_id":"library_test"}]}
+        """ else 404 to "{}" }) { server ->
+            val owner = testLifeSession(app, "review-lab-screen").copy(apiBase = server)
+            app.sessions.save(owner)
+            val intent = LifeReviewActivity.intent(app, owner, LifeReviewSection.Labs, "labobs_new")
+            ActivityScenario.launch<LifeReviewActivity>(intent).use {
+                awaitText("更正这项指标")
+                code.set(503)
+                compose.onNodeWithContentDescription("刷新记录").performClick()
+                awaitText("刷新失败，显示上次读取的内容。")
+                compose.onNodeWithText("样例指标").assertExists()
+                code.set(403)
+                compose.onNodeWithContentDescription("刷新记录").performClick()
+                awaitText("当前生活账号无权查看这条记录。")
+                compose.onNodeWithText("样例指标").assertDoesNotExist()
+                compose.onNodeWithText("更正这项指标").assertDoesNotExist()
+            }
+        }
+    }
 }

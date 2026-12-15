@@ -123,6 +123,28 @@ class UiPresentationTest {
         assertFalse(visibleAttachment(state.copy(bot = state.bot.copy(messages = emptyList())), attachment, "one"))
     }
 
+    @Test fun searchAttachmentIsBoundToItsContextEvenIfChatHasTheSameFile() {
+        val file = com.shadow.bot.Attachment("upload-original", "note.txt", "text/plain", 1, "a".repeat(64), "assetv_original")
+        val msg = com.shadow.bot.Message("m", "user", "", 1, attachments = listOf(file))
+        val page = com.shadow.bot.MessageContextPage(
+            generation = "session", entryId = "one", epoch = 1, anchor = com.shadow.bot.MessageRef("m", "user"),
+            items = listOf(msg), before = null, after = null
+        )
+        val state = ScreenState(destination = Destination.AttachmentPreview, attachmentOrigin = Destination.MessageContext,
+            bot = com.shadow.bot.BotState(selected = "one", messageContext = page))
+        assertTrue(visibleAttachment(state, file, "one"))
+        assertFalse(visibleAttachment(state.copy(bot = state.bot.copy(messages = listOf(msg), messageContext = null)), file, "one"))
+        assertFalse(visibleAttachment(state.copy(bot = state.bot.copy(needsLogin = true)), file, "one"))
+        assertFalse(visibleAttachment(state.copy(bot = state.bot.copy(messageContext = page.copy(entryId = "other"))), file, "one"))
+    }
+
+    @Test fun agendaPrioritizesOpenWorkWithinTheSelectedPartner() {
+        fun work(id: String, state: String) = Work(id, "entry", "goal", state, "", "")
+        val rows = listOf(work("a","completed"), work("b","completed"), work("c","cancelled"),
+            work("d","waiting"), work("x","running").copy(entryId = "other"), work("e","queued"))
+        assertEquals(listOf("d","e","a"), agendaWorks(rows, "entry").map { it.id })
+    }
+
     @Test fun speechChunkingKeepsOriginalTextAndUnicodeBoundaries() {
         val text = "一起读书。".repeat(1000) + "🙂".repeat(1000)
         val chunks = speechChunks(text, 121)
