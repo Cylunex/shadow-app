@@ -33,11 +33,19 @@ class GatewayConnectionTest {
             assertNull(server.takeRequest().getHeader("Cookie"))
             val message = PendingCommand("stable-id", "losna", "hello", 1)
             server.enqueue(MockResponse().setResponseCode(503))
+            server.enqueue(MockResponse().setResponseCode(404)) // The gateway has no receipt for this request yet.
             val failure = assertThrows(ApiFailure::class.java) { runBlocking { api.send(message, "host") } }
             assertEquals(503, failure.status)
             server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"accepted":true,"sourceId":"original"}"""))
             assertEquals("original", api.send(message, "host"))
-            repeat(2) {
+            repeat(2) { attempt ->
+                if (attempt == 1) {
+                    val lookup = server.takeRequest()
+                    assertEquals("GET", lookup.method)
+                    assertEquals("/bridge/v1/receipt?entryId=losna&requestId=stable-id", lookup.path)
+                    assertEquals("Bearer synthetic-access", lookup.getHeader("Authorization"))
+                    assertNull(lookup.getHeader("Cookie"))
+                }
                 val write = server.takeRequest()
                 assertEquals("/bridge/v1/commands", write.path)
                 assertEquals("Bearer synthetic-access", write.getHeader("Authorization"))
