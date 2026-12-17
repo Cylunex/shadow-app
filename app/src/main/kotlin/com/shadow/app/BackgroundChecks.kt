@@ -117,7 +117,8 @@ class BotNotificationWorker(context: Context, parameters: WorkerParameters) : Co
                 val old = previous?.optJSONObject(item.entryId)
                 val read = readMarks.optJSONObject(item.entryId)
                 val kind = notificationKind(item, old?.optString("message").orEmpty(), old?.optLong("workSequence") ?: 0, read?.optString("message"), read?.optLong("sequence") ?: 0,
-                    old?.optLong("attentionSequence") ?: 0) ?: continue
+                    old?.optLong("attentionSequence", item.attentionSequence) ?: 0,
+                    read?.optJSONObject("attention")?.optLong(item.attentionKey) ?: 0) ?: continue
                 // Recheck session and opt-in immediately before posting; never include private message text.
                 if (!stillEnabled()) return Result.success()
                 val intent = Intent(context, MainActivity::class.java).putExtra("bot-entry", item.entryId).putExtra("bot-session", session.id)
@@ -148,7 +149,7 @@ internal fun changedNotificationEntries(previous: JSONObject?, items: List<Inbox
     if (previous != null && previous.length() == items.size && items.all { item ->
         val old = previous.optJSONObject(item.entryId)
         old != null && old.optString("message") == item.messageId && old.optLong("workSequence") == item.workSequence &&
-            old.optLong("attentionSequence") == item.attentionSequence
+            old.has("attentionSequence") && old.optLong("attentionSequence") == item.attentionSequence
     }) return null
     return JSONObject().apply {
         for (item in items) put(item.entryId, JSONObject().put("message", item.messageId).put("workSequence", item.workSequence)
@@ -173,9 +174,9 @@ internal fun NotificationManager.postAssistantUpdate(entryId: String, notificati
 internal fun matchesNotificationSession(row: JSONObject, session: Session): Boolean =
     row.has("session") && row.optString("session") == session.id && row.optString("server") == session.baseUrl
 
-internal fun notificationKind(item: InboxItem, previousMessage: String, previousWork: Long, readMessage: String?, readWork: Long, previousAttention: Long = 0): String? = when {
+internal fun notificationKind(item: InboxItem, previousMessage: String, previousWork: Long, readMessage: String?, readWork: Long, previousAttention: Long = 0, readAttentionVersion: Long = 0): String? = when {
     item.messageRole == "assistant" && item.messageId.isNotEmpty() && item.messageId != previousMessage && item.messageId != readMessage -> "message"
-    item.attentionSequence > previousAttention -> "attention"
+    item.attentionSequence > previousAttention && (item.attentionKey.isBlank() || item.attentionVersion <= 0 || item.attentionVersion > readAttentionVersion) -> "attention"
     item.workSequence > previousWork && item.workSequence > readWork -> "work"
     else -> null
 }

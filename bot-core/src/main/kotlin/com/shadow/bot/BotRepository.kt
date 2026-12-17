@@ -114,6 +114,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
                 check(view.sessionId == session.id && view.workId == session.workId && view.state == "handoff" && view.version != null)
                 mutable.value = mutable.value.copy(browser = old.copy(view = view, loading = false, error = null,
                     sessions = old.sessions.map { if (it.id == session.id) it.copy(version = view.version) else it }))
+                markAttention(session.entryId, "browser_sessions:" + session.id, view.version)
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) { browserFailure(error, request) }
             finally { if (request == browserRequest) mutable.value = mutable.value.copy(browser = mutable.value.browser.copy(loading = false)) }
@@ -672,6 +673,12 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
     private suspend fun clearSessionCache() = withContext(Dispatchers.IO) {
         boundSession?.let(store::clearCacheFor)
     }
+    suspend fun markAttention(entry: String, key: String, version: Long) {
+        val session = boundSession ?: return
+        if (!currentSession() || mutable.value.selected != entry || mutable.value.offline || version <= 0) return
+        withContext(Dispatchers.IO) { runCatching { store.markAttention(session, entry, key, version) } }
+    }
+
     suspend fun markVisible(entry: String, messageId: String) = mutex.withLock {
         val session = boundSession ?: return@withLock
         val state = mutable.value

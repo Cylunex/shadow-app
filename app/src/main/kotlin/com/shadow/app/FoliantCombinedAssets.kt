@@ -68,7 +68,7 @@ internal fun JSONObject?.assetChange(): AssetChange? {
     val day = shortDay(row.folioText("daily_pnl_on")) ?: return null
     val amount = row.folioNumber("daily_pnl") ?: return null
     val coverage = row.optInt("daily_pnl_count")
-    val count = row.optInt("daily_pnl_position_count", row.optInt("position_count"))
+    val count = row.optInt("daily_pnl_position_count", row.optInt("position_count") - row.optInt("excluded_count"))
     return AssetChange(day, amount, if (coverage in 1 until count) " · $coverage/$count 只" else "",
         if (row.optString("kind") == "stocks") "现持仓较昨收变动" else "盈亏")
 }

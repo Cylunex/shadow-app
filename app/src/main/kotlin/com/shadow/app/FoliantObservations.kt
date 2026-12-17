@@ -400,7 +400,7 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
                             traded?.takeUnless { it == confirmed }?.let { Text("交易 $it", style = MaterialTheme.typography.labelLarge) }
                         }
                         // Older servers report CNY for every history response.
-                        val unit = holdingUnit ?: result.fundUnit()
+                        val unit = row.folioText("currency") ?: holdingUnit ?: result.fundUnit()
                         val fields = listOf("amount" to "金额（$unit）", "shares" to "份额", "nav" to "成交净值", "fee" to "费用（$unit）")
                             .mapNotNull { (key, label) -> row.folioNumber(key)?.let {
                                 label to if (key == "amount" || key == "fee") it.investmentAmount() else it.investmentText()

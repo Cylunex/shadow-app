@@ -140,6 +140,7 @@ import java.time.ZoneId
     LaunchedEffect(item, data.loading) {
         if (item == null && !data.loading) actionId = null
     }
+    LaunchedEffect(item?.id, item?.version) { if (item != null) vm.markCommitmentViewed(item) }
     if (item != null) ModalBottomSheet(onDismissRequest = { actionId = null },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface,

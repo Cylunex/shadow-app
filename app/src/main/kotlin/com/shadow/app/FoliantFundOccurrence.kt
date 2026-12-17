@@ -125,7 +125,7 @@ internal data class FundReceiptDraft(
         require(matchesFundPurchase(paid, price, units, charge)) {
             "金额应与净值 × 份额 + 费用一致。"
         }
-        require(paid <= target.remaining + moneyTolerance) { "实付金额超过本期剩余待确认金额。" }
+        require(paid <= target.remaining) { "实付金额超过本期剩余待确认金额。" }
         val applied = day(application, "申请日")
         val priced = day(navDate, "净值日")
         val confirmed = day(confirmation, "确认日")

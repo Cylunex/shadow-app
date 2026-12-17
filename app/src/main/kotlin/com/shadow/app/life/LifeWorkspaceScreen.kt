@@ -35,9 +35,10 @@ import java.time.LocalDate
 
 @Composable internal fun rememberJournalDateSelection(
     state: LifeJournalState, today: LocalDate, visible: Boolean, datedLink: Boolean,
-    editing: Boolean, onDate: (LocalDate) -> Unit,
+    editing: Boolean, following: androidx.compose.runtime.MutableState<Boolean> = rememberSaveable { mutableStateOf(!datedLink && state.date == today) },
+    onDate: (LocalDate) -> Unit,
 ): (LocalDate) -> Unit {
-    var followToday by rememberSaveable { mutableStateOf(!datedLink && state.date == today) }
+    var followToday by following
     val ready = visible && followToday && !editing && !state.verifyingOwner && !state.saving && state.accountId != null
     LaunchedEffect(today, ready) {
         if (ready && state.date != today) onDate(today)
@@ -186,8 +187,9 @@ internal fun LifeWorkspaceContent(
         val homeLifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
         val homeVisible = homeLifecycle.isAtLeast(Lifecycle.State.RESUMED)
         val today by com.shadow.app.rememberOverviewDay(homeVisible)
+        val following = rememberSaveable { mutableStateOf(initialDate == null && initialMealId == null && state.date == today) }
         val selectDate = rememberJournalDateSelection(state, today, homeVisible, initialDate != null || initialMealId != null,
-            editing = form != null || mealId != null, onDate)
+            editing = form != null || mealId != null, following = following, onDate = onDate)
         val showWeight = page == LifeWorkspacePage.Weight || page == LifeWorkspacePage.Today &&
             (HomeSection.Summary in activeTiles || HomeSection.Scale in activeTiles)
         val weightSettings = if (showWeight &&
@@ -544,7 +546,7 @@ internal fun LifeWorkspaceContent(
                                 LifeWorkspacePage.Weight -> {
                                     if (homeApp != null && scaleOwner != null) item(key = "weigh") { InlineScaleCard(homeApp, scaleOwner) }
                                     item { JournalDateSelector(state.date, selectDate) }
-                                    weightHistory(state, onRefresh, onRecord = { form = JournalForm.Weight }, onDiscuss.takeIf { state.weightsCachedAt == null }, onWeightSample, datedWeightTrend, weightSettings, onWeightDays,
+                                    weightHistory(state, onRefresh, onRecord = { form = JournalForm.Weight }, onDiscuss.takeIf { state.weightsCachedAt == null }, onWeightSample, datedWeightTrend, weightSettings, { end, days -> following.value = end == today; onWeightDays(end, days) },
                                         fullEntry = onQuick?.let { open -> { open(LifeQuickAction.Weight) } })
                                 }
                                 LifeWorkspacePage.QuickRecord -> {

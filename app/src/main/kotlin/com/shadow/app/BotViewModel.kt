@@ -1395,6 +1395,9 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     fun searchCommitments(query: String, status: String) {
         repository?.beginCommitments(query, status); viewModelScope.launch { repository?.loadCommitments() }
     }
+    suspend fun markCommitmentViewed(item: Commitment) {
+        repository?.markAttention(item.entryId, "commitments:" + item.id, item.version)
+    }
     fun moreCommitments() { viewModelScope.launch { repository?.loadCommitments(more = true) } }
     fun reloadCommitments() { viewModelScope.launch { repository?.loadCommitments() } }
     fun commitmentDraft(id: String, text: String) {

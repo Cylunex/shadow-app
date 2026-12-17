@@ -94,6 +94,20 @@ class SecureStateStore(context: Context) : StateStore {
         if (session.sameConnection(read().session)) writePrivate("notifications", org.json.JSONObject()
             .put("server", session.baseUrl).put("session", session.id).put("epoch", epoch).put("entries", entries).toString())
     }
+    @Synchronized override fun markAttention(session: Session, entryId: String, key: String, version: Long): Unit = synchronized(sessionLock) {
+        if (!session.sameConnection(read().session)) return@synchronized
+        val state = readPrivate("read-marks")?.let { org.json.JSONObject(it) }?.takeIf { matchesNotificationSession(it, session) }
+            ?: org.json.JSONObject().put("server", session.baseUrl).put("session", session.id).put("entries", org.json.JSONObject())
+        val entries = state.getJSONObject("entries")
+        val mark = entries.optJSONObject(entryId) ?: org.json.JSONObject()
+        val seen = mark.optJSONObject("attention") ?: org.json.JSONObject()
+        if (seen.optLong(key) >= version) return@synchronized
+        seen.put(key, version)
+        if (seen.length() > 256) seen.remove(seen.keys().next())
+        entries.put(entryId, mark.put("attention", seen))
+        writePrivate("read-marks", state.toString())
+    }
+
     @Synchronized override fun markRead(session: Session, entryId: String, messageId: String, sequence: Long): Unit = synchronized(sessionLock) {
         if (!session.sameConnection(read().session)) return@synchronized
         val previous = readPrivate("read-marks")?.let { org.json.JSONObject(it) }
@@ -101,6 +115,7 @@ class SecureStateStore(context: Context) : StateStore {
             .put("server", session.baseUrl).put("session", session.id).put("entries", org.json.JSONObject())
         val entries = state.getJSONObject("entries")
         val mark = org.json.JSONObject().put("message", messageId).put("sequence", sequence)
+        entries.optJSONObject(entryId)?.optJSONObject("attention")?.let { mark.put("attention", it) }
         if (entries.optJSONObject(entryId)?.toString() != mark.toString()) {
             entries.put(entryId, mark); writePrivate("read-marks", state.toString())
         }

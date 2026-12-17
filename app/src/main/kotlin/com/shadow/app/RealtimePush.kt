@@ -127,7 +127,7 @@ class PushRegistrationWorker(context: Context, parameters: WorkerParameters) : C
             if (enabled && store.readPrivate("notifications")?.let(::JSONObject)?.optString("session") != session.id) {
                 val hello = api.handshake(); val inbox = api.inbox()
                 if (hello.generation != inbox.generation) return Result.retry()
-                val entries = JSONObject(); inbox.items.forEach { entries.put(it.entryId, JSONObject().put("message", it.messageId).put("workSequence", it.workSequence)) }
+                val entries = requireNotNull(changedNotificationEntries(null, inbox.items))
                 if (store.read().session?.id != session.id) return Result.success()
                 store.writeNotificationLedger(session, hello.memoryEpoch, entries)
             }

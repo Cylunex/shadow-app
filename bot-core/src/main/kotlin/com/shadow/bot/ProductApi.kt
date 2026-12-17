@@ -383,7 +383,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
     override suspend fun inbox(): Inbox = request("inbox").let { row ->
         Inbox(row.getString("generation"), row.getJSONArray("items").objects().map {
             val last = it.optJSONObject("lastMessage")
-            InboxItem(it.getString("entryId"), last?.string("text").orEmpty(), last?.optLong("at") ?: 0, it.optInt("activeWorks"), last?.string("id").orEmpty(), last?.string("role").orEmpty(), it.optLong("workSequence"), it.optLong("attentionSequence"))
+            InboxItem(it.getString("entryId"), last?.string("text").orEmpty(), last?.optLong("at") ?: 0, it.optInt("activeWorks"), last?.string("id").orEmpty(), last?.string("role").orEmpty(), it.optLong("workSequence"), it.optLong("attentionSequence"), it.string("attentionKey"), it.optLong("attentionVersion"))
         })
     }
     private fun parseWork(row: JSONObject) = Work(row.getString("id"), row.optString("entryId", "losna"), row.string("goal"), row.string("state"),
