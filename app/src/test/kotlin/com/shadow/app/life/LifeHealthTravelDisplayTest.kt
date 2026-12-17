@@ -107,14 +107,14 @@ class LifeHealthTravelDisplayTest {
             page
         }) { owner ->
             ActivityScenario.launch<LifeHealthInsightsActivity>(LifeHealthInsightsActivity.intent(app,owner,"activity",day)).use {
-                await("近七天 · 步数")
+                await("${day.minusDays(6)} 至 $day · 步数")
                 ui.onNodeWithText("更多").performClick()
                 ui.onNodeWithText("3 年").performClick()
-                await("近 1096 天 · 步数")
+                await("${day.minusDays(1095)} 至 $day · 步数")
                 ui.onNodeWithText("睡眠").performClick()
                 await("睡眠概览")
                 ui.onNodeWithText("90 天").performClick()
-                await("近 90 天 · 主睡眠分钟")
+                await("${day.minusDays(89)} 至 $day · 主睡眠分钟")
                 ui.waitUntil(5000) { "/api/health/sleep-insights:90" in requests }
                 assertTrue("/api/health/week:1096" in requests)
                 assertTrue("/api/health/week:90" in requests)
@@ -126,8 +126,8 @@ class LifeHealthTravelDisplayTest {
         week(uri){JSONObject().put("activity", JSONObject().put("steps", 7843))}
     }) { owner ->
         ActivityScenario.launch<LifeHealthInsightsActivity>(LifeHealthInsightsActivity.intent(app,owner,"activity",day)).use {
-            await("近七天 · 步数")
-            val body = ui.onNode(hasScrollToIndexAction() and hasScrollAction() and hasAnyDescendant(hasText("近七天 · 步数")))
+            await("${day.minusDays(6)} 至 $day · 步数")
+            val body = ui.onNode(hasScrollToIndexAction() and hasScrollAction() and hasAnyDescendant(hasText(" · 步数", substring = true)))
             body.performScrollToNode(hasText("7843 步"))
             ui.onNodeWithText("7843 步").assertIsDisplayed()
             testLifeSession(app, "another-health-account")
@@ -154,15 +154,15 @@ class LifeHealthTravelDisplayTest {
         }
     }) { owner ->
         ActivityScenario.launch<LifeHealthInsightsActivity>(LifeHealthInsightsActivity.intent(app,owner,"activity",day)).use { scenario ->
-            await("近七天 · 步数")
+            await("${day.minusDays(6)} 至 $day · 步数")
             ui.onNodeWithText("活动分钟").performClick()
-            await("近七天 · 活动分钟")
+            await("${day.minusDays(6)} 至 $day · 活动分钟")
             ui.onNodeWithText("睡眠").performClick()
             ui.onNodeWithText("日常活动").performClick()
-            await("近七天 · 活动分钟")
+            await("${day.minusDays(6)} 至 $day · 活动分钟")
             ui.onAllNodesWithText("步数").filter(hasClickAction()).onFirst().performClick()
-            await("近七天 · 步数")
-            val body = ui.onNode(hasScrollToIndexAction() and hasScrollAction() and hasAnyDescendant(hasText("近七天 · 步数")))
+            await("${day.minusDays(6)} 至 $day · 步数")
+            val body = ui.onNode(hasScrollToIndexAction() and hasScrollAction() and hasAnyDescendant(hasText(" · 步数", substring = true)))
             body.performScrollToNode(hasText("未记录的日期留白"))
             ui.onNodeWithText("6 天有记录").assertIsDisplayed()
             body.performScrollToNode(hasText("6842 步"))
@@ -174,6 +174,10 @@ class LifeHealthTravelDisplayTest {
             chart.performTouchInput { click(androidx.compose.ui.geometry.Offset(width * 4f / 6f, center.y)) }
             ui.onNodeWithText("11月29日 · 0 步").assertIsDisplayed()
             shot(scenario, "life-activity-point.png")
+            ui.onNodeWithText("查看 ${day.minusDays(1)} 明细").performClick()
+            await("0 步")
+            ui.onNodeWithText("返回 $day 明细").performClick()
+            await("6842 步")
             body.performScrollToNode(hasText("1.2 km"))
             ui.onNodeWithText("力量训练").assertExists()
             ui.onNode(hasText("距离") and hasText("1.2 km")).assertExists()
@@ -187,7 +191,7 @@ class LifeHealthTravelDisplayTest {
             ui.onNodeWithContentDescription("前一天").performClick()
             await(day.minusDays(2).format(displayDate))
             await("没有活动汇总")
-            val refreshed = ui.onNode(hasScrollToIndexAction() and hasScrollAction() and hasAnyDescendant(hasText("近七天 · 步数")))
+            val refreshed = ui.onNode(hasScrollToIndexAction() and hasScrollAction() and hasAnyDescendant(hasText(" · 步数", substring = true)))
             refreshed.performScrollToNode(hasText("没有活动汇总"))
             ui.onNodeWithText("没有活动汇总").assertIsDisplayed()
             ui.onNodeWithText("0 步").assertDoesNotExist()

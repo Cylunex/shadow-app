@@ -93,15 +93,31 @@ internal data class InvestmentPages(
     }
 }
 
-internal data class InvestmentImportOptions(val excludedRows: Set<Int> = emptySet(), val confirmedDate: LocalDate? = null) {
+internal data class TradeCharges(val commission: String = "", val tax: String = "")
+
+internal data class InvestmentImportOptions(
+    val excludedRows: Set<Int> = emptySet(), val confirmedDate: LocalDate? = null,
+    val charges: Map<Int, TradeCharges> = emptyMap(),
+) {
     fun json() = JSONObject().put("excluded_rows", JSONArray(excludedRows.sorted()))
         .put("confirmed_date", confirmedDate?.toString())
+        .put("charges", JSONObject().apply {
+            charges.forEach { (index, fields) ->
+                put(index.toString(), JSONObject().put("commission", fields.commission).put("tax", fields.tax))
+            }
+        })
 
     companion object {
         fun restore(value: JSONObject?) = if (value == null) InvestmentImportOptions() else {
             val rows = value.getJSONArray("excluded_rows")
             InvestmentImportOptions((0 until rows.length()).mapTo(mutableSetOf()) { rows.getInt(it) },
-                value.optString("confirmed_date").takeIf(String::isNotBlank)?.let(LocalDate::parse))
+                value.optString("confirmed_date").takeIf(String::isNotBlank)?.let(LocalDate::parse),
+                value.optJSONObject("charges")?.let { obj ->
+                    obj.keys().asSequence().associate { key ->
+                        val entry = obj.getJSONObject(key)
+                        key.toInt() to TradeCharges(entry.getString("commission"), entry.getString("tax"))
+                    }
+                }.orEmpty())
         }
     }
 }
@@ -123,7 +139,7 @@ internal class InvestmentDraftStore(private val app: ShadowApp, private val owne
         val pages = InvestmentPages.restore(json.getString("source"))
         check(pages.evidence.scene == scene)
         val options = InvestmentImportOptions.restore(json.optJSONObject("import_options"))
-        check(options.excludedRows.all { it in pages.evidence.rows.indices })
+        check((options.excludedRows + options.charges.keys).all { it in pages.evidence.rows.indices })
         return InvestmentDraft(json.getString("version"), pages, options)
     }
 
@@ -132,10 +148,10 @@ internal class InvestmentDraftStore(private val app: ShadowApp, private val owne
     suspend fun persist(version: String?, pages: InvestmentPages, options: InvestmentImportOptions = InvestmentImportOptions()) = lock.withLock {
         checkVersion(version)
         require(pages.evidence.scene == scene)
-        require(options.excludedRows.all { it in pages.evidence.rows.indices })
+        require((options.excludedRows + options.charges.keys).all { it in pages.evidence.rows.indices })
         val newVersion = UUID.randomUUID().toString()
         val encoded = JSONObject().put("version", newVersion).put("source", pages.source().toString())
-        if (options.excludedRows.isNotEmpty() || options.confirmedDate != null) encoded.put("import_options", options.json())
+        if (options.excludedRows.isNotEmpty() || options.confirmedDate != null || options.charges.isNotEmpty()) encoded.put("import_options", options.json())
         val sealed = crypto.encryptLocal(owner.accountId, owner.subjectId, key, encoded.toString())
         check(prefs.edit().putString(key, sealed).commit()) { "草稿未能保存到本机。" }
         newVersion

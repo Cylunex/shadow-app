@@ -281,10 +281,12 @@ class InvestmentCaptureActivity : ComponentActivity() {
                             val needsDate = remember(evidence, excluded) { canImport && evidence.needsTradeDate(excluded) }
                             var dateText by rememberSaveable(key) { mutableStateOf(savedImportOptions.confirmedDate?.toString().orEmpty()) }
                             val confirmedDate = remember(dateText) { runCatching { LocalDate.parse(dateText) }.getOrNull() }
-                            val importOptions = InvestmentImportOptions(excluded, confirmedDate)
-                            val tradeImport = remember(evidence, confirmedDate, excluded) {
+                            var savedCharges by rememberSaveable(key) { mutableStateOf(savedImportOptions.json().toString()) }
+                            val charges = remember(savedCharges) { InvestmentImportOptions.restore(JSONObject(savedCharges)).charges }
+                            val importOptions = InvestmentImportOptions(excluded, confirmedDate, charges)
+                            val tradeImport = remember(evidence, importOptions) {
                                 if (canImport && (!needsDate || confirmedDate != null))
-                                    runCatching { evidence.capturedTradeImport(confirmedDate, excluded) } else null
+                                    runCatching { evidence.capturedTradeImport(confirmedDate, excluded, charges) } else null
                             }
                             var screen by rememberSaveable(key) { mutableIntStateOf(-1) }
                             val slice = capture.screens.getOrNull(screen)
@@ -319,7 +321,7 @@ class InvestmentCaptureActivity : ComponentActivity() {
                             if (canImport && foliantReceipt == null) {
                                 TextButton(enabled = !saving, onClick = { chooseRows = !chooseRows }) {
                                     Text(if (chooseRows) "完成选行 · 跳过 ${excluded.size} 行" else
-                                        if (excluded.isEmpty()) "选择录入行" else "调整录入行 · 跳过 ${excluded.size} 行")
+                                        if (excluded.isEmpty()) "选择录入行或填写费税" else "调整录入行及费税 · 跳过 ${excluded.size} 行")
                                 }
                             }
                             LazyColumn(Modifier.weight(1f), state = visibleList, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -331,6 +333,25 @@ class InvestmentCaptureActivity : ComponentActivity() {
                                     }
                                     if (!chooseRows && rowIndex in excluded) DataCaption("第 ${rowIndex + 1} 行 · 已跳过录入")
                                     InvestmentEvidenceRow(evidence.scene, evidence.columns.zip(row), rowIndex)
+                                    if (canImport && foliantReceipt == null && rowIndex !in excluded) {
+                                        val current = charges[rowIndex] ?: TradeCharges()
+                                        if (chooseRows) {
+                                            fun change(value: TradeCharges) {
+                                                if (value.commission.length > 24 || value.tax.length > 24) return
+                                                val next = if (value == TradeCharges()) charges - rowIndex else charges + (rowIndex to value)
+                                                savedCharges = importOptions.copy(charges = next).json().toString()
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                OutlinedTextField(current.commission, { change(current.copy(commission = it)) },
+                                                    Modifier.weight(1f), enabled = !saving, singleLine = true, label = { Text("佣金（元）") })
+                                                OutlinedTextField(current.tax, { change(current.copy(tax = it)) },
+                                                    Modifier.weight(1f), enabled = !saving, singleLine = true, label = { Text("印花税（元）") })
+                                            }
+                                            DataCaption("按交割单填写。免收请填 0，留空表示未知。已有成交不会被覆盖。")
+                                        } else if (current != TradeCharges()) {
+                                            DataCaption("佣金 ${current.commission.ifBlank { "未知" }} · 印花税 ${current.tax.ifBlank { "未知" }}")
+                                        }
+                                    }
                                 }
                             }
                             if (submissionId == null) {

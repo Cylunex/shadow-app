@@ -39,7 +39,9 @@ private fun sleepDurationReading(record: JSONObject) =
     var metric by rememberSaveable{mutableStateOf("steps")}
     var sleepMetric by rememberSaveable { mutableStateOf("total") }
     val (days, pickRange) = rememberTrendDays(day, if (sleep) 30 else 7, setEnd)
-    val period = if (days == 7) "近七天" else "近 $days 天"
+    val period = "${day.minusDays(days - 1L)} 至 $day"
+    var detailDate by rememberSaveable(day, days) { mutableStateOf(day.toString()) }
+    val detailDay = LocalDate.parse(detailDate)
     var retry by remember{mutableIntStateOf(0)}
     val stats=linkedMapOf("steps" to "步数","active_minutes" to "活动分钟","calories_kcal" to "活动千卡")
     LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=20.dp)){
@@ -93,77 +95,87 @@ private fun sleepDurationReading(record: JSONObject) =
                     val key = if (totalSleep) "sleep_minutes" else if (metric == "calories_kcal") "active_calories" else metric
                     val references = settings.takeUnless { sleep && !totalSleep }
                     InsightChart(points, daily = true, ink = ink, selected = day, dateRange = day.minusDays(days - 1L)..day,
-                        valueUnit = unit, settings = references, metric = key)
+                        valueUnit = unit, settings = references, metric = key, inspectedActions = { index ->
+                            val picked = points[index].first
+                            if (picked != detailDay) TextButton(onClick = { detailDate = picked.toString() }) {
+                                Text("查看 $picked 明细")
+                            }
+                        })
                     references?.reference(key)?.takeIf { it.unit.equals(unit, true) }?.let { DataCaption(it.description()) }
                     if (points.size < week.size) DataCaption("未记录的日期留白")
                 }
             }
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-                for(r in week.filter { it.date == day }) {
-                    HorizontalDivider(Modifier.padding(vertical=8.dp))
-                    Text(r.date.toString(),style=MaterialTheme.typography.titleMedium)
-                    if(r.error!=null){Text(r.error);TextButton(onClick={retry++}){Text("重新读取")};continue}
-                    val data=r.data
-                    if(sleep){
-                        val main=data?.optJSONObject("sleep")
-                        if(main==null){Text("没有主睡眠记录");continue}
-                        val window=main.optJSONObject("window")
-                        val zone = recordZone(window?.reviewText("time_zone"))
-                        fun time(field: String) = localTimestampLabel(window?.reviewText(field), zone)
-                        val details = listOf(
-                            "deep_minutes" to "深睡", "rem_minutes" to "快速眼动", "light_minutes" to "浅睡",
-                            "awake_minutes" to "清醒", "total_day_minutes" to "当日记录含小睡",
-                        ).mapNotNull { (field, label) -> durationLabel(main.reviewText(field))?.let { label to it } }
-                        val asleep = sleepDurationReading(main)
-                        val interval = listOfNotNull(time("started_at"), time("ended_at")).joinToString(" 至 ")
-                        val totalStatus = settings?.status("sleep_minutes", main.reviewText("total_day_minutes")?.toDoubleOrNull(), "分钟")
-                        val readings = listOfNotNull(asleep) + details
-                        val colors = readings.map { (label, _) -> when (label) {
-                            "当日记录含小睡" -> totalStatus?.ink
-                            "深睡", "浅睡", "清醒" -> sleepBandTone(label).ink
-                            "快速眼动" -> sleepBandTone("REM").ink
-                            else -> null
-                        } }
-                        InsightFactCard("主睡眠", interval, readings.map { (label, value) ->
-                            if (label == "当日记录含小睡" && totalStatus != null) "$label · ${totalStatus.label}" to value else label to value
-                        }, colors) { record("sleep_session", main.getString("id")) }
-                        for (nap in main.reviewRows("naps")) {
-                            InsightFactCard("小睡", syncLabel(nap.getString("source_type")),
-                                listOfNotNull(sleepDurationReading(nap))) { record("sleep_session", nap.getString("id")) }
-                        }
-                    }else{
-                        val activity=data?.optJSONObject("activity")
-                        val summary = activityReadings(activity, settings)
-                        if (summary.isEmpty()) Text("没有活动汇总") else LifeMetricGrid(summary.map(ActivityReading::metric),
-                            itemColors = summary.map { it.status?.ink })
-                        activity?.optJSONObject("steps_reconciliation")?.reviewText("selected_origin")?.let {
-                            Text("步数来源 · ${syncLabel(it)}")
-                        }
-                        activity?.reviewText("calories_source")?.let{Text("能量来源 "+mapOf("device_summary" to "设备汇总","workout_sum" to "训练合计","equal" to "设备与训练合计一致").getOrDefault(it,it))}
-                        data?.optJSONObject("sleep")?.let { main ->
-                            InsightFactCard("主睡眠", "按醒来日",
-                                listOfNotNull(sleepDurationReading(main))) { record("sleep_session", main.getString("id")) }
-                        }
-                        val weights = data?.reviewRows("facts").orEmpty().filter { it.reviewText("key") == "weight" }
-                        for ((index, measure) in weights.withIndex()) {
-                            val reading = measure.healthReadingText(settings).orEmpty()
-                            val status = settings?.status("weight", measure.reviewText("value")?.toDoubleOrNull(), measure.reviewText("unit").orEmpty())
-                            InsightFactCard("体重", if (weights.size > 1) "当天第 ${index + 1} 条记录" else "",
-                                listOf((status?.label ?: "读数") to reading), listOf(status?.ink)) { record(measure.getString("kind"), measure.getString("id")) }
-                        }
-                        for (workout in data?.reviewRows("workouts").orEmpty()) {
-                            InsightFactCard(trainingType(workout.getString("session_type")), "",
-                                workout.readings(Triple("duration_minutes","用时","分钟"), Triple("distance_km","距离","km"),
-                                    Triple("calories_kcal","消耗","kcal"))) {
-                                record("workout_session", workout.getString("id"))
+                if (detailDay != day) TextButton(onClick = { detailDate = day.toString() }) { Text("返回 $day 明细") }
+                val showDetails: @Composable (List<InsightDay>) -> Unit = { records ->
+                    for(r in records.filter { it.date == detailDay }) {
+                        HorizontalDivider(Modifier.padding(vertical=8.dp))
+                        Text(r.date.toString(),style=MaterialTheme.typography.titleMedium)
+                        if(r.error!=null){Text(r.error);TextButton(onClick={retry++}){Text("重新读取")};continue}
+                        val data=r.data
+                        if(sleep){
+                            val main=data?.optJSONObject("sleep")
+                            if(main==null){Text("没有主睡眠记录");continue}
+                            val window=main.optJSONObject("window")
+                            val zone = recordZone(window?.reviewText("time_zone"))
+                            fun time(field: String) = localTimestampLabel(window?.reviewText(field), zone)
+                            val details = listOf(
+                                "deep_minutes" to "深睡", "rem_minutes" to "快速眼动", "light_minutes" to "浅睡",
+                                "awake_minutes" to "清醒", "total_day_minutes" to "当日记录含小睡",
+                            ).mapNotNull { (field, label) -> durationLabel(main.reviewText(field))?.let { label to it } }
+                            val asleep = sleepDurationReading(main)
+                            val interval = listOfNotNull(time("started_at"), time("ended_at")).joinToString(" 至 ")
+                            val totalStatus = settings?.status("sleep_minutes", main.reviewText("total_day_minutes")?.toDoubleOrNull(), "分钟")
+                            val readings = listOfNotNull(asleep) + details
+                            val colors = readings.map { (label, _) -> when (label) {
+                                "当日记录含小睡" -> totalStatus?.ink
+                                "深睡", "浅睡", "清醒" -> sleepBandTone(label).ink
+                                "快速眼动" -> sleepBandTone("REM").ink
+                                else -> null
+                            } }
+                            InsightFactCard("主睡眠", interval, readings.map { (label, value) ->
+                                if (label == "当日记录含小睡" && totalStatus != null) "$label · ${totalStatus.label}" to value else label to value
+                            }, colors) { record("sleep_session", main.getString("id")) }
+                            for (nap in main.reviewRows("naps")) {
+                                InsightFactCard("小睡", syncLabel(nap.getString("source_type")),
+                                    listOfNotNull(sleepDurationReading(nap))) { record("sleep_session", nap.getString("id")) }
+                            }
+                        }else{
+                            val activity=data?.optJSONObject("activity")
+                            val summary = activityReadings(activity, settings)
+                            if (summary.isEmpty()) Text("没有活动汇总") else LifeMetricGrid(summary.map(ActivityReading::metric),
+                                itemColors = summary.map { it.status?.ink })
+                            activity?.optJSONObject("steps_reconciliation")?.reviewText("selected_origin")?.let {
+                                Text("步数来源 · ${syncLabel(it)}")
+                            }
+                            activity?.reviewText("calories_source")?.let{Text("能量来源 "+mapOf("device_summary" to "设备汇总","workout_sum" to "训练合计","equal" to "设备与训练合计一致").getOrDefault(it,it))}
+                            data?.optJSONObject("sleep")?.let { main ->
+                                InsightFactCard("主睡眠", "按醒来日",
+                                    listOfNotNull(sleepDurationReading(main))) { record("sleep_session", main.getString("id")) }
+                            }
+                            val weights = data?.reviewRows("facts").orEmpty().filter { it.reviewText("key") == "weight" }
+                            for ((index, measure) in weights.withIndex()) {
+                                val reading = measure.healthReadingText(settings).orEmpty()
+                                val status = settings?.status("weight", measure.reviewText("value")?.toDoubleOrNull(), measure.reviewText("unit").orEmpty())
+                                InsightFactCard("体重", if (weights.size > 1) "当天第 ${index + 1} 条记录" else "",
+                                    listOf((status?.label ?: "读数") to reading), listOf(status?.ink)) { record(measure.getString("kind"), measure.getString("id")) }
+                            }
+                            for (workout in data?.reviewRows("workouts").orEmpty()) {
+                                InsightFactCard(trainingType(workout.getString("session_type")), "",
+                                    workout.readings(Triple("duration_minutes","用时","分钟"), Triple("distance_km","距离","km"),
+                                        Triple("calories_kcal","消耗","kcal"))) {
+                                    record("workout_session", workout.getString("id"))
+                                }
                             }
                         }
                     }
                 }
+                if (detailDay == day) showDetails(week)
+                else InsightRead(detailDay, { store.daily(detailDay, 7) }, revision + retry, showDetails)
             }
         }}
         item {
-            TextButton(modifier = Modifier.padding(start = 12.dp), onClick = { (if (sleep) recovery else training)(day) }) {
+            TextButton(modifier = Modifier.padding(start = 12.dp), onClick = { (if (sleep) recovery else training)(detailDay) }) {
                 Text(if (sleep) "晨起恢复记录" else "训练计划与组次")
             }
         }

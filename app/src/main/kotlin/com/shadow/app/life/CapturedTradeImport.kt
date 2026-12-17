@@ -99,7 +99,8 @@ internal fun InvestmentEvidence.needsTradeDate(excluded: Set<Int> = emptySet()):
         rows.withIndex().any { (index, row) -> index !in excluded && (dateIndex < 0 || !fullDate.matches(row[dateIndex])) }
 }
 
-internal fun InvestmentEvidence.capturedTradeImport(confirmedDate: LocalDate? = null, excluded: Set<Int> = emptySet()): CapturedTradeImport {
+internal fun InvestmentEvidence.capturedTradeImport(confirmedDate: LocalDate? = null, excluded: Set<Int> = emptySet(),
+    charges: Map<Int, TradeCharges> = emptyMap()): CapturedTradeImport {
     require(scene == InvestmentScene.Trades) { "这份资料需要是同花顺成交列表。" }
     val fields = fieldNames
     require(excluded.all { it in rows.indices } && excluded.size < rows.size) { "请至少选择一笔成交录入。" }
@@ -138,10 +139,19 @@ internal fun InvestmentEvidence.capturedTradeImport(confirmedDate: LocalDate? = 
             else -> throw IllegalArgumentException("第 ${index + 1} 行的方向无法录入，请点「选择录入行」跳过该行。")
         }
         val timestamp = tradeDate.atTime(LocalTime.parse(time.padStart(8, '0'))).atOffset(ZoneOffset.ofHours(8))
+        fun charge(raw: String?, label: String): String? {
+            val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            require(Regex("[0-9]{1,14}([.][0-9]{1,4})?").matches(value)) {
+                "第 ${index + 1} 行的$label 需为非负金额，最多 14 位整数、4 位小数。"
+            }
+            return value.toBigDecimal().stripTrailingZeros().toPlainString()
+        }
         JSONObject().put("name", cells["名称"]).put("code", cells["代码"]?.substringBefore('.'))
             .put("trade_time", tradeTimestamp.format(timestamp)).put("trade_type", direction)
             .put("quantity", quantityInt).put("price", price.stripTrailingZeros().toPlainString())
             .put("amount", amount?.stripTrailingZeros()?.toPlainString())
+            .put("commission", charge(charges[index]?.commission, "佣金"))
+            .put("tax", charge(charges[index]?.tax, "印花税"))
             .put("broker_execution_id", cells["成交编号"]).put("broker_order_id", cells["合同编号"])
     }
     val body = JSONObject().put("rows", JSONArray(result))
@@ -156,5 +166,8 @@ internal fun CapturedTradeImport.summary(receipt: JSONObject): String {
     require(receipt.optString("status") == "complete" && imported in 0..count && skipped == count - imported) {
         "暂未确认 Foliant 入账，可以重试。"
     }
-    return "Foliant 已新增 $imported 笔，跳过已录入 $skipped 笔。"
+    val rows = body.getJSONArray("rows")
+    val hasCharges = (0 until rows.length()).any { rows.getJSONObject(it).run { has("commission") || has("tax") } }
+    return "Foliant 已新增 $imported 笔，跳过已录入 $skipped 笔。" +
+        if (skipped > 0 && hasCharges) "已有成交的费税未修改。" else ""
 }

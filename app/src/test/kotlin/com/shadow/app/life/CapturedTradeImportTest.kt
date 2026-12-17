@@ -17,6 +17,28 @@ class CapturedTradeImportTest {
          "rows":[["测试证券","10:08:02","16.080","700","卖出","11256.000"]]}
     """.trimIndent()
 
+    @Test fun preservesUnknownAndExplicitZeroChargesAcrossDraftAndRetry() {
+        val source = JSONObject(compact).put("today_trades", true).toString()
+        val evidence = InvestmentEvidence.from(source, "2026-12-04")
+        val initial = evidence.capturedTradeImport()
+        assertFalse(initial.body.getJSONArray("rows").getJSONObject(0).has("tax"))
+        val options = InvestmentImportOptions(charges = mapOf(0 to TradeCharges("1.2300", "0")))
+        val restored = InvestmentImportOptions.restore(JSONObject(options.json().toString()))
+        assertEquals(options, restored)
+        val request = evidence.capturedTradeImport(charges = restored.charges)
+        val fill = request.body.getJSONArray("rows").getJSONObject(0)
+        assertEquals("1.23", fill.getString("commission"))
+        assertEquals("0", fill.getString("tax"))
+        assertNotEquals(initial.key, request.key)
+        assertEquals(request.key, evidence.capturedTradeImport(charges = mapOf(0 to TradeCharges("1.23", "0.00"))).key)
+        assertTrue(request.summary(JSONObject("""{"status":"complete","imported":0,"skipped_existing":1}""")).contains("未修改"))
+        for (invalid in listOf("-1", "0.12345", "1E3", "abc", "100000000000000")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                evidence.capturedTradeImport(charges = mapOf(0 to TradeCharges(invalid)))
+            }
+        }
+    }
+
     @Test fun copiesTheExecutedSaleWithShanghaiDateAndStableRequestKey() {
         val source = JSONObject(compact).put("today_trades", true).toString()
         val evidence = InvestmentEvidence.from(source, "2026-12-04")
@@ -55,6 +77,11 @@ class CapturedTradeImportTest {
         val payload = evidence.capturedTradeImport().body.getJSONArray("rows")
         assertEquals("2026-12-03T10:08:02+08:00", payload.getJSONObject(0).getString("trade_time"))
         assertEquals("2026-12-01T10:08:02+08:00", payload.getJSONObject(1).getString("trade_time"))
+        val selected = evidence.capturedTradeImport(excluded = setOf(0),
+            charges = mapOf(0 to TradeCharges("7"), 1 to TradeCharges("3")))
+        val remaining = selected.body.getJSONArray("rows").getJSONObject(0)
+        assertEquals("3", remaining.getString("commission"))
+        assertFalse(remaining.has("tax"))
     }
 
     @Test fun skipsOnlyExplicitlyExcludedSourceRows() {
