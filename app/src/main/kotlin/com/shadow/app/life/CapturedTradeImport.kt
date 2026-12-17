@@ -136,7 +136,7 @@ internal fun InvestmentEvidence.capturedTradeImport(confirmedDate: LocalDate? = 
         val direction = when (cells["方向"]) {
             "买", "买入", "证券买入" -> "买入"
             "卖", "卖出", "证券卖出" -> "卖出"
-            else -> throw IllegalArgumentException("第 ${index + 1} 行的方向无法录入，请点「选择录入行」跳过该行。")
+            else -> throw IllegalArgumentException("第 ${index + 1} 行的方向无法录入，请点「选择录入行或填写费税」跳过该行。")
         }
         val timestamp = tradeDate.atTime(LocalTime.parse(time.padStart(8, '0'))).atOffset(ZoneOffset.ofHours(8))
         fun charge(raw: String?, label: String): String? {

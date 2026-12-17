@@ -1,5 +1,7 @@
 package com.shadow.app.life
 
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import com.shadow.app.FoliantClient
 
 import com.shadow.app.ShadowTopAppBar
@@ -342,12 +344,12 @@ class InvestmentCaptureActivity : ComponentActivity() {
                                                 savedCharges = importOptions.copy(charges = next).json().toString()
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                OutlinedTextField(current.commission, { change(current.copy(commission = it)) },
-                                                    Modifier.weight(1f), enabled = !saving, singleLine = true, label = { Text("佣金（元）") })
-                                                OutlinedTextField(current.tax, { change(current.copy(tax = it)) },
-                                                    Modifier.weight(1f), enabled = !saving, singleLine = true, label = { Text("印花税（元）") })
+                                                OutlinedTextField(current.commission, { change(current.copy(commission = it.trim())) },
+                                                    Modifier.weight(1f), enabled = !saving, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), label = { Text("佣金（元）") })
+                                                OutlinedTextField(current.tax, { change(current.copy(tax = it.trim())) },
+                                                    Modifier.weight(1f), enabled = !saving, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), label = { Text("印花税（元）") })
                                             }
-                                            DataCaption("按交割单填写。免收请填 0，留空表示未知。已有成交不会被覆盖。")
+                                            DataCaption("按交割单填写。A 股买入印花税可留空，其他费税免收请填 0，留空表示未知。已有成交不会被覆盖。")
                                         } else if (current != TradeCharges()) {
                                             DataCaption("佣金 ${current.commission.ifBlank { "未知" }} · 印花税 ${current.tax.ifBlank { "未知" }}")
                                         }

@@ -64,7 +64,9 @@ data class PendingCommand(val id: String, val entryId: String, val text: String,
     }
     val label: String get() = when (action) { "work.resume" -> "继续事项"; "work.cancel" -> "取消事项"; "memory.correct" -> "更正记忆"; "memory.quiet" -> "以后少提"; "memory.forget" -> "遗忘记忆"; else -> if (action.startsWith("commitment.")) commitmentActionLabel(action) else "消息" }
 }
-data class InboxItem(val entryId: String, val text: String, val at: Long, val activeWorks: Int, val messageId: String = "", val messageRole: String = "", val workSequence: Long = 0, val attentionSequence: Long = 0, val attentionKey: String = "", val attentionVersion: Long = 0)
+data class AttentionItem(val key: String, val sequence: Long, val version: Long)
+data class InboxItem(val entryId: String, val text: String, val at: Long, val activeWorks: Int, val messageId: String = "", val messageRole: String = "", val workSequence: Long = 0, val attentionSequence: Long = 0, val attentionKey: String = "", val attentionVersion: Long = 0,
+    val attentionItems: List<AttentionItem> = emptyList())
 fun PendingCommand.supportedBy(capabilities: Set<String>, directGateway: Boolean): Boolean = when {
     action == "message" -> (!directGateway || "chat" in capabilities) && (attachments.isEmpty() || "attachments" in capabilities) &&
         (resource == null || "nativeResources" in capabilities && (resource.ref.lifeSourceScope == null || "lifeSource" in capabilities) &&

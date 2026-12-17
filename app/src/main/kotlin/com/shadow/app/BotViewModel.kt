@@ -1543,14 +1543,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                     resourceDrafts = if (mutable.value.resourceDrafts[id] == resource) mutable.value.resourceDrafts - id else mutable.value.resourceDrafts,
                     drafts = if (mutable.value.drafts[id] == text) mutable.value.drafts - id else mutable.value.drafts,
                     attachmentDrafts = mutable.value.attachmentDrafts + (id to mutable.value.attachmentDrafts[id].orEmpty().filter { current -> drafts.any { it.id == current.id }.not() }))
-                replyTimeout?.cancel()
-                replyTimeout = viewModelScope.launch {
-                    delay(45_000)
-                    if (mutable.value.replyWait === waiting) {
-                        mutable.value = mutable.value.copy(replyWait = waiting.copy(delayed = true))
-                    }
-                }
-                if (foreground) startPolling()
+                startReplyTimer(waiting)
             }
             if (queued && drafts.isNotEmpty() && repository === repo) pruneAttachments()
         }
@@ -1793,7 +1786,29 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         repository?.createRole(id, name)
         if (repository?.state?.value?.error == null) navigate(Destination.Chat)
     } }
-    fun retry(id: String) { if (mutable.value.connecting || mutation?.isActive == true) return; mutation = viewModelScope.launch { repository?.retry(id) } }
+    private fun startReplyTimer(waiting: ReplyWait) {
+        replyTimeout?.cancel()
+        replyTimeout = viewModelScope.launch {
+            delay(45_000)
+            if (mutable.value.replyWait === waiting) {
+                mutable.value = mutable.value.copy(replyWait = waiting.copy(delayed = true))
+            }
+        }
+        if (foreground) startPolling()
+    }
+    fun retry(id: String) {
+        if (mutable.value.connecting || mutation?.isActive == true) return
+        val repo = repository ?: return
+        val command = repo.state.value.pending.firstOrNull { it.id == id && !it.versionConflict } ?: return
+        mutation = viewModelScope.launch {
+            if (command.action == "message" && command.entryId == repo.state.value.selected) {
+                val waiting = ReplyWait(command.entryId, repo.state.value.latestAssistantReplyId(), commandId = id)
+                mutable.value = mutable.value.copy(replyWait = waiting)
+                startReplyTimer(waiting)
+            }
+            repo.retry(id)
+        }
+    }
     fun dismissReplyWait() {
         replyTimeout?.cancel()
         mutable.value = mutable.value.copy(replyWait = null)

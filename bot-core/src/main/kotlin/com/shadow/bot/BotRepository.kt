@@ -1,5 +1,6 @@
 package com.shadow.bot
 
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -917,6 +918,15 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
                     persist(mutable.value.pending.map { if (it.id == message.id) it.copy(versionConflict = true) else it })
                 }
             }
+            if (error.status in setOf(404, 409) && (message.commitmentId != null || message.memoryId != null)) {
+                // A server restart also returns 409. Only retire the operation on the same generation.
+                val current = try { api.handshake() }
+                    catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                    catch (_: IOException) { null }
+                if (current != null && current.generation == generation && current.memoryEpoch == memoryEpoch) {
+                    persist(mutable.value.pending.map { if (it.id == message.id) it.copy(versionConflict = true) else it })
+                }
+            }
             if (message.resource == null || error.status != 403 || error.accountDenied) throw error
             // A domain grant can be withdrawn while this chat is still accessible.
             refreshLocked(refreshDetails = false)
@@ -1008,7 +1018,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
             require(mutable.value.selected == item.entryId && mutable.value.commitments.page?.items?.contains(item) == true) { "持续事项已变化，请重新读取。" }
             require(action in commitmentActions && action in item.allowedActions) { "当前状态不支持该操作。" }
             require(!commitmentNeedsText(action) || text.isNotBlank() && text.length <= 4000) { "请填写 1–4000 字的当前要求。" }
-            require(mutable.value.pending.none { it.commitmentId == item.id }) { "请先核对这项委托的待发操作。" }
+            require(mutable.value.pending.none { it.commitmentId == item.id && !it.versionConflict }) { "请先核对这项委托的待发操作。" }
             require(mutable.value.pending.size < 20) { "请先处理已有待发记录。" }
             val command = PendingCommand(UUID.randomUUID().toString(), item.entryId, if (commitmentNeedsText(action)) text.trim() else "",
                 System.currentTimeMillis(), action = action, expectedVersion = item.version, commitmentId = item.id)
@@ -1104,6 +1114,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
     suspend fun submitMemory(item: MemoryItem, action: String, text: String): Boolean {
         var queued = false
         operation {
+            require(mutable.value.pending.none { it.memoryId == item.id && !it.versionConflict }) { "请先核对这条记忆的待发操作。" }
             require(action in setOf("memory.correct", "memory.quiet", "memory.forget"))
             require(action != "memory.correct" || text.trim() != item.text.trim()) { "请先修改记忆内容。" }
             require(action != "memory.correct" || text.isNotBlank() && text.length <= 2000) { "更正内容须为 1–2000 字。" }

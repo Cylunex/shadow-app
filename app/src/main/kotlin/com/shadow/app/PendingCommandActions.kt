@@ -41,6 +41,7 @@ import com.shadow.bot.supportedBy
             }
         } else {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (command.versionConflict && command.workId == null) Text("原操作已失效，请查看最新状态后重新提交。")
                 if (!command.versionConflict) TextButton(onClick = { vm.retry(command.id) }, enabled = enabled && retryEnabled &&
                     !state.bot.needsLogin && command.supportedBy(state.bot.capabilities, state.directGateway)) { Text(retryLabel) }
                 TextButton(onClick = { removing = true }, enabled = enabled) { Text(removeLabel) }

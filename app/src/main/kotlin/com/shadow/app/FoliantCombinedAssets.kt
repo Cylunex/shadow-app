@@ -165,7 +165,7 @@ internal fun allocationShare(amount: BigDecimal, total: BigDecimal): String {
                     }
                     val note = combinedComponentNote(kind, row)
                     if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    if (kind == "stocks" && summary.rows["funds"]?.folioText("status") != "complete") {
+                    if (kind == "stocks" && summary.rows["funds"]?.folioText("status") == "unavailable" && (row?.optInt("position_count") ?: 0) > 0) {
                         DataCaption("基金数据不完整，场内基金与股票的重复持仓待核对。")
                     }
                     row.combinedDailyPnl()?.let { change ->

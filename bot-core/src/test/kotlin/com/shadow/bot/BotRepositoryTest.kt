@@ -338,6 +338,7 @@ class BotRepositoryTest {
         var rows = mutableListOf<Message>()
         val commands = mutableMapOf<String, PendingCommand>()
         var loseResponse = false
+        var restartOnSend = false
         var sendError: ApiFailure? = null
         var loginExpired = false
         var reset = false
@@ -373,6 +374,7 @@ class BotRepositoryTest {
         }
         override suspend fun events(after: Long) = Events(generation, cursor, after < cursor, reset, false)
         override suspend fun send(message: PendingCommand, generation: String): String {
+            if (restartOnSend) { this.generation = "two"; throw ApiFailure(409, "restart") }
             sendError?.let { throw it }
             check(this.generation == generation)
             if (!commands.containsKey(message.id)) {
@@ -485,6 +487,27 @@ class BotRepositoryTest {
         val restored = BotRepository(api, store)
         restored.refresh(); restored.select("losna"); restored.openWork("work-one"); restored.retry(command.id)
         assertTrue(store.saved.pending.isEmpty()); assertEquals(1, api.commands.size)
+    }
+    @Test fun staleCommitmentAndMemoryPreserveTextAndAllowNewCommands() = runBlocking<Unit> {
+        val api = Api(); val store = Store(); val repo = BotRepository(api, store)
+        repo.refresh(); repo.select("losna"); repo.beginCommitments()
+        api.commitmentPages.add(commitmentPage()); repo.loadCommitments()
+        api.sendError = ApiFailure(409, "stale")
+        assertTrue(repo.submitCommitment(commitment(), "commitment.resume", "目标"))
+        assertTrue(repo.submitMemory(api.memoryDetail.item, "memory.correct", "Coffee"))
+        assertEquals(listOf("目标", "Coffee"), store.saved.pending.filter { it.versionConflict }.map { it.text })
+        api.sendError = null
+        repo.beginCommitments(); api.commitmentPages.add(commitmentPage()); repo.loadCommitments()
+        assertTrue(repo.submitCommitment(commitment(), "commitment.resume", "新目标"))
+        assertTrue(repo.submitMemory(api.memoryDetail.item, "memory.correct", "Water"))
+        assertEquals(2, api.commands.size)
+    }
+    @Test fun restartIsNotAStaleMemoryVersion() = runBlocking<Unit> {
+        val api = Api(); val store = Store(); val repo = BotRepository(api, store)
+        repo.refresh(); repo.select("losna")
+        api.restartOnSend = true
+        assertTrue(repo.submitMemory(api.memoryDetail.item, "memory.correct", "Coffee"))
+        assertFalse(store.saved.pending.single().versionConflict)
     }
     @Test fun staleWorkControlsNeverUpgradeVersionOrSilentlyReplayIntent() = runBlocking<Unit> {
         val api = Api(); val store = Store(); val repo = BotRepository(api, store)

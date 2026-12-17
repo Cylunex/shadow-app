@@ -48,6 +48,10 @@ internal fun measurementCorrection(target: DayRecordTarget, record: JSONObject):
             .put("occurred_at", at).put("reason", reason)
         values["option"]?.trim()?.takeIf { it.isNotEmpty() }?.let { input.put("label", it) }
         values["note"]?.trim()?.takeIf { it.isNotEmpty() }?.let { input.put("note", it) }
+        val clear = listOf("label" to "option", "note" to "note").mapNotNull { (field, key) ->
+            field.takeIf { !defaults[key].isNullOrBlank() && values[key]?.isBlank() == true }
+        }
+        if (clear.isNotEmpty()) input.put("clear_fields", org.json.JSONArray(clear))
         JournalCommand("health.correct_measurement", input)
     }
 }

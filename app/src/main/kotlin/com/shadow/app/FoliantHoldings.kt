@@ -238,6 +238,7 @@ private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "�
     val holdings = remember(data) { data.folioRows("holdings") }
     if (kind == "stock" || kind == "fund") {
         val row = holdings.firstOrNull { it.folioText("code") == code }
+            ?: if (funds) data.folioRows("exited").firstOrNull { it.folioText("code") == code } else null
         if (row == null) {
             Column(Modifier.padding(18.dp)) {
                 Text(if (offline) "上次读取的持仓中未找到该标的，请联网重试。" else "当前持仓中没有这只证券。")
@@ -452,6 +453,7 @@ private fun BigDecimal.unitPrice(): String {
     }
     var ascending by rememberSaveable { mutableStateOf(prefs?.getBoolean("fund-ascending", false) ?: false) }
     var pendingOnly by rememberSaveable { mutableStateOf(false) }
+    val exited = remember(data, query) { data.folioRows("exited").filter { it.matchesHolding(query.trim()) } }
     val pending = remember(holdings) {
         holdings.filter { it.folioText("state") in setOf("pending_disclosure", "partial", "stale", "error") }
     }
@@ -477,7 +479,8 @@ private fun BigDecimal.unitPrice(): String {
                 emptyLabel = "暂无估值", emphasizedAmount = true) {
                 HorizontalDivider(thickness = .5.dp)
                 FolioMetrics("当日盈亏" to data.fundPnl("confirmed_daily_pnl"),
-                    "披露覆盖" to "${data.folioValue("fresh_count")} / ${data.folioValue("total_count")} 只",
+                    "披露覆盖" to if (data.has("daily_pnl_position_count"))
+                        "${data.folioValue("daily_pnl_count")} / ${data.folioValue("daily_pnl_position_count")} 只" else "${data.folioValue("fresh_count")} / ${data.folioValue("total_count")} 只",
                     changes = mapOf("当日盈亏" to data.folioNumber("confirmed_daily_pnl")))
                 for ((currency, rows) in groups) {
                     if (groups.size > 1) Text("原币 · $currency", style = MaterialTheme.typography.labelLarge)
@@ -496,7 +499,16 @@ private fun BigDecimal.unitPrice(): String {
             if (pending.isNotEmpty()) ShadowFilterChip(pendingOnly, { pendingOnly = !pendingOnly },
                 label = { Text("披露待核对 · ${pending.size}") })
         }
-        if (visible.isEmpty()) item { ShadowEmptyState(Mark.Investment, if (query.isBlank()) "暂无持仓。" else "没有匹配的持仓。") }
+        if (!pendingOnly || pending.isEmpty()) items(exited, key = { "exit-" + it.getString("code") }) { row ->
+            val code = row.getString("code")
+            ShadowCard(onClick = { navigate("fund-history/" + Uri.encode(code)) }, padding = 16.dp) {
+                Column {
+                    Text("当日清仓 · " + (row.folioText("name") ?: code))
+                    DataCaption(row.folioNumber("today_pnl")?.let { "当日盈亏 ${it.compactInvestmentAmount(signed = true)} ${row.fundUnit()}" } ?: "当日盈亏待披露")
+                }
+            }
+        }
+        if (visible.isEmpty() && exited.isEmpty()) item { ShadowEmptyState(Mark.Investment, if (query.isBlank()) "暂无持仓。" else "没有匹配的持仓。") }
         items(visible, key = { it.getString("code") }) { row ->
             val symbol = row.getString("code")
             val unit = row.fundUnit()

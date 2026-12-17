@@ -7,6 +7,8 @@ import android.app.NotificationManager
 import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.shadow.bot.InboxItem
+import com.shadow.bot.AttentionItem
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
@@ -26,7 +28,14 @@ class AssistantNotificationIsolationTest {
         val viewed = item.copy(attentionKey = "commitments:one", attentionVersion = 4)
         assertNull(notificationKind(viewed, "reply", 12, "reply", 20, 13, 4))
         assertEquals("attention", notificationKind(viewed, "reply", 12, "reply", 20, 13, 3))
+        val both = viewed.copy(attentionItems = listOf(AttentionItem("commitments:one", 14, 4), AttentionItem("commitments:two", 13, 2)))
+        val marks = JSONObject().put("commitments:one", 4)
+        assertEquals("attention", notificationKind(both, "reply", 12, "reply", 20, 12, 4, marks))
+        marks.put("commitments:two", 2)
+        assertNull(notificationKind(both, "reply", 12, "reply", 20, 12, 4, marks))
         val old = changedNotificationEntries(null, listOf(item))
+        val reduced = changedNotificationEntries(old, listOf(item.copy(attentionSequence = 13)))
+        assertEquals(14L, reduced!!.getJSONObject("one").getLong("attentionHigh"))
         assertNull(changedNotificationEntries(old, listOf(item)))
         check(changedNotificationEntries(old, listOf(item.copy(attentionSequence = 15))) != null)
     }

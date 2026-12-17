@@ -157,7 +157,7 @@ import java.time.ZoneId
             }
             val actions = item.allowedActions.filter { it in commitmentActions }
             @Composable fun Action(action: String, modifier: Modifier) {
-                val allowed = enabled && pending.none { it.commitmentId == item.id } &&
+                val allowed = enabled && pending.none { it.commitmentId == item.id && !it.versionConflict } &&
                     (!commitmentNeedsText(action) || text.isNotBlank() && text.length <= 4000)
                 val submit = { vm.submitCommitment(item, action) { if (actionId == item.id) actionId = null } }
                 if (action == "commitment.cancel") {

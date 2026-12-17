@@ -43,6 +43,7 @@ private fun sleepDurationReading(record: JSONObject) =
     var detailDate by rememberSaveable(day, days) { mutableStateOf(day.toString()) }
     val detailDay = LocalDate.parse(detailDate)
     var retry by remember{mutableIntStateOf(0)}
+    var detailRetry by remember(detailDay) { mutableIntStateOf(0) }
     val stats=linkedMapOf("steps" to "步数","active_minutes" to "活动分钟","calories_kcal" to "活动千卡")
     LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=20.dp)){
         if (!sleep) item { InsightChoices(stats, metric) { metric = it } }
@@ -94,7 +95,7 @@ private fun sleepDurationReading(record: JSONObject) =
                     // Daily references do not apply to a single main sleep or nap.
                     val key = if (totalSleep) "sleep_minutes" else if (metric == "calories_kcal") "active_calories" else metric
                     val references = settings.takeUnless { sleep && !totalSleep }
-                    InsightChart(points, daily = true, ink = ink, selected = day, dateRange = day.minusDays(days - 1L)..day,
+                    InsightChart(points, daily = true, ink = ink, selected = detailDay, dateRange = day.minusDays(days - 1L)..day,
                         valueUnit = unit, settings = references, metric = key, inspectedActions = { index ->
                             val picked = points[index].first
                             if (picked != detailDay) TextButton(onClick = { detailDate = picked.toString() }) {
@@ -111,7 +112,7 @@ private fun sleepDurationReading(record: JSONObject) =
                     for(r in records.filter { it.date == detailDay }) {
                         HorizontalDivider(Modifier.padding(vertical=8.dp))
                         Text(r.date.toString(),style=MaterialTheme.typography.titleMedium)
-                        if(r.error!=null){Text(r.error);TextButton(onClick={retry++}){Text("重新读取")};continue}
+                        if(r.error!=null){Text(r.error);TextButton(onClick={ if (detailDay == day) retry++ else detailRetry++ }){Text("重新读取")};continue}
                         val data=r.data
                         if(sleep){
                             val main=data?.optJSONObject("sleep")
@@ -171,12 +172,13 @@ private fun sleepDurationReading(record: JSONObject) =
                     }
                 }
                 if (detailDay == day) showDetails(week)
-                else InsightRead(detailDay, { store.daily(detailDay, 7) }, revision + retry, showDetails)
+                else InsightRead(detailDay, { store.daily(detailDay, 7) }, revision + detailRetry, showDetails)
             }
         }}
         item {
             TextButton(modifier = Modifier.padding(start = 12.dp), onClick = { (if (sleep) recovery else training)(detailDay) }) {
                 Text(if (sleep) "晨起恢复记录" else "训练计划与组次")
+                Text(" · $detailDay")
             }
         }
     }

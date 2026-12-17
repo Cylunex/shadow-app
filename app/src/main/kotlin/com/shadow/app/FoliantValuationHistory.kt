@@ -111,7 +111,8 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
             val through = customEnd?.takeIf { date ->
                 !base.isNullOrEmpty() && data.optBoolean("truncated") && date.minusDays(period - 1L) < base.first().day
             }
-            val archive = datedHistory(data, through, "snapshots", read, onDenied)
+            var retry by remember(through) { mutableIntStateOf(0) }
+            val archive = key(retry) { datedHistory(data, through, "snapshots", read, onDenied) }
             val history = remember(archive.page, base) {
                 if (through == null) base.orEmpty()
                 else archive.page?.let { runCatching { snapshotHistory(it) }.getOrNull() }
@@ -126,6 +127,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                     if (archive.page != null) DataCaption("暂时无法解析这份估值记录。")
                     else if (archive.error != null) DataCaption(archive.error)
                     else LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (archive.error != null || archive.page != null) TextButton(onClick = { retry++ }) { Text("重试") }
                     TextButton(onClick = { selected = null; customEnd = null; period = 30 }) { Text("返回最近 30 天") }
                 }
             } else if (selected != null) {
