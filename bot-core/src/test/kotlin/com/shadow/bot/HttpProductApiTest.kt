@@ -36,6 +36,22 @@ class HttpProductApiTest {
         }
     }
 
+    @Test fun uncertainControlRequiresTheMatchingAction() = runBlocking {
+        MockWebServer().use { server ->
+            val api = HttpProductApi.fixture(server.url("/"))
+            val command = PendingCommand("request_123", "losna", "", 1, action = "work.cancel", workId = "w", expectedVersion = 3)
+            for (action in listOf("commitment.pause", "work.cancel")) {
+                server.enqueue(MockResponse().setResponseCode(502))
+                server.enqueue(MockResponse().setHeader("Content-Type","application/json").setBody(
+                    """{"entryId":"losna","requestId":"request_123","accepted":true,"sourceId":"original","action":"$action"}"""))
+                val result = runCatching { api.send(command, "gen") }
+                if (action == command.action) assertEquals("original", result.getOrThrow()) else assertTrue(result.isFailure)
+                assertEquals("POST", server.takeRequest().method)
+                assertEquals("GET", server.takeRequest().method)
+            }
+        }
+    }
+
     @Test fun snapshotCountsOnlyThisContactsPendingBrowserSessionsAndReadsReplyArtifacts() = runBlocking {
         MockWebServer().use { server ->
             val api = HttpProductApi.fixture(server.url("/"))

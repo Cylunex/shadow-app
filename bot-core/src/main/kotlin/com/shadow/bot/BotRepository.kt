@@ -903,8 +903,16 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
             api.send(message, requireNotNull(generation))
         } catch (error: ApiFailure) {
             if (error.status == 409 && message.workId != null) {
-                if (openWorkId == message.workId) refreshWorkLocked()
-                val latest = mutable.value.workDetail?.work
+                val latest = if (openWorkId == message.workId) {
+                    refreshWorkLocked()
+                    mutable.value.workDetail?.work
+                } else {
+                    // Check the target without reopening the old detail or replacing the current one.
+                    try {
+                        api.work(message.workId, message.entryId).work.takeIf { it.entryId == message.entryId }
+                    } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                    catch (_: Exception) { null }
+                }
                 if (latest?.id == message.workId && latest.version != message.expectedVersion) {
                     persist(mutable.value.pending.map { if (it.id == message.id) it.copy(versionConflict = true) else it })
                 }

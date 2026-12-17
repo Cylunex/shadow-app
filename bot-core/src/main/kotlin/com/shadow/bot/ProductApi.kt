@@ -365,14 +365,15 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         val result = try {
             request("commands", body)
         } catch (error: IOException) {
-            if (error is ApiFailure && error.status < 500 ||
-                message.action !in setOf("message", "work.resume", "commitment.resume", "commitment.update")) throw error
+            if (error is ApiFailure && error.status < 500) throw error
+            val control = message.action !in setOf("message", "work.resume", "commitment.resume", "commitment.update")
             // A lost response may follow a committed write. Only a positive, matching receipt resolves it.
             val receipt = try {
                 request("receipt?entryId=${encode(message.entryId)}&requestId=${encode(message.id)}", timeout = 8)
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (failure: ApiFailure) { if (failure.status in setOf(401, 403)) throw failure else throw error }
             catch (_: Exception) { throw error }
+            if (control && receipt.string("action") != message.action) throw error
             if (!receipt.optBoolean("accepted") || receipt.string("requestId") != message.id ||
                 receipt.string("entryId") != message.entryId || receipt.string("sourceId").isBlank()) throw error
             receipt

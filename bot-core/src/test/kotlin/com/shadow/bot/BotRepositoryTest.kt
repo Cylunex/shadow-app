@@ -498,6 +498,20 @@ class BotRepositoryTest {
         repo.retry(store.saved.pending.single().id)
         assertTrue(api.commands.isEmpty()); assertEquals(1L, store.saved.pending.single().expectedVersion)
     }
+    @Test fun retryAfterClosingDetailStillDetectsVersionConflict() = runBlocking<Unit> {
+        val api = Api(); val store = Store(); val repo = BotRepository(api, store)
+        repo.refresh(); repo.select("losna"); repo.openWork("work-one")
+        api.sendError = ApiFailure(503, "offline")
+        repo.submitWork("work.resume", "keep this draft")
+        repo.closeWork()
+        api.sendError = null
+        api.detail = api.detail.copy(work = api.detail.work.copy(version = 9))
+        repo.retry(store.saved.pending.single().id)
+        assertNull(repo.state.value.workDetail)
+        assertTrue(store.saved.pending.single().versionConflict)
+        assertEquals("keep this draft", store.saved.pending.single().text)
+        assertTrue(api.commands.isEmpty())
+    }
     @Test fun withdrawnWorkClearsPreviouslyVisibleDetailsAndPreview() = runBlocking<Unit> {
         val api = Api(); val repo = BotRepository(api, Store())
         api.detail = api.detail.copy(artifacts = listOf(Artifact("artifact", "report.txt", 6, "text/plain", true)))
