@@ -229,7 +229,7 @@ internal fun insightNumber(value:Double)=String.format(Locale.ROOT,"%.2f",value)
         val strips=trend.series.filter{it.key !in prefs.hidden && it.points.isNotEmpty()}
         LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(start=20.dp, end=20.dp, bottom=18.dp)){
             if(strips.isEmpty())item{ShadowEmptyState(Mark.Health, "本期没有可显示的${visible[metric]}记录。")}
-            if(trend.truncated)item{Text("部分日期的记录超过上限，仅显示可读取的测量。")}
+            if(trend.truncated)item{Text("此区间只载入部分测量，缩短日期范围可查看更完整的记录。")}
             for(series in strips){
                 val p=series.points
                 fun reading(value: Double) = value.toString().healthNumberText(series.key, prefs, series.unit) + " " + series.unit

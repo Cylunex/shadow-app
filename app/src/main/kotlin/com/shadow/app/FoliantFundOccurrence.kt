@@ -130,9 +130,10 @@ internal data class FundReceiptDraft(
         val priced = day(navDate, "净值日")
         val confirmed = day(confirmation, "确认日")
         val settled = day(settlement, "扣款日")
-        require(applied <= priced && priced <= confirmed && confirmed in target.execution..today && settled >= applied) {
-            "请核对回执日期。申请日、净值日、确认日应顺序一致，扣款日应在申请日当天或之后。"
-        }
+        require(applied <= priced) { "净值日不能早于申请日。" }
+        require(priced <= confirmed) { "确认日不能早于净值日。" }
+        require(confirmed in target.execution..today) { "确认日应在本期执行日 ${target.execution} 到今天 $today 之间。" }
+        require(settled >= applied) { "扣款日不能早于申请日。" }
         val source = reference.trim().takeIf { it.isNotEmpty() }
         require(source == null || externalId.matches(source)) { "回执编号最多 96 位，只能包含字母、数字及常用分隔符。" }
         return JSONObject().put("amount", paid.toPlainString()).put("nav", price.toPlainString())

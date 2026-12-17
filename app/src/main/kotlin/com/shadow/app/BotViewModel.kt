@@ -63,7 +63,7 @@ internal val Destination.isHomeTab: Boolean
 internal val Destination.clearsChatSelection: Boolean
     get() = isHomeTab || this == Destination.OverviewSearch || this is Destination.Module
 typealias AttachmentDraft = com.shadow.bot.AttachmentDraft
-data class ReplyWait(val entryId: String, val lastReplyId: String?, val delayed: Boolean = false)
+data class ReplyWait(val entryId: String, val lastReplyId: String?, val delayed: Boolean = false, val commandId: String? = null)
 
 data class ScreenState(val bot: BotState = BotState(), val destination: Destination = Destination.Ecosystem,
     val baseUrl: String = "", val loginName: String? = null, val directGateway: Boolean = false, val connecting: Boolean = false, val notice: String? = null,
@@ -907,7 +907,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             while (isActive) {
                 val ui = mutable.value
                 val streaming = ui.destination == Destination.Chat && "liveReplies" in ui.bot.capabilities &&
-                    (ui.bot.liveReply != null || ui.replyWait?.let { !it.delayed && it.entryId == ui.bot.selected } == true)
+                    (ui.bot.liveReply != null || ui.replyWait?.let { !it.delayed && it.entryId == ui.bot.selected && ui.bot.pending.none { pending -> pending.entryId == ui.bot.selected } } == true)
                 val interval = when {
                     failures > 0 -> minOf(60_000L, 4_000L shl minOf(failures, 4))
                     streaming -> 1_000L
@@ -1534,9 +1534,10 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             val owner = attachedSession ?: return@launch
             if (!flushText(owner) || repository !== repo || mutable.value.bot.selected != id ||
                 repo.state.value.selected != id || repo.state.value.roles.none { it.id == id && it.conversationId == conversation }) return@launch
-            val waiting = ReplyWait(id, repo.state.value.latestAssistantReplyId())
+            val lastReply = repo.state.value.latestAssistantReplyId()
             val queued = repo.send(text, attachments, resource) afterQueued@{
                 if (repository !== repo) return@afterQueued
+                val waiting = ReplyWait(id, lastReply, commandId = repo.state.value.pending.lastOrNull { it.entryId == id && it.action == "message" }?.id)
                 mutable.value = mutable.value.copy(
                     replyWait = waiting,
                     resourceDrafts = if (mutable.value.resourceDrafts[id] == resource) mutable.value.resourceDrafts - id else mutable.value.resourceDrafts,
@@ -1793,7 +1794,18 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         if (repository?.state?.value?.error == null) navigate(Destination.Chat)
     } }
     fun retry(id: String) { if (mutable.value.connecting || mutation?.isActive == true) return; mutation = viewModelScope.launch { repository?.retry(id) } }
-    fun removePending(id: String) { if (mutable.value.connecting || mutation?.isActive == true) return; mutation = viewModelScope.launch { repository?.removePending(id) } }
+    fun dismissReplyWait() {
+        replyTimeout?.cancel()
+        mutable.value = mutable.value.copy(replyWait = null)
+    }
+    fun removePending(id: String) {
+        if (mutable.value.connecting || mutation?.isActive == true) return
+        mutation = viewModelScope.launch {
+            val repo = repository ?: return@launch
+            repo.removePending(id)
+            if (repository === repo && mutable.value.replyWait?.commandId == id && repo.state.value.pending.none { it.id == id }) dismissReplyWait()
+        }
+    }
     fun editPersona(settings: PersonaSettings) {
         if (settings.entryId == mutable.value.persona?.entryId && !mutable.value.bot.busy)
             mutable.value = mutable.value.copy(personaDraft = settings)

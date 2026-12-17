@@ -405,7 +405,7 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         saved["selectedImage"]=uri.toString();consumePhoto()
     }
     fun cameraUnavailable() {clearCamera();message="无法打开相机，请从相册选择照片。"}
-    private fun clearCamera(){ saved.remove<String>("camera")?.let { MealPhotoVault.cameraFile(life,it).delete() };saved.remove<String>("selectedCamera") }
+    private fun clearCamera(){ saved.remove<String>("camera")?.let { name -> viewModelScope.launch(Dispatchers.IO) { MealPhotoVault.cameraFile(life,name).delete() } };saved.remove<String>("selectedCamera") }
     private fun consumePhoto() {
         val o=owner ?: return
         val cam=saved.get<String>("selectedCamera");val image=saved.get<String>("selectedImage")
@@ -422,7 +422,7 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
                 }
                 if(owner==o && commandId==id && receipt==null && mode in setOf(MealAction.Create,MealAction.Photo)){
                     clearImage();persistDraft(JSONObject(draft.toString()).put("localPhoto",local).put("assetLabel",if(cam!=null)"刚拍摄的餐照" else "相册中的餐照"))
-                }else photos.removeDraft(o,local)
+                }else withContext(Dispatchers.IO) { photos.removeDraft(o,local) }
             }catch(c:CancellationException){throw c}
             catch(e:Exception){message=(e as? IllegalArgumentException)?.message ?: (e as? IllegalStateException)?.message ?: "无法读取所选餐照，请重新选择。"}
             finally{
@@ -437,7 +437,12 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         next.remove("asset")
         next.remove("assetLabel")
         val local=next.mealText("localPhoto")
-        if(local!=null) owner?.let{ if(!photos.staged(it,commandId)) photos.removeDraft(it,local) }
+        if(local!=null) owner?.let { account ->
+            val id = commandId
+            viewModelScope.launch(Dispatchers.IO) {
+                if (!photos.staged(account,id)) photos.removeDraft(account,local)
+            }
+        }
         next.remove("localPhoto")
         persistDraft(next)
     }

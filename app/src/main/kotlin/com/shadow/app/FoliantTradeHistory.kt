@@ -497,7 +497,7 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
                             Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 if (side == "卖出") {
                                     val realized = row.folioNumber("profit_loss")
-                                    InvestmentFact(if (row.optBoolean("profit_loss_estimated")) "推算已实现盈亏（元）" else "已实现盈亏（元）", realized?.signedInvestmentAmount() ?: "暂无",
+                                    InvestmentFact(if (row.optBoolean("profit_loss_estimated")) "推算已实现盈亏（元）" else "已实现盈亏（元）", realized?.signedInvestmentAmount() ?: if (row.has("fees_known") && !row.optBoolean("fees_known")) "费税缺失，无法核验" else "暂无",
                                         investmentChangeColor(realized))
                                 }
                                 row.folioText("source")?.let { source ->

@@ -206,7 +206,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
         }
     }
     val initialChoice = rememberSaveable {
-        if (usesMealSource) suggestedMeal(java.time.LocalTime.now(runCatching { ZoneId.of(zone) }.getOrDefault(ZoneId.systemDefault())).hour) else "offline_purchase"
+        if (usesMealSource) suggestedMeal(java.time.LocalTime.now(runCatching { ZoneId.of(zone.trim()) }.getOrDefault(ZoneId.systemDefault())).hour) else "offline_purchase"
     }
     var choice by rememberSaveable { mutableStateOf(initialChoice) }
     var minutes by rememberSaveable { mutableStateOf("") }
@@ -219,9 +219,9 @@ class LifeDailyEntryActivity : ComponentActivity() {
     val receipt = draft.receipt
     val initialName = if (form == DailyEntry.Visit) visitPlaceTitle else ""
     val initialAmount = if (form == DailyEntry.RecipeMeal) "100" else ""
-    val dirty = receipt == null && (zone != (originZone ?: ZoneId.systemDefault().id) || date != initialDate ||
-        end != initialDate || name != initialName || note.isNotEmpty() || lines.isNotEmpty() || amount != initialAmount ||
-        includePayment || paymentDate != null || purchaseCurrency != "CNY" || choice != initialChoice || minutes.isNotEmpty() || url.isNotEmpty() || metric != initialMetric || unit.isNotEmpty() || distance.isNotEmpty())
+    val dirty = receipt == null && (zone.trim() != (originZone ?: ZoneId.systemDefault().id) || date != initialDate ||
+        end != initialDate || name != initialName || note.isNotEmpty() || lines.isNotEmpty() || includePayment ||
+        (form != DailyEntry.TemplateMeal && (amount != initialAmount || paymentDate != null || purchaseCurrency != "CNY")) || choice != initialChoice || minutes.isNotEmpty() || url.isNotEmpty() || metric != initialMetric || unit.isNotEmpty() || distance.isNotEmpty())
     androidx.compose.runtime.SideEffect { editing(dirty, busy) }
     var destination by remember(receipt) { mutableStateOf<DayRecordTarget?>(null) }
     LaunchedEffect(receipt, owner) {
@@ -283,7 +283,7 @@ class LifeDailyEntryActivity : ComponentActivity() {
                 TextButton(onClick = onBack) { Text("返回") }
             }
             else -> {
-                if (form != DailyEntry.Trip && runCatching { ZoneId.of(zone) }.isFailure) item {
+                if (form != DailyEntry.Trip && runCatching { ZoneId.of(zone.trim()) }.isFailure) item {
                     Text("原时区无效，保存前请核对日期。")
                     TextButton(onClick = { zone = ZoneId.systemDefault().id }) { Text("使用设备时区 ${ZoneId.systemDefault().id}") }
                 }
@@ -422,11 +422,11 @@ class LifeDailyEntryActivity : ComponentActivity() {
                 item {
                     Button(enabled = !busy && !choosingCurrency && !paymentBlocked, onClick = {
                         keyboard?.hide()
-                        if (runCatching { ZoneId.of(zone) }.isFailure) {
+                        if (runCatching { ZoneId.of(zone.trim()) }.isFailure) {
                             error = "时区无效，请选择有效时区。"
                             return@Button
                         }
-                        val input = DailyEntryInput(LocalDate.parse(date), zone, name, note, amount, lines, choice, minutes, distance, LocalDate.parse(end), metric, unit, url, recipeRevision, purchaseCurrency,
+                        val input = DailyEntryInput(LocalDate.parse(date), zone.trim(), name, note, amount, lines, choice, minutes, distance, LocalDate.parse(end), metric, unit, url, recipeRevision, purchaseCurrency,
                             templatePaymentDate = if (includePayment) LocalDate.parse(paymentDate ?: date) else null)
                         busy = true
                         scope.launch {

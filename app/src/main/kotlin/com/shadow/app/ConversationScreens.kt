@@ -304,6 +304,7 @@ import kotlinx.coroutines.launch
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         if (state.replyWait?.delayed == true) {
                             Text("暂未收到回复，可稍后查看。", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                            TextButton(onClick = vm::dismissReplyWait) { Text("关闭") }
                             TextButton(onClick = vm::refresh, enabled = !bot.busy) { Text("刷新") }
                         } else {
                             BusyMark(Mark.Assistant, 16.dp)

@@ -170,7 +170,12 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                 val visible = remember(history, from, end) { history.filter { it.day in from..end } }
                 LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    item(key = "latest") { visible.lastOrNull()?.let { SnapshotHeader(it) } }
+                    item(key = "latest") {
+                        if (days == -1 && from > latest) {
+                            DataCaption("今年暂无估值记录，最近一次估值为 $latest")
+                            SnapshotHeader(base.last())
+                        } else visible.lastOrNull()?.let { SnapshotHeader(it) }
+                    }
                     item(key = "range") {
                         var choosing by remember { mutableStateOf(false) }
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -186,7 +191,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                             }
                         }
                         TrendRangePicker(end, days, extra = mapOf(-1 to "今年以来", 0 to "全部"),
-                            extraStart = from, presetEnd = latest) { date, n ->
+                            extraStart = minOf(from, end), presetEnd = latest) { date, n ->
                             val code = when (n) {
                                 calendarDays(latest, 6) -> 180
                                 calendarDays(latest, 12) -> 365

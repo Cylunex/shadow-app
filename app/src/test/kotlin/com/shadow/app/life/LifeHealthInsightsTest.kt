@@ -12,6 +12,23 @@ import java.time.LocalDate
 @RunWith(RobolectricTestRunner::class) @Config(sdk=[34])
 class LifeHealthInsightsTest {
     private val day=LocalDate.parse("2026-11-30")
+    @Test fun denseTrendKeepsRecentDaysAndReportsBudgetExhaustion() = kotlinx.coroutines.runBlocking {
+        var calls = 0
+        val page = readTrendRange(day, 1096, listOf("weight")) { range ->
+            calls++
+            val end = range.substringAfter("to=").substringBefore("&")
+            val point = JSONObject().put("occurred_on", end)
+            val rows = JSONArray()
+            repeat(1000) { rows.put(point) }
+            listOf(JSONObject().put("metric_key", "weight").put("points", rows)
+                .put("coverage", JSONObject().put("truncated", true)))
+        }.getValue("weight")
+        assertTrue(calls in 1..48)
+        val rows = page.getJSONArray("points")
+        assertTrue(rows.length() in 1..24000)
+        assertEquals(day.toString(), rows.getJSONObject(rows.length()-1).getString("occurred_on"))
+        assertTrue(page.getJSONObject("coverage").getBoolean("truncated"))
+    }
     @Test fun rollingAndCustomWindowsIncludeBothDates() {
         val end = LocalDate.parse("2026-12-15")
         assertEquals(183, com.shadow.app.calendarDays(end, 6))

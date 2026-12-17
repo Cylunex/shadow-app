@@ -346,7 +346,8 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
     var days by rememberSaveable(code) { mutableIntStateOf(0) }
     val end = customEnd ?: latest
     val through = customEnd?.takeIf { values && first != null && result.optBoolean("navs_truncated") && it.minusDays(days - 1L) < first }
-    val history = datedHistory(result, through, "funds/$code/history", read, onDenied)
+    var retry by remember(code, through) { mutableIntStateOf(0) }
+    val history = key(retry) { datedHistory(result, through, "funds/$code/history", read, onDenied) }
     val rows = remember(source, end, days, values, history.page) {
         if (!values || days == 0 || end == null) source else {
             val range = end.minusDays(days - 1L)..end
@@ -380,7 +381,11 @@ internal fun JSONObject.disclosureText(field: String, suffix: String = "") =
         }
         if (values && rows.isNotEmpty()) item { Column(Modifier.padding(bottom = 8.dp)) { FundChart(rows) } }
         if (history.page == null) item {
-            if (history.error != null) DataCaption(history.error) else LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (history.error != null) {
+                DataCaption(history.error)
+                TextButton(onClick = { retry++ }) { Text("重试") }
+                TextButton(onClick = { customEnd = null; days = 30 }) { Text("返回最近 30 天") }
+            } else LinearProgressIndicator(Modifier.fillMaxWidth())
         } else if (rows.isEmpty()) item { ShadowEmptyState(Mark.Investment, if (values) (if (source.isEmpty()) "尚无已保存的披露。" else "所选区间暂无披露。") else "这只基金暂无流水。") }
         items(rows) { row ->
             if (values) {
