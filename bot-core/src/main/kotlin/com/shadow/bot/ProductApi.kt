@@ -326,7 +326,12 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
     }
     private fun parseMessage(it: JSONObject) = Message(it.getString("id"), it.getString("role"), it.string("text"), it.optLong("at"), it.string("personaName"), it.string("state"),
         (it.optJSONArray("attachments") ?: JSONArray()).objects().map(::parseAttachment), parseResourceRef(it.optJSONObject("resourceRef"), it.opt("lifeSourceScope")),
-        it.string("resourceTitle").take(160), it.string("artifactId").takeIf { id -> id.length in 1..256 })
+        it.string("resourceTitle").take(160), it.string("artifactId").takeIf { id -> id.length in 1..256 },
+        it.optJSONObject("tripConfirmation")?.takeIf { _ -> it.getString("role") == "assistant" }?.let { preview ->
+            val code = preview.string("code")
+            val until = preview.optLong("until")
+            if (code.matches(Regex("[a-f0-9]{12}")) && until > 0) TripConfirmation(code, until) else null
+        })
     override suspend fun history(entryId: String, before: String?, query: String): MessagePage {
         val row = request("history?entryId=${encode(entryId)}&query=${encode(query)}" + (before?.let { "&before=${encode(it)}" } ?: ""))
         return MessagePage(row.getString("generation"), row.getString("entryId"), row.getLong("epoch"), row.getString("query"),

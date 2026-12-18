@@ -37,6 +37,13 @@ class BotScreenTest {
         it.config.getOrNull(SemanticsActions.CustomActions).orEmpty().any { action -> action.label == label }
     }
 
+    @Test fun progressUndoKeepsTypedTextAndRejectsEditedOrAmbiguousSpans() {
+        val hint = "进展如何？"
+        assertEquals("先问一下，谢谢", removeSuggestion("先问一下，" + hint + "谢谢", hint))
+        assertNull(removeSuggestion("进展怎么样？", hint))
+        assertNull(removeSuggestion(hint + hint, hint))
+    }
+
     @Test fun progressSuggestionOnlyFillsAnEditableDraft() {
         val drafts = mutableListOf<String>()
         compose.setContent { BotTheme { ProgressSuggestion(2, true) { drafts.add(it) } } }

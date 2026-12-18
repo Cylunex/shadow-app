@@ -217,6 +217,14 @@ import kotlinx.coroutines.launch
     }
 }
 
+// Once edited or duplicated the inserted span belongs to the user.
+internal fun removeSuggestion(text: String, hint: String): String? {
+    if (hint.isEmpty()) return null
+    val start = text.indexOf(hint)
+    if (start < 0 || text.indexOf(hint, start + 1) >= 0) return null
+    return text.removeRange(start, start + hint.length)
+}
+
 @Composable internal fun Chat(state: ScreenState, vm: BotViewModel, scroll: LazyListState) {
     val bot = state.bot
     val role = bot.roles.find { it.id == bot.selected }
@@ -235,6 +243,7 @@ import kotlinx.coroutines.launch
     }
     val lifecycle by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val latest = messages.firstOrNull()
+    var inserted by remember(bot.selected, latest?.id) { mutableStateOf<String?>(null) }
     val visible by remember(scroll, latest?.id, latest?.role) {
         derivedStateOf {
             latest != null && !scroll.isScrollInProgress && scroll.layoutInfo.visibleItemsInfo.any {
@@ -289,7 +298,13 @@ import kotlinx.coroutines.launch
             Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MarkIcon(Mark.List, Modifier.size(20.dp), LocalContentColor.current)
-                Text("有 $ongoing 件事在继续", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                val needsInput = activeWorks.count { it.inputQuestion.isNotBlank() }
+                val running = activeWorks.count { it.state == "running" || it.state == "queued" }
+                Text(listOfNotNull(
+                    if (running > 0) "${running} 项执行或排队" else null,
+                    if (needsInput > 0) "${needsInput} 项等你回答" else null,
+                    if (ongoing > running + needsInput) "${ongoing - running - needsInput} 项等待跟进" else null
+                ).joinToString(" · "), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                 Text("查看", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp))
             }
@@ -356,6 +371,22 @@ import kotlinx.coroutines.launch
                         }
                         MessageBubble(message.text, message.role == "user", caption, message.attachments, vm, message.id, state.deviceManaged && "companionVoice" in state.bot.capabilities,
                             message.resourceRef, message.resourceTitle, canQuote = !state.directGateway || "chat" in bot.capabilities)
+                        message.tripConfirmation?.let { preview ->
+                            val active by produceState(false, preview) {
+                                val remaining = preview.until - System.currentTimeMillis()
+                                value = remaining > 0
+                                if (value) { kotlinx.coroutines.delay(remaining); value = false }
+                            }
+                            if (active && message.role == "assistant" && !bot.offline && !bot.needsLogin &&
+                                (!state.directGateway || "chat" in bot.capabilities)) {
+                                Button(onClick = {
+                                    if (preview.until > System.currentTimeMillis()) vm.send("确认发送 " + preview.code)
+                                }, enabled = !state.connecting && !bot.busy && pending.isEmpty() && text.isEmpty() &&
+                                    state.attachmentDrafts[bot.selected].isNullOrEmpty() && state.resourceDrafts[bot.selected] == null) {
+                                    Text("确认发送这封邮件")
+                                }
+                            }
+                        }
                         if (message.role == "assistant" && message.artifactId != null && "artifactText" in bot.capabilities &&
                             "workDetails" in bot.capabilities && !bot.offline && !bot.needsLogin) {
                             TextButton(onClick = { vm.openMessageArtifact(message) }, enabled = !bot.busy && !state.connecting) { Text("查看回复成果") }
@@ -389,12 +420,20 @@ import kotlinx.coroutines.launch
         if (showProgress && followingLatest && text.isEmpty() && attachments.isEmpty() && resource == null &&
             !bot.offline && !bot.needsLogin && !bot.busy && !state.connecting && bot.syncIssue == null &&
             !awaiting && bot.liveReply == null && pending.isEmpty() && (!state.directGateway || "chat" in bot.capabilities)) {
-            ProgressSuggestion(ongoing, activeWorks.any { it.inputQuestion.isNotBlank() }, vm::draft)
+            ProgressSuggestion(ongoing, activeWorks.any { it.inputQuestion.isNotBlank() }) { inserted = it; vm.draft(it) }
+        }
+        inserted?.let { hint ->
+            removeSuggestion(text, hint)?.let { remaining ->
+                TextButton(onClick = { inserted = null; vm.draft(remaining) }) { Text("撤回建议") }
+            }
         }
         if (state.directGateway && "chat" !in bot.capabilities) Text("当前网关未开放消息发送。", Modifier.padding(16.dp))
         else Composer(text, attachments, "attachments" in bot.capabilities, !state.connecting && !bot.busy && !bot.needsLogin && bot.selected != null,
             canPickResource = "nativeResources" in bot.capabilities, hasResource = resource != null, onPickResource = { vm.navigate(Destination.ResourcePicker) },
-            onChange = vm::draft, onSend = { followingLatest = true; vm.send(text) }, onFiles = { vm.addAttachments(it) }, onDictate = vm::dictate, onVoiceStart = vm::beginDictation, onVoiceError = vm::shareError)
+            onChange = { value ->
+                if (inserted?.let { removeSuggestion(value, it) == null } == true) inserted = null
+                vm.draft(value)
+            }, onSend = { inserted = null; followingLatest = true; vm.send(text) }, onFiles = { vm.addAttachments(it) }, onDictate = vm::dictate, onVoiceStart = vm::beginDictation, onVoiceError = vm::shareError)
     }
 }
 

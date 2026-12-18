@@ -13,8 +13,9 @@ data class Attachment(val id: String, val name: String, val mediaType: String, v
         require(Regex("assetv_[a-zA-Z0-9_-]+").matches(assetVersionId))
     }
 }
+data class TripConfirmation(val code: String, val until: Long)
 data class Message(val id: String, val role: String, val text: String, val at: Long, val personaName: String = "", val state: String = "", val attachments: List<Attachment> = emptyList(),
-    val resourceRef: ResourceRef? = null, val resourceTitle: String = "", val artifactId: String? = null)
+    val resourceRef: ResourceRef? = null, val resourceTitle: String = "", val artifactId: String? = null, val tripConfirmation: TripConfirmation? = null)
 
 data class ResourceDraft(val ref: ResourceRef, val title: String = "") {
     init { require(title.length <= 160) }

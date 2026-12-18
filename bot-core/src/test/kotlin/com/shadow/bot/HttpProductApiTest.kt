@@ -57,7 +57,7 @@ class HttpProductApiTest {
             val api = HttpProductApi.fixture(server.url("/"))
             server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{
                 "generation":"host","cursor":8,"conversation":{"id":"c"},"entryWorks":[],
-                "messages":[{"id":"m","role":"assistant","text":"结果","artifactId":"artifact-test"}],
+                "messages":[{"id":"m","role":"assistant","text":"结果","artifactId":"artifact-test","tripConfirmation":{"code":"abcd1234ef56","until":2000000000000}}],
                 "browserSessions":[{"id":"visible","entryId":"losna","state":"handoff"},
                     {"id":"visible","entryId":"losna","state":"handoff"},
                     {"id":"busy","entryId":"losna","state":"running"},
@@ -66,6 +66,7 @@ class HttpProductApiTest {
             val snapshot = api.snapshot("losna")
             assertEquals(1, snapshot.browserHandoffCount)
             assertEquals("artifact-test", snapshot.messages.single().artifactId)
+            assertEquals(TripConfirmation("abcd1234ef56", 2000000000000), snapshot.messages.single().tripConfirmation)
         }
     }
 
