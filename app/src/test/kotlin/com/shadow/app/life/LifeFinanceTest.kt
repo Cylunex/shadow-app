@@ -17,6 +17,20 @@ class LifeFinanceTest{
     private val period=YearMonth.from(day)
     private val zone=ZoneId.of("Asia/Tokyo")
     private fun draft(mode:FinanceEdit,base:JSONObject?=null,use:JSONObject?=null)=financeDraft(mode,period,day,zone,base,use)
+    @Test fun householdCardsAndCustomPlansUseTheAuthoritativeDatesAndRules() {
+        val card=JSONObject().put("time_zone","Pacific/Kiritimati").put("expires_on","2026-12-01").put("balance_status","active")
+        assertEquals("今天到期",expiryLabel(card,"2026-11-30T11:00:00Z"))
+        assertEquals("2026-12-01 到期",expiryLabel(card.put("balance_status","closed"),"2026-11-30T11:00:00Z"))
+        val rule="FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=-1"
+        val plan=JSONObject().put("cadence","monthly").put("recurrence_rule",rule).put("title","季付").put("currency","CNY")
+            .put("amount","9.990000").put("next_due_on",day.toString()).put("state","paused").put("revision",2).put("id","plan_test")
+        assertEquals("每 3 个月",recurringCadence(plan))
+        val input=financeCommand(FinanceEdit.Recurring,draft(FinanceEdit.Recurring,plan)).input
+        assertEquals(rule,input.getString("recurrence_rule"))
+        assertEquals("9.99",input.getString("amount"))
+        assertThrows(IllegalArgumentException::class.java){financeCommand(FinanceEdit.Recurring,draft(FinanceEdit.Recurring,plan.put("currency","USD")))}
+    }
+
     @Test fun foreignSettlementAndSharesTrackTheOwnersOriginalFactsAndMonetaryRankHasOneCurrency() {
         val source=JSONObject().put("id","money_foreign_currency").put("revision",4).put("currency","HKD").put("occurred_on",day.toString())
         val share=JSONObject().put("id","allocation_source1").put("participant_label","同伴").put("revision",3).put("state","unsettled")

@@ -43,7 +43,7 @@ internal fun financeDraft(mode:FinanceEdit,period:YearMonth,date:LocalDate,zone:
         }
         FinanceEdit.Recurring -> {
             d.put("cadence","monthly").put("state","active").put("next_due_on",date.toString())
-            take(record,"title","category","amount","cadence","time_zone","next_due_on","anchor_on","local_time","interval_days","missing_date_policy","recurrence_rule","state","ended_on")
+            take(record,"title","category","amount","currency","cadence","time_zone","next_due_on","anchor_on","local_time","interval_days","missing_date_policy","recurrence_rule","state","ended_on")
         }
         FinanceEdit.Occurrence -> take(record,"effective_due_on","state","snoozed_until","linked_record_id","feedback")
         FinanceEdit.Wish -> {
@@ -124,6 +124,7 @@ internal fun financeCommand(mode:FinanceEdit,d:JSONObject):JournalCommand {
             if(d.has("id"))keep("expected_revision") else input.put("if_absent",true)
         }
         FinanceEdit.Recurring->{
+            require(d.reviewText("currency") in listOf(null,"CNY")){"当前只能编辑人民币周期计划。"}
             original("plan_id");text("title","事项名称");text("category","分类",80,false)
             if(quantity("amount","预计金额",false,cny=true)!=null)input.put("currency","CNY")
             date("next_due_on","下次日期");keep("time_zone","cadence","anchor_on","missing_date_policy","recurrence_rule","state")

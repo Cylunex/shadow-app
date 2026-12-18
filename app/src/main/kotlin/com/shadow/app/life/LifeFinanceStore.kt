@@ -12,7 +12,7 @@ internal data class FinancePage(val rows:List<JSONObject> = emptyList(),val body
 internal class FinanceStore(private val app:ShadowApp,private val owner:ProductSession){
     private suspend fun get(path:String)=readLifeApi(app,owner,path){it.readLifeJson()}
     suspend fun read(section:LifeFinanceSection,period:YearMonth,zone:ZoneId,id:String?,query:String="",cursor:String?=null,before:String?=null,
-                     parent:String?=null,category:String?=null,stats:FinanceStatsOptions=FinanceStatsOptions(), comparableOnly:Boolean=false, exactProduct:Boolean=false):FinancePage {
+                     parent:String?=null,category:String?=null,stats:FinanceStatsOptions=FinanceStatsOptions(), comparableOnly:Boolean=false, exactProduct:Boolean=false, cardView:CardView=CardView.All):FinancePage {
         id?.let(::reviewId)
         val limit=50
         if(section==LifeFinanceSection.Foreign){
@@ -27,7 +27,7 @@ internal class FinanceStore(private val app:ShadowApp,private val owner:ProductS
         }
         if(section==LifeFinanceSection.Cards) {
             val path=if(id!=null) "/api/money/service-cards?id=$id"+(cursor?.let{"&uses_before_id=${reviewId(it)}"}.orEmpty())
-                else "/api/money/service-cards?limit=$limit&query=${Uri.encode(query)}"+(cursor?.let{"&after_id=${reviewId(it)}"}.orEmpty())
+                else "/api/money/service-cards?limit=$limit&query=${Uri.encode(query)}"+cardView.parameter+(cursor?.let{"&after_id=${reviewId(it)}"}.orEmpty())
             val data=get(path);val rows=data.reviewRows("items")
             if(id!=null)check(rows.singleOrNull()?.getString("id")==id){"当前账号已无法读取这张次卡。"}
             return FinancePage(rows,data,if(id==null)data.reviewText("next_after_id") else rows.single().reviewText("next_uses_before_id"))

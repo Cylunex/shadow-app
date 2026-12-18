@@ -1336,6 +1336,18 @@ data class ServiceCardsResultDto(
 )
 
 @Serializable
+data class MoneyPlanningResultDtoRecurringSummaryEntry(
+  @SerialName("currency") val currency: String,
+  @SerialName("active_count") val activeCount: Long,
+  @SerialName("monthly_count") val monthlyCount: Long,
+  @SerialName("yearly_count") val yearlyCount: Long,
+  @SerialName("unknown_amount_count") val unknownAmountCount: Long,
+  @SerialName("other_cadence_count") val otherCadenceCount: Long,
+  @SerialName("monthly_equivalent") val monthlyEquivalent: String?,
+  @SerialName("yearly_equivalent") val yearlyEquivalent: String?
+)
+
+@Serializable
 data class MoneyPlanningResultDtoWindow(
   @SerialName("start_on") val startOn: String,
   @SerialName("end_on_exclusive") val endOnExclusive: String
@@ -1547,6 +1559,7 @@ data class MoneyPlanningResultDtoTruncated(
 
 @Serializable
 data class MoneyPlanningResultDto(
+  @SerialName("recurring_summary") val recurringSummary: List<MoneyPlanningResultDtoRecurringSummaryEntry>? = null,
   @SerialName("period") val period: String,
   @SerialName("window") val window: MoneyPlanningResultDtoWindow,
   @SerialName("budgets") val budgets: List<MoneyPlanningResultDtoBudgetsEntry>,

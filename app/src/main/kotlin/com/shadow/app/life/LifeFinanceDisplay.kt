@@ -340,7 +340,67 @@ private fun ledgerNetLabel(amount: BigDecimal) = if (amount.signum() < 0) "净�
     }
 }
 
-@Composable internal fun FinanceRecordValue(section: LifeFinanceSection, row: JSONObject, open: (() -> Unit)? = null) {
+internal enum class CardView(val label: String, val parameter: String) {
+    All("全部", ""), Active("可使用", "&view=active"), Expiring("30 天内到期", "&view=expiring"), Inactive("已用完、过期或关闭", "&view=inactive")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable internal fun CardViewFilters(selected: CardView, change: (CardView) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CardView.entries.forEach { view ->
+            ShadowFilterChip(view == selected, { change(view) }, { Text(view.label) })
+        }
+    }
+}
+
+internal fun expiryLabel(row: JSONObject, asOf: String?): String? {
+    val expiry = row.reviewText("expires_on") ?: return null
+    val date = "$expiry 到期"
+    if (row.reviewText("balance_status") != "active" || asOf == null) return date
+    val days = runCatching {
+        val today = java.time.Instant.parse(asOf).atZone(java.time.ZoneId.of(row.getString("time_zone"))).toLocalDate()
+        java.time.temporal.ChronoUnit.DAYS.between(today, java.time.LocalDate.parse(expiry))
+    }.getOrNull() ?: return date
+    return when (days) {
+        0L -> "今天到期"
+        in 1L..30L -> "$date · 剩 $days 天"
+        else -> date
+    }
+}
+
+internal fun recurringCadence(row: JSONObject): String {
+    val cadence = row.reviewText("cadence")
+    val every = row.reviewText("recurrence_rule")?.substringAfter(";INTERVAL=", "")?.substringBefore(';')?.toIntOrNull()
+    if (cadence == "interval") return row.reviewText("interval_days")?.let { "每 $it 天" } ?: "按间隔"
+    if (every == null || every == 1) return financeLabel(cadence)
+    val unit = when (cadence) {
+        "monthly" -> "个月"
+        "yearly" -> "年"
+        "weekly" -> "周"
+        else -> "天"
+    }
+    return "每 $every $unit"
+}
+
+@Composable internal fun RecurringSummary(rows: List<JSONObject>) {
+    if (rows.isEmpty()) return
+    Text("当前全部启用计划 · 固定支出估算", style = MaterialTheme.typography.titleMedium)
+    rows.forEach { row ->
+        val code = row.getString("currency")
+        val month = row.reviewText("monthly_equivalent")
+        val year = row.reviewText("yearly_equivalent")
+        ShadowCard(padding = 14.dp) {
+            Text("$code · 启用 ${row.getInt("active_count")} 项")
+            Text(if (month != null && year != null)
+                "月均约 ${ledgerAmount(month, code, false)} · 年计约 ${ledgerAmount(year, code, false)}"
+                else "暂无可折算的固定金额")
+            DataCaption("月付 ${row.getInt("monthly_count")} · 年付 ${row.getInt("yearly_count")} · 其他频率 ${row.getInt("other_cadence_count")} · 金额未知 ${row.getInt("unknown_amount_count")}")
+        }
+    }
+    DataCaption("仅折算已知金额的月付和年付计划。下方按所选月份显示明细。")
+}
+
+@Composable internal fun FinanceRecordValue(section: LifeFinanceSection, row: JSONObject, open: (() -> Unit)? = null, asOf: String? = null) {
     val (title, caption) = financeCaption(section, row)
     when (section) {
         LifeFinanceSection.Budgets -> {
@@ -377,7 +437,7 @@ private fun ledgerNetLabel(amount: BigDecimal) = if (amount.signum() < 0) "净�
         }
         LifeFinanceSection.Cards -> ValueEntry(title, "剩余 ${row.getInt("remaining_units")} ${row.getString("unit_label")}",
             listOfNotNull("共 ${row.getInt("total_units")} ${row.getString("unit_label")}", financeLabel(row.reviewText("balance_status")),
-                row.reviewText("expires_on")?.let { "$it 到期" }).filter(String::isNotBlank).joinToString(" · "),
+                expiryLabel(row, asOf)).filter(String::isNotBlank).joinToString(" · "),
             valueFraction(row.decimal("remaining_units"),row.decimal("total_units")), open = open)
         LifeFinanceSection.Consumables -> ValueEntry(title, row.reviewText("remaining_quantity")?.let {
             "记录余量 ${it.decimalText()} " + (row.reviewText("quantity_label") ?: row.reviewText("quantity_unit").orEmpty())
@@ -391,8 +451,7 @@ private fun ledgerNetLabel(amount: BigDecimal) = if (amount.signum() < 0) "净�
         LifeFinanceSection.Recurring -> ValueEntry(title, row.reviewText("amount")?.let {
             val code = row.reviewText("currency")
             listOfNotNull(ledgerAmount(it, code.orEmpty(), symbol = false), code).joinToString(" ")
-        } ?: "金额未记录", listOfNotNull(financeLabel(row.reviewText("cadence")),
-            row.reviewText("interval_days")?.let { "每 $it 天" }, row.reviewText("next_due_on")?.let { "下次 $it" }, financeLabel(row.reviewText("state")))
+        } ?: "金额未记录", listOfNotNull(recurringCadence(row), row.reviewText("next_due_on")?.let { "下次 $it" }, financeLabel(row.reviewText("state")))
             .filter(String::isNotBlank).joinToString(" · "), open = open)
         LifeFinanceSection.Wishes -> ValueEntry(title, row.reviewText("expected_amount")?.let {
             val code = row.reviewText("currency")
@@ -418,7 +477,7 @@ private fun ledgerNetLabel(amount: BigDecimal) = if (amount.signum() < 0) "净�
     }
     val rowsToShow = if (section == LifeFinanceSection.Budgets && overOnly) budgetsOver else page.rows
     val grouped = rowsToShow.groupBy { row -> when (section) {
-        LifeFinanceSection.Recurring -> financeLabel(row.reviewText("cadence"))
+        LifeFinanceSection.Recurring -> recurringCadence(row)
         LifeFinanceSection.Occurrences -> row.getString("effective_due_on")
         LifeFinanceSection.Wishes -> financeLabel(row.reviewText("state"))
         LifeFinanceSection.Prices -> priceGroupLabel(row)
@@ -441,7 +500,7 @@ private fun ledgerNetLabel(amount: BigDecimal) = if (amount.signum() < 0) "净�
                 val (title, info) = financeCaption(section,row)
                 val plan = page.body.reviewRows("recurring_plans").find { it.getString("id") == row.getString("plan_id") }
                 ReviewRow(plan?.reviewText("title") ?: title, info, openRow)
-            } else FinanceRecordValue(section,row,openRow)
+            } else FinanceRecordValue(section,row,openRow,page.body.reviewText("as_of"))
         }
     }
 }

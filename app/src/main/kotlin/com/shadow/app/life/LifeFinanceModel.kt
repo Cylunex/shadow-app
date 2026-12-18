@@ -56,6 +56,16 @@ internal class FinanceModel(application:Application,private val saved:SavedState
         saved["ledgerDaily"] = value
     }
 
+    var cardView by mutableStateOf(CardView.valueOf(saved.get<String>("cardView") ?: CardView.All.name))
+        private set
+    fun filterCards(view: CardView) {
+        if (cardView == view) return
+        cardView = view
+        saved["cardView"] = view.name
+        page = null
+        more(null)
+    }
+
     var comparableOnly by mutableStateOf(saved.get<Boolean>("comparableOnly") ?: false)
         private set
     fun showComparable(only: Boolean) {
@@ -88,7 +98,7 @@ internal class FinanceModel(application:Application,private val saved:SavedState
             owner=session
             if(edit!=null && observation?.isActive != true)observe(session)
             else if(edit!=null)busy=false else{
-                val data=FinanceStore(app,session).read(section,period,zone,id,query,saved.get<String>("cursor"),saved.get<String>("before"),saved.get<String>("parent"),category,stats,comparableOnly,exactProduct)
+                val data=FinanceStore(app,session).read(section,period,zone,id,query,saved.get<String>("cursor"),saved.get<String>("before"),saved.get<String>("parent"),category,stats,comparableOnly,exactProduct,cardView)
                 page=data
                 if(id!=null)data.period?.let{period=it;saved["date"]=it.atDay(1).toString()}
                 busy=false

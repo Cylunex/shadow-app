@@ -145,7 +145,7 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
         LifeFinanceSection.Budgets -> r.getString("currency").let { code ->
             "已用 ${ledgerAmount(r.getString("spent"),code)} / ${ledgerAmount(r.getString("amount"),code)}"
         }
-        LifeFinanceSection.Recurring->listOfNotNull(financeLabel(r.reviewText("cadence")),"下次 ${r.getString("next_due_on")}",moneyLine(r,"amount"),financeLabel(r.reviewText("state"))).joinToString(" · ")
+        LifeFinanceSection.Recurring->listOfNotNull(recurringCadence(r),"下次 ${r.getString("next_due_on")}",moneyLine(r,"amount"),financeLabel(r.reviewText("state"))).joinToString(" · ")
         LifeFinanceSection.Occurrences->"${financeLabel(r.reviewText("state"))} · 原定 ${r.getString("original_due_on")}"
         LifeFinanceSection.Wishes->listOfNotNull(financeLabel(r.reviewText("state")),moneyLine(r,"expected_amount"),r.reviewText("intended_on")).joinToString(" · ")
         LifeFinanceSection.Cards->"剩余 ${r.getInt("remaining_units")} / ${r.getInt("total_units")} ${r.getString("unit_label")} · ${financeLabel(r.reviewText("balance_status"))}"
@@ -221,7 +221,9 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
             }
             DataCaption("按支出原额计算已用预算，退款不冲减。")
         } else if (p.rows.isNotEmpty()) add?.invoke()
+        if (s == LifeFinanceSection.Cards) CardViewFilters(model.cardView, model::filterCards)
         if (s == LifeFinanceSection.Recurring) {
+            RecurringSummary(p.body.reviewRows("recurring_summary"))
             val month = model.period
             RecurringSuggestions(month, { model.recurringSuggestions(month) }, source) {
                 model.start(FinanceEdit.Recurring, suggestion = it)
@@ -242,13 +244,13 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
         if(p.truncated)Text("本月列表达到服务数量上限。")
     }else{
         val row=p.rows.single()
-        FinanceRecordValue(s,row)
+        FinanceRecordValue(s,row,asOf=p.body.reviewText("as_of"))
         FinanceDetail(model,row,open,source)
         if (s == LifeFinanceSection.Prices) Button(onClick = { compare(row.getString("product")) }) { Text("比较同款") }
         if (s == LifeFinanceSection.Budgets) Button(onClick = {
             ledger(LedgerFilter(model.period, row.getString("currency"), row.reviewText("category"), expensesOnly = true))
         }) { Text("查看预算支出") }
-        if(mode!=null && (mode != FinanceEdit.Budget || writableBudget(row))) OutlinedButton(onClick={model.start(mode,row)}){Text(if(mode==FinanceEdit.Occurrence)"更新期次状态" else if(mode==FinanceEdit.Spec)"填写包装与计价规格" else "编辑资料")}
+        if(mode!=null && (mode != FinanceEdit.Budget || writableBudget(row)) && (mode != FinanceEdit.Recurring || row.reviewText("currency")=="CNY")) OutlinedButton(onClick={model.start(mode,row)}){Text(if(mode==FinanceEdit.Occurrence)"更新期次状态" else if(mode==FinanceEdit.Spec)"填写包装与计价规格" else "编辑资料")}
     }
     p.next?.let{OutlinedButton(onClick={model.more(it,p.nextDay)}){Text("下一页")}}
     if(model.previous)TextButton(onClick={model.more(null)}){Text("回到第一页")}

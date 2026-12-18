@@ -35,6 +35,24 @@ class LifeFinanceCategoriesTest {
         ]
     }""")
 
+    @Test fun currentEstimatesAndExpiryFiltersFitTheNarrowFinanceScreen() {
+        val row = JSONObject("""{"currency":"CNY","active_count":3,"monthly_count":1,"yearly_count":1,
+            "unknown_amount_count":1,"other_cadence_count":0,"monthly_equivalent":"19.990000","yearly_equivalent":"239.880000"}""")
+        var selected = CardView.All
+        ui.setContent {
+            BotTheme {
+                androidx.compose.foundation.layout.Column {
+                    RecurringSummary(listOf(row))
+                    CardViewFilters(CardView.All) { selected = it }
+                }
+            }
+        }
+        ui.onNodeWithText("月均约 19.99 · 年计约 239.88").assertIsDisplayed()
+        ui.onNodeWithText("金额未知 1", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("30 天内到期").assertIsDisplayed().performClick()
+        ui.runOnIdle { assertEquals("&view=expiring", selected.parameter) }
+    }
+
     @Test fun sharesUseGrossAndOnlyTheSelectedCurrency() {
         val body = summary()
         val total = body.reviewRows("totals").single()
