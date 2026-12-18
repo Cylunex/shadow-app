@@ -215,7 +215,14 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
                 Commitment(item.getString("id"), item.getString("entryId"), item.getString("goal"), item.getString("state"), item.getString("kind"),
                     item.getString("completion"), item.getLong("version"), item.string("result"), item.optBoolean("resultTruncated"),
                     item.string("waitKind"), item.string("waitReason"), if (item.has("nextCheckAt") && !item.isNull("nextCheckAt")) item.getLong("nextCheckAt") else null,
-                    item.string("workId").takeIf(String::isNotEmpty), (0 until actions.length()).map(actions::getString).toSet(), item.string("match"))
+                    item.string("workId").takeIf(String::isNotEmpty), (0 until actions.length()).map(actions::getString).toSet(), item.string("match"),
+                    checks = item.optJSONArray("checks")?.let { rows ->
+                        (maxOf(0, rows.length() - 20) until rows.length()).mapNotNull { index ->
+                            val check = rows.optJSONObject(index) ?: return@mapNotNull null
+                            val at = check.optLong("at")
+                            if (at > 0) WatchCheck(at, check.string("status"), check.string("failure")) else null
+                        }
+                    }.orEmpty(), lastSuccessAt = item.optLong("lastSuccessAt").takeIf { it > 0 })
             }, row.getBoolean("hasMore"), row.optBoolean("unchanged"), row.string("query"), row.string("status"), row.string("next").takeIf(String::isNotEmpty), row.optInt("total", row.getJSONArray("items").length()))
     }
     override suspend fun agenda(entryId: String): AgendaPage {

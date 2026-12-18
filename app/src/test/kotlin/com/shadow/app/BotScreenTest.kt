@@ -37,6 +37,15 @@ class BotScreenTest {
         it.config.getOrNull(SemanticsActions.CustomActions).orEmpty().any { action -> action.label == label }
     }
 
+    @Test fun progressSuggestionOnlyFillsAnEditableDraft() {
+        val drafts = mutableListOf<String>()
+        compose.setContent { BotTheme { ProgressSuggestion(2, true) { drafts.add(it) } } }
+        compose.onNodeWithText("现在有哪些事情需要我补充信息？").performClick()
+        compose.runOnIdle { assertEquals(listOf("现在有哪些事情需要我补充信息？"), drafts) }
+        assertEquals("检查超时", WatchCheck(now, "unavailable", "timeout").label())
+        assertEquals("没有变化", WatchCheck(now, "unchanged").label())
+    }
+
     @Test fun disabledPullToRefreshIgnoresGesturesAndOmitsItsAccessibilityAction() {
         val enabled = mutableStateOf(false)
         var requests = 0

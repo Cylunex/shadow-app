@@ -107,6 +107,26 @@ class HttpProductApiTest {
         assertThrows(IllegalArgumentException::class.java) { source(0).inspect() }
     }
 
+    @Test fun conditionalBrowseKeepsLatestWatchChecksSeparateFromTheControlVersion() = runBlocking {
+        MockWebServer().use { server ->
+            val api = HttpProductApi.fixture(server.url("/proxy/"))
+            val checks = (1..22).joinToString(",") { """{"at":$it,"status":"unavailable","failure":"timeout"}""" }
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""
+                {"entryId":"losna","generation":"host","epoch":2,"revision":"new","hasMore":false,
+                 "items":[{"id":"watch","entryId":"losna","goal":"看展","state":"waiting","kind":"page_watch",
+                 "completion":"deliverable","version":7,"allowedActions":[],"lastSuccessAt":1,"checks":[$checks]}]}
+            """.trimIndent()))
+            val page = api.commitmentPage("losna", "", "ongoing", null, "previous", 50)
+            val item = page.items.single()
+            assertEquals("new", page.revision)
+            assertEquals(7L, item.version)
+            assertEquals(1L, item.lastSuccessAt)
+            assertEquals(20, item.checks.size)
+            assertEquals(3L, item.checks.first().at)
+            assertEquals(WatchCheck(22L, "unavailable", "timeout"), item.checks.last())
+        }
+    }
+
     @Test fun commitmentsUseScopedConditionalReadAndOriginalCommandTarget() = runBlocking {
         MockWebServer().use { server ->
             val api = HttpProductApi.fixture(server.url("/proxy/"))

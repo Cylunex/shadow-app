@@ -107,6 +107,13 @@ import java.time.ZoneId
                                 "reconcile" -> DataCaption("等待结果核对")
                             }
                             if (item.waitReason.isNotBlank()) EvidenceExcerpt("等待原因", item.waitReason)
+                            item.checks.lastOrNull()?.let { check ->
+                                Text("最近检查 · " + time(check.at) + " · " + check.label(),
+                                    color = if (check.status == "unavailable") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall)
+                                if (check.status == "unavailable") Text(item.lastSuccessAt?.let { "上次成功 · " + time(it) } ?: "尚无成功记录",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
                             item.nextCheckAt?.takeIf { it > 0 }?.let {
                                 val checkTime = if (scheduledDay == null) time(it) else Instant.ofEpochMilli(it).atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm"))
                                 Text((if (item.state in setOf("completed", "cancelled")) "已记录检查时间" else "下次检查") + " · " + checkTime,
@@ -149,6 +156,15 @@ import java.time.ZoneId
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("事项操作", style = MaterialTheme.typography.titleLarge)
             Text(when { item.kind == "page_watch" -> "按约定跟踪页面；到期后需在聊天中重新委托。"; item.completion == "user_judgment" -> "是否完成由你判断。"; item.completion == "ongoing" -> "持续跟进，一次工作结束不代表目标完成。"; else -> "完成状态以实际工作交付为准。" }, style = MaterialTheme.typography.bodySmall)
+            if (item.checks.isNotEmpty()) {
+                var expanded by remember(item.id) { mutableStateOf(false) }
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) "收起检查记录" else "查看最近 ${item.checks.size} 次检查")
+                }
+                if (expanded) item.checks.asReversed().forEach { check ->
+                    Text(time(check.at) + " · " + check.label(), style = MaterialTheme.typography.bodySmall)
+                }
+            }
             val text = state.commitmentDrafts[item.id] ?: item.goal
             if (item.allowedActions.any(::commitmentNeedsText)) {
                 ShadowTextField(value = text, onValueChange = { vm.commitmentDraft(item.id, it) }, label = { Text("当前完整目标与要求") },
@@ -201,4 +217,21 @@ import java.time.ZoneId
             Text("已载入 $count 项", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+internal fun WatchCheck.label() = when (status) {
+    "unavailable" -> when (failure) {
+        "timeout" -> "检查超时"
+        "response" -> "页面响应异常"
+        "verification" -> "依据无法核实"
+        else -> "暂时无法访问来源"
+    }
+    "unchanged" -> "没有变化"
+    "baseline" -> "已建立跟踪"
+    "unconfirmed" -> "尚未确认"
+    "matched" -> "已找到目标"
+    "announced" -> "已公布"
+    "cancelled" -> "行程取消"
+    "changed" -> "行程变更"
+    else -> "已检查"
 }

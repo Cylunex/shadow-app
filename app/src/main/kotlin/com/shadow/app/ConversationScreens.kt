@@ -273,13 +273,17 @@ import kotlinx.coroutines.launch
                     else "本对话有 ${pending.size} 条操作待确认 · 查看")
             }
         }
-        val ongoing = remember(bot.works) { bot.works.count { it.isOngoing() } }
+        val activeWorks = remember(bot.works, bot.selected) {
+            bot.works.filter { it.entryId == bot.selected && it.isOngoing() }
+        }
+        val ongoing = activeWorks.size
+        val showProgress = ongoing > 0 && (!state.directGateway || "work" in bot.capabilities)
         if (bot.browserHandoffCount > 0 && !bot.offline && bot.syncIssue == null && !bot.needsLogin && "browserHandoff" in bot.capabilities) {
             TextButton(onClick = { vm.navigate(Destination.Browser) }, modifier = Modifier.padding(horizontal = 16.dp)) {
                 Text("${bot.browserHandoffCount} 个浏览器页面待接手")
             }
         }
-        if (ongoing > 0 && (!state.directGateway || "work" in bot.capabilities)) Surface(onClick = { vm.navigate(Destination.Progress) },
+        if (showProgress) Surface(onClick = { vm.navigate(Destination.Progress) },
             color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
             Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
@@ -382,11 +386,27 @@ import kotlinx.coroutines.launch
             IconButton(onClick = vm::removeResourceDraft) { Icon(Icons.Outlined.Close, "移除项目卡片") }
         }
         if (attachments.isNotEmpty()) AttachmentDrafts(attachments, vm)
+        if (showProgress && followingLatest && text.isEmpty() && attachments.isEmpty() && resource == null &&
+            !bot.offline && !bot.needsLogin && !bot.busy && !state.connecting && bot.syncIssue == null &&
+            !awaiting && bot.liveReply == null && pending.isEmpty() && (!state.directGateway || "chat" in bot.capabilities)) {
+            ProgressSuggestion(ongoing, activeWorks.any { it.inputQuestion.isNotBlank() }, vm::draft)
+        }
         if (state.directGateway && "chat" !in bot.capabilities) Text("当前网关未开放消息发送。", Modifier.padding(16.dp))
         else Composer(text, attachments, "attachments" in bot.capabilities, !state.connecting && !bot.busy && !bot.needsLogin && bot.selected != null,
             canPickResource = "nativeResources" in bot.capabilities, hasResource = resource != null, onPickResource = { vm.navigate(Destination.ResourcePicker) },
             onChange = vm::draft, onSend = { followingLatest = true; vm.send(text) }, onFiles = { vm.addAttachments(it) }, onDictate = vm::dictate, onVoiceStart = vm::beginDictation, onVoiceError = vm::shareError)
     }
+}
+
+@Composable internal fun ProgressSuggestion(count: Int, needsInput: Boolean, draft: (String) -> Unit) {
+    val question = when {
+        needsInput -> "现在有哪些事情需要我补充信息？"
+        count == 1 -> "正在处理的那件事进展怎么样了？"
+        else -> "正在处理的几件事分别进展怎么样了？"
+    }
+    SuggestionChip(onClick = { draft(question) }, label = { Text(question) },
+        icon = { Icon(Icons.Outlined.Edit, "填入草稿", Modifier.size(16.dp)) },
+        modifier = Modifier.padding(horizontal = 16.dp))
 }
 
 @Composable private fun Composer(text: String, attachments: List<AttachmentDraft>, canAttach: Boolean, enabled: Boolean,
