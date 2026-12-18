@@ -299,7 +299,7 @@ internal fun LazyListScope.managedProject(row: JSONObject, begin: (ManagedEdit, 
                             java.time.OffsetDateTime.parse(stamp).atZoneSameInstant(java.time.ZoneId.of(zone))
                                 .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) + " · $zone"
                         }.getOrDefault(date ?: stamp)
-                        Text(listOfNotNull(states[state], scheduled).joinToString(" · "),
+                        Text(listOfNotNull(states[state], scheduled, projectDueLabel(state, date)).joinToString(" · "),
                             color = mark.ink, style = MaterialTheme.typography.labelMedium)
                     }
                 }

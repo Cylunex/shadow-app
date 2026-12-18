@@ -288,6 +288,11 @@ class LifeReviewActivity : ComponentActivity() {
         LifeReviewSection.Evening -> EveningReview(model,page,project)
         LifeReviewSection.Recovery -> {
             DataCaption("按起床日与时区 ${model.zone.id} 归档")
+            val averages = morningAverages(page.rows, model.date)
+            if (averages.isNotEmpty()) {
+                Text("日均值 · 括号内为记录天数", style = MaterialTheme.typography.titleMedium)
+                for (line in averages) Text(line, style = MaterialTheme.typography.bodyMedium)
+            }
             for (r in page.rows) {
                 val c=r.optJSONObject("checkin")
                 val info=listOfNotNull(durationLabel(r.optJSONObject("sleep")?.reviewText("minutes"))?.let { "睡眠 $it" },

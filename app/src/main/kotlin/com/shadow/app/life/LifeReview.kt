@@ -190,3 +190,23 @@ internal fun episodePoint(localTime: String, zone: ZoneId, score: String, note: 
         if (text.isNotEmpty()) put("note",text)
     }
 }
+
+internal fun morningAverages(rows: List<JSONObject>, end: java.time.LocalDate): List<String> {
+    val dated = rows.groupBy { end.toEpochDay() - java.time.LocalDate.parse(it.getString("wake_date")).toEpochDay() }
+    fun summary(label: String, ages: LongRange): String? {
+        val days = ages.flatMap { dated[it].orEmpty() }
+        val sleep = days.mapNotNull { it.optJSONObject("sleep")?.reviewText("minutes")?.toIntOrNull() }
+        fun score(key: String, name: String): String? {
+            val scores = days.mapNotNull { it.optJSONObject("checkin")?.reviewText(key)?.toIntOrNull() }
+            if (scores.isEmpty()) return null
+            return "$name ${String.format(java.util.Locale.ROOT,"%.1f",scores.average())}（${scores.size} 天）"
+        }
+        val values = listOfNotNull(
+            if (sleep.isEmpty()) null else "睡眠 ${durationLabel(sleep.average().toString())}（${sleep.size} 天）",
+            score("energy_level","精力"), score("sleep_quality","睡眠质量")
+        )
+        return if (values.isEmpty()) null else "$label · ${values.joinToString(" · ")}"
+    }
+    val all = summary("14 天", 0L..13L) ?: return emptyList()
+    return listOf(all, summary("近 7 天", 0L..6L) ?: "近 7 天 · 无数据", summary("前 7 天", 7L..13L) ?: "前 7 天 · 无数据")
+}

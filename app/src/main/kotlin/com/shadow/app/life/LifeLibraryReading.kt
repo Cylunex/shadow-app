@@ -130,6 +130,22 @@ internal fun libraryParts(text: String): List<LibraryPart> = buildList {
     }
 }
 
+private val cjkCharacter = Regex("""[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]""")
+private val readingWord = Regex("""[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['’_-][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*""")
+
+internal fun LifeArticle.readingEstimate(): String? {
+    val body = text ?: return null
+    var cjk = 0
+    val rest = cjkCharacter.replace(body) { cjk++; " " }
+    val words = readingWord.findAll(rest).count()
+    if (cjk + words == 0) return null
+    val duration = (cjk * 4 + words * 7) / 1400.0
+    val progress = reading?.takeIf { it.revision == revision }?.progress ?: 0.0
+    val remaining = if (progress > 0 && progress < 1)
+        " · 还需约 ${kotlin.math.ceil(duration * (1-progress) - 1e-9).toInt().coerceAtLeast(1)} 分钟" else ""
+    return "约 ${cjk+words} 字词 · 预计 ${kotlin.math.ceil(duration).toInt()} 分钟$remaining"
+}
+
 internal enum class LibraryAction(val title: String, val capability: String) {
     Revise("修订资料", "library.revise"), Note("写笔记", "library.annotate"), Position("保存阅读位置", "library.set_reading_state"),
     Recognize("识别原件","library.queue_processing"), Retry("重新处理原件","library.retry_processing")
@@ -142,10 +158,12 @@ internal data class LibraryEdit(
     val title: String = "", val text: String = "", val url: String = "", val note: String = "",
     val pdf: LibraryPdfPlace? = null, val pages: Int = 0, val processor: String = "", val job: String = "",
     val category:String?=null,val documentDate:String?=null,val tagLines:String?=null,
+    val wholeArticleProgress: Int? = null,
 ) {
     fun persisted(): String = JSONObject().put("action",action.name).put("revision",revision).put("offset",offset).put("end",end)
         .put("title",title).put("text",text).put("url",url).put("note",note).put("pdf",pdf?.locator()).put("pages",pages)
-        .put("processor",processor).put("job",job).put("category",category).put("documentDate",documentDate).put("tagLines",tagLines).toString()
+        .put("processor",processor).put("job",job).put("category",category).put("documentDate",documentDate).put("tagLines",tagLines)
+        .put("wholeArticleProgress",wholeArticleProgress).toString()
 
     companion object {
         fun restore(value: String?): LibraryEdit? = value?.let { raw -> runCatching {
@@ -153,7 +171,8 @@ internal data class LibraryEdit(
             LibraryEdit(LibraryAction.valueOf(j.getString("action")),j.getLong("revision"),j.getInt("offset"),j.getInt("end"),
                 j.getString("title"),j.getString("text"),j.getString("url"),j.getString("note"),
                 LibraryPdfPlace.read(j.optJSONObject("pdf")),j.getInt("pages"),j.getString("processor"),j.getString("job"),
-                if(j.has("category"))j.getString("category") else null,if(j.has("documentDate"))j.getString("documentDate") else null,if(j.has("tagLines"))j.getString("tagLines") else null)
+                if(j.has("category"))j.getString("category") else null,if(j.has("documentDate"))j.getString("documentDate") else null,if(j.has("tagLines"))j.getString("tagLines") else null,
+                if (j.has("wholeArticleProgress")) j.getInt("wholeArticleProgress") else null)
         }.getOrNull() }
     }
 
@@ -217,8 +236,9 @@ internal data class LibraryEdit(
                 input.put("anchor", anchor).put("note", value)
             }
             LibraryAction.Position -> {
-                val progress = if (pdf != null) pdf.page.toDouble() / pages else if (length == 0) 1.0 else end.toDouble() / length
-                val locator = pdf?.locator() ?: if (length == 0) JSONObject().put("kind", "progress").put("fraction", progress)
+                require(wholeArticleProgress == null || (wholeArticleProgress in 0..1 && pdf == null && end == 0))
+                val progress = wholeArticleProgress?.toDouble() ?: if (pdf != null) pdf.page.toDouble() / pages else if (length == 0) 1.0 else end.toDouble() / length
+                val locator = pdf?.locator() ?: if (wholeArticleProgress != null || length == 0) JSONObject().put("kind", "progress").put("fraction", progress)
                     else JSONObject().put("kind", "text_offset").put("encoding", "utf16").put("offset", offset)
                 input.put("item_revision", revision).put("locator", locator).put("progress", progress)
                     .put("state", if (progress == 1.0) "completed" else "active")

@@ -170,6 +170,16 @@ private fun JSONObject.numberWithUnit(value: String, unit: String): String? {
     return field(unit)?.let { "$number $it" } ?: number
 }
 
+internal fun projectDueLabel(state: String, date: String?, today: LocalDate = LocalDate.now()): String? {
+    if (date == null || state !in setOf("open", "planned")) return null
+    val days = LocalDate.parse(date).toEpochDay() - today.toEpochDay()
+    return when {
+        days < 0 -> "已逾期 ${-days} 天"
+        days == 0L -> "今天到期"
+        else -> "还有 $days 天"
+    }
+}
+
 internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
     check(path != null)
     val fields = mutableListOf<Pair<String, String>>()
@@ -350,7 +360,8 @@ internal fun DayRecordTarget.readDetail(json: JSONObject): DayRecordDetail {
             add("状态", lifeRecordLabel(project.field("state")))
             for ((label, section) in listOf("里程碑" to "milestones", "行动" to "actions")) {
                 for (item in project.getJSONArray(section).objects()) {
-                    val caption = listOfNotNull(item.getString("title"), lifeRecordLabel(item.field("state")), item.field("due_on")).joinToString(" · ")
+                    val caption = listOfNotNull(item.getString("title"), lifeRecordLabel(item.field("state")), item.field("due_on"),
+                        projectDueLabel(item.optString("state"), item.field("due_on"))).joinToString(" · ")
                     if (section == "actions") link(caption, DayRecordTarget("plans", "action_completion", item.getString("id"), id))
                     else add(label, caption)
                 }

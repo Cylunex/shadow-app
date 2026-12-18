@@ -86,6 +86,7 @@ internal fun LifeLibraryPage(
     val draft = editor.draft
     val canNote = LibraryAction.Note.capability in capabilities
     val canMark = LibraryAction.Position.capability in capabilities
+    val estimate = remember(article.text, article.revision, article.reading) { article.readingEstimate() }
     val review = { editor.reset(); refresh() }
     if (request != null) {
         var receipt by remember(request) { mutableStateOf<JournalSubmission?>(null) }
@@ -208,14 +209,19 @@ internal fun LifeLibraryPage(
                         }) { Text("修订资料") }
                         if (section != "sources" && canNote) TextButton(onClick = { editor.change(LibraryEdit(LibraryAction.Note, article.revision)) }) { Text("写笔记") }
                     }
+                    if (section == "body" && estimate != null) DataCaption(estimate)
                     if (section == "body") article.reading?.let { position ->
+                        if (position.revision != article.revision) {
+                            DataCaption("修订 ${position.revision} 已读 ${position.percent}%，当前修订还没有阅读进度。")
+                            return@let
+                        }
                         LinearProgressIndicator(progress = { position.progress.toFloat() }, modifier = Modifier.fillMaxWidth(),
                             color = Mark.Library.ink, trackColor = Mark.Library.wash, drawStopIndicator = {})
                         Text("已读 ${position.percent}% · 修订 ${position.revision}", style = MaterialTheme.typography.bodySmall)
-                        if (position.revision == article.revision && position.pdf?.let { pdf -> article.originals.any { it.id == pdf.asset && it.mime == "application/pdf" } } == true) {
+                        if (position.pdf?.let { pdf -> article.originals.any { it.id == pdf.asset && it.mime == "application/pdf" } } == true) {
                             val pdf = requireNotNull(position.pdf)
                             TextButton(onClick = { openOriginal(pdf.asset,pdf.page) }) { Text("继续阅读 PDF 第 ${pdf.page} 页") }
-                        } else if (position.revision == article.revision && position.pdf == null && parts.isNotEmpty()) {
+                        } else if (position.pdf == null && parts.isNotEmpty()) {
                             val offset = position.offset ?: (article.text.orEmpty().length * position.progress).toInt()
                             val index = parts.indexOfLast { it.offset <= offset }.coerceAtLeast(0)
                             TextButton(onClick = { uiScope.launch { list.scrollToItem(index + paragraphStart) } }) { Text("继续阅读") }
@@ -224,9 +230,13 @@ internal fun LifeLibraryPage(
                     if (section == "sources" && LibraryAction.Recognize.capability in capabilities && article.originals.any { it.id == article.primaryOriginal && it.mime in visionFormats }) {
                         OutlinedButton(onClick = { editor.change(LibraryEdit(LibraryAction.Recognize,article.revision)) }) { Text("识别原件") }
                     }
-                    if (section == "body" && canMark && parts.isEmpty()) TextButton(onClick = {
-                        editor.submit(owner, id, article, capabilities, LibraryEdit(LibraryAction.Position, article.revision))
-                    }) { Text("标为读完") }
+                    if (section == "body" && canMark) {
+                        val finished = article.reading?.let { it.revision == article.revision && it.progress == 1.0 } == true
+                        TextButton(onClick = {
+                            editor.submit(owner, id, article, capabilities, LibraryEdit(LibraryAction.Position,
+                                article.revision, wholeArticleProgress = if (finished) 0 else 1))
+                        }) { Text(if (finished) "重设为在读 0%" else "标为读完") }
+                    }
                     editor.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             }

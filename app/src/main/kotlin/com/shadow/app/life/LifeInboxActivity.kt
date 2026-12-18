@@ -491,6 +491,21 @@ class LifeInboxActivity : ComponentActivity() {
                     Box(Modifier.align(Alignment.TopEnd)) {
                         IconButton(onClick = { menu = true }, enabled = canUpdate) { Icon(Icons.Outlined.MoreVert, "更多提醒操作") }
                         DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                            if (menu) {
+                                var now by remember { mutableStateOf(Instant.now()) }
+                                LaunchedEffect(Unit) {
+                                    while (true) {
+                                        kotlinx.coroutines.delay(60_000L - System.currentTimeMillis() % 60_000L)
+                                        now = Instant.now()
+                                    }
+                                }
+                                for (label in noticePresets(now, ZoneId.systemDefault()).keys) {
+                                    DropdownMenuItem(text = { Text(label) }, onClick = {
+                                        menu = false
+                                        noticePresets(Instant.now(), ZoneId.systemDefault())[label]?.let(snooze)
+                                    })
+                                }
+                            }
                             DropdownMenuItem(text = { Text("指定提醒时间") }, onClick = { menu = false; choosing = true })
                             for (command in commands) DropdownMenuItem(text = { Text(command.label) }, onClick = {
                                 menu = false

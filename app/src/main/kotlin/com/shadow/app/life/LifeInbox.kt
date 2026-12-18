@@ -79,6 +79,14 @@ internal data class NoticeFilter(val read: NoticeRead = NoticeRead.All, val timi
     fun acceptsRead(isRead: Boolean) = read == NoticeRead.All || (read == NoticeRead.Read) == isRead
 }
 
+internal fun noticePresets(now: Instant, zone: ZoneId): Map<String,Instant> {
+    val today = now.atZone(zone).toLocalDate()
+    return buildMap {
+        noticeTime(today.toString(), "20:00", zone, now)?.let { put("今晚 20:00", it) }
+        noticeTime(today.plusDays(1).toString(), "09:00", zone, now)?.let { put("明天 09:00", it) }
+    }
+}
+
 internal fun noticeTime(day: String, time: String, zone: ZoneId, now: Instant): Instant? = runCatching {
     val local = LocalDate.parse(day).atTime(LocalTime.parse(time))
     val zoned = local.atZone(zone)
