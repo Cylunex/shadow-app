@@ -71,7 +71,8 @@ import java.time.LocalDate
                 item { Text("额外购物项",style = MaterialTheme.typography.titleMedium) }
             }
             KitchenAction.Stock -> {
-                item { field("title","食材名称",next=true) }; item { field("qty","库存数量",next=true) }; item { field("unit","单位") }
+                if (draft.itemId != null) item { Text("按实际带回的数量新建批次，清单数量保持不变。") }
+                item { field("title","食材名称",next=true) }; item { field("qty",if (draft.itemId != null) "实际入库数量" else "库存数量",next=true) }; item { field("unit","单位") }
                 item { ShadowDateField(draft.value("expires"), "到期日（可选）") { change("expires", it) } }; item { field("note","批次备注（选填）") }
             }
             KitchenAction.Recipe -> {

@@ -2640,6 +2640,7 @@ data class MealPlanningResultDtoShoppingListsEntryItemsEntry(
   @SerialName("state") val state: MealPlanningResultDtoShoppingListsEntryItemsEntryState,
   @SerialName("purchase_item_id") val purchaseItemId: String?,
   @SerialName("revision") val revision: Long,
+  @SerialName("stock_lot_id") val stockLotId: String? = null,
   @SerialName("stock_check") val stockCheck: MealPlanningResultDtoShoppingListsEntryItemsEntryStockCheck? = null
 )
 

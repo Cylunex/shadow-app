@@ -175,12 +175,19 @@ internal fun KitchenDraft.command(row: JSONObject?, zone: ZoneId): JournalComman
             if (state == "bought") item.kText("purchase_item_id")?.let { out.put("purchase_item_id",it) }
         }
         KitchenAction.Stock -> {
-            if (baseId != null) {
+            if (itemId != null) {
+                check(row?.getString("id") == baseId && row?.kText("state") != "cancelled")
+                val item = kitchenChild(requireNotNull(row),"shopping_item",itemId)
+                check(item.getInt("revision") == revision && item.getString("state") == "bought" &&
+                    item.has("stock_lot_id") && item.isNull("stock_lot_id")) { "购物项已变化或已入库，请重新打开清单。" }
+                out.put("shopping_item_id",itemId).put("expected_shopping_item_revision",revision)
+                item.kText("purchase_item_id")?.let { out.put("purchase_item_id",it) }
+            } else if (baseId != null) {
                 val base = original(KitchenKind.Lot)
                 require(listOf("name","quantity","unit","expires_on","note").all(base::has)) { "原批次字段不完整，无法安全编辑。" }
                 out.put("lot_id",baseId).put("expected_revision",revision)
             }
-            out.put("name",text("title")).put("quantity",kitchenAmount(value("qty"),false)).put("unit",text("unit",32))
+            out.put("name",text("title")).put("quantity",kitchenAmount(value("qty"),itemId != null)).put("unit",text("unit",32))
             val expiry = value("expires").trim()
             out.put("expires_on",if (expiry.isEmpty()) JSONObject.NULL else LocalDate.parse(expiry).toString())
             val note = value("note").trim()
@@ -226,6 +233,7 @@ internal fun kitchenReceipt(draft: KitchenDraft, command: String, receipt: JSONO
     val key = when (kind) { KitchenKind.Plan -> "meal_plan_id"; KitchenKind.Lot -> "lot_id"; KitchenKind.Recipe -> "recipe_id"; KitchenKind.List -> "shopping_list_id" }
     val target = KitchenTarget(kind,actual.getString(key))
     if (draft.action == KitchenAction.Build) check(actual.getString("meal_plan_id") == draft.baseId && actual.getInt("meal_plan_revision") == draft.revision)
+    else if (draft.action == KitchenAction.Stock && draft.itemId != null) check(actual.getString("shopping_item_id") == draft.itemId)
     else if (draft.baseId != null) check(target.id == draft.baseId)
     val refs = receipt.kRows("resources")
     if (draft.action == KitchenAction.Item) check(actual.getString("shopping_item_id") == draft.itemId &&

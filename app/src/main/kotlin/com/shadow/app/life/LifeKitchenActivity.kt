@@ -388,6 +388,14 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                                 Text(if (sources.length() == 1) "查看来源餐次" else "查看来源餐次 ${i+1}")
                             }
                         }
+                        val lot = item.kText("stock_lot_id")?.takeIf(kitchenId::matches)
+                        if (lot != null) {
+                            TextButton(onClick = { open(KitchenTarget(KitchenKind.Lot,lot)) }) { Text("已入库 · 查看批次") }
+                        } else if (item.has("stock_lot_id") && state == "bought" && pending == null &&
+                            row.kText("state") != "cancelled" && KitchenAction.Stock.capability in model.caps) {
+                            OutlinedButton(onClick = { model.begin(KitchenAction.Stock,item) },
+                                enabled = !model.busy && !model.hasSubmission) { Text("记录实际入库") }
+                        }
                         if (!item.isNull("purchase_item_id")) Text("已关联购买明细，改为待买或跳过会解除该关联。",style = MaterialTheme.typography.bodySmall)
                         if (KitchenAction.Item.capability in model.caps && row.kText("state") != "cancelled") {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { for ((key,label) in shoppingStates)

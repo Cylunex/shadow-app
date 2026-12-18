@@ -247,7 +247,9 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
             KitchenAction.Plan -> mapOf("title" to "", "entryDate" to day.toString(),"meal" to "lunch","portions" to "1")
             KitchenAction.Build -> mapOf("title" to (requireNotNull(current).getString("title") + "采购").take(200))
             KitchenAction.Item -> mapOf("state" to requireNotNull(state))
-            KitchenAction.Stock -> mapOf("title" to current?.kText("name").orEmpty(),"unit" to current?.kText("unit").orEmpty(),
+            KitchenAction.Stock -> if (item != null) mapOf("title" to item.getString("name"), "unit" to item.kText("unit").orEmpty(),
+                "qty" to if (current?.kText("shortfall_on") != null) item.kText("quantity").orEmpty() else "")
+            else mapOf("title" to current?.kText("name").orEmpty(),"unit" to current?.kText("unit").orEmpty(),
                 "qty" to current?.kText("quantity").orEmpty(),"expires" to current?.kText("expires_on").orEmpty(),"note" to current?.kText("note").orEmpty())
             KitchenAction.Recipe -> mapOf("title" to current?.kText("title").orEmpty(),"servings" to (current?.kText("servings") ?: "1"),
                 "instructions" to current?.kText("instructions").orEmpty(),"url" to current?.kText("source_url").orEmpty())
@@ -321,7 +323,7 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
                 if (confirmed == null) error("无法读取本机购物更改，请重试。")
                 if (confirmed.status != JournalStatus.COMMITTED) return@launch
                 shoppingUpdates[item] = update.copy(receipt = confirmed, running = true)
-                val latest = committedKitchenRecord(session, update.id, update.draft).second
+                val latest = committedKitchenRecord(session, update.id, update.draft).record
                 if (!owner.matchesInboxOwner(session) || shoppingUpdates[item]?.id != update.id) return@launch
                 replaceKitchenRecord(latest)
                 status = "已保存到 Life"
@@ -400,13 +402,16 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
             }
         }
     }
-    private suspend fun committedKitchenRecord(session: ProductSession, id: String, form: KitchenDraft): Pair<KitchenTarget, JSONObject> {
-        val (next,rev) = withContext(Dispatchers.IO) {
+    private data class KitchenCommit(val target: KitchenTarget, val record: JSONObject, val reused: Boolean)
+    private suspend fun committedKitchenRecord(session: ProductSession, id: String, form: KitchenDraft): KitchenCommit {
+        val (targetRevision,reused) = withContext(Dispatchers.IO) {
             life.checkLifeAccount(session)
             val pending = requireNotNull(life.database.commands().command(id))
             check(pending.accountId == session.accountId && pending.subjectId == session.subjectId && pending.state == "committed")
-            kitchenReceipt(form,id,JSONObject(life.queue.receiptBody(pending)))
+            val result = JSONObject(life.queue.receiptBody(pending))
+            kitchenReceipt(form,id,result) to (form.action == KitchenAction.Stock && result.getJSONObject("actual_values").optBoolean("reused"))
         }
+        val (next,rev) = targetRevision
         val latest = readTarget(session,next)
         check(latest.getInt("revision") >= rev) { "服务端已确认，正在等待最新版本。" }
         if (form.action == KitchenAction.Build) check(latest.getString("meal_plan_id") == form.baseId && latest.getInt("meal_plan_revision") == form.revision)
@@ -415,19 +420,21 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
             val version = actual.getInt("revision")
             check(version > requireNotNull(form.revision) && (version > form.revision + 1 || actual.getString("state") == form.value("state")))
         }
-        return next to latest
+        return KitchenCommit(next, latest, reused)
     }
 
     private suspend fun readCommit(session: ProductSession, id: String) {
         val form = draft ?: return
         try {
-            val (next, latest) = committedKitchenRecord(session, id, form)
+            val (next, latest, reused) = committedKitchenRecord(session, id, form)
             if (session != owner || ticket != id) return
             if (form.action != KitchenAction.Item) {
                 childKind = null; childId = null; saved.remove<String>("childKind"); saved.remove<String>("childId")
             }
             target = next; saved["kind"] = next.kind.wire; saved["id"] = next.id
-            record = latest; status = "已保存到 Life"; clearForm()
+            record = latest
+            status = if (reused) "已有对应批次，未重复入库。" else "已保存到 Life"
+            clearForm()
         } catch (cancel: CancellationException) { throw cancel }
         catch (failure: Exception) { error = describe(failure) }
     }

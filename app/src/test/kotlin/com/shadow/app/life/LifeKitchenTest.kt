@@ -38,6 +38,30 @@ class LifeKitchenTest {
     private val listId = "shopping_list_week"
     private val itemId = "shopping_item_egg"
 
+    @Test fun stockFromShoppingUsesActualAmountAndChecksLineAndReceipt() {
+        val item = JSONObject().put("id",itemId).put("revision",2).put("state","bought").put("quantity","1")
+            .put("purchase_item_id","purchase_item_eggs").put("stock_lot_id",JSONObject.NULL)
+        val list = JSONObject().put("id",listId).put("state","completed").put("items",JSONArray().put(item))
+        val form = KitchenDraft.restore(KitchenDraft(KitchenAction.Stock,mapOf("title" to "鸡蛋","qty" to "3","unit" to "个"),
+            baseId = listId, revision = 2, itemId = itemId).saved())
+        val input = form.command(list,zone).input
+        assertEquals(itemId,input.getString("shopping_item_id"))
+        assertEquals(2,input.getInt("expected_shopping_item_revision"))
+        assertEquals("purchase_item_eggs",input.getString("purchase_item_id"))
+        assertEquals("3",input.getString("quantity"))
+        assertFalse(input.has("lot_id"))
+        assertThrows(IllegalArgumentException::class.java) { form.field("qty","0").command(list,zone) }
+        item.put("stock_lot_id","food_stock_egg")
+        assertThrows(IllegalStateException::class.java) { form.command(list,zone) }
+        val actual = JSONObject().put("lot_id","food_stock_egg").put("shopping_item_id",itemId)
+        val receipt = JSONObject().put("command_id","cmd_stock").put("protocol","shadow.execution-result")
+            .put("status","committed").put("capability","life.set_food_stock").put("actual_values",actual)
+            .put("resources",JSONArray().put(JSONObject().put("type","food_stock_lot").put("id","food_stock_egg").put("revision",1)))
+        assertEquals("food_stock_egg",kitchenReceipt(form,"cmd_stock",receipt).first.id)
+        actual.put("shopping_item_id","shopping_item_other")
+        assertThrows(IllegalStateException::class.java) { kitchenReceipt(form,"cmd_stock",receipt) }
+    }
+
     @Test fun shoppingAvailabilityKeepsMissingUnknownAndAlreadyDeductedQuantitiesDistinct() {
         val row = JSONObject("""{"name":"番茄","state":"needed","quantity":"2","unit":"个"}""")
         val list = JSONObject()
