@@ -188,6 +188,17 @@ class LifeTravelActivity:ComponentActivity(){
             com.shadow.app.ShadowCard(padding = 14.dp) {
                 Text(dates, style = MaterialTheme.typography.titleMedium)
                 if (data.zone != java.time.ZoneId.systemDefault()) DataCaption(data.zone.id)
+                if (data.workspace.has("trip_spending")) {
+                    val amounts = data.workspace.travelRows("trip_spending")
+                    if (amounts.isEmpty()) DataCaption("暂无关联支出")
+                    else {
+                        Text("我的旅程支出")
+                        amounts.forEach { row ->
+                            Text("${row.getString("amount").decimalText()} ${row.getString("currency")} · ${row.getInt("entries")} 笔")
+                        }
+                        DataCaption("按关联支出原额去重，未抵扣退款")
+                    }
+                }
                 discussion()
             }
         }
@@ -253,6 +264,10 @@ class LifeTravelActivity:ComponentActivity(){
                 for((section,kind)in listOf("tracks" to "track","visits" to "visit")){
                     item{TravelHeading(travelKindLabels.getValue(kind))}
                     items(data.rows(section)){row->
+                        if (kind=="track" && !row.isNull("distance_m")) {
+                            val km = row.getLong("distance_m").toBigDecimal().movePointLeft(3).stripTrailingZeros().toPlainString()
+                            DataCaption("${row.getJSONArray("points").length()} 个点 · 约 $km 公里")
+                        }
                         if(model.offline)Text(travelTitle(kind,row)) else TravelButton(travelTitle(kind,row)){
                             if(kind=="visit")fact(kind,row.getString("id"),row.travelText("trip_id"))
                             else open(TravelTarget(row.getString("trip_id"),kind,row.getString("id")))

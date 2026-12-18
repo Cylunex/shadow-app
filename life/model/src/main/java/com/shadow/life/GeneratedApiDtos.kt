@@ -2776,6 +2776,13 @@ data class ForeignEntriesResultDto(
 )
 
 @Serializable
+data class TravelWorkspaceResultDtoTripSpendingEntry(
+  @SerialName("currency") val currency: String,
+  @SerialName("amount") val amount: String,
+  @SerialName("entries") val entries: Long
+)
+
+@Serializable
 data class TravelWorkspaceResultDtoPlacesEntry(
   @SerialName("id") val id: String,
   @SerialName("name") val name: String,
@@ -2946,6 +2953,7 @@ data class TravelWorkspaceResultDtoActiveRun(
 data class TravelWorkspaceResultDtoTracksEntryPointsEntry(
   @SerialName("latitude") val latitude: Double,
   @SerialName("longitude") val longitude: Double,
+  @SerialName("segment_start") val segmentStart: Boolean? = null,
   @SerialName("elevation_m") val elevationM: Double? = null,
   @SerialName("recorded_at") val recordedAt: String? = null
 )
@@ -2957,7 +2965,8 @@ data class TravelWorkspaceResultDtoTracksEntry(
   @SerialName("name") val name: String,
   @SerialName("points") val points: List<TravelWorkspaceResultDtoTracksEntryPointsEntry>,
   @SerialName("original_sha256") val originalSha256: String,
-  @SerialName("created_at") val createdAt: String
+  @SerialName("created_at") val createdAt: String,
+  @SerialName("distance_m") val distanceM: Long? = null
 )
 
 @Serializable
@@ -3016,6 +3025,7 @@ data class TravelWorkspaceResultDtoSegmentsEntry(
 
 @Serializable
 data class TravelWorkspaceResultDto(
+  @SerialName("trip_spending") val tripSpending: List<TravelWorkspaceResultDtoTripSpendingEntry>? = null,
   @SerialName("places") val places: List<TravelWorkspaceResultDtoPlacesEntry>,
   @SerialName("maps") val maps: List<TravelWorkspaceResultDtoMapsEntry>,
   @SerialName("visits") val visits: List<TravelWorkspaceResultDtoVisitsEntry>,
@@ -3418,7 +3428,8 @@ data class TravelTripResultDtoReservationsEntry(
   @SerialName("confirmation_code") val confirmationCode: String? = null,
   @SerialName("seat") val seat: String? = null,
   @SerialName("fare_entry_id") val fareEntryId: String? = null,
-  @SerialName("source_id") val sourceId: String? = null
+  @SerialName("source_id") val sourceId: String? = null,
+  @SerialName("can_edit") val canEdit: Boolean? = null
 )
 
 @Serializable

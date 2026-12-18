@@ -62,10 +62,17 @@ internal fun travelLayer(data: TravelData): TravelLayer {
         "track" -> listOf(requireNotNull(row))
         null -> data.rows("tracks")
         else -> emptyList()
-    }.map { track ->
+    }.flatMap { track ->
         val points = track.getJSONArray("points")
-        val stride=(points.length()+1999)/2000
-        (0 until points.length()).filter { it % stride.coerceAtLeast(1) == 0 || it == points.length()-1 }.mapNotNull { points.getJSONObject(it).point() }
+        val stride = ((points.length()+1999)/2000).coerceAtLeast(1)
+        val parts = mutableListOf<MutableList<TravelPoint>>()
+        for (i in 0 until points.length()) {
+            val point = points.getJSONObject(i)
+            if (parts.isEmpty() || point.optBoolean("segment_start")) parts.add(mutableListOf())
+            if (parts.last().isEmpty() || i % stride == 0 || i == points.length()-1 || points.optJSONObject(i+1)?.optBoolean("segment_start")==true)
+                point.point()?.let { parts.last().add(it) }
+        }
+        parts
     }
     // Leave a gap at unlocated stops. A planned connection is not a measured or routed road.
     val plans = mutableListOf<List<TravelPoint>>()

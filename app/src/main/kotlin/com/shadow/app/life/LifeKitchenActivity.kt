@@ -169,6 +169,18 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
         if (error != null) item { KitchenProblem(error,model::foreground) }
         else if (tab == "day") {
             item { JournalDateSelector(model.day,model::selectDay) }
+            model.cookingError?.let { message -> item { KitchenProblem(message,model::foreground) } }
+            model.cookingStatus?.let { message -> item { Text(message) } }
+            model.cooking?.let { page ->
+                item { KitchenDaySummary(page) }
+                val writable = "life.recipe_stock" in model.caps && model.cookingTicket == null
+                items(page.kRows("meals"),key={ "cook:"+it.getString("entry_id") }) { meal ->
+                    KitchenMealOption(meal,model.day,writable && !model.day.isAfter(java.time.LocalDate.now(model.zone)), model::changeCooking)
+                }
+                items(page.kRows("takes"),key={ "take:"+it.getString("take_id") }) { take ->
+                    KitchenUndo(take,writable,model::changeCooking)
+                }
+            }
             val entries = records.flatMap { plan -> plan.kRows("entries").filter { it.getString("plan_date") == model.day.toString() }
                 .map { plan to it } }.sortedBy { (_,entry) -> mealLabels.keys.indexOf(entry.getString("meal_type")) }
             if (entries.isEmpty()) item { ShadowEmptyState(Mark.Meal, "当前餐单中，这天没有安排餐次。") }

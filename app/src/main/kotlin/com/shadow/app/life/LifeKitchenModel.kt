@@ -79,6 +79,15 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
         private set
     var status by mutableStateOf<String?>(null)
         private set
+    var cooking by mutableStateOf<JSONObject?>(null)
+        private set
+    var cookingError by mutableStateOf<String?>(null)
+        private set
+    var cookingTicket by mutableStateOf(saved.get<String>("cookingTicket"))
+        private set
+    var cookingStatus by mutableStateOf<String?>(null)
+        private set
+    private var cookingWatcher: Job? = null
     var recipeError by mutableStateOf<String?>(null)
         private set
     var planningError by mutableStateOf<String?>(null)
@@ -137,6 +146,38 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
         }
     }
 
+    fun changeCooking(command: JournalCommand) {
+        val session = owner ?: return
+        if (cookingTicket != null || command.capability != "life.recipe_stock" || command.capability !in caps) return
+        val id = journalCommandId(UUID.randomUUID().toString())
+        saved["cookingTicket"] = id
+        cookingTicket = id
+        watchCooking(session, id, command)
+    }
+
+    private fun watchCooking(session: ProductSession, id: String, command: JournalCommand? = null) {
+        cookingStatus = "正在同步库存…"
+        cookingWatcher = viewModelScope.launch {
+            try {
+                if (command != null) store.enqueue(session,id,command)
+                val result = store.submission(session,id).first { update ->
+                    if (!owner.matchesInboxOwner(session) || cookingTicket != id) return@first true
+                    cookingStatus = update?.message
+                    update?.status != JournalStatus.QUEUED
+                }
+                if (!owner.matchesInboxOwner(session) || cookingTicket != id) return@launch
+                cookingStatus = result?.message ?: "未查到本次操作，请核对库存。"
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (failure: Exception) { cookingStatus = describe(failure) }
+            if (owner.matchesInboxOwner(session) && cookingTicket == id) {
+                saved.remove<String>("cookingTicket")
+                cookingTicket = null
+                cooking = null
+                foreground()
+            }
+        }
+    }
+
     fun foreground() {
         loading?.cancel()
         lotRequest?.cancel()
@@ -151,6 +192,7 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
                     watcher?.cancel()
                     shoppingJobs.values.forEach { it.cancel() }
                     shoppingJobs.clear(); shoppingUpdates.clear(); persistShoppingUpdates()
+                    cookingWatcher?.cancel(); cooking = null; cookingStatus = null
                     owner = null; rows = emptyMap(); caps = emptySet(); record = null; receipt = null
                     error("生活账号已切换，请重新打开厨房。")
                 }
@@ -165,6 +207,9 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
                 val results = mutableMapOf<KitchenKind,List<JSONObject>>()
                 // A planning-only account can still create a free-text meal plan and maintain its shopping list.
                 val chosen = target
+                val requestedDay = day
+                var dayResult: JSONObject? = null
+                cookingError = null
                 if (chosen == null && KitchenKind.Plan.readCapability in caps) {
                     try {
                         val byDate = if (tab == "day") "&plan_date=$day" + (dayCursor?.let { "&after_plan_id=$it" } ?: "") else ""
@@ -176,6 +221,14 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
                         stockOffset = results[KitchenKind.Lot].orEmpty().size
                     } catch (cancel: CancellationException) { throw cancel }
                     catch (failure: Exception) { planningError = describe(failure) }
+                }
+                if (chosen == null && tab == "day" && "life.kitchen_day" in caps) {
+                    try {
+                        dayResult = fetch(session,"/api/life/kitchen-day?on=$requestedDay").also {
+                            check(it.getString("on") == requestedDay.toString()) { "备餐日期已变化" }
+                        }
+                    } catch (cancel: CancellationException) { throw cancel }
+                    catch (failure: Exception) { cookingError = describe(failure) }
                 }
                 if (chosen == null && KitchenKind.Recipe.readCapability in caps) {
                     try { results[KitchenKind.Recipe] = fetch(session,kitchenListPath(KitchenKind.Recipe,day,zone,search)).kRows("recipes") }
@@ -196,6 +249,8 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
                 rows = rows.filterKeys { it == KitchenKind.Recipe && recipeError != null ||
                     it != KitchenKind.Recipe && planningError != null } + results
                 owner = session
+                cooking = dayResult.takeIf { requestedDay == day }
+                if (cookingWatcher?.isActive != true) cookingTicket?.let { watchCooking(session,it) }
                 ticket?.let { observe(session,it) }
                 for ((item, update) in shoppingUpdates.toMap()) {
                     if (shoppingJobs[item]?.isActive != true && update.error == null &&
@@ -227,7 +282,7 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
         }
         saved["dayCursor"] = dayCursor; saved["dayCursors"] = ArrayList(dayHistory); foreground()
     }
-    fun selectDay(value: LocalDate) { day = value; saved["day"] = value.toString(); dayHistory = emptyList(); dayCursor = null
+    fun selectDay(value: LocalDate) { cooking = null; day = value; saved["day"] = value.toString(); dayHistory = emptyList(); dayCursor = null
         saved.remove<String>("dayCursor"); saved.remove<ArrayList<String>>("dayCursors"); foreground() }
     fun filterRecipes(value: String) { search = value.trim().take(200); saved["search"] = search; foreground() }
 

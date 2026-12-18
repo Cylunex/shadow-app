@@ -69,6 +69,10 @@ internal enum class LifeCollection(val title: String, val domain: String, val de
                 }
                 Library -> {
                     (libraryType ?: options.libraryType)?.let { append("&item_types=").append(Uri.encode(libraryTypes.getValue(it).second)) }
+                    options.documentKind?.let { append("&document_kind=").append(Uri.encode(it)) }
+                    if (options.tag.isNotBlank()) append("&tag=").append(Uri.encode(options.tag.trim()))
+                    if (options.documentFrom.isNotBlank()) append("&document_from=").append(options.documentFrom)
+                    if (options.documentTo.isNotBlank()) append("&document_to=").append(options.documentTo)
                     options.reading.wire?.let { append("&reading_status=").append(it) }
                 }
                 else -> Unit
@@ -92,6 +96,7 @@ internal data class RecordOptions(
     val libraryType: String? = null, val focus: CollectionFocus = CollectionFocus.All,
     val due: ActionDue = ActionDue.All, val reading: ReadingStatus = ReadingStatus.All,
     val today: java.time.LocalDate = java.time.LocalDate.now(), val zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    val documentKind: String? = null, val tag: String = "", val documentFrom: String = "", val documentTo: String = "",
 )
 
 internal data class CollectionRow(

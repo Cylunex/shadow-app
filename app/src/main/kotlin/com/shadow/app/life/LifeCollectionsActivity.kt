@@ -229,7 +229,12 @@ internal fun CollectionList(section: LifeCollection, refreshVersion: Any? = null
     var libraryType by rememberSaveable { mutableStateOf<String?>(null) }
     var due by rememberSaveable { mutableStateOf(ActionDue.All) }
     var reading by rememberSaveable { mutableStateOf(ReadingStatus.All) }
-    val options = RecordOptions(libraryType, attention, due, reading)
+    var documentKind by rememberSaveable { mutableStateOf<String?>(null) }
+    var tag by rememberSaveable { mutableStateOf("") }
+    var datedFrom by rememberSaveable { mutableStateOf("") }
+    var datedTo by rememberSaveable { mutableStateOf("") }
+    val options = RecordOptions(libraryType, attention, due, reading, documentKind = documentKind, tag = tag,
+        documentFrom = datedFrom, documentTo = datedTo)
     val typeScroll = rememberScrollState()
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val search: () -> Unit = {
@@ -341,7 +346,7 @@ internal fun CollectionList(section: LifeCollection, refreshVersion: Any? = null
             else -> null
         }
         val showActions = availableActions != null
-        val prefix = listOfNotNull("search", "filters".takeIf { browse != null },
+        val prefix = listOfNotNull("search", "documents".takeIf { showTypes }, "filters".takeIf { browse != null },
             "offline".takeIf { cachedAt != null }, "actions".takeIf { showActions }, "attention".takeIf { showAttention })
         if (restore && !busy && anchor >= 0) LaunchedEffect(content, columns) {
             val changed = width != openedWidth || density.fontScale != openedScale
@@ -389,6 +394,19 @@ internal fun CollectionList(section: LifeCollection, refreshVersion: Any? = null
                         }
                     }
                 } else item(key = "search") { searchField() }
+                if (showTypes) item(key = "documents") {
+                    val kinds = listOf("发票","合同","体检报告","说明书")
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        kinds.forEach { label ->
+                            ShadowFilterChip(documentKind == label, { documentKind = label.takeUnless { it == documentKind } }, label = { Text(label) })
+                        }
+                    }
+                    LibraryDocumentFilter(options) { selectedTag, from, to ->
+                        tag = selectedTag
+                        datedFrom = from
+                        datedTo = to
+                    }
+                }
                 if (browse != null) item(key = "filters") {
                     LifeBrowseControls(facts, domain, period, { facts = it }, { domain = it }, { period = it })
                 }
@@ -441,6 +459,31 @@ internal fun CollectionList(section: LifeCollection, refreshVersion: Any? = null
                         rows.isEmpty() -> ShadowEmptyState(lifeDomainMark(section.domain), if (query.isBlank()) "还没有${section.title}记录。" else "没有找到符合条件的记录。")
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable private fun LibraryDocumentFilter(options: RecordOptions, apply: (String, String, String) -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var tag by rememberSaveable { mutableStateOf(options.tag) }
+    var start by rememberSaveable { mutableStateOf(options.documentFrom) }
+    var end by rememberSaveable { mutableStateOf(options.documentTo) }
+    val active = listOf(options.tag,options.documentFrom,options.documentTo).any { it.isNotBlank() }
+    Column {
+        androidx.compose.material3.TextButton(onClick = { expanded = !expanded }) {
+            Text(if (expanded) "收起筛选" else if (active) "已筛选 · ${options.tag} ${options.documentFrom} 至 ${options.documentTo}" else "按标签或资料日期筛选")
+        }
+        if (expanded) {
+            androidx.compose.material3.OutlinedTextField(tag,{ tag = it.take(64) },label={Text("精确标签")},singleLine=true)
+            androidx.compose.material3.OutlinedTextField(start,{ start = it.take(10) },label={Text("资料日期从 YYYY-MM-DD")},singleLine=true)
+            androidx.compose.material3.OutlinedTextField(end,{ end = it.take(10) },label={Text("资料日期至 YYYY-MM-DD")},singleLine=true)
+            val valid = listOf(start,end).all { it.isBlank() || runCatching { java.time.LocalDate.parse(it) }.isSuccess } &&
+                (start.isBlank() || end.isBlank() || start <= end)
+            if (!valid) Text("请核对起止日期")
+            Row {
+                androidx.compose.material3.TextButton(enabled=valid,onClick={expanded=false;apply(tag.trim(),start.trim(),end.trim())}){Text("应用筛选")}
+                androidx.compose.material3.TextButton(onClick={tag="";start="";end="";expanded=false;apply("","","")}){Text("清除标签和日期")}
             }
         }
     }
