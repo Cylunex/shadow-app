@@ -123,6 +123,15 @@ class LifeDailyWorkflowTest {
         }
     }
 
+    @Test fun templateSearchMatchesAllTermsAcrossFoodsAndSeparatesArchives() {
+        val row = MealTemplate("template_oats", 1, "Ａ餐", listOf(JSONObject().put("name", "燕麦"), JSONObject().put("name", "MILK")))
+        assertTrue(row.matches("燕麦　a milk", false))
+        assertFalse(row.matches("燕麦 糖", false))
+        assertFalse(row.matches("", true))
+        assertTrue(row.copy(state = "archived").matches("a 餐", true))
+        assertFalse(row.copy(state = "archived").matches("", false))
+    }
+
     @Test fun aMealTemplateKeepsFoodEvidenceAndUsesTheRevisionThatWasShown() {
         val food = JSONObject().put("name", "燕麦").put("amount_g", "70").put("consumed_fraction", "0.5")
             .put("estimate", true).put("evidence_note", "按份量估算").put("provenance", "estimated")

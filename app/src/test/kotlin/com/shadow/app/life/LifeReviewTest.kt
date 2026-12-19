@@ -85,6 +85,22 @@ class LifeReviewTest {
         assertEquals("project_original",input.getJSONObject("project_ref").getString("id"))
         assertEquals("not_done",input.getString("goal_outcome"))
     }
+    @Test fun episodeSummaryRespectsZoneOrderMissingScoresAndDatePrecision() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val row=JSONObject().put("time_zone",zone.id).put("started_on","2026-11-13").put("started_at","2026-11-13T00:00:00Z")
+        val original="2026-11-13T01:15:29.125Z"
+        val note=episodePoint("2026-11-13T09:15",zone,"","8 点后  观察",original)
+        assertEquals(original,note.getString("at"))
+        assertFalse(note.has("severity"))
+        row.put("points",JSONArray().put(note).put(episodePoint("2026-11-13T09:00",zone,"0","")).put(episodePoint("2026-11-13T08:30",zone,"6","")))
+        assertEquals("2026-11-13 08:00 至 尚未结束",episodeInterval(row))
+        assertEquals("进行中 · 3 条进展 · 最近评分 0/10 · 最高 6/10",episodeSummary(row))
+        row.put("ended_on","2026-11-14")
+        assertTrue(episodeSummary(row).contains("涉及 2 个日期"))
+        row.put("duration_minutes",120)
+        assertTrue(episodeSummary(row).contains("120 分钟"))
+    }
+
     @Test fun clinicalResultsKeepQualitativeTextOriginalSourceAndEpisodeTracksInItsOwnTimeZone() {
         val base=JSONObject().put("id","labobs_existing").put("revision",3).put("report_id","library_original").put("report_revision",2)
             .put("raw_name","一个指标").put("value","弱阳性").put("reference","以报告为准").put("page",2).put("tested_on","2026-11-29")

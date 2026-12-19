@@ -458,7 +458,13 @@ internal fun recurringCadence(row: JSONObject): String {
             val code = row.reviewText("currency")
             "预计 " + listOfNotNull(ledgerAmount(it, code.orEmpty(), symbol = false), code).joinToString(" ")
         } ?: "预计金额未记录", listOfNotNull(financeLabel(row.reviewText("state")),
-            row.reviewText("intended_on")?.let { "计划 $it" }).filter(String::isNotBlank).joinToString(" · "), open = open)
+            row.reviewText("intended_on")?.let { date ->
+                val days = LocalDate.parse(date).toEpochDay()-LocalDate.now().toEpochDay()
+                val hint = when { row.reviewText("state")!="planned" -> ""; days<0 -> " · 已过 ${-days} 天";days==0L -> " · 就在今天";else -> " · 还有 $days 天" }
+                "计划 $date$hint"
+            } ?: "未定日期",
+            row.optJSONObject("expense")?.let { "关联支出 ${moneyLine(it,"amount")} · ${it.getString("occurred_on")}" }
+                ?: if(row.reviewText("linked_record_id")!=null)"原支出已不可用，请重新关联。" else null).filter(String::isNotBlank).joinToString(" · "), open = open)
         else -> ReviewRow(title, caption, open)
     }
 }

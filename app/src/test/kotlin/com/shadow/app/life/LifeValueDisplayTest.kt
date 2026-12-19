@@ -511,6 +511,30 @@ class LifeValueDisplayTest {
     }
 
     @Config(qualifiers = "w320dp-h720dp-mdpi")
+    @Test fun wishlistFiltersUndatedAndShowsServerWideCurrencyTotals() {
+        withLife({ uri -> if (uri.path == "/api/money/spending-intents") {
+            val undated = uri.getQueryParameter("scope") == "undated"
+            JSONObject("""{"items":[],"total":0,"unpriced":0,"planned_totals":[]}""").apply {
+                if (!undated) {
+                    put("total",31)
+                    put("unpriced",2)
+                    put("planned_totals",JSONArray("""[{"currency":"CNY","amount":"123.45"},{"currency":"USD","amount":"12"}]"""))
+                    put("items",JSONArray("""[{"id":"plan_camera","revision":1,"title":"相机","state":"planned","intended_on":"2026-12-19"}]"""))
+                }
+            }
+        } else null }) { owner ->
+            ActivityScenario.launch<LifeFinanceActivity>(LifeFinanceActivity.intent(app,owner,LifeFinanceSection.Wishes)).use {
+                waitForText("全部日期")
+                val summary = hasText("匹配 31 项 · 想买合计 123.45 CNY / 12 USD · 另有 2 项未定价")
+                ui.onNode(summary).performScrollTo().assertIsDisplayed()
+                ui.onNodeWithText("未定日期").performScrollTo().performClick()
+                waitForText("匹配 0 项")
+                ui.onNodeWithText("未定日期").assertIsSelected()
+                ui.onNodeWithText("相机").assertDoesNotExist()
+            }
+        }
+    }
+
     @Test fun separateCurrenciesShowExactOverBudgetAndOpenTheOriginalBudget() {
         RuntimeEnvironment.setFontScale(1.3f)
         val budget = JSONObject("""{"id":"budget_books","revision":2,"category":"阅读","currency":"USD","amount":"100.00","spent":"105.123456"}""")

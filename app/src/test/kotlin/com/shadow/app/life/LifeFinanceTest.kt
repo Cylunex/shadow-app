@@ -49,6 +49,19 @@ class LifeFinanceTest{
         assertTrue(FinanceStatsOptions(12,"physical_retail","net_spend","line_spend", "JPY").parameters().contains("currency=JPY"))
         assertFalse(FinanceStatsOptions().parameters().contains("currency="))
     }
+    @Test fun wishesIncludeUndatedAndDropLinksWhenReturningToPlanned(){
+        val path=android.net.Uri.parse(wishlistPath(null," 相机 & 50% ","30","undated","planned",day))
+        assertEquals("undated",path.getQueryParameter("scope"))
+        assertEquals("相机 & 50%",path.getQueryParameter("q"))
+        assertEquals("30",path.getQueryParameter("offset"))
+        assertEquals("/api/money/spending-intents?id=plan_existing&limit=1",wishlistPath("plan_existing","x","30","month","cancelled",day))
+        val newWish=draft(FinanceEdit.Wish).put("title","耳机")
+        assertFalse(newWish.has("intended_on"))
+        assertFalse(financeCommand(FinanceEdit.Wish,newWish.put("linked_record_id","record_old")).input.has("linked_record_id"))
+        newWish.put("state","purchased").remove("linked_record_id")
+        assertThrows(IllegalArgumentException::class.java){financeCommand(FinanceEdit.Wish,newWish)}
+    }
+
     @Test fun budgetCreatesCannotOverwriteAndForeignWishesKeepTheOriginalCurrencyAndPayment(){
         val fresh=financeCommand(FinanceEdit.Budget,draft(FinanceEdit.Budget).put("amount","29.90"))
         assertTrue(fresh.input.getBoolean("if_absent"))

@@ -131,28 +131,40 @@ import java.time.format.DateTimeFormatter
             field("note","备注",4000,false)
             Text("经过",style=MaterialTheme.typography.titleMedium)
             val points=d.reviewRows("points")
-            for ((index,p) in points.withIndex()) {
-                ReviewRow(pointTime(p,d.getString("time_zone")),pointSummary(p))
-                TextButton(enabled=editable,onClick={model.change { it.put("points",JSONArray(points.filterIndexed { i,_->i!=index })) }}){ Text("移除这个进展") }
+            var editPoint by rememberSaveable { mutableStateOf<Int?>(null) }
+            val zone=ZoneId.of(d.getString("time_zone"))
+            for ((index,p) in points.withIndex().sortedBy { Instant.parse(it.value.getString("at")) }) {
+                ReviewRow(pointTime(p,zone.id),pointSummary(p))
+                if (editPoint == null) Row {
+                    TextButton(enabled=editable,onClick={editPoint=index}) { Text("编辑进展") }
+                    TextButton(enabled=editable,onClick={model.change { it.put("points",JSONArray(points.filterIndexed { i,_->i!=index })) }}){ Text("移除这个进展") }
+                }
             }
-            var adding by rememberSaveable { mutableStateOf(false) }
-            if(!adding) OutlinedButton(enabled=editable,onClick={adding=true}) {Text("补一条进展")} else {
-                val zone=ZoneId.of(d.getString("time_zone"))
-                var time by rememberSaveable {mutableStateOf(LocalDateTime.now(zone).format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")))}
-                var score by rememberSaveable {mutableStateOf("")};var note by rememberSaveable {mutableStateOf("")};var err by remember {mutableStateOf<String?>(null)}
+            val index = editPoint
+            if(index == null) OutlinedButton(enabled=editable && points.size<100,onClick={editPoint=points.size}) {Text("补一条进展")} else {
+                val old = points.getOrNull(index)
+                var time by rememberSaveable(index) { mutableStateOf(old?.let { pointTime(it,zone.id).replace(' ','T') }
+                    ?: LocalDateTime.now(zone).format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm"))) }
+                var score by rememberSaveable(index) { mutableStateOf(old?.reviewText("severity").orEmpty()) }
+                var note by rememberSaveable(index) { mutableStateOf(old?.reviewText("note").orEmpty()) }
+                var err by remember {mutableStateOf<String?>(null)}
                 ShadowLocalDateTimeField(time, "进展", enabled = editable, zone = zone) { time = it }
                 ReviewScore("程度", score, editable) { score = it }
                 ShadowTextField(note,{note=it.take(200)},Modifier.fillMaxWidth(),enabled = editable,label={Text("进展说明（可选）")})
                 err?.let { Text(it,color=MaterialTheme.colorScheme.error) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick={adding=false}, enabled = editable) {Text("取消")}
+                    TextButton(onClick={editPoint=null}, enabled = editable) {Text("取消")}
                     OutlinedButton(enabled = editable, onClick={
-                        try {val added=episodePoint(time,zone,score,note);model.change{it.getJSONArray("points").put(added)}; adding=false}
+                        try {
+                            val point=episodePoint(time,zone,score,note,old?.reviewText("at"))
+                            model.change { it.getJSONArray("points").put(index,point) }
+                            editPoint=null
+                        }
                         catch(e:Exception){err=e.message}
-                    }){Text("加入进展")}
+                    }){Text(if(old==null) "加入进展" else "更新进展")}
                 }
             }
-            if(adding) return
+            if(index!=null) return
         }
         ReviewEdit.Rest -> {
             Text(d.getString("occurred_on")+" · "+d.getString("time_zone"))

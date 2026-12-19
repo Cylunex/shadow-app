@@ -39,6 +39,11 @@ private const val SAVE_TEMPLATE = "life.save_meal_template"
 
 internal data class MealTemplate(val id: String, val revision: Int, val name: String, val foods: List<JSONObject>,
     val state: String? = null) {
+    val archived get() = state == "archived"
+    private val searchText by lazy { listSearchKey(name + " " + foods.joinToString(" ") { it.getString("name") }) }
+    fun matches(query: String, showArchived: Boolean): Boolean =
+        archived == showArchived && listSearchKey(query).split(" ").all { searchText.contains(it) }
+
     companion object {
         fun read(data: JSONObject): MealTemplate = MealTemplate(
             mealIdValue(data.getString("id")), data.getInt("revision").also { check(it > 0) },
@@ -127,6 +132,9 @@ private fun JSONObject.templates() = getJSONArray("items").mealRows().map(MealTe
     var templates by remember { mutableStateOf<List<MealTemplate>?>(null) }
     var sourceFoods by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var cachedAt by remember { mutableStateOf<Long?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var archived by rememberSaveable { mutableStateOf(false) }
+    val visible = remember(templates, query, archived) { templates.orEmpty().filter { it.matches(query, archived) } }
     var sourceEditor by rememberSaveable { mutableStateOf(source != null) }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var editRevision by rememberSaveable { mutableIntStateOf(0) }
@@ -168,6 +176,8 @@ private fun JSONObject.templates() = getJSONArray("items").mealRows().map(MealTe
             val refreshed = readLifeBrowseJson(app, owner, templatePath, allowCached = false).value.templates()
             check(refreshed.any { it.id == item.getString("id") && it.revision >= item.getInt("revision") }) { "已提交，最新模板暂未读到。" }
             templates = refreshed; cachedAt = null
+            archived = refreshed.first { it.id == item.getString("id") }.archived
+            query = ""
             closeEditor()
             notice = "餐食模板已保存。"
         } catch (cancel: CancellationException) { throw cancel }
@@ -193,19 +203,34 @@ private fun JSONObject.templates() = getJSONArray("items").mealRows().map(MealTe
                 templates == null -> if (error == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 !editing -> {
                     if (templates.isNullOrEmpty()) item { Text("打开已记录的一餐，即可将其中的菜品存为模板。") }
-                    items(templates.orEmpty(), key = MealTemplate::id) { template ->
+                    else item {
+                        ShadowTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+                            label = { Text("查找模板或食物，空格分隔") })
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val count = templates.orEmpty().count { it.archived }
+                            FilterChip(!archived, { archived = false }, { Text("使用中（${templates.orEmpty().size-count}）") })
+                            FilterChip(archived, { archived = true }, { Text("已归档（$count）") })
+                        }
+                        if (visible.isEmpty()) Text(if (query.isNotBlank()) "未找到匹配的模板。" else if (archived) "暂无归档模板。" else "暂无使用中的模板。")
+                    }
+                    items(visible, key = MealTemplate::id) { template ->
                         ShadowCard(padding = 16.dp) {
                             Text(template.name, style = MaterialTheme.typography.titleLarge)
-                            Text(template.foods.joinToString("、") { it.getString("name") })
+                            val foodsForDisplay = remember(template) { template.foods.map { it.mealFoodForDisplay() } }
+                            Text("${template.foods.size} 项食物 · " + template.foods.joinToString("、") { it.getString("name") })
+                            mealEnergy(foodsForDisplay)?.let { (energy, coverage) -> Text("$energy · $coverage") }
+                            var expanded by rememberSaveable(template.revision) { mutableStateOf(false) }
+                            TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起份量" else "查看份量和营养") }
+                            if (expanded) foodsForDisplay.forEach { MealFoodRow(it) }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (template.state != "archived") FilledTonalButton(onClick = { apply(template) }) { Text("按模板记一餐") }
-                                else Text("已停用", Modifier.align(androidx.compose.ui.Alignment.CenterVertically))
+                                else Text("已归档", Modifier.align(androidx.compose.ui.Alignment.CenterVertically))
                                 if (cachedAt == null) TextButton(onClick = {
                                     draft.draftId = journalCommandId(UUID.randomUUID().toString())
                                     editId = template.id; editRevision = template.revision
                                     initialName = template.name; name = template.name; notice = null; editState = template.state
                                     draft.observe(owner, store)
-                                }) { Text("编辑模板") }
+                                }) { Text(if (template.archived) "编辑或恢复模板" else "编辑模板") }
                             }
                         }
                     }
@@ -238,7 +263,7 @@ private fun JSONObject.templates() = getJSONArray("items").mealRows().map(MealTe
                     item { ShadowTextField(name, { name = it.take(200) }, Modifier.fillMaxWidth(), enabled = editable, singleLine = true,
                         label = { Text("模板名称") }) }
                     if (previous?.state != null) item {
-                        com.shadow.app.ShadowSwitchRow("启用模板", editState != "archived",
+                        com.shadow.app.ShadowSwitchRow("使用中（关闭后归档）", editState != "archived",
                             { editState = if (it) "active" else "archived" }, enabled = editable)
                     }
                     items(foods.size) { index ->

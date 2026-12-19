@@ -7,14 +7,32 @@ import org.json.JSONObject
 import java.time.YearMonth
 import java.time.ZoneId
 
+internal fun wishlistPath(id:String?,query:String,cursor:String?,scope:String,state:String,today:java.time.LocalDate):String {
+    val root = "/api/money/spending-intents"
+    if (id!=null) return "$root?id=${reviewId(id)}&limit=1"
+    return buildString {
+        append("$root?limit=30&scope=${Uri.encode(scope)}&on=$today")
+        if (query.isNotBlank()) append("&q=${Uri.encode(query.trim())}")
+        if (state.isNotEmpty()) append("&state=${Uri.encode(state)}")
+        if (cursor!=null) append("&offset=${cursor.toInt()}")
+    }
+}
+
 internal data class FinancePage(val rows:List<JSONObject> = emptyList(),val body:JSONObject = JSONObject(),val next:String?=null,
     val nextDay:String?=null,val truncated:Boolean=false,val period:YearMonth?=null)
 internal class FinanceStore(private val app:ShadowApp,private val owner:ProductSession){
     private suspend fun get(path:String)=readLifeApi(app,owner,path){it.readLifeJson()}
     suspend fun read(section:LifeFinanceSection,period:YearMonth,zone:ZoneId,id:String?,query:String="",cursor:String?=null,before:String?=null,
-                     parent:String?=null,category:String?=null,stats:FinanceStatsOptions=FinanceStatsOptions(), comparableOnly:Boolean=false, exactProduct:Boolean=false, cardView:CardView=CardView.All, supplyView: SupplyView=SupplyView.Open):FinancePage {
+                     parent:String?=null,category:String?=null,stats:FinanceStatsOptions=FinanceStatsOptions(), comparableOnly:Boolean=false, exactProduct:Boolean=false, cardView:CardView=CardView.All, supplyView: SupplyView=SupplyView.Open,
+                     wishScope:String="all",wishState:String=""):FinancePage {
         id?.let(::reviewId)
         val limit=50
+        if(section==LifeFinanceSection.Wishes){
+            val data=get(wishlistPath(id,query,cursor,wishScope,wishState,java.time.LocalDate.now(zone)))
+            val rows=data.reviewRows("items")
+            if(id!=null)check(rows.singleOrNull()?.getString("id")==id){"当前账号已无法查看这项心愿。"}
+            return FinancePage(rows,data,next=data.reviewText("next_offset"))
+        }
         if(section==LifeFinanceSection.Foreign){
             val request="/api/money/foreign?limit="+(if(id==null)100 else 1)+(id?.let{"&id=$it"}.orEmpty())+
                 (query.takeIf { id==null && it in setOf("pending","settled") }?.let{"&settlement_state=$it"}.orEmpty())

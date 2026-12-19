@@ -280,10 +280,11 @@ class LifeReviewActivity : ComponentActivity() {
             OutlinedButton(onClick={model.begin(ReviewEdit.Lab,it)}){Text("更正这项指标")}
         }
         LifeReviewSection.Episodes -> if (!detail) {
-            for (r in page.rows) ReviewRow(r.getString("title"),"${r.getString("started_on")} 至 ${r.reviewText("ended_on") ?: "尚未结束"}") {open(section,r.getString("id"),null)}
+            for (r in page.rows) ReviewRow(r.getString("title"),episodeInterval(r)+"\n"+episodeSummary(r)) {open(section,r.getString("id"),null)}
         } else row?.let {
             SectionHeading(it.getString("title"))
-            Text("${it.reviewText("started_at") ?: it.getString("started_on")} 至 ${it.reviewText("ended_at") ?: it.reviewText("ended_on") ?: "尚未结束"}")
+            Text(episodeSummary(it))
+            Text(episodeInterval(it))
             Text("记录时区 ${it.getString("time_zone")}")
             it.reviewText("note")?.let { note->Text(note) }
             for ((date, points) in it.reviewRows("points").sortedBy { p -> java.time.Instant.parse(p.getString("at")) }

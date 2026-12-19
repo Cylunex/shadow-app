@@ -184,14 +184,18 @@ internal fun reviewCommand(edit: ReviewEdit, d: JSONObject, now: Instant = Insta
     return JournalCommand(edit.capability,v)
 }
 
-internal fun episodePoint(localTime: String, zone: ZoneId, score: String, note: String): JSONObject {
+internal fun episodePoint(localTime: String, zone: ZoneId, score: String, note: String, original: String? = null): JSONObject {
     val local = runCatching { LocalDateTime.parse(localTime.trim()) }.getOrNull() ?: error("请填写进展的本地日期和时间。")
     val text = note.trim()
     val number = score.trim().toIntOrNull()
     require(score.isBlank() || number != null && number in 0..10) { "程度须为 0 到 10 的整数。" }
     require(number != null || text.isNotBlank()) { "请记录程度或进展说明。" }
     require(text.length <= 200) { "进展说明最多 200 字。" }
-    return JSONObject().put("at",local.atZone(zone).toInstant().toString()).apply {
+    val offsets = zone.rules.getValidOffsets(local)
+    require(offsets.isNotEmpty()) { "这个本地时刻不存在，请检查进展时间。" }
+    val at = original?.takeIf { Instant.parse(it).atZone(zone).toLocalDateTime().withSecond(0).withNano(0) == local }
+        ?: local.toInstant(offsets.first()).toString()
+    return JSONObject().put("at",at).apply {
         if (number != null) put("severity",number)
         if (text.isNotEmpty()) put("note",text)
     }

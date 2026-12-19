@@ -56,6 +56,18 @@ internal class FinanceModel(application:Application,private val saved:SavedState
         saved["ledgerDaily"] = value
     }
 
+    var wishScope by mutableStateOf(saved.get<String>("wishScope") ?: "all")
+        private set
+    var wishState by mutableStateOf(saved.get<String>("wishState").orEmpty())
+        private set
+    fun filterWishes(scope:String=wishScope,state:String=wishState) {
+        if(scope==wishScope && state==wishState)return
+        wishScope=scope;wishState=state
+        saved["wishScope"]=scope;saved["wishState"]=state
+        page=null
+        more(null)
+    }
+
     var supplyView by mutableStateOf(SupplyView.valueOf(saved.get<String>("supplyView") ?: SupplyView.Open.name))
         private set
     fun filterSupplies(value: SupplyView) {
@@ -107,7 +119,7 @@ internal class FinanceModel(application:Application,private val saved:SavedState
             owner=session
             if(edit!=null && observation?.isActive != true)observe(session)
             else if(edit!=null)busy=false else{
-                val data=FinanceStore(app,session).read(section,period,zone,id,query,saved.get<String>("cursor"),saved.get<String>("before"),saved.get<String>("parent"),category,stats,comparableOnly,exactProduct,cardView,supplyView)
+                val data=FinanceStore(app,session).read(section,period,zone,id,query,saved.get<String>("cursor"),saved.get<String>("before"),saved.get<String>("parent"),category,stats,comparableOnly,exactProduct,cardView,supplyView,wishScope,wishState)
                 page=data
                 if(id!=null)data.period?.let{period=it;saved["date"]=it.atDay(1).toString()}
                 busy=false
@@ -142,7 +154,7 @@ internal class FinanceModel(application:Application,private val saved:SavedState
         check(section == LifeFinanceSection.Recurring && month == period)
         return FinanceStore(app,requireNotNull(owner)).recurringSuggestions(month)
     }
-    fun start(mode:FinanceEdit,record:JSONObject?=null,use:JSONObject?=null,suggestion:JSONObject?=null,openToday:Boolean=false){
+    fun start(mode:FinanceEdit,record:JSONObject?=null,use:JSONObject?=null,suggestion:JSONObject?=null,openToday:Boolean=false,markPurchased:Boolean=false){
         if(busy||edit!=null||owner==null)return
         if (mode == FinanceEdit.Budget && record != null && !writableBudget(record)) return
         val today=LocalDate.now(zone)
@@ -154,6 +166,7 @@ internal class FinanceModel(application:Application,private val saved:SavedState
             if(mode!=FinanceEdit.Supply || record==null)return
             supplyOpeningDraft(record) ?: return
         }else financeDraft(mode,period,date,zone,record,use)
+        if (mode == FinanceEdit.Wish && markPurchased) data.put("state","purchased")
         if (mode == FinanceEdit.Recurring && record == null && suggestion != null) fillRecurringSuggestion(data,suggestion)
         if(mode==FinanceEdit.Occurrence)page?.body?.reviewRows("recurring_plans")?.firstOrNull {it.getString("id")==record?.getString("plan_id")}?.let{data.put("time_zone",it.getString("time_zone"))}
         edit=mode;saved["edit"]=mode.name;draft=data;saved["draft"]=data.toString(); saved["initialDraft"] = draft.toString();saved["command"]=journalCommandId(UUID.randomUUID().toString())
@@ -163,6 +176,9 @@ internal class FinanceModel(application:Application,private val saved:SavedState
         if(busy||locked||receipt!=null)return
         if (edit == FinanceEdit.Budget && key == "currency") return
         draft=JSONObject(requireNotNull(draft).toString()).apply {
+            if (edit==FinanceEdit.Wish && key=="state" && value!="purchased") {
+                remove("linked_record_id");remove("recordTitle")
+            }
             if (edit == FinanceEdit.Spec && key == "price_basis" && value == "paid") put("discount","0")
             if (edit == FinanceEdit.Recurring && !has("id") && key in setOf("cadence","next_due_on") && value != opt(key)) {
                 remove("anchor_on")

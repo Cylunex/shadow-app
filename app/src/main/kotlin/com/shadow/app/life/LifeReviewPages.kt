@@ -24,7 +24,36 @@ internal fun domainLabels(row:JSONObject):String = row.getJSONArray("domains").l
 }
 internal fun limitations(row:JSONObject):List<String> = row.optJSONArray("limitations")?.let { a->List(a.length(),a::getString) }.orEmpty()
 internal fun labValue(row:JSONObject)=listOfNotNull(row.getString("value").decimalText(),row.reviewText("unit")).joinToString(" ")
-internal fun pointTime(row:JSONObject,zone:String):String = Instant.parse(row.getString("at")).atZone(ZoneId.of(zone)).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+private fun episodeTime(stamp:String,zone:String):String =
+    Instant.parse(stamp).atZone(ZoneId.of(zone)).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+internal fun pointTime(row:JSONObject,zone:String):String = episodeTime(row.getString("at"),zone)
+
+internal fun episodeInterval(row: JSONObject): String {
+    val zone = row.getString("time_zone")
+    val start = row.reviewText("started_at")?.let { episodeTime(it,zone) } ?: row.getString("started_on")
+    val end = row.reviewText("ended_at")?.let { episodeTime(it,zone) } ?: row.reviewText("ended_on") ?: "尚未结束"
+    return "$start 至 $end"
+}
+
+internal fun episodeSummary(row: JSONObject): String {
+    val end = row.reviewText("ended_on")
+    val minutes = row.reviewText("duration_minutes")?.toDoubleOrNull()
+    val points = row.reviewRows("points").sortedBy { Instant.parse(it.getString("at")) }
+    val scores = points.mapNotNull { it.reviewText("severity")?.toIntOrNull() }
+    return buildList {
+        add(if (end == null) "进行中" else "已结束")
+        if (minutes != null) add(if (minutes > 0 && minutes < 1) "不足 1 分钟" else "${minutes.toLong()} 分钟")
+        else if (end != null) {
+            val days = LocalDate.parse(end).toEpochDay() - LocalDate.parse(row.getString("started_on")).toEpochDay() + 1
+            add("涉及 $days 个日期")
+        }
+        add("${points.size} 条进展")
+        if (scores.isNotEmpty()) {
+            add("最近评分 ${scores.last()}/10")
+            add("最高 ${scores.max()}/10")
+        }
+    }.joinToString(" · ")
+}
 internal fun pointSummary(row:JSONObject)=listOfNotNull(row.reviewText("severity")?.let { "程度 $it/10" },row.reviewText("note")).joinToString(" · ")
 internal fun outcome(value:String?)=when(value) { "completed"->"已完成"; "not_done"->"本人记录未完成";else->"尚未记录执行结果" }
 

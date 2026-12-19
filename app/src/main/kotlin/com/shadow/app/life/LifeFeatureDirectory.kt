@@ -23,7 +23,7 @@ internal fun lifeFeatures(groups:List<PersonalGroup>):List<LifeFeature> = buildL
         add(LifeFeature(group,title,words,key,route))
     }
     addPage("饮食","记录一餐","餐食 餐照 早饭 午饭 午餐 晚餐 菜品 营养","meal"){c,s,d->LifeMealItemsActivity.intent(c,s.accountId,s.subjectId,s.generation,d)}
-    addPage("饮食","餐食模板","常吃 复用 早餐 午餐 晚餐","meal-templates"){c,s,d->LifeMealTemplatesActivity.intent(c,s,d)}
+    addPage("饮食","餐食模板","常吃 复用 早餐 午餐 晚餐 食物 归档 恢复","meal-templates"){c,s,d->LifeMealTemplatesActivity.intent(c,s,d)}
     for((key,label) in insightTabs) addPage("健康与饮食",label,when(key){
         "body"->"参考范围 体成分 骨骼肌 心率 血氧 温度 血糖 指标 曲线"
         "sleep"->"小睡 效率 深睡 入睡时间 阶段";"activity"->"步数 时长 能量 活动趋势"
@@ -53,7 +53,7 @@ internal fun lifeFeatures(groups:List<PersonalGroup>):List<LifeFeature> = buildL
     for (section in LifeReviewSection.entries) addPage("健康与复盘",section.title,when(section){
         LifeReviewSection.Reviews->"复盘对照 上一期 历史修订"
         LifeReviewSection.Labs->"检验 化验 报告 PDF 指标"
-        LifeReviewSection.Episodes->"发作 症状 不舒服"
+        LifeReviewSection.Episodes->"发作 症状 不舒服 程度 进展"
         LifeReviewSection.Weekly->"目标 日程 计划 周报"
         LifeReviewSection.Recovery->"晨检 晨起 睡眠感受"
         LifeReviewSection.Private->"私密 经期 月经 性健康"
@@ -61,6 +61,7 @@ internal fun lifeFeatures(groups:List<PersonalGroup>):List<LifeFeature> = buildL
     },"review/${section.name}"){c,s,d->LifeReviewActivity.intent(c,s,section,date=d)}
     for(section in LifeFinanceSection.entries) addPage("财务",section.title,when(section){
         LifeFinanceSection.Overview->"账本规划 月度收支 账单 分类支出 支出占比 支出构成 支出明细"
+        LifeFinanceSection.Wishes->"愿望清单 想买 种草 已购 消费计划 未定日期"
         LifeFinanceSection.Cards->"会员 卡券 兑付 核销";LifeFinanceSection.Foreign->"原币 汇率 外币 分摊 结算"
         LifeFinanceSection.Stats->"消费统计 排名 商户 分类 订单";LifeFinanceSection.Recurring,LifeFinanceSection.Occurrences->"订阅 续费 周期 到期 待办"
         LifeFinanceSection.Prices->"历史 单价 规格 同款 价格 原单 中位价 常购价";else->"账本 消费 规划"

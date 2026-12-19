@@ -192,10 +192,11 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
         }
         return
     }
-    if (id == null && s !in listOf(LifeFinanceSection.Cards, LifeFinanceSection.Prices, LifeFinanceSection.Consumables)) FinanceMonthSwitcher(model)
-    if(s in listOf(LifeFinanceSection.Cards,LifeFinanceSection.Prices,LifeFinanceSection.Stats,LifeFinanceSection.Consumables) && id==null){
+    if (id == null && s !in listOf(LifeFinanceSection.Wishes, LifeFinanceSection.Cards, LifeFinanceSection.Prices, LifeFinanceSection.Consumables)) FinanceMonthSwitcher(model)
+    if(s in listOf(LifeFinanceSection.Wishes,LifeFinanceSection.Cards,LifeFinanceSection.Prices,LifeFinanceSection.Stats,LifeFinanceSection.Consumables) && id==null){
         var filter by rememberSaveable(model.query){mutableStateOf(model.query)}
         val hint = when (s) {
+            LifeFinanceSection.Wishes -> "搜索心愿"
             LifeFinanceSection.Prices -> "搜索商品或原单名称"
             LifeFinanceSection.Stats -> "按商户查看订单"
             LifeFinanceSection.Consumables -> "搜索耗材名称或备注"
@@ -222,6 +223,20 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
             }
             DataCaption("按支出原额计算已用预算，退款不冲减。")
         } else if (p.rows.isNotEmpty()) add?.invoke()
+        if (s == LifeFinanceSection.Wishes) {
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                for ((state,label) in listOf("" to "全部状态","planned" to "想买","purchased" to "已购","cancelled" to "已放弃"))
+                    com.shadow.app.ShadowFilterChip(model.wishState==state,{model.filterWishes(state=state)},{Text(label)})
+            }
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                for ((scope,label) in listOf("all" to "全部日期","undated" to "未定日期","due" to "截至今天","month" to "本月"))
+                    com.shadow.app.ShadowFilterChip(model.wishScope==scope,{model.filterWishes(scope=scope)},{Text(label)})
+            }
+            val totals=p.body.reviewRows("planned_totals").joinToString(" / "){moneyLine(it,"amount").orEmpty()}
+            val unknown=p.body.optInt("unpriced")
+            DataCaption(listOfNotNull("匹配 ${p.body.getInt("total")} 项",totals.takeIf { it.isNotEmpty() }?.let { "想买合计 $it" },
+                if(unknown>0)"另有 $unknown 项未定价" else null).joinToString(" · "))
+        }
         if (s == LifeFinanceSection.Consumables) {
             FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){
                 for(view in SupplyView.entries) com.shadow.app.ShadowFilterChip(model.supplyView==view,

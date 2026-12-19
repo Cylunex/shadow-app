@@ -48,7 +48,6 @@ internal fun financeDraft(mode:FinanceEdit,period:YearMonth,date:LocalDate,zone:
         FinanceEdit.Occurrence -> take(record,"effective_due_on","state","snoozed_until","linked_record_id","feedback")
         FinanceEdit.Wish -> {
             d.put("state","planned").put("currency","CNY")
-            if(record==null)d.put("intended_on",date.toString())
             take(record,"title","expected_amount","currency","intended_on","state","linked_record_id")
         }
         FinanceEdit.Card -> {
@@ -140,7 +139,8 @@ internal fun financeCommand(mode:FinanceEdit,d:JSONObject):JournalCommand {
             }
         }
         FinanceEdit.Wish->{
-            original("intent_id");text("title","心愿名称");keep("state","linked_record_id")
+            original("intent_id");text("title","心愿名称");keep("state")
+            if(d.getString("state")=="purchased")keep("linked_record_id")
             if(d.getString("state")=="purchased")require(d.reviewText("linked_record_id")!=null){"请选择已发生的消费记录。"}
             val total=quantity("expected_amount","预计金额",false,allowZero=true)
             if(total!=null) {

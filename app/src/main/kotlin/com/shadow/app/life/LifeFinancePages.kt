@@ -58,7 +58,15 @@ import org.json.JSONObject
         }
         else->Unit
     }
-    if(s in listOf(LifeFinanceSection.Occurrences,LifeFinanceSection.Wishes)){
+    if(s==LifeFinanceSection.Wishes){
+        if(r.reviewText("state")=="planned")Button(onClick={
+            m.start(FinanceEdit.Wish,r,markPurchased=true)
+        }){ Text("标记已购") }
+        r.optJSONObject("expense")?.let { expense ->
+            OutlinedButton(onClick={source(DayRecordTarget("money","money_entry",expense.getString("entry_id"),null))}){Text("查看关联支出")}
+        }
+    }
+    if(s==LifeFinanceSection.Occurrences){
         r.reviewText("linked_record_id")?.let{record->OutlinedButton(onClick={source(DayRecordTarget("money","money_entry",record,null))}){Text("查看关联收支")}}
     }
     if(s==LifeFinanceSection.Cards||s==LifeFinanceSection.Consumables){
