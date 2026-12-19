@@ -46,12 +46,15 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
     private var cursor = 0L
     private var memoryEpoch = -1L
     suspend fun aside(scope: String, entry: String, message: Message, query: AsideRequest): AsideResponse {
-        fun valid() = currentSession() && mutable.value.run {
+        val version = generation ?: throw ApiFailure(409, "原回答已变化。")
+        val epoch = memoryEpoch
+        fun valid() = currentSession() && version == generation && epoch == memoryEpoch &&
+            scope == "$projectConnectionId:$version:$epoch" && mutable.value.run {
             connected && !offline && !needsLogin && selected == entry && asideScope == scope &&
                 messages.any { it == message } && "readOnlyAside" in capabilities
         }
         if (!valid()) throw ApiFailure(409, "原回答已变化。")
-        val result = api.aside(entry, checkNotNull(generation), memoryEpoch, message, query)
+        val result = api.aside(entry, version, epoch, message, query)
         if (!valid()) throw ApiFailure(409, "原回答已变化。")
         return result
     }

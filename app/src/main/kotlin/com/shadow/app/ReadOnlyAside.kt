@@ -60,6 +60,8 @@ import kotlinx.coroutines.launch
                 if (item.sources.size > 1) item.sources.forEachIndexed { index, id ->
                     TextButton(enabled = !busy, onClick = { run(AsideRequest(mode, sourceId = id)) }) { Text("原话 ${index + 1}") }
                 }
+                if (item.offset > 0) TextButton(enabled = !busy,
+                    onClick = { run(AsideRequest(mode, sourceId = item.sourceId, offset = 0)) }) { Text("从头阅读") }
                 Text(item.text)
                 item.next?.let { offset ->
                     TextButton(enabled = !busy, onClick = { run(AsideRequest(mode, sourceId = item.sourceId, offset = offset)) }) { Text("下一段") }

@@ -426,15 +426,21 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
             }))
         } else {
             require(query.mode in setOf("original", "evidence", "answerPage"))
-            body.put(query.mode, true).put("sourceId", query.sourceId).put("offset", query.offset)
+            body.put(query.mode, true).put("sourceId", query.sourceId)
+            query.offset?.let { body.put("offset", it) }
         }
         val row = request("follow-up", body, timeout = 35)
         if (row.getString("id") != message.id || row.getLong("epoch") != epoch) throw ApiFailure(409, "原回答已变化。")
         if (query.mode == "ask") return AsideResponse(turn = AsideTurn(row.getString("question"), row.getString("text"), row.getString("proof")))
         val page = row.getJSONObject("page")
         val sources = row.getJSONArray("sources")
-        return AsideResponse(text = page.getString("text"), sources = (0 until sources.length()).map(sources::getString),
-            sourceId = page.getString("id"), next = page.optInt("nextOffset", -1).takeIf { it > query.offset })
+        val ids = (0 until sources.length()).map(sources::getString)
+        val id = page.getString("id")
+        val start = page.optInt("offset", query.offset ?: 0)
+        if (start < 0 || query.sourceId != null && query.sourceId != id ||
+            (if (query.mode == "answerPage") id != message.id else id !in ids)) throw ApiFailure(409, "引用依据已变化。")
+        return AsideResponse(text = page.getString("text"), sources = ids, sourceId = id, offset = start,
+            next = page.optInt("nextOffset", -1).takeIf { it > start })
     }
 
     override suspend fun work(id: String, entryId: String): WorkDetail = request("work-detail/${encode(id)}?entryId=${encode(entryId)}").let { row ->

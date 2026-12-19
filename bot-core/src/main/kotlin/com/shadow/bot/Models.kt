@@ -19,9 +19,9 @@ data class Message(val id: String, val role: String, val text: String, val at: L
 
 data class AsideTurn(val question: String, val text: String, val proof: String)
 data class AsideRequest(val mode: String = "ask", val question: String = "", val history: List<AsideTurn> = emptyList(),
-    val sourceId: String? = null, val offset: Int = 0)
+    val sourceId: String? = null, val offset: Int? = null)
 data class AsideResponse(val turn: AsideTurn? = null, val text: String = "", val sources: List<String> = emptyList(),
-    val sourceId: String? = null, val next: Int? = null)
+    val sourceId: String? = null, val next: Int? = null, val offset: Int = 0)
 
 data class ResourceDraft(val ref: ResourceRef, val title: String = "") {
     init { require(title.length <= 160) }
