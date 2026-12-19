@@ -20,7 +20,7 @@ import org.json.JSONObject
 
 internal fun LazyListScope.travelBagList(
     model: LifeTravelModel, data: TravelData, writable: Boolean, filter: String, onFilter: (String) -> Unit,
-    open: ((JSONObject) -> Unit)? = null,
+    search: String, onSearch: (String) -> Unit, open: ((JSONObject) -> Unit)? = null,
 ) {
     val checklist = data.bagList
     val rows = checklist?.travelRows("items").orEmpty()
@@ -50,7 +50,7 @@ internal fun LazyListScope.travelBagList(
                     Modifier.semantics { contentDescription = "行李准备进度" })
             } else Text("清单里还没有物品", style = MaterialTheme.typography.titleMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (writable) Button(enabled = enabled, onClick = { onFilter(""); model.start(TravelEdit.Check, form()) }) {
+                if (writable) Button(enabled = enabled, onClick = { onFilter(""); onSearch(""); model.start(TravelEdit.Check, form()) }) {
                     Text("添加行李")
                 }
                 if (open != null && checklist != null) TextButton(enabled = pending == null, onClick = { open(checklist) }) {
@@ -68,8 +68,18 @@ internal fun LazyListScope.travelBagList(
             }
         }
     }
-    val shown = rows.filter { filter.isEmpty() || it.getString("state") == filter }
-    if (shown.isEmpty()) item { ShadowEmptyState(Mark.Trip, "当前状态下没有物品。") }
+    val query = listSearchKey(search)
+    val shown = rows.filter {
+        (filter.isEmpty() || it.getString("state") == filter) &&
+            (query.isEmpty() || query in listSearchKey(it.getString("title")) || query in listSearchKey(it.travelText("note").orEmpty()))
+    }
+    item("bag-search") {
+        Column {
+            OutlinedTextField(search, onSearch, Modifier.fillMaxWidth(), singleLine = true, label = { Text("查找行李名称或备注") })
+            CopyListButton("复制待准备名称", shown.filter { it.getString("state") == "needed" }.map { it.getString("title") }, pending == null)
+        }
+    }
+    if (shown.isEmpty()) item { ShadowEmptyState(Mark.Trip, if (query.isEmpty()) "当前状态下没有物品。" else "没有符合搜索和准备状态的物品。") }
     items(shown, key = { "bag-" + it.getString("id") }) { row ->
         val id = row.getString("id")
         val updating = pending == id

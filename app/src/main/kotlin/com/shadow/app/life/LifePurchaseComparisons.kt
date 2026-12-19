@@ -2,6 +2,10 @@ package com.shadow.app.life
 
 import android.net.Uri
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import java.math.BigDecimal
+import java.math.RoundingMode
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -108,7 +112,60 @@ internal fun amountChange(current: String?, prior: String?): String? {
                     '-' -> ShadowTone.Green.ink
                     else -> MaterialTheme.colorScheme.onSurface
                 }, style = MaterialTheme.typography.titleSmall)
+            key(product, unit, basis) { OfferCalculator(group) }
         }
     }
     DataCaption("同一订单按总量折算。最近一天仅展示一单，该日全部订单不计入中位价。点价格可看原单。")
+}
+
+private val offerDecimal = Regex("""[0-9]{1,12}(?:\.[0-9]{1,6})?""")
+private val offerPacks = Regex("""[1-9][0-9]{0,5}""")
+
+internal fun offerPrice(total: String, size: String, packs: String, base: String): BigDecimal? {
+    if (!offerDecimal.matches(total) || !offerDecimal.matches(size) || !offerPacks.matches(packs)) return null
+    val amount = total.toBigDecimal()
+    val volume = size.toBigDecimal()
+    if (amount.signum() <= 0 || volume.signum() <= 0) return null
+    val factor = when (base) {
+        "kg", "L" -> BigDecimal(1000)
+        "件" -> if (volume.stripTrailingZeros().scale() <= 0) BigDecimal.ONE else return null
+        else -> return null
+    }
+    return (amount * factor).divide(volume * packs.toBigDecimal(), 6, RoundingMode.HALF_UP)
+        .takeIf { it.signum() > 0 }?.stripTrailingZeros()
+}
+
+@Composable private fun OfferCalculator(group: JSONObject) {
+    val base = group.getString("base_unit")
+    val currency = group.getString("currency")
+    val measure = when (base) { "L" -> "ml"; "kg" -> "g"; else -> "件" }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var total by rememberSaveable { mutableStateOf("") }
+    var size by rememberSaveable { mutableStateOf("") }
+    var packs by rememberSaveable { mutableStateOf("1") }
+    TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起试算" else "试算眼前价格") }
+    if (!expanded) return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        DataCaption("填写同款商品的合计价格，试算不会新增账单。")
+        OutlinedTextField(total, { total = it.take(19) }, Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text("合计价格（$currency）") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+        OutlinedTextField(size, { size = it.take(19) }, Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text("每份净含量（$measure）") }, keyboardOptions = KeyboardOptions(keyboardType = if (base == "件") KeyboardType.Number else KeyboardType.Decimal))
+        OutlinedTextField(packs, { packs = it.take(6) }, Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text("份数") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        val price = offerPrice(total.trim(),size.trim(),packs.trim(),base)
+        if (price != null) {
+            Text("折合 ${price.toPlainString()} $currency/$base", style = MaterialTheme.typography.titleMedium)
+            for ((label, raw) in listOf("最近价" to group.getJSONObject("latest").reviewText("unit_price"),
+                "历史最低" to group.getJSONObject("lowest").reviewText("unit_price"), "更早订单中位价" to group.reviewText("prior_median"))) {
+                val delta = price.subtract(raw?.toBigDecimalOrNull() ?: continue)
+                val direction = if (delta.signum() > 0) "高" else "低"
+                DataCaption(if (delta.signum() == 0) "与${label}相同"
+                    else "比$label$direction ${delta.abs().stripTrailingZeros().toPlainString()} $currency/$base")
+            }
+        } else if (total.isNotEmpty() && size.isNotEmpty()) {
+            DataCaption("请填写有效正数，份数与件数须为整数，单价至少为 0.000001。")
+        }
+        TextButton(onClick = { total = ""; size = ""; packs = "1" }) { Text("清空试算") }
+    }
 }

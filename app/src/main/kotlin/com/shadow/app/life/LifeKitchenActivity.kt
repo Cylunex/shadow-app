@@ -330,6 +330,8 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
 @Composable private fun KitchenDetails(model: LifeKitchenModel,target: KitchenTarget,row: JSONObject,
     open: (KitchenTarget)->Unit, purchase: (String)->Unit, openChild: (String,String,String)->Unit, logMeal: ()->Unit,
     discuss: @Composable (ResourceRef,String)->Unit) {
+    var shopSearch by rememberSaveable(target.id) { mutableStateOf("") }
+    var gapsOnly by rememberSaveable(target.id) { mutableStateOf(false) }
     val sub = model.childKind
     val selected = sub?.let { kitchenChild(row,it,requireNotNull(model.childId)) }
     LazyColumn(contentPadding = PaddingValues(16.dp),verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -368,7 +370,26 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                 val plan = row.getString("meal_plan_id")
                 item { TextButton(onClick = { open(KitchenTarget(KitchenKind.Plan,plan)) }) { Text("查看来源餐单 · 生成时修订 ${row.getInt("meal_plan_revision")}") } }
                 if (selected == null) item { ShoppingProgress(row) }
-                val groups = (selected?.let(::listOf) ?: row.kRows("items")).groupBy { it.getString("state") }
+                val allItems = selected?.let(::listOf) ?: row.kRows("items")
+                val canFilter = selected == null && row.optString("state") != "cancelled"
+                val query = listSearchKey(shopSearch)
+                val shown = allItems.filter { line ->
+                    !canFilter || line.optString("state") != "needed" ||
+                        ((query.isEmpty() || query in listSearchKey(line.getString("name"))) && (!gapsOnly || shoppingNeed(row, line) != null))
+                }
+                val groups = shown.groupBy { it.getString("state") }
+                val needed = allItems.filter { it.optString("state") == "needed" }
+                if (canFilter && needed.isNotEmpty()) item("list-tools") {
+                    Column {
+                        if (needed.size > 1 || shopSearch.isNotEmpty()) OutlinedTextField(shopSearch, { shopSearch = it },
+                            Modifier.fillMaxWidth(), singleLine = true, label = { Text("查找待买食材") })
+                        if (gapsOnly || needed.any { shoppingNeed(row,it) == null }) {
+                            ShadowFilterChip(gapsOnly, { gapsOnly = !gapsOnly }, { Text("隐藏库存充足项") })
+                        }
+                        if (groups["needed"].isNullOrEmpty()) DataCaption(if (query.isEmpty()) "当前待买项库存充足。" else "没有匹配的待买食材。")
+                        CopyListButton("复制采购缺口", shown.mapNotNull { shoppingNeed(row,it) }, model.shoppingUpdates.isEmpty())
+                    }
+                }
                 for (group in (shoppingStates.keys + groups.keys)) {
                   val lines = groups[group] ?: continue
                   if (selected == null) item { Text(shoppingStates[group] ?: group,style = MaterialTheme.typography.titleMedium) }

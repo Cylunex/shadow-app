@@ -157,18 +157,16 @@ internal val TravelData.bagList: JSONObject?
 
 internal val bagStates = linkedMapOf("needed" to "待准备", "packed" to "已备好", "skipped" to "无需准备")
 internal data class BagAdditions(val titles: List<String>, val duplicates: Int, val error: String?)
-private val bagSpaces = Regex("""[\s\p{Z}\uFEFF]+""")
+private val taskPrefix = Regex("""^(?:[-*+•]\s+)?\[[ xX]\]\s+|^[-*+•☐☑✓]\s+""")
 
 internal fun bagAdditions(items: List<JSONObject>, draft: String): BagAdditions {
-    fun key(title: String) = java.text.Normalizer.normalize(title, java.text.Normalizer.Form.NFKC)
-        .replace(bagSpaces, " ").trim().lowercase(java.util.Locale.ROOT)
-    val seen = items.mapTo(mutableSetOf()) { key(it.getString("title")) }
+    val seen = items.mapTo(mutableSetOf()) { listSearchKey(it.getString("title")) }
     val additions = mutableListOf<String>()
     var duplicates = 0
     for (line in draft.lineSequence()) {
-        val title = line.trim { it.isWhitespace() || it == '\uFEFF' }
+        val title = line.trim { it.isWhitespace() || it == '\uFEFF' }.replaceFirst(taskPrefix, "").trim()
         if (title.isEmpty()) continue
-        if (seen.add(key(title))) additions += title else duplicates++
+        if (seen.add(listSearchKey(title))) additions += title else duplicates++
     }
     val error = when {
         items.size + additions.size > 200 -> "每趟旅程最多 200 项，请精简后再加入。"

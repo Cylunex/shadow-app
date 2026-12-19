@@ -5,6 +5,8 @@ import com.shadow.app.ShadowTopAppBar
 import com.shadow.app.ShadowEmptyState
 import com.shadow.app.Mark
 
+import com.shadow.app.ShadowFilterChip
+import com.shadow.app.ShadowChipRow
 import com.shadow.app.ShadowCard
 
 import android.content.Context
@@ -293,7 +295,18 @@ class LifeReviewActivity : ComponentActivity() {
                 Text("日均值 · 括号内为记录天数", style = MaterialTheme.typography.titleMedium)
                 for (line in averages) Text(line, style = MaterialTheme.typography.bodyMedium)
             }
-            for (r in page.rows) {
+            var morningView by rememberSaveable(model.date) { mutableStateOf("all") }
+            val missing = page.rows.filter { it.isNull("checkin") }
+            val sleepOnly = missing.filterNot { it.isNull("sleep") }
+            ShadowChipRow {
+                for ((key,label) in linkedMapOf("all" to "全部 ${page.rows.size} 天","missing" to "未填晨评 ${missing.size} 天",
+                    "sleep" to "已记睡眠未晨评 ${sleepOnly.size} 天")) {
+                    ShadowFilterChip(morningView == key, { morningView = key }, { Text(label) })
+                }
+            }
+            val shown = when (morningView) { "missing" -> missing; "sleep" -> sleepOnly; else -> page.rows }
+            if (shown.isEmpty()) DataCaption("没有符合筛选的日期。")
+            for (r in shown) {
                 val c=r.optJSONObject("checkin")
                 val info=listOfNotNull(durationLabel(r.optJSONObject("sleep")?.reviewText("minutes"))?.let { "睡眠 $it" },
                     c?.reviewText("energy_level")?.let {"精力 $it/10"},c?.reviewText("sleep_quality")?.let {"睡眠质量 $it/10"},c?.reviewText("notes"))

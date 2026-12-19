@@ -168,6 +168,7 @@ class LifeTravelActivity:ComponentActivity(){
         else -> "plan"
     }) }
     var bagFilter by rememberSaveable(id) { mutableStateOf("") }
+    var bagSearch by rememberSaveable(id) { mutableStateOf("") }
     val edit= data.role(subject) in setOf("owner","editor") && !model.offline
     val caps=if(model.offline)emptySet() else data.caps
     val choices=if(trip==null)linkedMapOf("trips" to "旅程","map" to "地图","places" to "收藏") else linkedMapOf("plan" to "行程","map" to "地图",
@@ -360,7 +361,7 @@ class LifeTravelActivity:ComponentActivity(){
                 for((section,kind)in listOf("plan_versions" to "version","my_runs" to "run"))items(data.rows(section)){r->TravelButton(travelTitle(kind,r)){child(kind,r)}}
             }
             "bags" -> travelBagList(model, data, edit && TravelEdit.Check.cap in caps,
-                bagFilter, { bagFilter = it }, if (model.offline) null else ({ child("checklist", it) }))
+                bagFilter, { bagFilter = it }, bagSearch, { bagSearch = it }, if (model.offline) null else ({ child("checklist", it) }))
             "diary"->{
                 if(TravelEdit.Diary.cap in caps)item{TravelButton("写旅记"){form(TravelEdit.Diary)}}
                 data.errors["diary"]?.let{item{Text(it)}}

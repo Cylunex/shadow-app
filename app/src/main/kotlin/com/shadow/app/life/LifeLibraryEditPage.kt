@@ -187,12 +187,45 @@ internal fun LifeLibraryPage(
             section, { section = it },
             Modifier.padding(horizontal = 16.dp))
         var actionPart by rememberSaveable(article.revision) { mutableStateOf<Int?>(null) }
+        var find by rememberSaveable(id, article.revision) { mutableStateOf("") }
+        var finding by rememberSaveable(id, article.revision) { mutableStateOf(false) }
+        var hit by rememberSaveable(id, article.revision) { mutableIntStateOf(0) }
+        val matches = remember(find, article.text) { readingMatches(article.text.orEmpty(), find) }
+        val offsetHit = matches.getOrNull(hit)
+        if (section == "body" && finding && parts.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                OutlinedTextField(find, { find = it.take(160); hit = 0 }, Modifier.fillMaxWidth(),
+                    singleLine = true, label = { Text("查找当前正文") })
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text(when {
+                        find.isBlank() -> ""
+                        matches.isEmpty() -> "未找到"
+                        else -> "${hit + 1} / ${matches.size}"
+                    }, Modifier.weight(1f))
+                    fun jump(delta: Int) {
+                        if (matches.isEmpty()) return
+                        hit = (hit + delta + matches.size) % matches.size
+                        val index = parts.indexOfLast { it.offset <= matches[hit] }.coerceAtLeast(0)
+                        uiScope.launch { list.scrollToItem(index + paragraphStart) }
+                    }
+                    if (matches.isNotEmpty()) {
+                        TextButton(onClick = { jump(-1) }) { Text("上一处") }
+                        TextButton(onClick = { jump(0) }) { Text("定位") }
+                        TextButton(onClick = { jump(1) }) { Text("下一处") }
+                    }
+                    TextButton(onClick = { finding = false; find = ""; hit = 0 }) { Text("关闭") }
+                }
+            }
+        }
         LazyColumn(Modifier.fillMaxWidth().weight(1f), state = list, contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item(key = "heading") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     DataCaption("修订 ${article.revision}")
                     Text(article.title, style = MaterialTheme.typography.headlineMedium)
+                    if (section == "body" && parts.isNotEmpty() && !finding) {
+                        TextButton(onClick = { finding = true }) { Text("查找当前正文") }
+                    }
                     if(investment!=null) TextButton(onClick = { readBody = false }) { Text("按投资列表查看") }
                     if(focus!=null && section == "body") {
                         val selected=article.notes.find { it.id==focus }
@@ -260,7 +293,7 @@ internal fun LifeLibraryPage(
                 } else Modifier
                 Column(Modifier.shadowExpansion(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     SelectionContainer {
-                        Text(part.text.trimEnd('\r','\n'), open.fillMaxWidth().padding(vertical = 4.dp), style = MaterialTheme.typography.bodyLarge)
+                        Text(highlightedPart(part, offsetHit, find.trim().length), open.fillMaxWidth().padding(vertical = 4.dp), style = MaterialTheme.typography.bodyLarge)
                     }
                     val end = part.offset + part.text.length
                     if (selected) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

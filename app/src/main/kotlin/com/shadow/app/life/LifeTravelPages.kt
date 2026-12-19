@@ -72,6 +72,7 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
     fact:(String,String,String?)->Unit,library:(String)->Unit,recording:(String,String)->Unit,visit:(String)->Unit,planPlace:(String,String)->Unit,discussion:@Composable (String,String,String?)->Unit){
     val id=row.getString("id");val trip=data.target.tripId
     var bagFilter by rememberSaveable(id) { mutableStateOf("") }
+    var bagSearch by rememberSaveable(id) { mutableStateOf("") }
     val caps = data.caps
     val writable = model.edit == null && !model.busy && !model.offline && data.role(model.owner!!.subjectId) in setOf("owner", "editor")
     fun link(k:String,r:String)=open(TravelTarget(if(k in setOf("place","travel_map"))null else trip,k,r))
@@ -227,7 +228,7 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                 }
             }
             "checklist" -> travelBagList(model, data, writable && TravelEdit.Check.cap in caps,
-                bagFilter, { bagFilter = it })
+                bagFilter, { bagFilter = it }, bagSearch, { bagSearch = it })
             "connection"->item{
                 Text(listOfNotNull(row.travelText("plan_date"),tripModes[row.getString("mode")],row.travelText("travel_minutes")?.let{"行程 $it 分钟"},
                     "预留 ${row.getInt("buffer_minutes")} 分钟",row.travelText("margin_minutes")?.let{"余量 $it 分钟"}).joinToString(" · "))
