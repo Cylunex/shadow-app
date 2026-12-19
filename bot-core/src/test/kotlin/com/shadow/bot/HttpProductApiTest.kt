@@ -43,6 +43,53 @@ class HttpProductApiTest {
             val detail = api.work("w", "losna")
             assertEquals(mapOf("text" to "sent", "attachments" to "undelivered"), detail.deliveryParts)
             assertEquals(listOf("原话 · 合成委托"), detail.related)
+            assertTrue(detail.timeline.events.isEmpty())
+            assertTrue(detail.work.nativeActivity.isEmpty())
+        }
+    }
+
+    @Test fun timelineBoundsRecentEventsAndKeepsZeroValuesAndServerOrdering() = runBlocking<Unit> {
+        MockWebServer().use { server ->
+            val api = HttpProductApi.fixture(server.url("/"))
+            val prior = (1..60).joinToString(",") { """{"at":$it,"kind":"run","label":"执行 $it"}""" }
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""
+                {"id":"w","state":"waiting","outcomeStatus":"partial","plan":[],"runs":[],"artifacts":[],"allowedActions":[],
+                 "nativeActivity":{"jobs":{"completed":2,"failed":-1},"other":{"running":9}},
+                 "timeline":{"events":[$prior,null,{"at":-1,"label":"无效"},{"at":90,"label":null},
+                   {"at":91,"kind":"pause","label":"部分完成，等待跟进","revision":2,"steps":0,"durationMs":0,
+                    "files":1,"activity":{"research":{"interrupted":1},"compaction":{"running":"bad"}}},
+                   {"at":91,"kind":"delivery","label":"正文已送达"}]}}
+            """.trimIndent()))
+            val detail = api.work("w", "losna")
+            assertEquals("partial", detail.work.outcomeStatus)
+            assertEquals(listOf(WorkActivity(ActivityKind.Jobs, 0, 2, 0, 0)), detail.work.nativeActivity)
+            assertTrue(detail.timeline.truncated)
+            val events = detail.timeline.events
+            assertEquals(6L, events.first().at)
+            assertEquals(WorkEvent(91, "pause", "部分完成，等待跟进", 2, 0, 0, 1,
+                listOf(WorkActivity(ActivityKind.Research, 0, 0, 0, 1))), events[events.lastIndex - 1])
+            assertEquals(WorkEvent(91, "delivery", "正文已送达"), events.last())
+        }
+    }
+
+    @Test fun snapshotRedraftIsAnExplicitUserPermissionAndUnboundEventsKeepTheirActions() = runBlocking<Unit> {
+        MockWebServer().use { server ->
+            val api = HttpProductApi.fixture(server.url("/"))
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""
+              {"generation":"host","cursor":1,"conversation":{"id":"c"},"entryWorks":[],
+               "messages":[{"id":"1","role":"user","channel":"web","canRedraft":true,"text":"修改"},
+               {"id":"2","role":"assistant","channel":"web","canRedraft":true},
+               {"id":"3","role":"user","channel":"web"},{"id":"4","role":"user","channel":"qq","canRedraft":true}]}
+            """.trimIndent()))
+            assertEquals(listOf(true, false, false, false), api.snapshot("losna").messages.map { it.canRedraft })
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""
+                {"entryId":"losna","generation":"host","epoch":1,"revision":"r","hasMore":false,
+                 "items":[{"id":"c","entryId":"losna","goal":"合成事件","state":"paused","kind":"commitment",
+                    "completion":"ongoing","version":1,"eventBinding":"unbound","allowedActions":["commitment.cancel"]}]}
+            """.trimIndent()))
+            val item = api.commitments("losna", null).items.single()
+            assertEquals("unbound", item.eventBinding)
+            assertEquals(setOf("commitment.cancel"), item.allowedActions)
         }
     }
 

@@ -1072,6 +1072,12 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         navigate(Destination.Library)
         mutable.value = mutable.value.copy(libraryNoteId = null, libraryQuery = query)
     }
+    internal fun redraftMessage(entry: String, message: Message) {
+        val state = mutable.value
+        if (!state.canRedraft(entry, message) || message !in state.bot.messages) return
+        draft(message.text)
+    }
+
     internal fun quoteMessage(messageId: String, own: Boolean) {
         val state = mutable.value
         val entry = state.bot.selected ?: return

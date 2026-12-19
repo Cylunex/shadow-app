@@ -229,9 +229,6 @@ private fun allocationTotal(rows: List<JSONObject>, amount: (JSONObject) -> BigD
         color = ink, trackColor = Mark.Investment.wash, strokeCap = StrokeCap.Round, drawStopIndicator = {})
 }
 
-private val navStatus = mapOf("ready" to "已披露", "pending_disclosure" to "待披露", "partial" to "数据不全",
-    "stale" to "净值滞后", "error" to "数据异常")
-
 @Composable internal fun HoldingPages(kind: String, code: String, data: JSONObject, refresh: () -> Unit,
     navigate: (String) -> Unit, back: () -> Unit, canRefresh: Boolean = true, offline: Boolean = false) {
     val funds = kind == "fund" || kind == "funds"
@@ -452,10 +449,13 @@ private fun BigDecimal.unitPrice(): String {
         mutableStateOf(HoldingSort.entries.firstOrNull { it.name == saved } ?: HoldingSort.MARKET)
     }
     var ascending by rememberSaveable { mutableStateOf(prefs?.getBoolean("fund-ascending", false) ?: false) }
-    var pendingOnly by rememberSaveable { mutableStateOf(false) }
-    val exited = remember(data, query) { data.folioRows("exited").filter { it.matchesHolding(query.trim()) } }
-    val pending = remember(holdings) {
-        holdings.filter { it.folioText("state") in setOf("pending_disclosure", "partial", "stale", "error") }
+    val progress = remember(data) { data.fundNavProgress() }
+    val disclosures = remember(holdings, progress) { holdings.associateWith { it.fundDisclosure(progress) } }
+    val counts = remember(disclosures) { disclosures.values.mapNotNull { it?.filter }.groupingBy { it }.eachCount() }
+    var filter by rememberSaveable(initialQuery) { mutableStateOf<DisclosureFilter?>(null) }
+    val activeFilter = filter?.takeIf { it in counts }
+    val exited = remember(data, query, activeFilter) {
+        if (activeFilter == null) data.folioRows("exited").filter { it.matchesHolding(query.trim()) } else emptyList()
     }
     val denominator = remember(data) { data.folioNumber("total_mv") }
     val comparable = remember(holdings, denominator) {
@@ -465,9 +465,9 @@ private fun BigDecimal.unitPrice(): String {
     val options = if (groups.size > 1) listOf(HoldingSort.MARKET, HoldingSort.CODE, HoldingSort.RETURN)
         else listOf(HoldingSort.MARKET, HoldingSort.CODE, HoldingSort.PNL, HoldingSort.RETURN, HoldingSort.FUND_DAILY_PNL, HoldingSort.COST)
     val effectiveSort = sort.takeIf { it in options } ?: HoldingSort.MARKET
-    val visible = remember(holdings, query, effectiveSort, ascending, pending, pendingOnly) {
-        val source = if (pendingOnly && pending.isNotEmpty()) pending else holdings
-        source.filter { it.matchesHolding(query.trim()) }.sortedWith(effectiveSort.order(ascending, funds = true))
+    val visible = remember(holdings, query, effectiveSort, ascending, disclosures, activeFilter) {
+        holdings.filter { (activeFilter == null || disclosures[it]?.filter == activeFilter) && it.matchesHolding(query.trim()) }
+            .sortedWith(effectiveSort.order(ascending, funds = true))
     }
     val list = rememberLazyListState()
     LazyColumn(state = list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -478,10 +478,19 @@ private fun BigDecimal.unitPrice(): String {
                 "有估值 ${data.folioValue("valuation_count")} / ${data.folioValue("total_count")} 只"),
                 emptyLabel = "暂无估值", emphasizedAmount = true) {
                 HorizontalDivider(thickness = .5.dp)
-                FolioMetrics("当日盈亏" to data.fundPnl("confirmed_daily_pnl"),
-                    "披露覆盖" to if (data.has("daily_pnl_position_count"))
-                        "${data.folioValue("daily_pnl_count")} / ${data.folioValue("daily_pnl_position_count")} 只" else "${data.folioValue("fresh_count")} / ${data.folioValue("total_count")} 只",
-                    changes = mapOf("当日盈亏" to data.folioNumber("confirmed_daily_pnl")))
+                if (progress != null && holdings.isNotEmpty()) {
+                    Text(progress.dateLabel, style = MaterialTheme.typography.labelLarge)
+                    Text(progress.coverage, style = MaterialTheme.typography.titleMedium)
+                    (progress.summary ?: "${progress.pending} 只待披露或核验".takeIf { progress.pending > 0 })?.let { DataCaption(it) }
+                }
+                if (progress?.closed != true || data.folioNumber("confirmed_daily_pnl") != null) {
+                    val includesExits = !data.isNull("daily_pnl_position_count")
+                    val count = data.folioValue(if (includesExits) "daily_pnl_count" else "fresh_count")
+                    val total = data.folioValue(if (includesExits) "daily_pnl_position_count" else "total_count")
+                    FolioMetrics("已确认当日盈亏" to data.fundPnl("confirmed_daily_pnl"), "盈亏覆盖" to "$count / $total 只",
+                        changes = mapOf("已确认当日盈亏" to data.folioNumber("confirmed_daily_pnl")))
+                    if (includesExits && (data.optJSONArray("exited")?.length() ?: 0) > 0) DataCaption("盈亏覆盖含当日清仓")
+                }
                 for ((currency, rows) in groups) {
                     if (groups.size > 1) Text("原币 · $currency", style = MaterialTheme.typography.labelLarge)
                     FundReturns(rows, rows.first().fundUnit())
@@ -496,10 +505,17 @@ private fun BigDecimal.unitPrice(): String {
                 ascending = direction
                 list.requestScrollToItem(if (query.isBlank()) 1 else 0)
             }
-            if (pending.isNotEmpty()) ShadowFilterChip(pendingOnly, { pendingOnly = !pendingOnly },
-                label = { Text("披露待核对 · ${pending.size}") })
         }
-        if (!pendingOnly || pending.isEmpty()) items(exited, key = { "exit-" + it.getString("code") }) { row ->
+        if (counts.isNotEmpty()) item(key = "disclosure-filters") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (option in DisclosureFilter.entries) {
+                    val count = counts[option] ?: continue
+                    ShadowFilterChip(activeFilter == option, { filter = if (activeFilter == option) null else option },
+                        label = { Text("${option.label} · $count") })
+                }
+            }
+        }
+        items(exited, key = { "exit-" + it.getString("code") }) { row ->
             val code = row.getString("code")
             ShadowCard(onClick = { navigate("fund-history/" + Uri.encode(code)) }, padding = 16.dp) {
                 Column {
@@ -520,7 +536,7 @@ private fun BigDecimal.unitPrice(): String {
                     ShadowSplitRow(leading = {
                         Text(row.folioText("name") ?: symbol, style = MaterialTheme.typography.titleMedium)
                         Text("$symbol · " + row.folioValue("shares", " 份", 6), style = MaterialTheme.typography.bodySmall)
-                        navStatus[row.folioText("state")]?.let { FolioBadge(it, row.folioText("state") == "ready") }
+                        disclosures[row]?.let { FolioBadge(it.label, it.filter == null) }
                         if (row.optBoolean("unknown_cost_history")) DataCaption("期初成本历史不全")
                     }, trailing = {
                         Text("市值 " + (row.folioNumber("mv")?.compactInvestmentAmount()?.plus(" $unit") ?: "暂无"),
@@ -586,6 +602,7 @@ private fun BigDecimal.unitPrice(): String {
 @Composable private fun HoldingDetail(row: JSONObject, funds: Boolean, data: JSONObject, refresh: () -> Unit, canRefresh: Boolean,
     history: () -> Unit) {
     val unit = if (funds) row.fundUnit() else "元"
+    val progress = remember(data, funds) { if (funds) data.fundNavProgress() else null }
     val fields = if (funds) listOf("份额" to row.folioValue("shares", " 份", 6), "单位成本" to row.folioValue("cost_nav", " $unit", 6),
         "持仓成本" to row.folioValue("cost", " $unit"), row.navLabel() to row.disclosureText("nav", " $unit"),
         "披露日期" to (row.folioText("nav_date") ?: "待披露"), "当日盈亏" to row.fundPnl("today_pnl"),
@@ -609,7 +626,7 @@ private fun BigDecimal.unitPrice(): String {
             val hero = if (funds) market else market ?: row.costAmount()
             FolioBanner("$label · ${if (funds) row.fundCurrency() else "CNY"}", hero?.let { if (unit == "元") "¥" + it.investmentAmount() else it.investmentAmount() }, listOfNotNull(
                 row.getString("code"), if (funds) shortDay(data.folioText("as_of"))?.let { "核算日期 · $it" } else null,
-                if (funds) navStatus[row.folioText("state")] else null,
+                if (funds) row.fundDisclosure(progress)?.label else null,
                 if (funds && unit != "元") row.fundMarketCny()?.let { "折合 ${it.investmentAmount()} 元" } ?: "暂无人民币折算" else null), emphasizedAmount = true, highlight = hero != null) {
                 if (!funds) {
                     HoldingChanges("累计", row.folioNumber("pnl"), row.folioNumber("pnl_pct")?.movePointRight(2))
@@ -630,6 +647,7 @@ private fun BigDecimal.unitPrice(): String {
             item {
                 ShadowCard(padding = 16.dp) {
                     Text("最新披露", style = MaterialTheme.typography.titleMedium)
+                    if (!row.optBoolean("exited")) progress?.let { DataCaption(it.dateLabel) }
                     FolioMetrics(*fields.subList(3, 5).toTypedArray())
                     if (row.folioText("unit_nav_kind") == "accounting_reference") {
                         FolioMetrics("每万份收益（$unit）" to row.disclosureText("income_per_10000"),

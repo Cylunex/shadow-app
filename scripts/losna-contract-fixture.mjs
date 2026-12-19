@@ -223,6 +223,11 @@ if (process.argv[4] === 'growth') {
 }
 if (process.argv[4] === 'works') {
   runtime.memory.save('owner', { text: 'synthetic work evidence' }, ['fixture-evidence']);
+  store.put('work', { id: 'question', person: 'owner', entryId: 'losna', goal: '选择日期', state: 'waiting',
+    waitingReason: 'needs_input', wait: { kind: 'user_input', reason: '哪一天？' }, createdAt: 1,
+    outcomeStatus: 'partial', nativeActivity: { jobs: { completed: 1 } }, sourceIds: ['fixture-evidence'] });
+  store.put('work_runs', { id: 'question-run', workId: 'question', person: 'owner', requestRevision: 1,
+    startedAt: 5, finishedAt: 105, steps: 2, state: 'waiting', outcomeStatus: 'partial', sourceIds: ['fixture-evidence'] });
   for (let n = 0; n < 123; n++) store.put('work', { id: `synthetic-work-${n}`, person: 'owner', entryId: 'losna',
     goal: `合成资料 ${n}`, result: '完整报告 100% _ +', state: 'completed', sourceIds: ['fixture-evidence'] });
 }

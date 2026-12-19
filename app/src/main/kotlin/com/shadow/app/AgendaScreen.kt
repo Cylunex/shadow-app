@@ -178,7 +178,7 @@ internal fun agendaDueLabel(remainingMs: Long): String {
                     }
                     works.forEachIndexed { index, work ->
                         if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        val label = if (work.paused) "已暂停" else workState(work.state)
+                        val label = work.statusLabel()
                         val compact = label.length <= 4 && LocalDensity.current.fontScale <= 1.3f
                         ShadowRow(Mark.Assistant, work.goal, titleMaxLines = 2,
                             leading = { if (compact) WorkStatusPill(label) else MarkTile(Mark.Assistant) },

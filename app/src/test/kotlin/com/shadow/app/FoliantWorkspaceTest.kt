@@ -136,6 +136,17 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("基金持仓").assertIsDisplayed()
     }
 
+    @Test fun unavailableCalendarKeepsDatedCashEventsSeparateFromConfirmedBalance() {
+        val data = JSONObject("""{"currency":"CNY","components":[{"kind":"cash","amount":"150","reason":"confirmed",
+            "as_of_to":"2026-12-17","cash_events_basis":"calendar_unavailable",
+            "cash_events":{"date":"2026-12-18","dividend":"7.25"}}]}""")
+        ui.setContent { BotTheme { CombinedCashDetail(data) } }
+        ui.onNodeWithText("¥150.00").assertIsDisplayed()
+        ui.onNodeWithText("交易日历暂不可用，账户流水按核算日查询。").assertIsDisplayed()
+        ui.onNodeWithText("2026-12-18 · 账户已确认流水").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("7.25 元").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun cashDetailKeepsRefreshAndBackAboveTheScrollableBody() {
         var cashReads = 0
         render(read = { path, _ -> when (path) {
@@ -437,6 +448,58 @@ class FoliantWorkspaceTest {
         ui.onNode(hasText("证券乙") and hasText("快照价 6.00", substring = true)).assertIsDisplayed()
     }
 
+    @Test fun disclosureFiltersUseTradingDateAndSeparatePnlFromExitsAndNormalDelays() {
+        val funds = JSONObject("""{"as_of":"2026-12-18","total_count":3,"valuation_count":3,"total_mv":300,
+            "daily_pnl_count":1,"daily_pnl_position_count":4,"confirmed_daily_pnl":0,
+            "nav_progress":{"target":"2026-12-18","closed":false,"covered":2,"pending":1,
+                "summary":"境外正常待披露 1 只 · 分红拆分待核实 1 只"},
+            "holdings":[{"code":"000001","name":"境外示例","state":"pending_disclosure","nav_status":"overseas_pending",
+                "nav_note":"境外正常待披露","nav_date":"2026-12-17","mv":100},
+                {"code":"000002","name":"分红示例","state":"ready","nav_status":"actions_pending","nav_date":"2026-12-18","mv":100},
+                {"code":"000003","name":"普通示例","state":"ready","nav_date":"2026-12-18","mv":100}],
+            "exited":[{"code":"000004","name":"清仓示例","exited":true}]}""")
+        render("funds", read = { path, _ -> when (path) {
+            "me" -> JSONObject("""{"mobile_views":["funds"]}""")
+            "funds" -> funds
+            else -> error(path)
+        } })
+        scroll("净值已更新 2 / 3 只")
+        capture("基金净值进度")
+        scroll("1 / 4 只")
+        scroll("盈亏覆盖含当日清仓")
+        scroll("境外待披露 · 1")
+        ui.onNodeWithText("境外待披露 · 1").performScrollTo().assertIsDisplayed().performClick()
+        scroll("境外正常待披露")
+        capture("境外待披露筛选")
+        ui.onNodeWithText("当日清仓 · 清仓示例").assertDoesNotExist()
+        ui.onNodeWithText("分红示例").assertDoesNotExist()
+        scroll("披露待核对 · 1")
+        ui.onNodeWithText("披露待核对 · 1").performScrollTo().performClick()
+        scroll("分红示例")
+        ui.onNodeWithText("分红示例").performClick()
+        scroll("分红拆分待核实")
+        scroll("交易日 2026-12-18")
+    }
+
+    @Test fun closedDayUsesLastSessionWhileMissingOrInconsistentDiagnosticsFallBackToLegacy() {
+        val data = JSONObject("""{"as_of":"2026-12-19","holdings":[{"state":"pending_disclosure","nav_date":"2026-12-18"}],
+            "nav_progress":{"target":"2026-12-18","closed":true,"covered":1,"pending":0}}""")
+        val row = data.folioRows("holdings").single()
+        val progress = requireNotNull(data.fundNavProgress())
+        assertEquals("休市 · 最近交易日 2026-12-18", progress.dateLabel)
+        assertEquals(FundDisclosure("已披露"), row.fundDisclosure(progress))
+        val sunday = requireNotNull(data.put("as_of", "2026-12-20").fundNavProgress())
+        assertEquals(FundDisclosure("已披露"), row.put("nav_date", "2026-12-19").fundDisclosure(sunday))
+        data.getJSONObject("nav_progress").put("pending", 1)
+        assertNull(data.fundNavProgress())
+        data.put("nav_progress", JSONObject.NULL)
+        assertEquals(FundDisclosure("待披露", DisclosureFilter.Review), row.fundDisclosure(data.fundNavProgress()))
+        row.put("nav_status", "nav_overdue")
+        assertEquals(FundDisclosure("净值披露超期", DisclosureFilter.Review), row.fundDisclosure(null))
+        row.put("nav_status", "new_reason").put("nav_note", "来源说明")
+        assertEquals("来源说明", row.fundDisclosure(null)?.label)
+    }
+
     @Test fun delayedFundNavAndInstallmentUseDifferentEvidenceAndSupportBack() {
         render("funds", read = { path, _ -> when (path) {
             "me" -> JSONObject("""{"mobile_views":["funds","fund-history","fund-plans"]}""")
@@ -458,7 +521,7 @@ class FoliantWorkspaceTest {
         ui.onNodeWithText("+2.60 元").assertIsDisplayed()
         capture("基金持仓")
         scroll("披露待核对 · 1")
-        ui.onNodeWithText("披露待核对 · 1").performClick()
+        ui.onNodeWithText("披露待核对 · 1").performScrollTo().assertIsDisplayed().performClick()
         scroll("基金乙")
         ui.onAllNodesWithText("示例指数基金").assertCountEquals(0)
         ui.onNodeWithText("基金乙").performClick()

@@ -15,7 +15,8 @@ data class Attachment(val id: String, val name: String, val mediaType: String, v
 }
 data class TripConfirmation(val code: String, val until: Long)
 data class Message(val id: String, val role: String, val text: String, val at: Long, val personaName: String = "", val state: String = "", val attachments: List<Attachment> = emptyList(),
-    val resourceRef: ResourceRef? = null, val resourceTitle: String = "", val artifactId: String? = null, val tripConfirmation: TripConfirmation? = null, val projectId: String? = null)
+    val resourceRef: ResourceRef? = null, val resourceTitle: String = "", val artifactId: String? = null, val tripConfirmation: TripConfirmation? = null, val projectId: String? = null,
+    val canRedraft: Boolean = false)
 
 data class AsideTurn(val question: String, val text: String, val proof: String)
 data class AsideRequest(val mode: String = "ask", val question: String = "", val history: List<AsideTurn> = emptyList(),
@@ -31,7 +32,8 @@ internal fun ResourceRef.wireJson() = JSONObject().put("kind", kind).put("id", i
 data class Work(val id: String, val entryId: String, val goal: String, val state: String, val result: String, val nextStep: String,
     val version: Long = 0, val paused: Boolean = false, val match: String = "", val waitingReason: String = "", val artifactCount: Int = 0,
     val projectId: String = "", val inputQuestion: String = "", val waitKind: String = "",
-    val planId: String = "", val stopReason: String = "")
+    val planId: String = "", val stopReason: String = "", val outcomeStatus: String = "",
+    val nativeActivity: List<WorkActivity> = emptyList(), val waitDetail: String = "")
 data class WorkPage(val generation: String, val epoch: Long, val entryId: String, val query: String, val status: String,
     val revision: String, val items: List<Work>, val next: String?, val total: Int, val unchanged: Boolean = false)
 data class WorkBrowserState(val active: Boolean = false, val query: String = "", val status: String = "",
@@ -89,7 +91,8 @@ data class Artifact(val id: String, val name: String, val size: Long, val type: 
     val sha256: String = "", val downloadable: Boolean = false, val createdAt: Long = 0)
 data class WorkDetail(val work: Work, val plan: List<PlanStep>, val runs: List<WorkRun>, val artifacts: List<Artifact>,
     val allowedActions: Set<String>, val resultTruncated: Boolean, val planTruncated: Boolean, val resultDetail: String = "",
-    val deliveryParts: Map<String, String> = emptyMap(), val related: List<String> = emptyList())
+    val deliveryParts: Map<String, String> = emptyMap(), val related: List<String> = emptyList(),
+    val timeline: WorkTimeline = WorkTimeline())
 data class ArtifactText(val id: String, val workId: String, val name: String, val text: String, val truncated: Boolean)
 data class PersonaCard(val id: String, val name: String, val displayName: String, val instructions: String, val inheritIdentity: Boolean)
 data class PersonaSettings(val entryId: String, val revision: Int, val active: String, val contactEnabled: Boolean, val cards: List<PersonaCard>)

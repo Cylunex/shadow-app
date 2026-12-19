@@ -7,7 +7,8 @@ import kotlinx.coroutines.flow.Flow
 data class HealthSyncRoundRow(val accountId:String,val subjectId:String,@Embedded val progress:HealthRoundState)
 data class QueueStatusRow(
   val waiting:Int,val reconciling:Int,val failed:Int,val completed:Int,val attachments:Int,
-  val latestScaleState:String?,val latestScaleAt:Long?,val latestSamsungState:String?,val latestSamsungAt:Long?
+  val latestScaleState:String?,val latestScaleAt:Long?,val latestSamsungState:String?,val latestSamsungAt:Long?,
+  val latestHealthConnectState:String?,val latestHealthConnectAt:Long?
 )
 data class QueueFailureRow(val source:String,val reason:String,val count:Int)
 data class CommittedCommandRow(val commandId:String,val accountId:String,val subjectId:String,val capability:String,val state:String,val createdAt:Long,val receiptBody:String)
@@ -50,16 +51,33 @@ private const val CAPTURE_CAPABILITIES =
   @Query("select * from pending_commands where accountId=:account and subjectId=:subject and state in ('pending','uploading','unknown') and encryptionVersion=1 order by createdAt limit :limit")suspend fun pending(account:String,subject:String,limit:Int):List<PendingCommand>
   @Query("select count(*) from pending_commands where accountId=:account and subjectId=:subject and capability=:capability and state in ('pending','uploading','unknown')")suspend fun inFlight(account:String,subject:String,capability:String):Int
   @Query("select count(*) from pending_commands where accountId=:account and subjectId=:subject and state in ('pending','uploading','unknown') and encryptionVersion=1")suspend fun inFlight(account:String,subject:String):Int
-  @Query("""select
-    (select count(*) from pending_commands where accountId=:account and subjectId=:subject and state in ('pending','uploading')) as waiting,
-    (select count(*) from pending_commands where accountId=:account and subjectId=:subject and state='unknown')+(select count(*) from pending_attachments where accountId=:account and subjectId=:subject and state='unknown') as reconciling,
-    (select count(*) from pending_commands where accountId=:account and subjectId=:subject and state in ('blocked','failed'))+(select count(*) from pending_attachments where accountId=:account and subjectId=:subject and state in ('blocked','failed')) as failed,
-    (select count(*) from pending_commands where accountId=:account and subjectId=:subject and state='committed')+(select count(*) from pending_attachments where accountId=:account and subjectId=:subject and state='committed') as completed,
-    (select count(*) from pending_attachments where accountId=:account and subjectId=:subject and state in ('pending','uploading','unknown')) as attachments,
-    (select state from pending_commands where accountId=:account and subjectId=:subject and commandId like 'cmd_scale_%' order by createdAt desc,commandId desc limit 1) as latestScaleState,
-    (select createdAt from pending_commands where accountId=:account and subjectId=:subject and commandId like 'cmd_scale_%' order by createdAt desc,commandId desc limit 1) as latestScaleAt,
-    (select state from pending_commands where accountId=:account and subjectId=:subject and commandId like 'cmd_samsung_%' order by createdAt desc,commandId desc limit 1) as latestSamsungState,
-    (select createdAt from pending_commands where accountId=:account and subjectId=:subject and commandId like 'cmd_samsung_%' order by createdAt desc,commandId desc limit 1) as latestSamsungAt
+  // Keep empty queues observable. Count each table once and read each source's timestamp
+  // and state from the same command. Health Connect permission updates are not data batches.
+  @Query("""select c.waiting, c.reconciling + a.reconciling as reconciling,
+    c.failed + a.failed as failed, c.completed + a.completed as completed, a.attachments,
+    scale.state as latestScaleState, scale.createdAt as latestScaleAt,
+    samsung.state as latestSamsungState, samsung.createdAt as latestSamsungAt,
+    hc.state as latestHealthConnectState, hc.createdAt as latestHealthConnectAt
+  from (
+    select count(case when state in ('pending','uploading') then 1 end) as waiting,
+      count(case when state='unknown' then 1 end) as reconciling,
+      count(case when state in ('blocked','failed') then 1 end) as failed,
+      count(case when state='committed' then 1 end) as completed
+    from pending_commands where accountId=:account and subjectId=:subject
+  ) c cross join (
+    select count(case when state in ('pending','uploading','unknown') then 1 end) as attachments,
+      count(case when state='unknown' then 1 end) as reconciling,
+      count(case when state in ('blocked','failed') then 1 end) as failed,
+      count(case when state='committed' then 1 end) as completed
+    from pending_attachments where accountId=:account and subjectId=:subject
+  ) a
+  left join (select state,createdAt from pending_commands where accountId=:account and subjectId=:subject
+    and commandId glob 'cmd_scale_*' order by createdAt desc,commandId desc limit 1) scale on 1=1
+  left join (select state,createdAt from pending_commands where accountId=:account and subjectId=:subject
+    and commandId glob 'cmd_samsung_*' order by createdAt desc,commandId desc limit 1) samsung on 1=1
+  left join (select state,createdAt from pending_commands where accountId=:account and subjectId=:subject
+    and commandId glob 'cmd_hc_*' and capability='health.ingest_batch'
+    order by createdAt desc,commandId desc limit 1) hc on 1=1
   """)fun observeStatus(account:String,subject:String):Flow<QueueStatusRow>
   @Query("""select source,reason,count(*) as count from (
     select case

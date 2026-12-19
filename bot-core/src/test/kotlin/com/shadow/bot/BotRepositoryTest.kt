@@ -1138,7 +1138,9 @@ class BotRepositoryTest {
     @Test fun unchangedRefreshReadsSerializedCacheOnceWithoutRewritingPersonaOrArtifactLinks() = runBlocking<Unit> {
         val api = Api().apply {
             personaId = "persona-one"
-            rows.add(Message("reply", "assistant", "report", 1, artifactId = "artifact-one"))
+            rows.add(Message("reply", "assistant", "report", 1, artifactId = "artifact-one",
+                projectId = "demo", tripConfirmation = TripConfirmation("abcdef012345", 5000)))
+            rows.add(Message("draft", "user", "plain text", 2, canRedraft = true))
         }
         val store = object : StateStore by Store() {
             var raw: String? = null
@@ -1157,14 +1159,17 @@ class BotRepositoryTest {
         repo.refresh()
         val cached = OfflineCacheCodec.decode(requireNotNull(store.raw))
         assertEquals("persona-one", cached.roles.first().personaId)
-        assertEquals("artifact-one", cached.messages.single().artifactId)
+        assertEquals("artifact-one", cached.messages.first().artifactId)
+        assertFalse(cached.messages.last().canRedraft)
+        assertTrue(repo.state.value.messages.last().canRedraft)
+        assertNotNull(repo.state.value.messages.first().tripConfirmation)
         repeat(3) { repo.refresh(silent = true) }
         assertEquals(4, store.reads)
         assertEquals(1, store.writes)
         api.rows[0] = api.rows.first().copy(artifactId = null)
         repo.refresh()
         assertEquals(2, store.writes)
-        assertNull(OfflineCacheCodec.decode(requireNotNull(store.raw)).messages.single().artifactId)
+        assertNull(OfflineCacheCodec.decode(requireNotNull(store.raw)).messages.first().artifactId)
     }
     private fun context(vararg ids: String, before: String? = "older", after: String? = "newer") =
         MessageContextPage("one", "losna", 0, MessageRef("anchor", "user"), ids.map { Message(it, "user", it, 1) }, before, after)
@@ -1323,6 +1328,21 @@ class BotRepositoryTest {
 
     private fun workPage(ids: List<String> = listOf("a"), next: String? = "next", revision: String = "r1", query: String = "", status: String = "") =
         WorkPage("one", 0, "losna", query, status, revision, ids.map { Work(it, "losna", "Report $it", "waiting", "result", "next", 1) }, next, 2)
+
+    @Test fun pendingQuestionFilterUsesServerPagingAndChecksTheEchoedStatus() = runBlocking<Unit> {
+        val api = Api()
+        val repo = BotRepository(api, Store())
+        repo.refresh()
+        repo.select("losna")
+        repo.beginWorks(" Report ", "needs_input")
+        api.workPages.add(workPage(query = "Report", status = "needs_input"))
+        repo.loadWorks()
+        assertEquals("a", repo.state.value.workBrowser.items.single().id)
+        api.workPages.add(workPage(listOf("b"), null, query = "Report", status = "ongoing"))
+        repo.loadWorks(more = true)
+        assertNotNull(repo.state.value.workBrowser.error)
+        assertFalse(repo.state.value.workBrowser.items.any { it.id == "b" })
+    }
 
     @Test fun workPaginationRetainsPagesDuringConditionalRefreshAndReplacesChangedRevision() = runBlocking<Unit> {
         val api = Api(); val repo = BotRepository(api, Store()); repo.refresh(); repo.select("losna"); repo.beginWorks()

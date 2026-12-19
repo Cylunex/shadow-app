@@ -3,6 +3,10 @@ package com.shadow.bot
 import org.json.JSONArray
 import org.json.JSONObject
 
+// Compare only persisted fields so online controls do not force a cache rewrite on every refresh.
+internal fun Message.offlineCopy() = if (canRedraft || tripConfirmation != null || projectId != null)
+    copy(canRedraft = false, tripConfirmation = null, projectId = null) else this
+
 /** One bounded, encrypted local view; never a message or memory authority. */
 data class OfflineCache(val server: String, val epoch: Long, val savedAt: Long, val roles: List<BotRole>, val entryId: String?, val messages: List<Message>, val sessionId: String = "")
 object OfflineCacheCodec {

@@ -48,6 +48,7 @@ class OfflineQueue(private val database:ShadowDatabase,private val crypto:QueueC
     attachments=queue.attachments,
     latestScaleState=queue.latestScaleState?.let(::sourceState),latestScaleAt=queue.latestScaleAt,
     latestSamsungState=queue.latestSamsungState?.let(::sourceState),latestSamsungAt=queue.latestSamsungAt,
+    latestHealthConnectState=queue.latestHealthConnectState?.let(::sourceState),latestHealthConnectAt=queue.latestHealthConnectAt,
     committedReceipts=committedReceipts,failures=issues.map{QueueFailureGroup(it.source,it.reason,it.count)}
   )}.distinctUntilChanged().flowOn(Dispatchers.IO)
   }

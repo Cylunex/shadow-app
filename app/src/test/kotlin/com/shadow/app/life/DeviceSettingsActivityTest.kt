@@ -93,6 +93,42 @@ class DeviceSettingsActivityTest {
         } finally { com.shadow.life.LifeRecordingState.status = "idle" }
     }
 
+    @Test fun healthQueueReportsOnlyTheCurrentSubjectsLatestDataBatchAndCountsEachState() = runBlocking<Unit> {
+        val owner = testLifeSession(app, "health_queue")
+        val dao = app.database.commands()
+        suspend fun status() = withTimeout(5_000) { app.queue.observeStatus(owner).first() }
+        assertEquals(com.shadow.life.QueueSummary(0, 0, 0, 0, 0), status())
+        suspend fun command(id: String, state: String, at: Long, capability: String = "health.ingest_batch",
+            subject: String = owner.subjectId, account: String = owner.accountId) {
+            dao.enqueue(com.shadow.life.PendingCommand(id, account, subject, capability, "body", state, createdAt = at))
+        }
+        command("cmd_hc_a", "failed", 100)
+        command("cmd_hc_b", "unknown", 100)
+        command("cmd_hc_state_c", "committed", 200, "health.set_source_state")
+        command("cmd_hc_foreign", "pending", 300, subject = "other")
+        command("cmd_hc_other", "pending", 300, account = "other")
+        command("cmd_scale_first", "committed", 120, "health.ingest_raw")
+        command("cmdXscaleXsimilar", "pending", 130, "fixture")
+        command("cmd_samsung_one", "uploading", 140, "health.ingest_raw")
+        for (state in listOf("committed", "unknown", "blocked", "pending")) {
+            dao.enqueueAttachment(com.shadow.life.PendingAttachment("file_$state", owner.accountId, owner.subjectId,
+                "attachment_$state", "fixture", "image/png", state))
+        }
+        val summary = status()
+        assertEquals(listOf(2, 2, 2, 3, 2), listOf(summary.waiting, summary.reconciling, summary.failed,
+            summary.completed, summary.attachments))
+        assertEquals("reconciling", summary.latestHealthConnectState)
+        assertEquals(100L, summary.latestHealthConnectAt)
+        assertEquals("committed", summary.latestScaleState)
+        assertEquals(120L, summary.latestScaleAt)
+        assertEquals("pending", summary.latestSamsungState)
+        val lines = summary.healthSubmissions()
+        assertTrue(lines.first().endsWith("服务端已接收"))
+        assertTrue(lines.last().startsWith("Health Connect · "))
+        assertTrue(lines.last().endsWith("核对中"))
+        assertEquals("步数", syncLabel("steps_interval"))
+    }
+
     @Test fun deviceQueueRequiresConfirmationAndKeepsTheOpenFormsReceipt() {
         if (!WorkManager.isInitialized()) WorkManager.initialize(app, Configuration.Builder().build())
         val owner = testLifeSession(app, "confirm_queue")

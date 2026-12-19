@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
 import com.shadow.bot.BotRole
+import com.shadow.bot.Message
 import com.shadow.bot.Attachment
 import com.shadow.bot.ResourceRef
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -225,6 +226,16 @@ internal fun removeSuggestion(text: String, hint: String): String? {
     return text.removeRange(start, start + hint.length)
 }
 
+internal fun ScreenState.canRedraft(entry: String, message: Message): Boolean {
+    if (!message.canRedraft || message.role != "user" || message.projectId != null ||
+        message.attachments.isNotEmpty() || message.resourceRef != null || message.text.isBlank() ||
+        message.text.length > 4000 || message.text.trimStart().let { it.startsWith("/") || it.startsWith("确认发送") }) return false
+    return destination == Destination.Chat && assistantOnline && bot.selected == entry &&
+        (!directGateway || "chat" in bot.capabilities) && drafts[entry].isNullOrEmpty() &&
+        attachmentDrafts[entry].isNullOrEmpty() && resourceDrafts[entry] == null &&
+        bot.pending.none { it.entryId == entry }
+}
+
 @Composable internal fun Chat(state: ScreenState, vm: BotViewModel, scroll: LazyListState) {
     val bot = state.bot
     val role = bot.roles.find { it.id == bot.selected }
@@ -306,13 +317,8 @@ internal fun removeSuggestion(text: String, hint: String): String? {
             Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MarkIcon(Mark.List, Modifier.size(20.dp), LocalContentColor.current)
-                val needsInput = activeWorks.count { it.inputQuestion.isNotBlank() }
-                val running = activeWorks.count { it.state == "running" || it.state == "queued" }
-                Text(listOfNotNull(
-                    if (running > 0) "${running} 项执行或排队" else null,
-                    if (needsInput > 0) "${needsInput} 项等你回答" else null,
-                    if (ongoing > running + needsInput) "${ongoing - running - needsInput} 项等待跟进" else null
-                ).joinToString(" · "), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                Text(remember(activeWorks) { activeWorkSummary(activeWorks) }, Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelLarge)
                 Text("查看", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp))
             }
@@ -379,6 +385,8 @@ internal fun removeSuggestion(text: String, hint: String): String? {
                         }
                         MessageBubble(message.text, message.role == "user", caption, message.attachments, vm, message.id, state.deviceManaged && "companionVoice" in state.bot.capabilities,
                             message.resourceRef, message.resourceTitle, canQuote = !state.directGateway || "chat" in bot.capabilities,
+                            redraft = if (entry != null && state.canRedraft(entry, message))
+                                ({ vm.redraftMessage(entry, message) }) else null,
                             ask = if (scopeId != null && !bot.offline && !bot.needsLogin && message.role == "assistant" &&
                                 message.tripConfirmation == null && message.text.isNotBlank()) ({ aside = message }) else null)
                         message.tripConfirmation?.let { preview ->
@@ -551,7 +559,8 @@ internal fun removeSuggestion(text: String, hint: String): String? {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun MessageBubble(text: String, own: Boolean, caption: String, attachments: List<Attachment>, vm: BotViewModel, messageId: String? = null, companionVoice: Boolean = false,
-    resourceRef: ResourceRef? = null, resourceTitle: String = "", canQuote: Boolean = false, ask: (() -> Unit)? = null) {
+    resourceRef: ResourceRef? = null, resourceTitle: String = "", canQuote: Boolean = false, ask: (() -> Unit)? = null,
+    redraft: (() -> Unit)? = null) {
     val clipboard = LocalClipboard.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -590,6 +599,7 @@ internal fun removeSuggestion(text: String, hint: String): String? {
                     }
                     DropdownMenu(actions, { actions = false }) {
                         if (ask != null) DropdownMenuItem(text = { Text("只读追问与依据") }, onClick = { actions = false; ask() })
+                        if (redraft != null) DropdownMenuItem(text = { Text("重新编辑") }, onClick = { actions = false; redraft() })
                         if (canQuote && messageId != null && text.isNotBlank()) DropdownMenuItem(text = { Text("引用到草稿") },
                             onClick = { actions = false; vm.quoteMessage(messageId, own) })
                         if (!own && messageId != null && companionVoice) DropdownMenuItem(text = { Text("伙伴音色 · 播放或接续") }, onClick = { actions = false; vm.companionVoice(messageId) })

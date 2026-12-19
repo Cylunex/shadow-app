@@ -224,7 +224,8 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
                             val at = check.optLong("at")
                             if (at > 0) WatchCheck(at, check.string("status"), check.string("failure")) else null
                         }
-                    }.orEmpty(), lastSuccessAt = item.optLong("lastSuccessAt").takeIf { it > 0 })
+                    }.orEmpty(), lastSuccessAt = item.optLong("lastSuccessAt").takeIf { it > 0 },
+                    eventBinding = item.string("eventBinding"))
             }, row.getBoolean("hasMore"), row.optBoolean("unchanged"), row.string("query"), row.string("status"), row.string("next").takeIf(String::isNotEmpty), row.optInt("total", row.getJSONArray("items").length()))
     }
     override suspend fun agenda(entryId: String): AgendaPage {
@@ -300,7 +301,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         if (gateway?.accountId != null && gateway.accountId != gatewayAccount(row)) throw ApiFailure(403, "网关账号已变化，请重新连接。")
         val capabilities = row.getJSONObject("capabilities")
         val enabled = capabilities.keys().asSequence().filter { capabilities.optBoolean(it) }.toMutableSet()
-        if (gateway != null && "work" !in enabled) enabled.removeAll(setOf("workDetails", "workBrowse", "artifactText", "artifactDownload"))
+        if (gateway != null && "work" !in enabled) enabled.removeAll(setOf("workDetails", "workBrowse", "workTimeline", "artifactText", "artifactDownload"))
         if (gateway != null && "memories" !in enabled) enabled.removeAll(setOf("memoryActions", "memoryBrowse"))
         return Handshake(row.getString("generation"), row.getJSONArray("conversations").objects().map {
             BotRole(it.getString("entryId"), it.getString("id"), it.getString("name"), it.string("personaId"), archived = it.optBoolean("archived"), contactVersion = it.optLong("contactVersion"))
@@ -333,7 +334,8 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
             val code = preview.string("code")
             val until = preview.optLong("until")
             if (code.matches(Regex("[a-f0-9]{12}")) && until > 0) TripConfirmation(code, until) else null
-        }, it.string("projectId").takeIf(String::isNotBlank))
+        }, it.string("projectId").takeIf(String::isNotBlank),
+        canRedraft = it.opt("canRedraft") == true && it.string("role") == "user" && it.string("channel") == "web")
     override suspend fun history(entryId: String, before: String?, query: String): MessagePage {
         val row = request("history?entryId=${encode(entryId)}&query=${encode(query)}" + (before?.let { "&before=${encode(it)}" } ?: ""))
         return MessagePage(row.getString("generation"), row.getString("entryId"), row.getLong("epoch"), row.getString("query"),
@@ -406,9 +408,13 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
     }
     private fun parseWork(row: JSONObject) = Work(row.getString("id"), row.optString("entryId", "losna"), row.string("goal"), row.string("state"),
         row.string("result"), row.string("nextStep"), row.optLong("version"), row.optBoolean("paused"), row.string("match"),
-        row.string("waitingReason").ifBlank { row.optJSONObject("wait")?.string("reason").orEmpty() }.take(400),
+        row.string("waitingReason").ifBlank { row.optJSONObject("wait")?.string("reason").orEmpty() }.take(600),
         row.optInt("artifactCount").coerceAtLeast(0), row.string("projectId"), row.string("inputQuestion").take(400),
-        row.optJSONObject("wait")?.string("kind").orEmpty(), row.string("planId"), row.string("stopReason"))
+        row.optJSONObject("wait")?.string("kind").orEmpty(), row.string("planId"), row.string("stopReason"),
+        outcomeStatus = row.string("outcomeStatus"), nativeActivity = row.optJSONObject("nativeActivity").activityCounts(),
+        waitDetail = row.optJSONObject("wait")?.string("reason").orEmpty().take(600).takeUnless {
+            it == row.string("waitingReason")
+        }.orEmpty())
     override suspend fun workPage(entryId: String, query: String, status: String, before: String?, ifRevision: String?, limit: Int): WorkPage {
         val row = request("work-page?entryId=${encode(entryId)}&query=${encode(query)}&status=${encode(status)}&limit=$limit" +
             (before?.let { "&before=${encode(it)}" } ?: "") + (ifRevision?.let { "&ifRevision=${encode(it)}" } ?: ""))
@@ -451,7 +457,8 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
             (0 until actions.length()).map(actions::getString).toSet(), row.optBoolean("resultTruncated"), row.optBoolean("planTruncated"), row.string("resultDetail").take(64_000),
             row.optJSONObject("recovery")?.optJSONObject("parts")?.let { parts ->
                 listOf("text", "attachments").associateWith { parts.string(it) }.filterValues { it.isNotBlank() && it != "none" }
-            }.orEmpty(), row.optJSONArray("related")?.objects()?.map { it.string("label") }.orEmpty())
+            }.orEmpty(), row.optJSONArray("related")?.objects()?.map { it.string("label") }.orEmpty(),
+            timeline = row.optJSONObject("timeline").workTimeline())
     }
     override suspend fun artifact(id: String, entryId: String): ArtifactText = request("artifact-text/${encode(id)}?entryId=${encode(entryId)}").let {
         ArtifactText(it.getString("id"), it.getString("workId"), it.getString("name"), it.getString("text"), it.getBoolean("truncated"))

@@ -86,6 +86,51 @@ class AssistantDataViewsTest {
         show("等待排期")
     }
 
+    @Test fun timelineKeepsExecutionOutcomeSeparateFromDeliveryAndCanBeCollapsed() {
+        val vm = BotViewModel(ui.activity.application)
+        val work = Work("w", "entry", "核对报告", "waiting", "", "", outcomeStatus = "partial",
+            paused = true, waitingReason = "background_running", waitDetail = "核对已生成的报告", nativeActivity = listOf(WorkActivity(ActivityKind.Jobs, 0, 1, 1, 0)))
+        val timeline = WorkTimeline(listOf(
+            WorkEvent(1797638401000, "pause", "部分完成，等待跟进", 2, 1200, 0, 1,
+                listOf(WorkActivity(ActivityKind.Research, 0, 0, 0, 2))),
+            WorkEvent(1797638402000, "delivery", "正文已送达")), truncated = true)
+        val detail = WorkDetail(work, emptyList(), emptyList(), emptyList(), emptySet(), false, false, timeline = timeline)
+        val state = ScreenState(bot = BotState(selected = "entry", workDetail = detail), viewedWorkId = "w")
+        render { WorkDetailScreen(state, vm) }
+        show("部分完成")
+        show("已暂停")
+        show("核对已生成的报告")
+        show("后台作业 完成 1，失败 1")
+        show("后台作业结果待核对")
+        val title = "执行时间线 · 2 条记录"
+        show(title)
+        ui.onNodeWithText("正文已送达").assertDoesNotExist()
+        ui.onNodeWithText(title).performClick()
+        show("仅显示近期记录")
+        for (fact in listOf("第 2 版", "1.2 秒", "0 步", "1 个成果")) show(fact)
+        show("研究调用 中断 2")
+        show("正文已送达")
+        capture("助手执行时间线")
+        show(title)
+        ui.onNodeWithText(title).performClick()
+        ui.onNodeWithText("正文已送达").assertDoesNotExist()
+    }
+
+    @Test fun unboundEventsDoNotPromiseAnAutomaticCheckOrOfferResume() {
+        val vm = BotViewModel(ui.activity.application)
+        val task = Commitment("event", "entry", "等更新", "paused", "commitment", "ongoing", 1,
+            "", false, "external_event", "", 1000, null, setOf("commitment.cancel"), eventBinding = "unbound")
+        val page = CommitmentPage("entry", "host", 0, "r", listOf(task), false)
+        val bot = BotState(selected = "entry", capabilities = setOf("commitmentDetails"),
+            commitments = CommitmentState(active = true, page = page))
+        render { CommitmentScreen(ScreenState(bot = bot), vm) }
+        show("入口未绑定")
+        ui.onNodeWithText("下次检查", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("入口未绑定").performClick()
+        ui.onNodeWithText("事件入口未绑定，当前不会自动触发。").assertExists()
+        ui.onNodeWithText("继续跟进").assertDoesNotExist()
+    }
+
     @Test fun groupCountsIncludeOnlyLoadedWorkAndAllOriginalGoalsRemainReachable() {
         val vm = BotViewModel(ui.activity.application)
         val rows = listOf(Work("a", "entry", "核对附件", "running", "", "读原始照片"),

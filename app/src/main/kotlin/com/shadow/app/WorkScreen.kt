@@ -47,17 +47,27 @@ import kotlinx.coroutines.launch
                 onSubmit = { vm.searchWorks(query, browser.status) },
                 onClear = { query = ""; vm.searchWorks("", browser.status) })
         }
-        ShadowChipRow(Modifier.padding(horizontal = 20.dp)) {
-            val labels = if (browsing) listOf("全部", "进行中", "已结束") else remember(bot.works) {
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val filters = if (browsing) listOf("" to "全部", "ongoing" to "进行中", "ended" to "已结束", "needs_input" to "等我回答")
+            else remember(bot.works) {
                 val ongoing = bot.works.count { it.isOngoing() }
-                listOf("全部 ${bot.works.size}", "进行中 $ongoing", "已结束 ${bot.works.size - ongoing}")
+                listOf("" to "全部 ${bot.works.size}", "ongoing" to "进行中 $ongoing", "ended" to "已结束 ${bot.works.size - ongoing}")
             }
-            labels.forEachIndexed { index, label ->
-                val status = listOf("", "ongoing", "ended")[index]
+            filters.forEachIndexed { index, (status, label) ->
                 ShadowFilterChip(if (browsing) browser.status == status else filter == index,
                     { if (browsing) { keyboard?.hide(); vm.searchWorks(query, status) } else filter = index },
                     compact = true, label = { Text(label, style = MaterialTheme.typography.labelMedium) })
             }
+        }
+        val board = remember(works, browser.query.isNotBlank()) {
+            if (browser.query.isNotBlank()) mapOf(null to works) else works.sortedBy {
+                when {
+                    it.paused || it.state == "waiting" || it.state == "interrupted" || it.state == "failed" -> 0
+                    it.state == "running" || it.state == "queued" -> 1
+                    else -> 2
+                }
+            }.groupBy { it.statusLabel() }
         }
         val workItems: LazyListScope.() -> Unit = {
             if (browsing) browser.error?.let { error -> item { Text(error, color = MaterialTheme.colorScheme.error); TextButton(onClick = vm::reloadWorks, enabled = !browser.loading) { Text("重新读取") } } }
@@ -66,19 +76,11 @@ import kotlinx.coroutines.launch
                     "没有找到相关事项，试试其他关键词或状态。"
                 else if (bot.works.isEmpty()) "还没有事项，在聊天里交代就好。" else "这里暂时没有事项。")
             }
-            val board = if (browser.query.isNotBlank()) mapOf(null to works) else works.groupBy {
-                if (it.paused) "paused" else it.state
-            }.toSortedMap(compareBy<String> { when (it) {
-                "waiting", "paused", "interrupted", "failed" -> 0
-                "running", "queued" -> 1
-                else -> 2
-            } }.thenBy { it })
             for ((boardState, group) in board) {
                 if (boardState != null) {
                     val openGroup = boardState !in collapsed
                     item(key = "group:$boardState") {
-                        val label = if (boardState == "paused") "已暂停" else workState(boardState)
-                        AssistantGroupHeading("$label · 已载入 ${group.size} 项", workStatusTone(label).ink, openGroup) {
+                        AssistantGroupHeading("$boardState · 已载入 ${group.size} 项", workStatusTone(boardState).ink, openGroup) {
                             collapsed = if (openGroup) collapsed + boardState else collapsed - boardState
                         }
                     }
@@ -87,16 +89,22 @@ import kotlinx.coroutines.launch
                 items(group, key = { "work:${it.id}" }) { work ->
                     val open = if ("workDetails" in bot.capabilities) ({ vm.openWork(work.id) }) else null
                     ShadowCard(onClick = open) {
-                        if (boardState == null) WorkStatusPill(if (work.paused) "已暂停" else workState(work.state))
+                        if (boardState == null) WorkStatusPill(work.statusLabel())
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(work.goal, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                                 maxLines = 3, overflow = TextOverflow.Ellipsis)
                             if ("workDetails" in bot.capabilities) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "查看事项", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        val next = work.nextStep.isNotBlank() && (work.isOngoing() || work.result.isBlank())
-                        val summary = if (next) work.nextStep else work.result
+                        if (work.state == "running" && work.nativeActivity.isNotEmpty())
+                            Text(work.nativeActivity.activityText(), style = MaterialTheme.typography.bodySmall)
+                        val (label, summary) = when {
+                            work.inputQuestion.isNotBlank() -> "需要你补充" to work.inputQuestion
+                            work.state == "waiting" && work.waitLabel().isNotBlank() -> "等待原因" to work.waitLabel()
+                            work.nextStep.isNotBlank() && (work.isOngoing() || work.result.isBlank()) -> "下一步" to work.nextStep
+                            else -> "工作结果" to work.result
+                        }
                         if (summary.isNotBlank() && work.goal != summary && (!browsing || browser.query.isEmpty())) {
-                            Text(if (next) "下一步" else "工作结果", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                            Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
                             Text(summary, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         }
                         if (browsing && work.match.isNotBlank()) SearchMessageText(work.match, browser.query, selectable = open == null, maxLines = 4)
@@ -123,9 +131,9 @@ import kotlinx.coroutines.launch
 }
 
 private fun workStatusTone(label: String): ShadowTone = when (label) {
-    "已完成", "已核对" -> ShadowTone.Green
-    "等待处理", "等待继续", "等待条件", "已暂停", "待补充" -> ShadowTone.Gold
-    "暂未完成", "执行中断" -> ShadowTone.Red
+    "已完成", "已核对", "已核实为空" -> ShadowTone.Green
+    "等待处理", "等待继续", "等待条件", "已暂停", "待补充", "部分完成", "入口未绑定" -> ShadowTone.Gold
+    "暂未完成", "执行中断", "执行失败" -> ShadowTone.Red
     "正在处理", "跟进中" -> ShadowTone.Purple
     else -> ShadowTone.Neutral
 }
@@ -176,19 +184,31 @@ internal data class WorkArtifactTarget(val entry: String, val workId: String, va
     val work = detail.work
     val pending = state.bot.pending.filter { it.workId == work.id }
     val draft = state.workDrafts[work.id].orEmpty()
+    var timelineExpanded by rememberSaveable(work.id) { mutableStateOf(false) }
     var runsExpanded by rememberSaveable(work.id) { mutableStateOf(false) }
     val content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                WorkStatusPill(if (work.paused) "已暂停" else workState(work.state))
+                val status = work.statusLabel()
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    WorkStatusPill(status)
+                    if (work.paused && status != "已暂停") WorkStatusPill("已暂停")
+                }
                 Text(work.goal, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                 if (work.nextStep.isNotBlank()) Text(work.nextStep, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (work.projectId.isNotBlank()) Text("所属项目 · ${work.projectId}")
                 if (work.planId.isNotBlank()) Text("关联计划 · ${work.planId}")
-                if (work.inputQuestion.isNotBlank()) EvidenceExcerpt("需要你补充", work.inputQuestion)
-                if (work.waitingReason.isNotBlank() && work.waitingReason != work.inputQuestion)
-                    EvidenceExcerpt("等待原因", work.waitingReason)
+                val question = work.inputQuestion.let { short ->
+                    if (short.isNotBlank() && work.waitDetail.startsWith(short)) work.waitDetail else short
+                }
+                if (question.isNotBlank()) EvidenceExcerpt("需要你补充", question)
+                if (work.nativeActivity.isNotEmpty()) Text(work.nativeActivity.activityText(), style = MaterialTheme.typography.bodySmall)
+                val reason = work.waitLabel()
+                if (reason.isNotBlank() && reason != question)
+                    EvidenceExcerpt("等待原因", reason)
                 else if (work.waitKind == "external_event" && work.waitingReason.isBlank()) Text("等待外部事件")
+                if (work.waitDetail.isNotBlank() && work.waitDetail != reason && work.waitDetail != question &&
+                    work.waitDetail != work.result) Text(work.waitDetail, style = MaterialTheme.typography.bodyMedium)
                 if (work.stopReason in setOf("failed", "cancelled", "interrupted", "timeout")) {
                     Text("上次执行" + when (work.stopReason) {
                         "failed" -> "失败"
@@ -311,6 +331,7 @@ internal data class WorkArtifactTarget(val entry: String, val workId: String, va
                 Text("已产生的结果和外部操作会保留。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        executionTimeline(detail.timeline, timelineExpanded) { timelineExpanded = !timelineExpanded }
         if (detail.runs.isNotEmpty()) item {
             TextButton(onClick = { runsExpanded = !runsExpanded }, modifier = Modifier.fillMaxWidth()) {
                 Text("最近执行记录 · ${detail.runs.size}", Modifier.weight(1f))

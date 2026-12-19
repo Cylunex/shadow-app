@@ -329,7 +329,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
             if (more && (old.next == null || old.items.size >= 600)) return@operation
             mutable.value = mutable.value.copy(workBrowser = old.copy(loading = !silent, error = null))
             try {
-                require(old.query.length <= 200 && old.status in setOf("", "ongoing", "ended")) { "搜索词或状态无效。" }
+                require(old.query.length <= 200 && old.status in setOf("", "ongoing", "ended", "needs_input")) { "搜索词或状态无效。" }
                 val page = api.workPage(entry, old.query, old.status, if (more) old.next else null,
                     if (silent && !more) old.revision else null, minOf(50, 600 - if (more) old.items.size else 0))
                 if (!currentSession() || request != workRequest || entry != mutable.value.selected) return@operation
@@ -676,7 +676,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
                     saved.takeIf { roles.any { it.id == saved.entryId && it.conversationId == conversation } }
                 }
                 val saved = OfflineCache(server, hello.memoryEpoch, System.currentTimeMillis(), roles, selected ?: retained?.entryId,
-                    if (selected != null) messages.takeLast(200) else retained?.messages.orEmpty(), boundSession.id)
+                    if (selected != null) messages.takeLast(200).map { it.offlineCopy() } else retained?.messages.orEmpty(), boundSession.id)
                 if (old?.copy(savedAt = saved.savedAt) != saved) {
                     if (retained != null) store.writeCacheIfUnchanged(retained, saved)
                     else store.writeCache(saved)

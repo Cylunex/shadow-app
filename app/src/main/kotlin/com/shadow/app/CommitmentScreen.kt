@@ -23,6 +23,9 @@ import com.shadow.bot.*
 import java.time.Instant
 import java.time.ZoneId
 
+private val Commitment.unbound get() = eventBinding == "unbound" && state !in setOf("completed", "cancelled")
+private val Commitment.checkTime get() = nextCheckAt?.takeIf { it > 0 && !unbound }
+
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable internal fun CommitmentScreen(state: ScreenState, vm: BotViewModel) {
     val data = state.bot.commitments
@@ -84,12 +87,11 @@ import java.time.ZoneId
                 if (rows.isEmpty()) item { ShadowEmptyState(Mark.Assistant, "当前范围没有持续事项。") }
                 val zone = ZoneId.systemDefault()
                 val schedule = if (data.query.isNotBlank()) mapOf(null to rows) else rows.groupBy { order ->
-                    val next = order.nextCheckAt
                     if (order.state in setOf("completed", "cancelled")) "已结束"
-                    else next?.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toString() } ?: "未约定检查时间"
+                    else order.checkTime?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toString() } ?: "未约定检查时间"
                 }.toSortedMap(compareBy<String> { when (it) { "未约定检查时间" -> 1; "已结束" -> 2; else -> 0 } }.thenBy { it })
                 for ((date, group) in schedule) {
-                    val scheduledDay = group.firstOrNull()?.nextCheckAt?.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+                    val scheduledDay = group.firstOrNull()?.checkTime?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
                         ?.takeIf { it.toString() == date }
                     if (date != null) item {
                         if (scheduledDay == null) Text("$date · 已载入 ${group.size} 项", style = MaterialTheme.typography.titleMedium)
@@ -98,10 +100,11 @@ import java.time.ZoneId
                     val ordered = if (scheduledDay == null) group else group.sortedBy { it.nextCheckAt }
                     items(ordered, key = { it.id }) { item ->
                         ShadowCard(Modifier.shadowExpansion(), onClick = { actionId = item.id }, padding = 16.dp, onClickLabel = "查看事项操作") {
-                            WorkStatusPill(when (item.state) { "active" -> "跟进中"; "waiting" -> "等待条件"; "paused" -> "已暂停"; "completed" -> "已完成"; "cancelled" -> "已停止"; else -> item.state })
+                            WorkStatusPill(if (item.unbound) "入口未绑定" else when (item.state) { "active" -> "跟进中"; "waiting" -> "等待条件"; "paused" -> "已暂停"; "completed" -> "已完成"; "cancelled" -> "已停止"; else -> item.state })
                             if (item.match.isNotBlank()) Text(item.match, color = MaterialTheme.colorScheme.primary)
                             Text(item.goal, style = MaterialTheme.typography.titleMedium)
-                            when (item.waitKind) {
+                            if (item.unbound) DataCaption("收到事件前需先绑定来源，当前不会自动触发。")
+                            else when (item.waitKind) {
                                 "user_input" -> DataCaption("等待你的补充")
                                 "external_event" -> DataCaption("等待外部进展")
                                 "reconcile" -> DataCaption("等待结果核对")
@@ -114,7 +117,7 @@ import java.time.ZoneId
                                 if (check.status == "unavailable") Text(item.lastSuccessAt?.let { "上次成功 · " + time(it) } ?: "尚无成功记录",
                                     style = MaterialTheme.typography.bodySmall)
                             }
-                            item.nextCheckAt?.takeIf { it > 0 }?.let {
+                            item.checkTime?.let {
                                 val checkTime = if (scheduledDay == null) time(it) else Instant.ofEpochMilli(it).atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm"))
                                 Text((if (item.state in setOf("completed", "cancelled")) "已记录检查时间" else "下次检查") + " · " + checkTime,
                                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -155,7 +158,13 @@ import java.time.ZoneId
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("事项操作", style = MaterialTheme.typography.titleLarge)
-            Text(when { item.kind == "page_watch" -> "按约定跟踪页面；到期后需在聊天中重新委托。"; item.completion == "user_judgment" -> "是否完成由你判断。"; item.completion == "ongoing" -> "持续跟进，一次工作结束不代表目标完成。"; else -> "完成状态以实际工作交付为准。" }, style = MaterialTheme.typography.bodySmall)
+            Text(when {
+                item.unbound -> "事件入口未绑定，当前不会自动触发。"
+                item.kind == "page_watch" -> "按约定跟踪页面，到期后需在聊天中重新委托。"
+                item.completion == "user_judgment" -> "是否完成由你判断。"
+                item.completion == "ongoing" -> "持续跟进，一次工作结束不代表目标完成。"
+                else -> "完成状态以实际工作交付为准。"
+            }, style = MaterialTheme.typography.bodySmall)
             if (item.checks.isNotEmpty()) {
                 var expanded by remember(item.id) { mutableStateOf(false) }
                 TextButton(onClick = { expanded = !expanded }) {

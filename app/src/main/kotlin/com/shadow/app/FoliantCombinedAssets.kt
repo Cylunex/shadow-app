@@ -73,8 +73,6 @@ internal fun JSONObject?.assetChange(): AssetChange? {
         if (row.optString("kind") == "stocks") "现持仓较昨收变动" else "盈亏")
 }
 
-internal fun JSONObject?.combinedDailyPnl(): String? = assetChange()?.label
-
 internal fun JSONObject.combinedAssetSummary(): CombinedAssetSummary? {
     if (folioText("currency") != "CNY") return null
     val rows = runCatching { folioRows("components").associateBy { it.getString("kind") } }.getOrNull() ?: return null
@@ -165,11 +163,12 @@ internal fun allocationShare(amount: BigDecimal, total: BigDecimal): String {
                     }
                     val note = combinedComponentNote(kind, row)
                     if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    if (kind == "stocks" && summary.rows["funds"]?.folioText("status") == "unavailable" && (row?.optInt("position_count") ?: 0) > 0) {
+                    if (kind == "stocks" && (row?.folioText("reason") == "fund_overlap_unverified" ||
+                            summary.rows["funds"]?.folioText("status") == "unavailable" && (row?.optInt("position_count") ?: 0) > 0)) {
                         DataCaption("基金数据不完整，场内基金与股票的重复持仓待核对。")
                     }
-                    row.combinedDailyPnl()?.let { change ->
-                        Text(change, style = MaterialTheme.typography.bodySmall, color = investmentChangeColor(row.assetChange()?.amount))
+                    row.assetChange()?.let { change ->
+                        Text(change.label, style = MaterialTheme.typography.bodySmall, color = investmentChangeColor(change.amount))
                     }
                 }, trailing = {
                     Text(amount?.let { "¥" + it.investmentAmount() } ?: "待核对",
@@ -192,6 +191,9 @@ internal fun allocationShare(amount: BigDecimal, total: BigDecimal): String {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
         FolioBanner("账本现金余额", row?.folioNumber("amount")?.let { "¥" + it.investmentAmount() },
             listOf(combinedComponentNote("cash", row)), emptyLabel = "暂无可汇总金额")
+        if (row?.folioText("cash_events_basis") == "calendar_unavailable") {
+            DataCaption("交易日历暂不可用，账户流水按核算日查询。")
+        }
         row?.optJSONObject("cash_events")?.let { events ->
             ShadowCard(padding = 14.dp) {
                 Text("${events.folioText("date")} · 账户已确认流水", style = MaterialTheme.typography.titleMedium)

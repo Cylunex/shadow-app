@@ -332,7 +332,7 @@ internal suspend fun investmentOverviewRows(query: String, origin: Destination, 
         val rows = works.map { work ->
             val owner = roles.first { it.id == work.entryId }
             OverviewRow(work.goal, owner.name,
-                listOf("进展" to if (work.paused) "已暂停" else workState(work.state))) { vm.openOverviewWorks(owner, query, work) }
+                listOf("进展" to work.statusLabel())) { vm.openOverviewWorks(owner, query, work) }
         }
         if (!search || works.size < 3) rows
         else if (partner != null) rows + OverviewRow("查看全部事项结果", "", actionOnly = true) {

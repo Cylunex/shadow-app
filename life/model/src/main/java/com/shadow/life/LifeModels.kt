@@ -47,7 +47,8 @@ data class QueueSummary(
   val latestScaleState:String?=null,val latestScaleAt:Long?=null,
   val latestSamsungState:String?=null,val latestSamsungAt:Long?=null,
   val committedReceipts:List<OperationReceipt> = emptyList(),
-  val failures:List<QueueFailureGroup> = emptyList()
+  val failures:List<QueueFailureGroup> = emptyList(),
+  val latestHealthConnectState:String?=null,val latestHealthConnectAt:Long?=null
 ){val terminal:Int get()=failed+completed}
 data class NotificationTarget(val kind:String,val id:String,val on:String?)
 data class NotificationItem(val id:String,val title:String,val body:String,val scheduledAt:String,val state:String,val readState:String,val deliveryState:String,val target:NotificationTarget?=null)

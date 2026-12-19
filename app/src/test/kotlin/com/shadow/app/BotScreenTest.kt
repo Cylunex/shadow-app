@@ -37,6 +37,35 @@ class BotScreenTest {
         it.config.getOrNull(SemanticsActions.CustomActions).orEmpty().any { action -> action.label == label }
     }
 
+    @Test fun redraftRequiresAnEmptyComposerAndCurrentPlainChatMessage() {
+        val entry = "assistant"
+        val message = Message("m", "user", "合成消息", now, canRedraft = true)
+        val state = ScreenState(destination = Destination.Chat, bot = bot.copy(selected = entry, messages = listOf(message)))
+        assertTrue(state.canRedraft(entry, message))
+        assertFalse(state.canRedraft("other", message))
+        assertFalse(state.copy(drafts = mapOf(entry to "正在写")).canRedraft(entry, message))
+        assertFalse(state.copy(attachmentDrafts = mapOf(entry to listOf(AttachmentDraft("a")))).canRedraft(entry, message))
+        assertFalse(state.copy(bot = state.bot.copy(offline = true)).canRedraft(entry, message))
+        for (row in listOf(message.copy(canRedraft = false), message.copy(projectId = "life"),
+            message.copy(text = " 确认发送 000000000000"), message.copy(text = "长".repeat(4001)))) {
+            assertFalse(state.canRedraft(entry, row))
+        }
+        val vm = model()
+        compose.setContent { BotTheme { BotScreen(state, vm) } }
+        compose.onNodeWithText("合成消息").performTouchInput { longClick() }
+        compose.onNodeWithText("重新编辑").assertIsDisplayed()
+    }
+
+    @Test fun workOutcomeAndLiveActivityAreScopedToTheCurrentState() {
+        val jobs = WorkActivity(ActivityKind.Jobs, 2, 9, 1, 1)
+        val work = Work("x", "assistant", "报告", "running", "", "", nativeActivity = listOf(jobs))
+        val waiting = work.copy(state = "waiting", inputQuestion = "哪一天？")
+        assertEquals("1 项执行或排队 · 后台作业 2 · 1 项等你回答", activeWorkSummary(listOf(work, waiting)))
+        assertEquals("已核实为空", work.copy(state = "completed", outcomeStatus = "empty").statusLabel())
+        assertEquals("执行失败", waiting.copy(outcomeStatus = "failed").statusLabel())
+        assertEquals("正在处理", work.copy(outcomeStatus = "partial").statusLabel())
+    }
+
     @Test fun progressUndoKeepsTypedTextAndRejectsEditedOrAmbiguousSpans() {
         val hint = "进展如何？"
         assertEquals("先问一下，谢谢", removeSuggestion("先问一下，" + hint + "谢谢", hint))
@@ -593,6 +622,7 @@ class BotScreenTest {
         compose.onNodeWithText("没有找到相关事项，试试其他关键词或状态。").assertIsDisplayed()
         assertTrue(compose.onNodeWithText("已结束").getUnclippedBoundsInRoot().right <= 300.dp)
         compose.onNodeWithContentDescription("刷新事项").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("等我回答").assertIsDisplayed()
         screenshot("works-large-type-320")
     }
 

@@ -86,7 +86,7 @@ internal fun syncLabel(value: String) = when (value) {
     "health_connect" -> "Health Connect"; "samsung", "samsung_health" -> "Samsung Health"
     "scale", "xiaomi_scale" -> "体脂秤"; "money" -> "账本"; "capture" -> "采集"
     "attachment" -> "附件"; "record" -> "记录"; "granted" -> "已授权"; "denied" -> "未授权"
-    "steps" -> "步数"; "heart_rate" -> "心率"; "body", "body_composition" -> "体成分"
+    "steps", "steps_interval" -> "步数"; "heart_rate" -> "心率"; "body", "body_composition" -> "体成分"
     "sleep" -> "睡眠"; "exercise", "workout" -> "运动"; "weight" -> "体重"; "distance" -> "距离"
     "file_import" -> "文件导入"; "legacy_health" -> "历史健康记录"; "rescan_required" -> "需要重新扫描"
     "revoked" -> "授权已撤销"; "active" -> "有效"; "expired" -> "已过期"; "pending" -> "等待同步"
@@ -95,6 +95,17 @@ internal fun syncLabel(value: String) = when (value) {
     "committed" -> "已完成"; "failed" -> "失败"; "reconciling" -> "核对中"
     "unverified" -> "回执未确认"; "transport" -> "传输中断"; "service_unavailable" -> "服务暂不可用"
     else -> value
+}
+
+internal fun QueueSummary.healthSubmissions(): List<String> = listOf(
+    Triple("体脂秤", latestScaleState, latestScaleAt),
+    Triple("Samsung Health", latestSamsungState, latestSamsungAt),
+    Triple("Health Connect", latestHealthConnectState, latestHealthConnectAt),
+).mapNotNull { (source, state, at) ->
+    state ?: return@mapNotNull null
+    val status = if (state == "committed") "服务端已接收" else syncLabel(state)
+    val queued = at?.let { com.shadow.app.localTimestampLabel(it) }?.let { "$it 入队" }
+    listOfNotNull(source, queued, status).joinToString(" · ")
 }
 
 internal fun deviceSources(data: JSONObject, zone: ZoneId = ZoneId.systemDefault()): List<DeviceSource> {
@@ -190,8 +201,11 @@ internal fun deviceSources(data: JSONObject, zone: ZoneId = ZoneId.systemDefault
                             notice?.let { Text(it) }
                             LifeMetricGrid(listOf("待发送" to "${status.waiting} 项","回执核对" to "${status.reconciling} 项",
                                 "待处理附件" to "${status.attachments} 项","已完成" to "${status.completed} 项","失败" to "${status.failed} 项"))
-                            for ((source, state) in listOf("体脂秤" to status.latestScaleState, "Samsung Health" to status.latestSamsungState)) {
-                                if (state != null) Text("$source 最近提交 · ${syncLabel(state)}", style = MaterialTheme.typography.bodySmall)
+                            val submissions = status.healthSubmissions()
+                            if (submissions.isNotEmpty()) {
+                                Text("健康数据最近提交", style = MaterialTheme.typography.titleSmall)
+                                submissions.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                DataCaption("服务端接收后还需处理，健康记录可能稍后更新。")
                             }
                             for (failure in status.failures) Text(listOf(syncLabel(failure.source), syncLabel(failure.reason),
                                 "${failure.count} 项").filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
