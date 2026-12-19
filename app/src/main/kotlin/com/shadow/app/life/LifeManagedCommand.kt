@@ -31,7 +31,7 @@ internal fun JSONObject?.children(key: String): List<JSONObject> = this?.getJSON
 internal fun LifeCollection.managedPath(id: String): String {
     require(id.matches(Regex("[a-z][a-z0-9_]{7,127}"))) { "记录编号无效。" }
     return when (this) {
-        LifeCollection.Items -> "/api/life/owned-items?id=$id&limit=1"
+        LifeCollection.Items -> "/api/life/owned-items?id=$id&limit=1&time_zone=${android.net.Uri.encode(ZoneId.systemDefault().id)}"
         LifeCollection.Plans -> "/api/life/projects?id=$id&limit=1"
         else -> error("不支持此分类。")
     }
@@ -42,6 +42,9 @@ internal fun managedFields(mode: ManagedEdit, row: JSONObject?, child: JSONObjec
     return when (mode) {
         ManagedEdit.Event -> mapOf("event_kind" to "note", "occurred_on" to today.toString())
         ManagedEdit.Item -> listOf("name","location","started_on","warranty_ends_on","return_by").associateWith(row::managedText) +
+            ("acquisition_amount" to row?.optJSONObject("acquisition_cost").managedText("amount").let { if (it.isBlank()) "" else it.decimalText() }) +
+            ("acquisition_currency" to (row?.optJSONObject("acquisition_cost")?.reviewText("currency")
+                ?: row?.optJSONObject("purchase")?.optJSONObject("pricing")?.reviewText("currency") ?: "CNY")) +
             ("documents" to (row?.optJSONArray("documents")?.toString() ?: "[]")) +
             ("path" to row?.optJSONArray("location_path")?.let { arr -> (0 until arr.length()).joinToString("\n") { arr.getString(it) } }.orEmpty())
         ManagedEdit.Project -> listOf("title","goal","starts_on","ends_on").associateWith(row::managedText) +
@@ -83,6 +86,16 @@ internal fun managedCommand(
         ManagedEdit.Item -> {
             input.put("name", text("name","物品名称",200)).put("ownership_state", row?.getString("ownership_state") ?: "owned")
             input.put("started_on", date(field("started_on"),"购入或开始日期") ?: JSONObject.NULL)
+            val amount = field("acquisition_amount")
+            if (amount.isNotEmpty()) {
+                val code = field("acquisition_currency").uppercase(java.util.Locale.ROOT)
+                require(amount.matches(Regex("""(?:0|[1-9][0-9]{0,17})(?:\.[0-9]{1,6})?""")) && code.matches(Regex("[A-Z]{3}"))) {
+                    "请填写非负的单件净成本（最多 6 位小数）和三位币种代码。"
+                }
+                input.put("acquisition_cost",JSONObject().put("amount",amount).put("currency",code))
+            } else if ("acquisition_amount" in fields && row?.optJSONObject("acquisition_cost") != null) {
+                input.put("acquisition_cost",JSONObject.NULL)
+            }
             input.put("return_by", date(field("return_by"),"可退日期") ?: JSONObject.NULL)
             input.put("warranty_ends_on", date(field("warranty_ends_on"),"保修日期") ?: JSONObject.NULL)
             input.put("location", text("location","存放位置",200,false).ifEmpty { null } ?: JSONObject.NULL)
@@ -103,6 +116,9 @@ internal fun managedCommand(
             val kind = field("event_kind")
             require(kind in managedEvents && (kind !in listOf("maintenance","repair") || row.getString("ownership_state") == "owned")) {
                 "请选择当前持有状态支持的事件。"
+            }
+            if (kind in setOf("maintenance","repair") && field("cost_entry_id").isNotEmpty()) {
+                input.put("cost_entry_id",reviewId(field("cost_entry_id")))
             }
             input.put("event_kind", kind).put("occurred_on", requireNotNull(date(field("occurred_on"),"发生日期")) { "请填写发生日期。" })
                 .put("note", text("note","事件说明",2000))

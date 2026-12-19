@@ -60,7 +60,10 @@ class LifeReviewTest {
         fun save(d: JSONObject) = reviewCommand(ReviewEdit.Event,d).input
         val old = reviewDraft(ReviewEdit.Event,source,day,zone)
         assertFalse(save(old).has("remind_after_days"))
+        source.put("cadence_summary",JSONObject().put("days",3).put("median",6))
         val current = reviewDraft(ReviewEdit.Event,source.put("remind_after_days",90),day,zone)
+        assertEquals(6,current.getInt("typical_days"))
+        assertFalse(save(current).has("typical_days"))
         assertEquals(90,save(current).getInt("remind_after_days"))
         val clear = save(current.put("remind_after_days",""))
         assertTrue(clear.has("remind_after_days") && clear.isNull("remind_after_days"))

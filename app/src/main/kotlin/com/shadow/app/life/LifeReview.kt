@@ -47,7 +47,13 @@ internal fun reviewDraft(edit: ReviewEdit, base: JSONObject?, day: LocalDate, zo
             d.put("valid_from",start.toString()).put("valid_to_exclusive",start.plusWeeks(1).toString()).put("key","wellness.week.$start")
             d.keep(row,"statement","goal_outcome","state","category","minutes","amount","currency","project_ref")
         }
-        ReviewEdit.Event -> d.keep(row,"name","archived","remind_after_days")
+        ReviewEdit.Event -> {
+            d.keep(row,"name","archived","remind_after_days")
+            row.optJSONObject("cadence_summary")?.let { summary ->
+                val days = summary.optInt("median")
+                if (summary.optInt("days") >= 3 && days in 1..3650) d.put("typical_days",days)
+            }
+        }
         ReviewEdit.Occurrence -> {
             d.put("event_id",row.getString("event_id")).put("occurred_on",day.toString())
             d.keep(row,"occurred_on","occurred_at","time_zone","source_kind","source_id","note")

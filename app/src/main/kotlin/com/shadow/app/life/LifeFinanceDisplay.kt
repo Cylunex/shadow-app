@@ -476,7 +476,28 @@ internal fun recurringCadence(row: JSONObject): String {
         }
         if (overOnly && budgetsOver.isEmpty()) ShadowEmptyState(Mark.Money, "本月没有超预算的分类。")
     }
-    val rowsToShow = if (section == LifeFinanceSection.Budgets && overOnly) budgetsOver else page.rows
+    var scope by rememberSaveable(section,page.period?.toString()) { mutableStateOf("all") }
+    val plans = if (section == LifeFinanceSection.Occurrences) page.body.reviewRows("recurring_plans").associateBy { it.getString("id") } else emptyMap()
+    val due = if (section == LifeFinanceSection.Occurrences) page.rows.associate { row ->
+        row.getString("id") to occurrenceDue(row,plans[row.getString("plan_id")],page.body.reviewText("as_of"))
+    } else emptyMap()
+    val rowsToShow = when {
+        section == LifeFinanceSection.Budgets && overOnly -> budgetsOver
+        section == LifeFinanceSection.Occurrences -> page.rows.filter { row ->
+            val group = due[row.getString("id")]?.group
+            scope == "all" || scope == group || (scope == "open" && group == "overdue")
+        }.sortedBy { it.getString("effective_due_on") }
+        else -> page.rows
+    }
+    if (section == LifeFinanceSection.Occurrences && page.rows.isNotEmpty()) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((key,label) in listOf("all" to "全部期次","open" to "仍需跟进（含逾期）","overdue" to "已逾期","closed" to "已处理或跳过")) {
+                ShadowFilterChip(scope == key,{ scope = key },{ Text(label) })
+            }
+        }
+        DataCaption("已加载 ${page.rows.size} 期 · 匹配 ${rowsToShow.size} 期")
+        if (rowsToShow.isEmpty()) ShadowEmptyState(Mark.Money,"已加载的期次中没有符合条件的记录。")
+    }
     val grouped = rowsToShow.groupBy { row -> when (section) {
         LifeFinanceSection.Recurring -> recurringCadence(row)
         LifeFinanceSection.Occurrences -> row.getString("effective_due_on")
@@ -499,8 +520,9 @@ internal fun recurringCadence(row: JSONObject): String {
             val openRow = { open(row.getString("id")) }
             if (section == LifeFinanceSection.Occurrences) {
                 val (title, info) = financeCaption(section,row)
-                val plan = page.body.reviewRows("recurring_plans").find { it.getString("id") == row.getString("plan_id") }
-                ReviewRow(plan?.reviewText("title") ?: title, info, openRow)
+                val plan = plans[row.getString("plan_id")]
+                val label = due[row.getString("id")]?.label
+                ReviewRow(plan?.reviewText("title") ?: title, listOfNotNull(label,info).joinToString(" · "), openRow)
             } else FinanceRecordValue(section,row,openRow,page.body.reviewText("as_of"),page.period)
         }
     }

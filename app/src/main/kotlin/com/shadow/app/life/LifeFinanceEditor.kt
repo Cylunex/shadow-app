@@ -67,7 +67,7 @@ import org.json.JSONObject
         var selecting by rememberSaveable{mutableStateOf(false)}
         if(d.has("linked_record_id"))Text(d.reviewText("recordTitle") ?: "已关联原收支")
         OutlinedButton(onClick={selecting=!selecting},enabled=can){Text(if(d.has("linked_record_id"))"更换实际支出" else "选择实际支出")}
-        if(selecting) FinanceExpensePicker(store){record,title->m.change("linked_record_id",record);m.change("recordTitle",title);selecting=false}
+        if(selecting) FinanceExpensePicker(store){record,_,title->m.change("linked_record_id",record);m.change("recordTitle",title);selecting=false}
     }
     when(mode){
         FinanceEdit.Foreign->{
@@ -145,7 +145,7 @@ import org.json.JSONObject
     Button(onClick = m::save, enabled = !m.busy) { Text(if (m.busy) "正在保存…" else if (m.locked) "继续提交" else "保存") }
 }
 
-@Composable private fun FinanceExpensePicker(store:FinanceStore,choose:(String,String)->Unit){
+@Composable internal fun FinanceExpensePicker(store:FinanceStore,choose:(recordId:String,entryId:String,label:String)->Unit){
     var text by rememberSaveable{mutableStateOf("")};var query by rememberSaveable{mutableStateOf("")};var cursor by rememberSaveable{mutableStateOf<String?>(null)}
     var page by remember(store,query,cursor){mutableStateOf<FinancePage?>(null)};var error by remember(store,query,cursor){mutableStateOf<String?>(null)}
     var attempt by remember{mutableIntStateOf(0)};val scope=rememberCoroutineScope()
@@ -154,8 +154,9 @@ import org.json.JSONObject
     ShadowSearchBar(text, { text = it.take(200) }, "查找已确认支出", onSubmit = { search(text) }, onClear = { text = ""; search("") })
     error?.let{JournalError(it){attempt++}}
     for(row in page?.rows.orEmpty()){
-        ReviewRow(row.getString("title"),listOfNotNull(row.reviewText("occurred_on"),moneyLine(row,"amount")).joinToString(" · ")){
-            scope.launch{try{choose(store.expenseSource(row),row.getString("title"))}catch(c:CancellationException){throw c}catch(e:Exception){error=e.message}}
+        val description=listOfNotNull(row.reviewText("occurred_on"),moneyLine(row,"amount")).joinToString(" · ")
+        ReviewRow(row.getString("title"),description){
+            scope.launch{try{choose(store.expenseSource(row),row.getString("id"),listOf(row.getString("title"),description).joinToString(" · "))}catch(c:CancellationException){throw c}catch(e:Exception){error=e.message}}
         }
     }
     if(page?.rows?.isEmpty()==true)Text("没有匹配的支出。")

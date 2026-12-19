@@ -1063,6 +1063,50 @@ data class LifeProjectsResultDto(
 )
 
 @Serializable
+data class OwnedItemsResultDtoItemsEntryAcquisitionCost(
+  @SerialName("amount") val amount: String,
+  @SerialName("currency") val currency: String
+)
+
+@Serializable
+enum class OwnedItemsResultDtoItemsEntryHoldingCostBasis(val wireValue: String) {
+  @SerialName("manual") Manual("manual"),
+  @SerialName("purchase") Purchase("purchase")
+}
+
+@Serializable
+data class OwnedItemsResultDtoItemsEntryHoldingCostTotalsEntry(
+  @SerialName("currency") val currency: String,
+  @SerialName("maintenance") val maintenance: String,
+  @SerialName("total") val total: String,
+  @SerialName("daily") val daily: String
+)
+
+@Serializable
+data class OwnedItemsResultDtoItemsEntryHoldingCost(
+  @SerialName("start") val start: String,
+  @SerialName("end") val end: String,
+  @SerialName("days") val days: Long,
+  @SerialName("basis") val basis: OwnedItemsResultDtoItemsEntryHoldingCostBasis,
+  @SerialName("acquisition") val acquisition: String,
+  @SerialName("currency") val currency: String,
+  @SerialName("pieces") val pieces: String,
+  @SerialName("maintenance_included") val maintenanceIncluded: Boolean,
+  @SerialName("totals") val totals: List<OwnedItemsResultDtoItemsEntryHoldingCostTotalsEntry>
+)
+
+@Serializable
+enum class OwnedItemsResultDtoItemsEntryCostUnavailable(val wireValue: String) {
+  @SerialName("start") Start("start"),
+  @SerialName("future") Future("future"),
+  @SerialName("end") End("end"),
+  @SerialName("amount") Amount("amount"),
+  @SerialName("quantity") Quantity("quantity"),
+  @SerialName("refund") Refund("refund"),
+  @SerialName("purchase") Purchase("purchase")
+}
+
+@Serializable
 enum class OwnedItemsResultDtoItemsEntryOwnershipState(val wireValue: String) {
   @SerialName("owned") Owned("owned"),
   @SerialName("gifted") Gifted("gifted"),
@@ -1072,7 +1116,18 @@ enum class OwnedItemsResultDtoItemsEntryOwnershipState(val wireValue: String) {
 }
 
 @Serializable
+data class OwnedItemsResultDtoItemsEntryPurchasePricing(
+  @SerialName("currency") val currency: String,
+  @SerialName("discount") val discount: String,
+  @SerialName("refund") val refund: String,
+  @SerialName("unallocated") val unallocated: Boolean,
+  @SerialName("pieces") val pieces: String?
+)
+
+@Serializable
 data class OwnedItemsResultDtoItemsEntryPurchase(
+  @SerialName("occurred_on") val occurredOn: String? = null,
+  @SerialName("pricing") val pricing: OwnedItemsResultDtoItemsEntryPurchasePricing? = null,
   @SerialName("purchase_item_id") val purchaseItemId: String,
   @SerialName("purchase_id") val purchaseId: String,
   @SerialName("record_id") val recordId: String,
@@ -1123,11 +1178,15 @@ data class OwnedItemsResultDtoItemsEntryEventsEntry(
   @SerialName("cost_entry_id") val costEntryId: String? = null,
   @SerialName("cost_amount") val costAmount: String? = null,
   @SerialName("cost_currency") val costCurrency: String? = null,
+  @SerialName("same_purchase") val samePurchase: Boolean? = null,
   @SerialName("document_title") val documentTitle: String? = null
 )
 
 @Serializable
 data class OwnedItemsResultDtoItemsEntry(
+  @SerialName("acquisition_cost") val acquisitionCost: OwnedItemsResultDtoItemsEntryAcquisitionCost? = null,
+  @SerialName("holding_cost") val holdingCost: OwnedItemsResultDtoItemsEntryHoldingCost? = null,
+  @SerialName("cost_unavailable") val costUnavailable: OwnedItemsResultDtoItemsEntryCostUnavailable? = null,
   @SerialName("id") val id: String,
   @SerialName("name") val name: String,
   @SerialName("ownership_state") val ownershipState: OwnedItemsResultDtoItemsEntryOwnershipState,

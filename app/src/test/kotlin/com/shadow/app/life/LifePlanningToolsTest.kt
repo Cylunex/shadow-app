@@ -12,6 +12,15 @@ import java.time.YearMonth
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[34])
 class LifePlanningToolsTest {
+    @Test fun snoozedOccurrenceUsesEffectiveDateAndOwnZone() {
+        val at = "2026-12-15T17:00:00Z"
+        val plan = JSONObject("""{"state":"active","time_zone":"Asia/Shanghai"}""")
+        val row = JSONObject("""{"state":"snoozed","original_due_on":"2026-11-30","effective_due_on":"2026-12-15"}""")
+        assertEquals(OccurrenceDue("overdue","已逾期 1 天"),occurrenceDue(row,plan,at))
+        assertEquals("今天到期",occurrenceDue(row,plan.put("time_zone","America/Los_Angeles"),at).label)
+        assertEquals("inactive",occurrenceDue(row,plan.put("state","paused"),at).group)
+        assertEquals("closed",occurrenceDue(row.put("state","handled"),null,at).group)
+    }
     @Test fun paceIncludesTodayOnlyForCurrentMonthAndPositiveBalance() {
         val month = YearMonth.parse("2024-02")
         val limit = 290.toBigDecimal()

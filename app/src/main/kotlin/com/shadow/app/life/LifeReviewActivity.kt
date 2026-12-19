@@ -237,6 +237,13 @@ class LifeReviewActivity : ComponentActivity() {
         } else row?.let { event ->
             SectionHeading(event.getString("name"))
             IntervalReminder(event,model.date)
+            event.optJSONObject("cadence_summary")?.let { summary ->
+                DataCaption("累计 ${summary.getInt("count")} 次 · 分布在 ${summary.getInt("days")} 天")
+                summary.reviewText("median")?.let { typical ->
+                    Text("典型间隔 $typical 天（中位数）")
+                    DataCaption("最短 ${summary.getInt("shortest")} 天 · 最长 ${summary.getInt("longest")} 天")
+                }
+            }
             if (!event.optBoolean("archived")) Button(onClick={model.begin(ReviewEdit.Occurrence,JSONObject().put("event_id",event.getString("id")))}) { Text("记一次") }
             OutlinedButton(onClick={model.begin(ReviewEdit.Event,event)}){ Text("编辑事项") }
             val history = event.reviewRows("history")

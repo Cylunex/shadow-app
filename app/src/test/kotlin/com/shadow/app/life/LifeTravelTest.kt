@@ -17,6 +17,17 @@ import org.robolectric.annotation.Config
 @Config(sdk=[34],application=ShadowApp::class,instrumentedPackages=["androidx.security.crypto","com.shadow.life"],
     shadows=[TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
 class LifeTravelTest {
+    @Test fun confirmedBookingsOnlyOverlapWithinTheirGroup() {
+        fun row(id:String,start:String,end:String,type:String="rail") = JSONObject().put("id",id).put("title",id)
+            .put("state","confirmed").put("reservation_type",type).put("starts_at",start).put("ends_at",end)
+        val a=row("列车","2026-10-27T15:00:00Z","2026-10-28T00:30:00Z")
+        val b=row("入场","2026-10-28T08:00:00+08:00","2026-10-28T09:00:00+08:00","activity")
+        val hotel=row("酒店","2026-10-27T15:00:00Z","2026-10-28T02:00:00Z","hotel")
+        val cancelled=JSONObject(a.toString()).put("id","旧票").put("state","cancelled")
+        assertEquals(mapOf("列车" to "与「入场」时间重叠 30 分钟","入场" to "与「列车」时间重叠 30 分钟"),
+            bookingOverlaps(listOf(b,a,hotel,cancelled)))
+        assertTrue(bookingOverlaps(listOf(a,b.put("starts_at","2026-10-28T00:30:00Z"))).isEmpty())
+    }
     private val trip="trip_test_coast"
     private val day="trip_day_coast"
     private val date="2026-12-01"

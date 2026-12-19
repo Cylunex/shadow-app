@@ -156,13 +156,14 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
         completeInline: Boolean = false) {
         val packed = if (source == null) null else JSONObject().apply {
             // Large event logs, document bodies and other actions never enter the saved draft.
-            val keys = if (collection == LifeCollection.Items) listOf("id","revision","name","location","location_path","ownership_state","started_on","return_by","warranty_ends_on","documents")
+            val keys = if (collection == LifeCollection.Items) listOf("id","revision","name","location","location_path","ownership_state","started_on","return_by","warranty_ends_on","acquisition_cost","documents")
                 else listOf("id","revision","title","goal","state","starts_on","ends_on","milestones")
             for (k in keys) if (source.has(k)) put(k, source.get(k))
         }
         base = packed; saved["base"] = packed?.toString()
         child = selected; saved["child"] = selected?.toString()
-        fields = managedFields(edit, packed, selected, LocalDate.now())
+        // Use the purchase currency to seed the editor without persisting the order in the draft.
+        fields = managedFields(edit, if (edit == ManagedEdit.Item) source else packed, selected, LocalDate.now())
         if (completeInline) fields = fields + ("state" to "completed")
         initialFields = fields
         saved["initialFields"] = Bundle().apply { fields.forEach { (key, value) -> putString(key, value) } }
@@ -216,6 +217,7 @@ internal class LifeManagedModel(app: Application, private val saved: SavedStateH
     private fun persistFields() { saved["fields"] = Bundle().apply { for ((key, value) in fields) putString(key, value) } }
     fun field(key: String, value: String) {
         if (receipt != null || busy) return
+        if (key == "event_kind" && value !in setOf("repair","maintenance")) fields = fields - "cost_entry_id" - "cost_label"
         fields = fields + (key to value)
         persistFields()
     }

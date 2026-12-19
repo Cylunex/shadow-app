@@ -73,3 +73,22 @@ internal fun managedSourceIntent(host:LifeManagedActivity,owner:ProductSession,k
     }
     return LifeDayDetailActivity.intent(host,owner,dest)
 }
+
+@Composable internal fun ItemExpenseEditor(owner:ProductSession, fields:Map<String,String>, change:(String,String)->Unit) {
+    val app=LocalContext.current.applicationContext as ShadowApp
+    val store=remember(owner){FinanceStore(app,owner)}
+    var picking by rememberSaveable(owner.accountId){mutableStateOf(false)}
+    val linked = !fields["cost_entry_id"].isNullOrBlank()
+    if (linked) {
+        Text(fields["cost_label"].orEmpty())
+        TextButton(onClick={change("cost_entry_id","");change("cost_label","")}) { Text("取消关联支出") }
+    }
+    TextButton(onClick={picking=!picking}) {
+        Text(when { picking -> "收起支出列表"; linked -> "更换支出"; else -> "关联已有支出（可选）" })
+    }
+    if (picking) FinanceExpensePicker(store) { _,entryId,title ->
+        change("cost_entry_id",entryId)
+        change("cost_label",title)
+        picking=false
+    }
+}

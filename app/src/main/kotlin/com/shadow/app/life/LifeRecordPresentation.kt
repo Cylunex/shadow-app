@@ -42,7 +42,7 @@ internal sealed interface CollectionPreview {
     data class Money(val amount: String?, val type: String?) : CollectionPreview
     data class Project(val goal: String?, val actions: LifeProgress?, val milestones: LifeProgress?, val match: String? = null) : CollectionPreview
     data class Item(val location: String?, val returnBy: String?, val warranty: String?,
-        val returnStatus: String? = null, val warrantyStatus: String? = null) : CollectionPreview
+        val returnStatus: String? = null, val warrantyStatus: String? = null, val dailyCost: String? = null) : CollectionPreview
     data class Library(val type: String, val source: String?, val excerpt: String?,
         val reading: String? = null, val progress: Float? = null) : CollectionPreview
     data class Event(val domain: String) : CollectionPreview
@@ -168,6 +168,7 @@ internal fun highlightedMatch(text: String, query: String, color: Color) = build
                     ShadowSplitRow(leading = {
                         RecordTitle(row.title)
                         if (location.isNotEmpty()) DataCaption(location)
+                        data.dailyCost?.let { DataCaption(it) }
                         data.returnBy?.let { DataCaption("可退至 " + itemDeadlineDate(it)) }
                         data.warranty?.let { DataCaption("保修至 " + itemDeadlineDate(it)) }
                     }, trailing = if (due.isEmpty()) null else ({

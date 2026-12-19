@@ -17,6 +17,32 @@ import org.json.JSONObject
 internal data class ItineraryEvent(val day: LocalDate?, val time: LocalTime?, val kind: String, val id: String?,
     val title: String, val detail: String?, val category: String)
 
+// Keep the longest active interval so nested bookings are also flagged.
+internal fun bookingOverlaps(rows: List<JSONObject>): Map<String,String> {
+    data class Span(val id:String,val title:String,val start:Instant,val end:Instant)
+    val hints = mutableMapOf<String,String>()
+    for (lodging in listOf(true,false)) {
+        val spans = rows.mapNotNull { row ->
+            if (row.travelText("state") != "confirmed" || (row.travelText("reservation_type") == "hotel") != lodging) return@mapNotNull null
+            val start = row.travelText("starts_at")?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: return@mapNotNull null
+            val end = row.travelText("ends_at")?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: return@mapNotNull null
+            if (start < end) Span(row.getString("id"),row.getString("title"),start,end) else null
+        }.sortedWith(compareBy<Span> { it.start }.thenByDescending { it.end })
+        var active: Span? = null
+        for (current in spans) {
+            val prior = active
+            if (prior != null && current.start < prior.end) {
+                val minutes = (java.time.Duration.between(current.start,minOf(prior.end,current.end)).seconds + 59) / 60
+                fun hint(other:Span) = "与「${other.title}」时间重叠 ${minutes.coerceAtLeast(1)} 分钟"
+                hints.putIfAbsent(prior.id,hint(current))
+                hints[current.id] = hint(prior)
+            }
+            if (prior == null || current.end > prior.end) active = current
+        }
+    }
+    return hints
+}
+
 internal fun travelItinerary(data: TravelData): List<ItineraryEvent> = buildList {
     fun localStamp(value: String?) = value?.let { runCatching { Instant.parse(it).atZone(data.zone) }.getOrNull() }
     fun endCaption(row: JSONObject, label: String): String? {
@@ -39,13 +65,15 @@ internal fun travelItinerary(data: TravelData): List<ItineraryEvent> = buildList
             addEvent("day_plan", id, stop.getString("title"), stop.travelText("note"), "停留 ${index + 1}", stop.travelText("starts_at"), day)
         }
     }
-    for (r in data.rows("reservations")) {
+    val reservations=data.rows("reservations")
+    val overlaps=bookingOverlaps(reservations)
+    for (r in reservations) {
         val state = r.travelText("state")
         val type = r.travelText("reservation_type")
         val hotel = type == "hotel"
         val route = listOfNotNull(r.travelText("origin"), r.travelText("destination")).joinToString(" → ")
         val end = endCaption(r, when (type) { "hotel" -> "退房"; "rail", "flight" -> "到达"; else -> "结束" })
-        val detail = listOfNotNull(state?.let { reservationStates[it] ?: it }, r.travelText("service_number"), route.ifBlank { null }, end)
+        val detail = listOfNotNull(state?.let { reservationStates[it] ?: it }, r.travelText("service_number"), route.ifBlank { null }, end, overlaps[r.getString("id")])
             .joinToString(" · ")
         val id = r.getString("id")
         val title = r.getString("title")

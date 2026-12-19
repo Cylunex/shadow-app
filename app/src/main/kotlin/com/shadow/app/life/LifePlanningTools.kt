@@ -62,3 +62,23 @@ internal fun cardSchedule(today: LocalDate, start: LocalDate, end: LocalDate, un
     Text(if (weekdays.isEmpty()) "选择每周能去的日子。" else "可安排 ${plan.slots} 天 · " +
         (plan.last?.let { "预计 $it 用完" } ?: "到期仍剩 ${plan.unused} $unit"))
 }
+
+internal data class OccurrenceDue(val group:String, val label:String? = null)
+
+internal fun occurrenceDue(row:JSONObject, plan:JSONObject?, asOf:String?):OccurrenceDue {
+    if (row.reviewText("state") in setOf("handled","dismissed")) return OccurrenceDue("closed")
+    when (plan?.reviewText("state")) {
+        "active" -> Unit
+        "paused" -> return OccurrenceDue("inactive","计划已暂停")
+        "ended" -> return OccurrenceDue("inactive","计划已结束")
+        else -> return OccurrenceDue("inactive")
+    }
+    val zone = plan.reviewText("time_zone") ?: return OccurrenceDue("open")
+    val today = Instant.parse(asOf ?: return OccurrenceDue("open")).atZone(ZoneId.of(zone)).toLocalDate()
+    val days = LocalDate.parse(row.getString("effective_due_on")).toEpochDay() - today.toEpochDay()
+    return when {
+        days < 0 -> OccurrenceDue("overdue","已逾期 ${-days} 天")
+        days == 0L -> OccurrenceDue("open","今天到期")
+        else -> OccurrenceDue("open","还有 $days 天")
+    }
+}

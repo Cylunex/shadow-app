@@ -75,6 +75,28 @@ class LifeManagedTest {
         assertEquals("2026-06-11T01:23:45.678Z",moved.getString("scheduled_at"))
     }
 
+    @Test fun onlyRepairAndMaintenanceMayReferToExistingExpenseEntries() {
+        val row = JSONObject("""{"id":"owned_item_camera","name":"相机","revision":2,"ownership_state":"owned"}""")
+        val fields = managedFields(ManagedEdit.Event,row,null,day) + mapOf("note" to "换电池","cost_entry_id" to "money_entry_camera","cost_label" to "旧支出")
+        fun input(kind:String) = managedCommand(ManagedEdit.Event,row,null,fields+("event_kind" to kind),zone).input
+        assertEquals("money_entry_camera",input("maintenance").getString("cost_entry_id"))
+        assertFalse(input("repair").has("cost_label"))
+        assertFalse(input("note").has("cost_entry_id"))
+    }
+
+    @Test fun manualCostIsEditableAndClearingItRestoresTheOrderEstimate() {
+        val row = JSONObject("""{"id":"owned_item_camera","name":"相机","revision":2,"ownership_state":"owned",
+            "acquisition_cost":{"amount":"100.000000","currency":"USD"},"holding_cost":{"totals":[
+            {"currency":"USD","daily":"1","total":"100"},{"currency":"CNY","daily":"0.2","total":"20"}]}}""")
+        val fields = managedFields(ManagedEdit.Item,row,null,day)
+        assertEquals("100",fields["acquisition_amount"])
+        assertEquals("1 USD/天 + 0.2 CNY/天",row.dailyHoldingCost())
+        fun input(cost: String) = managedCommand(ManagedEdit.Item,row,null,fields+("acquisition_amount" to cost),zone).input
+        assertEquals("USD",input("0").getJSONObject("acquisition_cost").getString("currency"))
+        assertTrue(input("").has("acquisition_cost") && input("").isNull("acquisition_cost"))
+        assertTrue(runCatching { input("-1") }.isFailure)
+    }
+
     @Test fun editingAnItemPreservesPurchaseDocumentsAndLegacyPathAndEventsCheckItsRevision() {
         val row = JSONObject("""{"id":"owned_item_demo","revision":9,"ownership_state":"gifted","name":"相机","purchase_item_id":"purchase_item_demo",
             "documents":[],"location_path":["旧地址"],"location":"箱子","started_on":"2020-01-20"}""")
@@ -141,7 +163,10 @@ class LifeManagedTest {
                         val data = if (found) {
                             served.set(path)
                             JSONObject().put("items", JSONArray().put(JSONObject().put("id",id).put("revision",1).put("name","服务器原件")
-                                .put("ownership_state","owned").put("events",JSONArray()))).toString()
+                                .put("ownership_state","owned").put("events",JSONArray())
+                                .put("acquisition_cost", JSONObject("""{"amount":"96.000000","currency":"USD"}"""))
+                                .put("holding_cost", JSONObject("""{"start":"2026-11-01","end":"2026-11-10","days":10,"acquisition":"96",
+                                  "basis":"manual","currency":"USD","totals":[{"daily":"9.6","total":"96","currency":"USD","maintenance":"0"}]}""")))).toString()
                         } else "{}"
                         val bytes = data.toByteArray()
                         socket.getOutputStream().apply {
@@ -174,7 +199,15 @@ class LifeManagedTest {
                 assertTrue(runCatching { managedCommit(ManagedEdit.Item,ack,cmd.commandId,"owned_item_different") }.isFailure)
                 runBlocking { app.queue.commit(cmd,ack.toString()) }
                 waitText("服务器原件")
-                assertEquals("/api/life/owned-items?id=$id&limit=1",served.get())
+                assertEquals("/api/life/owned-items?id=$id&limit=1&time_zone=${android.net.Uri.encode(ZoneId.systemDefault().id)}",served.get())
+                val list = compose.onNode(hasScrollToIndexAction())
+                list.performScrollToNode(hasText("日均持有成本 · 9.6 USD/天"))
+                list.performScrollToNode(hasText("编辑物品资料"))
+                compose.onNodeWithText("编辑物品资料").performClick()
+                waitText("物品名称")
+                list.performScrollToNode(hasText("单件净购入成本"))
+                compose.onNodeWithText("96").assertExists()
+                compose.onNodeWithText("USD").assertExists()
                 testLifeSession(app,"different")
                 scenario.recreate()
                 waitText("生活账号已切换，请从当前账号重新打开。")

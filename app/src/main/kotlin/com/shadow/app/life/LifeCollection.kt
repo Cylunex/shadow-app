@@ -170,7 +170,8 @@ internal fun LifeCollection.page(data: JSONObject, query: String, cursor: String
                 (0 until path.length()).map { path.getString(it) }.joinToString(" › ").ifBlank { null }
             } ?: item.stringOrNull("location"), item.stringOrNull("return_by"), item.stringOrNull("warranty_ends_on"),
                 itemAttention[id]?.optJSONObject("return_window")?.stringOrNull("state"),
-                itemAttention[id]?.optJSONObject("warranty")?.stringOrNull("state"))
+                itemAttention[id]?.optJSONObject("warranty")?.stringOrNull("state"),
+                item.dailyHoldingCost()?.let { "持有 ${item.getJSONObject("holding_cost").getInt("days")} 天 · $it" })
             kind == "library_item" -> {
                 val type = preview?.stringOrNull("item_type")
                 val typeName = libraryTypeLabels[type] ?: type ?: "资料"

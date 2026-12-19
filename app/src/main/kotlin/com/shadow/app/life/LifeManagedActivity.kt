@@ -196,6 +196,43 @@ class LifeManagedActivity : ComponentActivity() {
     }
 }
 
+internal fun JSONObject.dailyHoldingCost(): String? = optJSONObject("holding_cost")?.let { cost ->
+    cost.reviewRows("totals").joinToString(" + ") {
+        val value = if (it.getString("daily") == "0" && it.getString("total") != "0") "< 0.000001" else it.getString("daily")
+        "$value ${it.getString("currency")}/天"
+    }
+}
+
+@Composable private fun HoldingCost(row: JSONObject) {
+    val cost = row.optJSONObject("holding_cost")
+    if (cost == null) {
+        val hint = when(row.reviewText("cost_unavailable")) {
+            "start" -> "补充购入或开始日期后可查看日均成本。"
+            "future" -> "还没到开始日期。"
+            "end" -> "持有状态与事件日期不完整，暂不估算。"
+            "amount" -> "填写单件净购入成本后可查看日均成本。"
+            "quantity" -> "订单缺少可均摊的件数，请填写单件净成本。"
+            "refund" -> "退款或优惠尚未明确分摊，请填写单件净成本。"
+            "purchase" -> "原订单价格不可用，可填写单件净成本。"
+            else -> return
+        }
+        DataCaption(hint)
+        return
+    }
+    Text("日均持有成本 · ${row.dailyHoldingCost()}",style=MaterialTheme.typography.titleMedium)
+    DataCaption("${cost.getString("start")} 至 ${cost.getString("end")} · 持有 ${cost.getInt("days")} 天（含首尾，扣除中断）")
+    val manual = cost.getString("basis") == "manual"
+    val basis = if (manual) "手填单件净额" else "订单净额按 ${cost.getString("pieces")} 件均摊"
+    DataCaption("$basis · ${cost.getString("acquisition")} ${cost.getString("currency")}")
+    for (total in cost.reviewRows("totals")) {
+        val currency = total.getString("currency")
+        val maintenance = total.getString("maintenance")
+        Text("累计 ${total.getString("total")} $currency" + if (maintenance != "0") "，含维护维修 $maintenance $currency" else "")
+    }
+    DataCaption(if (cost.optBoolean("maintenance_included")) "维护维修按已关联支出去重，分币种计算。" else "仅包含购入成本。")
+    if (!manual) DataCaption("按当前行金额扣除已登记优惠和分配到该行的退款估算。")
+}
+
 internal fun LazyListScope.managedItem(row: JSONObject, begin: (ManagedEdit, JSONObject?) -> Unit, busy: Boolean,
     detail: (DayRecordTarget) -> Unit) {
     item {
@@ -207,6 +244,7 @@ internal fun LazyListScope.managedItem(row: JSONObject, begin: (ManagedEdit, JSO
             val dates = listOf("started_on" to "购入或开始", "return_by" to "可退至", "warranty_ends_on" to "保修至")
                 .mapNotNull { (field, label) -> row.reviewText(field)?.let { label to it } }
             if (dates.isNotEmpty()) LifeMetricGrid(dates)
+            HoldingCost(row)
             row.optJSONObject("purchase")?.let { purchase ->
                 val id = purchase.reviewText("record_id") ?: purchase.reviewText("purchase_id")
                 val target = id?.let { DayRecordTarget("money", "purchase", it, null) }?.takeIf { it.path != null }
@@ -226,6 +264,9 @@ internal fun LazyListScope.managedItem(row: JSONObject, begin: (ManagedEdit, JSO
                 Spacer(Modifier.size(8.dp).background(Mark.Library.ink, CircleShape))
                 Column {
                     Text(managedEvents[kind] ?: kind, style = MaterialTheme.typography.titleMedium)
+                    DataCaption(listOfNotNull(event.reviewText("occurred_on"),event.reviewText("cost_amount")?.let { amount ->
+                        listOfNotNull(amount.decimalText(),event.reviewText("cost_currency")).joinToString(" ")
+                    }).joinToString(" · "))
                     event.reviewText("note")?.let { DataCaption(it) }
                 }
             }
@@ -327,6 +368,9 @@ private fun LazyListScope.managedForm(edit: ManagedEdit, fields: Map<String,Stri
             textField("location","存放位置",200,next=true)
             textField("path","分层位置（每行一层）",410,true)
             dateField("started_on","购入或开始日期")
+            textField("acquisition_amount","单件净购入成本",25,next=true)
+            textField("acquisition_currency","成本币种",3,next=true)
+            item { DataCaption("填优惠和退款后的单件金额，免费填 0。手填优先，清空后恢复订单估算。不会新增账单。") }
             dateField("return_by","可退至")
             dateField("warranty_ends_on","保修至")
             item { ItemDocumentEditor(owner,fields["documents"] ?: "[]",!busy) { change("documents",it) } }
@@ -334,6 +378,9 @@ private fun LazyListScope.managedForm(edit: ManagedEdit, fields: Map<String,Stri
         ManagedEdit.Event -> {
             choices("event_kind","事件",managedEvents)
             dateField("occurred_on","发生日期")
+            if (!busy && fields["event_kind"] in setOf("maintenance","repair")) item("cost") {
+                ItemExpenseEditor(owner,fields,change)
+            }
             textField("note","事件说明",2000,true)
         }
         ManagedEdit.Project -> {

@@ -101,6 +101,11 @@ import java.time.format.DateTimeFormatter
         ReviewEdit.Event -> {
             field("name","事项名称",160)
             field("remind_after_days","上次完成后隔几天提醒",4)
+            d.reviewText("typical_days")?.let { days ->
+                TextButton(enabled = editable, onClick = { model.change { it.put("remind_after_days",days) } }) {
+                    Text("填入典型间隔 $days 天")
+                }
+            }
             DataCaption("首次记录后开始计算，间隔 1 至 3650 天。留空关闭应用内提醒。")
             if (d.has("id")) ShadowCheckRow("归档事项", d.optBoolean("archived"),
                 { value -> model.change { it.put("archived", value) } }, enabled = editable)
