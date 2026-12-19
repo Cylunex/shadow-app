@@ -39,7 +39,12 @@ import org.json.JSONObject
         LifeFinanceSection.Wishes->{line("期望日期","intended_on");line("预计金额","expected_amount")}
         LifeFinanceSection.Cards->{line("商户","merchant_name");line("启用日期","started_on");line("有效至","expires_on");line("备注","note")}
         LifeFinanceSection.Consumables->{
-            line("启用日期","started_on");line("结束日期","ended_on");line("初始数量","initial_quantity");line("已消耗","consumed_quantity")
+            if(r.optString("usage_state")=="pending" && r.optString("state")=="active"){
+                Button(onClick={m.start(FinanceEdit.Supply,r,openToday=true)},enabled=!m.busy){ Text("今天开封启用") }
+            }
+            supplyPercent(r)?.let{DataCaption(it)}
+            supplyDeadline(r)?.let{DataCaption(it)}
+            line(if(r.optString("usage_state")=="pending")"登记日期" else "启用日期","started_on");line("结束日期","ended_on");line("初始数量","initial_quantity");line("已消耗","consumed_quantity")
             line("估算剩余","estimated_remaining_quantity");line("预计日用量","expected_daily_usage");line("补货阈值","replenish_threshold")
             r.reviewText("match_value")?.let{Text("摄入匹配 $it")};line("备注","note")
         }
@@ -85,7 +90,7 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
             .mapNotNull { it.reviewText("currency")?.takeIf { code -> code.matches(Regex("[A-Z]{3}")) } }
             .toSortedSet()
     }
-    val preferredCurrency = settings.currency.takeIf { it in currencies } ?: currencies.firstOrNull() ?: settings.currency
+    val preferredCurrency = settings.currency
     @Composable fun select(title:String,choices:Map<String,String>,key:String,update:(String)->Unit){
         Text(title,style=MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){for((value,label) in choices)ShadowFilterChip(key==value,{update(value)},label={Text(label)})}
@@ -111,6 +116,22 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
         ValueFacts(listOf("有商户" to "${coverage.getInt("merchant_known")} 笔") + if (coverage.optBoolean("money_authorized",true))
             listOf("有金额" to "${coverage.getInt("payment_known")} 笔") else emptyList()) {
             if (it == "有商户") ShadowTone.Purple.ink else Mark.Money.ink
+        }
+    }
+    if(coverage.optBoolean("money_authorized")){
+        val currency=settings.currency
+        val totals=spendingTotals(body,currency)
+        if(totals!=null){
+            Text("区间净额 ${totals.net} $currency",style=MaterialTheme.typography.titleMedium)
+            DataCaption("毛支出 ${totals.gross} · 退款 ${totals.refund} $currency")
+        }else if(currencies.isNotEmpty()) DataCaption("当前范围没有 $currency 金额，请切换统计币种。")
+        if ((currencies.size > 1 || currencies.any { it != currency })) {
+            ShadowChipRow {
+                for (code in (currencies + currency).sorted()) {
+                    ShadowFilterChip(code == currency, { if (code != currency && !m.busy) m.stats(settings.copy(currency = code)) },
+                        enabled = !m.busy, label = { Text(code) })
+                }
+            }
         }
     }
     val orders=body.optJSONObject("order_page")
@@ -142,14 +163,6 @@ private val financeCategories=linkedMapOf("dish" to "菜品","staple" to "主食
     val orderLabel = ordering?.let { if (counts == null) "按 $currency $it 排序" else "按${it}排序" }
     if (orderLabel != null || scope.isNotEmpty()) Text((scope + listOfNotNull(orderLabel)).joinToString(" · "),
         style = MaterialTheme.typography.labelLarge)
-    if (counts == null && (currencies.size > 1 || currencies.any { it != currency })) {
-        ShadowChipRow {
-            for (code in (currencies + currency).sorted()) {
-                ShadowFilterChip(code == currency, { if (code != currency && !m.busy) m.stats(settings.copy(currency = code)) },
-                    enabled = !m.busy, label = { Text(code) })
-            }
-        }
-    }
     val moneyKey = if (report == "items") "amount" else if (merchantRank == "gross_spend") "gross" else "net"
     val moneyTable = if (report == "items") "line_spend" else "spend"
     val bucketNames = mapOf("morning" to "早晨", "lunch" to "午间", "afternoon" to "下午", "dinner" to "晚间", "late_night" to "深夜", "unknown" to "时段未知")

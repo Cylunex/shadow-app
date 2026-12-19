@@ -56,6 +56,15 @@ internal class FinanceModel(application:Application,private val saved:SavedState
         saved["ledgerDaily"] = value
     }
 
+    var supplyView by mutableStateOf(SupplyView.valueOf(saved.get<String>("supplyView") ?: SupplyView.Open.name))
+        private set
+    fun filterSupplies(value: SupplyView) {
+        if (supplyView == value) return
+        supplyView = value
+        saved["supplyView"] = value.name
+        page = null
+        more(null)
+    }
     var cardView by mutableStateOf(CardView.valueOf(saved.get<String>("cardView") ?: CardView.All.name))
         private set
     fun filterCards(view: CardView) {
@@ -98,7 +107,7 @@ internal class FinanceModel(application:Application,private val saved:SavedState
             owner=session
             if(edit!=null && observation?.isActive != true)observe(session)
             else if(edit!=null)busy=false else{
-                val data=FinanceStore(app,session).read(section,period,zone,id,query,saved.get<String>("cursor"),saved.get<String>("before"),saved.get<String>("parent"),category,stats,comparableOnly,exactProduct,cardView)
+                val data=FinanceStore(app,session).read(section,period,zone,id,query,saved.get<String>("cursor"),saved.get<String>("before"),saved.get<String>("parent"),category,stats,comparableOnly,exactProduct,cardView,supplyView)
                 page=data
                 if(id!=null)data.period?.let{period=it;saved["date"]=it.atDay(1).toString()}
                 busy=false
@@ -133,16 +142,22 @@ internal class FinanceModel(application:Application,private val saved:SavedState
         check(section == LifeFinanceSection.Recurring && month == period)
         return FinanceStore(app,requireNotNull(owner)).recurringSuggestions(month)
     }
-    fun start(mode:FinanceEdit,record:JSONObject?=null,use:JSONObject?=null,suggestion:JSONObject?=null){
+    fun start(mode:FinanceEdit,record:JSONObject?=null,use:JSONObject?=null,suggestion:JSONObject?=null,openToday:Boolean=false){
         if(busy||edit!=null||owner==null)return
         if (mode == FinanceEdit.Budget && record != null && !writableBudget(record)) return
         val today=LocalDate.now(zone)
-        val date=if(YearMonth.from(today)==period)today else period.atDay(1)
-        val data=financeDraft(mode,period,date,zone,record,use)
+        val date=when(mode){
+            FinanceEdit.Supply,FinanceEdit.Use -> LocalDate.now(record?.reviewText("time_zone")?.let(ZoneId::of) ?: zone)
+            else -> if(YearMonth.from(today)==period)today else period.atDay(1)
+        }
+        val data=if(openToday){
+            if(mode!=FinanceEdit.Supply || record==null)return
+            supplyOpeningDraft(record) ?: return
+        }else financeDraft(mode,period,date,zone,record,use)
         if (mode == FinanceEdit.Recurring && record == null && suggestion != null) fillRecurringSuggestion(data,suggestion)
         if(mode==FinanceEdit.Occurrence)page?.body?.reviewRows("recurring_plans")?.firstOrNull {it.getString("id")==record?.getString("plan_id")}?.let{data.put("time_zone",it.getString("time_zone"))}
         edit=mode;saved["edit"]=mode.name;draft=data;saved["draft"]=data.toString(); saved["initialDraft"] = draft.toString();saved["command"]=journalCommandId(UUID.randomUUID().toString())
-        observe(requireNotNull(owner))
+        if(openToday)save() else observe(requireNotNull(owner))
     }
     fun change(key:String,value:Any?){
         if(busy||locked||receipt!=null)return
@@ -152,6 +167,9 @@ internal class FinanceModel(application:Application,private val saved:SavedState
             if (edit == FinanceEdit.Recurring && !has("id") && key in setOf("cadence","next_due_on") && value != opt(key)) {
                 remove("anchor_on")
                 if (key == "cadence" && value !in setOf("monthly","yearly")) remove("missing_date_policy")
+            }
+            if (edit==FinanceEdit.Supply && key=="usage_state" && value=="pending") {
+                put("match_mode","none");remove("match_value");put("reminder_enabled",false)
             }
             if(value==null)remove(key) else put(key,value)
         }

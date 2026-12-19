@@ -165,6 +165,12 @@ internal fun financeCommand(mode:FinanceEdit,d:JSONObject):JournalCommand {
             if(d.reviewText("quantity_unit")=="count")text("quantity_label","单位名",16,false)
             quantity("initial_quantity","初始数量",false);quantity("expected_daily_usage","预计日用量",false)
             quantity("replenish_threshold","补货阈值",false);integer("replenish_lead_days","补货提前天数",0,365,false)
+            if(d.optBoolean("reminder_enabled")){
+                require(d.optString("usage_state")!="pending"){"开封后才能启用提醒。"}
+                require(input.has("replenish_threshold")||input.has("replenish_lead_days")){"请填写补货阈值或提前天数。"}
+                if(d.optString("match_mode")=="none")require(input.has("initial_quantity")&&
+                    (input.has("replenish_threshold")||input.has("expected_daily_usage"))){"手动提醒需填写初始数量，仅按天数提醒还需预计日用量。"}
+            }
             if(d.reviewText("match_mode")!="none")text("match_value","对应名称或食物",200)
             text("note","备注",2000,false)
         }

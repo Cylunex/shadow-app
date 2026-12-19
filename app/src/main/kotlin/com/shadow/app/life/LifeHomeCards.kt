@@ -40,7 +40,7 @@ internal data class HomeLine(
 internal data class HomePoint(val date:LocalDate,val value:Double?,val failed:Boolean=false,val healthStatus:HealthStatus?=null)
 internal data class HomeCard(val summary:String,val lines:List<HomeLine> = emptyList(),val error:Boolean=false,
     val history:List<HomePoint> = emptyList(),val unit:String="",val authorized:Boolean=true, val cachedAt: Long? = null, val metrics: List<Pair<String,String>> = emptyList(), val stepGoal: Double? = null,
-    val healthStatuses:List<HealthStatus?> = emptyList(), val dueCount:Int=0, val loadDue:(suspend (Int)->List<HomeLine>)?=null)
+    val healthStatuses:List<HealthStatus?> = emptyList(), val dueCount:Int=0, val loadDue:(suspend (Int)->List<HomeLine>)?=null, val attention:List<HomeLine> = emptyList())
 private val denied=HomeCard("当前账号未获此分类的读取权限。",authorized=false)
 private fun record(text: String, domain: String, kind: String, id: String,
     readings: List<Pair<String, String>> = emptyList(), caption: String? = null, status: HealthStatus? = null): HomeLine {
@@ -220,6 +220,15 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
     request(today){
         val todayPath="/api/today?date="+day+"&time_zone="+Uri.encode(zone.id)
         val cards=homeTodayCards(read(todayPath),day).toMutableMap()
+        if (HomeSection.Agenda in shown && day == LocalDate.now(zone)) {
+            val attention = try {
+                val value = read("/api/life/daily-attention?section=household&time_zone="+Uri.encode(zone.id))
+                if(value.reviewText("on")==day.toString()) householdLines(value) else emptyList()
+            } catch(c:CancellationException){ throw c }
+            catch(e:LifeHttpFailure){ if(e.status==403 || e.status==404) emptyList() else listOf(HomeLine("补货与到期暂时无法读取")) }
+            catch(_:Exception){ listOf(HomeLine("补货与到期暂时无法读取")) }
+            cards[HomeSection.Agenda]=cards.getValue(HomeSection.Agenda).copy(attention=attention)
+        }
         val agenda=cards.getValue(HomeSection.Agenda)
         if(agenda.dueCount>agenda.lines.size){
             cards[HomeSection.Agenda]=agenda.copy(loadDue={offset->
@@ -292,9 +301,8 @@ internal suspend fun loadHomeCards(app:ShadowApp,owner:ProductSession,day:LocalD
         }
     }
     request(setOf(HomeSection.Training)){
-        val rows=read("/api/health?q=workout_plan&limit=3").getJSONArray("items").mealRows().filter{it.optString("kind")=="workout_plan"}
-            .map{record(it.getString("title"),"health","workout_plan",it.getString("id"))}
-        mapOf(HomeSection.Training to HomeCard(if(rows.isEmpty())"还没有训练计划。" else "最近的训练计划",rows))
+        val summary=read("/api/life/daily-attention?section=training&time_zone="+Uri.encode(zone.id))
+        mapOf(HomeSection.Training to trainingCard(summary))
     }
     request(setOf(HomeSection.Capture)){
         val data=read(captureDatePath(day,zone))
@@ -374,7 +382,7 @@ internal fun journalMealsHomeCard(state: LifeJournalState): HomeCard? {
                         val scope=rememberCoroutineScope()
                         val lines=loaded.take(limit)
                         if (lines.isNotEmpty()) HorizontalDivider(color = colors.outlineVariant)
-                        lines.forEach { row ->
+                        (data.attention+lines).forEach { row ->
                             val target = row.target
                             if (row.preview != null) CollectionRecord(row.preview, null, target?.let { { open(it) } })
                             else if (row.readings.isNotEmpty()) {
@@ -479,4 +487,42 @@ internal fun journalMealsHomeCard(state: LifeJournalState): HomeCard? {
         }
     }
     HealthStatusLegend(days.map { it.healthStatus })
+}
+
+internal fun householdLines(data:JSONObject):List<HomeLine> {
+    val rows = data.reviewRows("urgent")
+    if(rows.isEmpty()) return emptyList()
+    val counts=listOfNotNull(data.reviewText("supplies")?.let{"待补货 $it 批"},
+        data.reviewText("cards")?.let{"临期次卡 $it 张"}, data.reviewText("owned")?.let{"退货或保修 $it 件"})
+    return listOf(HomeLine(counts.joinToString(" · "))) + rows.take(2).map { row ->
+        val (kind,label) = when(row.getString("kind")){
+            "return" -> "owned_item" to "退货截止"
+            "warranty" -> "owned_item" to "保修到期"
+            "card" -> "service_card" to "次卡到期"
+            "depleted" -> "use_cycle" to "已耗尽"
+            else -> "use_cycle" to "建议补货"
+        }
+        val date=row.reviewText("due_on")?.takeUnless{row.getString("kind")=="depleted"}
+        HomeLine(listOfNotNull(row.getString("name"),label,date?.let{if(kind=="use_cycle")"预计耗尽 $it" else it}).joinToString(" · "),
+            dayRecordForCard(kind,row.getString("id"),null))
+    }
+}
+
+internal fun trainingCard(data:JSONObject):HomeCard {
+    val training=data.getJSONObject("training")
+    val days=training.reviewText("days_ahead")?.toInt()
+    val rows=training.reviewRows("plans")
+    val scheduled=when(days){
+        null -> if(training.optInt("active")==0)"还没有训练计划" else "未设每周训练日"
+        0 -> "今天安排 ${rows.size} 份计划"
+        1 -> "下次计划 · 明天"
+        else -> "下次计划 · $days 天后"
+    }
+    val summary=listOfNotNull(data.reviewText("on"),scheduled,
+        training.optInt("sessions").takeIf{it>0}?.let{"当天已记录 $it 次训练"}).joinToString(" · ")
+    return HomeCard(summary,rows.map{ row ->
+        val status=if(days!=0)null else if(row.optBoolean("recorded")) "已记录" else "待开始"
+        record(listOfNotNull(row.getString("title"),row.reviewText("theme"),status).joinToString(" · "),
+            "health","workout_plan",row.getString("id"))
+    })
 }

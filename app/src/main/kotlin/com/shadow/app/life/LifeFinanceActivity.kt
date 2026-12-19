@@ -192,12 +192,13 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
         }
         return
     }
-    if (id == null && s !in listOf(LifeFinanceSection.Cards, LifeFinanceSection.Prices)) FinanceMonthSwitcher(model)
-    if(s in listOf(LifeFinanceSection.Cards,LifeFinanceSection.Prices,LifeFinanceSection.Stats) && id==null){
+    if (id == null && s !in listOf(LifeFinanceSection.Cards, LifeFinanceSection.Prices, LifeFinanceSection.Consumables)) FinanceMonthSwitcher(model)
+    if(s in listOf(LifeFinanceSection.Cards,LifeFinanceSection.Prices,LifeFinanceSection.Stats,LifeFinanceSection.Consumables) && id==null){
         var filter by rememberSaveable(model.query){mutableStateOf(model.query)}
         val hint = when (s) {
             LifeFinanceSection.Prices -> "搜索商品或原单名称"
             LifeFinanceSection.Stats -> "按商户查看订单"
+            LifeFinanceSection.Consumables -> "搜索耗材名称或备注"
             else -> "搜索次卡"
         }
         ShadowSearchBar(filter, { filter = it.take(200) }, hint, onSubmit = { model.search(filter) },
@@ -221,6 +222,12 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
             }
             DataCaption("按支出原额计算已用预算，退款不冲减。")
         } else if (p.rows.isNotEmpty()) add?.invoke()
+        if (s == LifeFinanceSection.Consumables) {
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                for(view in SupplyView.entries) com.shadow.app.ShadowFilterChip(model.supplyView==view,
+                    {model.filterSupplies(view)}, {Text(view.label+if(view==SupplyView.Low)"（${p.body.optInt("replenish_count")}）" else "")})
+            }
+        }
         if (s == LifeFinanceSection.Cards) CardViewFilters(model.cardView, model::filterCards)
         if (s == LifeFinanceSection.Recurring) {
             RecurringSummary(p.body.reviewRows("recurring_summary"))

@@ -18,7 +18,7 @@ internal data class FinanceStatsOptions(
     fun parameters()=buildString{
         if(scene.isNotEmpty())append("&scopes=").append(scene)
         append("&merchant_rank_by=").append(merchants).append("&item_rank_by=").append(items)
-        if (merchants != "orders" || items == "line_spend") append("&currency=").append(currency)
+        if (currency != "CNY" || merchants != "orders" || items == "line_spend") append("&currency=").append(currency)
     }
 }
 internal val financeScenes=linkedMapOf("" to "全部","restaurant_delivery" to "餐饮外卖","grocery_delivery" to "商超到家","dine_in" to "到店餐饮","physical_retail" to "线下零售","drink_snack" to "饮品零食","unknown" to "待识别")

@@ -441,8 +441,8 @@ internal fun recurringCadence(row: JSONObject): String {
             valueFraction(row.decimal("remaining_units"),row.decimal("total_units")), open = open)
         LifeFinanceSection.Consumables -> ValueEntry(title, row.reviewText("remaining_quantity")?.let {
             "记录余量 ${it.decimalText()} " + (row.reviewText("quantity_label") ?: row.reviewText("quantity_unit").orEmpty())
-        } ?: financeLabel(row.reviewText("balance_status")).ifBlank { "余量未记录" },
-            listOfNotNull(row.reviewText("remaining_quantity")?.let { financeLabel(row.reviewText("balance_status")) },row.reviewText("projected_depletion_on")?.let { "预计用尽 $it" })
+        } ?: if(row.optString("usage_state")=="pending") "待开封" else financeLabel(row.reviewText("balance_status")).ifBlank { "余量未记录" },
+            listOfNotNull(row.reviewText("remaining_quantity")?.let { financeLabel(row.reviewText("balance_status")) },supplyPercent(row),supplyDeadline(row))
                 .filter(String::isNotBlank).joinToString(" · "), valueFraction(row.decimal("remaining_quantity"),row.decimal("initial_quantity")), open = open)
         LifeFinanceSection.Prices -> ValueEntry(title, row.reviewText("unit_price")?.let {
             "${it.decimalText()} ${row.getString("currency")}/${row.getString("base_unit")}"

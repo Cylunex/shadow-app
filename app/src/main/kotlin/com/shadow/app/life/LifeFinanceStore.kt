@@ -12,7 +12,7 @@ internal data class FinancePage(val rows:List<JSONObject> = emptyList(),val body
 internal class FinanceStore(private val app:ShadowApp,private val owner:ProductSession){
     private suspend fun get(path:String)=readLifeApi(app,owner,path){it.readLifeJson()}
     suspend fun read(section:LifeFinanceSection,period:YearMonth,zone:ZoneId,id:String?,query:String="",cursor:String?=null,before:String?=null,
-                     parent:String?=null,category:String?=null,stats:FinanceStatsOptions=FinanceStatsOptions(), comparableOnly:Boolean=false, exactProduct:Boolean=false, cardView:CardView=CardView.All):FinancePage {
+                     parent:String?=null,category:String?=null,stats:FinanceStatsOptions=FinanceStatsOptions(), comparableOnly:Boolean=false, exactProduct:Boolean=false, cardView:CardView=CardView.All, supplyView: SupplyView=SupplyView.Open):FinancePage {
         id?.let(::reviewId)
         val limit=50
         if(section==LifeFinanceSection.Foreign){
@@ -64,6 +64,10 @@ internal class FinanceStore(private val app:ShadowApp,private val owner:ProductS
                 (category?.let{"&categories=${Uri.encode(it)}"}.orEmpty())+stats.parameters()
             val data=get(request)
             return FinancePage(body=data,next=data.optJSONObject("order_page")?.reviewText("next_offset"))
+        }
+        if(section==LifeFinanceSection.Consumables && id==null){
+            val data=get(supplyPath(supplyView,query,cursor))
+            return FinancePage(data.reviewRows("items"),data,data.reviewText("next_offset"))
         }
         val table=requireNotNull(section.table)
         if(id!=null){
