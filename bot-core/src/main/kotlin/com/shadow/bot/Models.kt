@@ -15,7 +15,13 @@ data class Attachment(val id: String, val name: String, val mediaType: String, v
 }
 data class TripConfirmation(val code: String, val until: Long)
 data class Message(val id: String, val role: String, val text: String, val at: Long, val personaName: String = "", val state: String = "", val attachments: List<Attachment> = emptyList(),
-    val resourceRef: ResourceRef? = null, val resourceTitle: String = "", val artifactId: String? = null, val tripConfirmation: TripConfirmation? = null)
+    val resourceRef: ResourceRef? = null, val resourceTitle: String = "", val artifactId: String? = null, val tripConfirmation: TripConfirmation? = null, val projectId: String? = null)
+
+data class AsideTurn(val question: String, val text: String, val proof: String)
+data class AsideRequest(val mode: String = "ask", val question: String = "", val history: List<AsideTurn> = emptyList(),
+    val sourceId: String? = null, val offset: Int = 0)
+data class AsideResponse(val turn: AsideTurn? = null, val text: String = "", val sources: List<String> = emptyList(),
+    val sourceId: String? = null, val next: Int? = null)
 
 data class ResourceDraft(val ref: ResourceRef, val title: String = "") {
     init { require(title.length <= 160) }
@@ -82,7 +88,8 @@ data class WorkRun(val id: String, val state: String, val startedAt: Long, val f
 data class Artifact(val id: String, val name: String, val size: Long, val type: String, val textPreview: Boolean,
     val sha256: String = "", val downloadable: Boolean = false, val createdAt: Long = 0)
 data class WorkDetail(val work: Work, val plan: List<PlanStep>, val runs: List<WorkRun>, val artifacts: List<Artifact>,
-    val allowedActions: Set<String>, val resultTruncated: Boolean, val planTruncated: Boolean, val resultDetail: String = "")
+    val allowedActions: Set<String>, val resultTruncated: Boolean, val planTruncated: Boolean, val resultDetail: String = "",
+    val deliveryParts: Map<String, String> = emptyMap(), val related: List<String> = emptyList())
 data class ArtifactText(val id: String, val workId: String, val name: String, val text: String, val truncated: Boolean)
 data class PersonaCard(val id: String, val name: String, val displayName: String, val instructions: String, val inheritIdentity: Boolean)
 data class PersonaSettings(val entryId: String, val revision: Int, val active: String, val contactEnabled: Boolean, val cards: List<PersonaCard>)

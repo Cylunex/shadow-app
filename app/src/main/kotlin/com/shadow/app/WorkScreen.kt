@@ -199,6 +199,16 @@ internal data class WorkArtifactTarget(val entry: String, val workId: String, va
                 }
             }
         }
+        if (detail.deliveryParts.isNotEmpty()) item {
+            val labels = mapOf("sent" to "已送达", "pending" to "待送达", "partial" to "部分送达",
+                "unknown" to "送达待核对", "undelivered" to "未送达", "waiting_input" to "等待入口恢复")
+            Text(detail.deliveryParts.entries.joinToString(" · ") { (part, status) ->
+                (if (part == "text") "正文" else "附件") + (labels[status] ?: "待核对")
+            }, style = MaterialTheme.typography.bodySmall)
+        }
+        if (detail.related.isNotEmpty()) item {
+            Column { SectionTitle("关联资料"); detail.related.forEach { Text(it, style = MaterialTheme.typography.bodySmall) } }
+        }
         if (work.result.isNotBlank()) item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionTitle("最新结果")

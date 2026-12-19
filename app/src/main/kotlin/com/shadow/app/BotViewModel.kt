@@ -931,6 +931,8 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         }
     }
     fun loadHistory() { viewModelScope.launch { repository?.loadHistory() } }
+    internal suspend fun aside(scope: String, entry: String, message: Message, query: com.shadow.bot.AsideRequest) =
+        checkNotNull(repository).aside(scope, entry, message, query)
     fun openMessageContext(message: Message) = openMessageContext(MessageRef(message.id, message.role))
     private fun openMessageContext(ref: MessageRef) {
         if (mutable.value.connecting) return

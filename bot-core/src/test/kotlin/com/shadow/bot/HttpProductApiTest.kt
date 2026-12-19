@@ -7,6 +7,39 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HttpProductApiTest {
+    @Test fun readOnlyAsideUsesBoundScopeAndRejectsMismatchedReply() = runBlocking<Unit> {
+        MockWebServer().use { server ->
+            val api = HttpProductApi.fixture(server.url("/"))
+            val message = Message("a", "assistant", "回答", 1, projectId = "demo")
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"id":"a","epoch":2,"page":{"id":"s","text":"原件","nextOffset":9},"sources":["s"]}"""))
+            val page = api.aside("losna", "host", 2, message, AsideRequest("evidence"))
+            assertEquals(9, page.next)
+            assertEquals("原件", page.text)
+            val request = server.takeRequest()
+            assertTrue(request.path!!.endsWith("follow-up"))
+            val body = org.json.JSONObject(request.body.readUtf8())
+            assertTrue(body.getBoolean("evidence"))
+            assertEquals("demo", body.getString("projectId"))
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"id":"a","epoch":2,"question":"为什么","text":"解释","proof":"proof"}"""))
+            val first = api.aside("losna", "host", 2, message, AsideRequest(question = "为什么"))
+            assertEquals("解释", first.turn?.text)
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"id":"other","epoch":2}"""))
+            assertTrue(runCatching { api.aside("losna", "host", 2, message,
+                AsideRequest(question = "再解释", history = listOf(requireNotNull(first.turn)))) }.exceptionOrNull() is ApiFailure)
+        }
+    }
+
+    @Test fun workShowsPartialDeliveryAndRelatedEvidence() = runBlocking<Unit> {
+        MockWebServer().use { server ->
+            val api = HttpProductApi.fixture(server.url("/"))
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(
+                """{"id":"w","plan":[],"runs":[],"artifacts":[],"allowedActions":[],"recovery":{"parts":{"text":"sent","attachments":"undelivered"}},"related":[{"label":"原话 · 合成委托"}]}"""))
+            val detail = api.work("w", "losna")
+            assertEquals(mapOf("text" to "sent", "attachments" to "undelivered"), detail.deliveryParts)
+            assertEquals(listOf("原话 · 合成委托"), detail.related)
+        }
+    }
+
     @Test fun liveStagesHaveNoMessageTextAndOldRepliesStillRender() = runBlocking {
         MockWebServer().use { server ->
             val api = HttpProductApi.fixture(server.url("/"))

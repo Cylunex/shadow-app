@@ -233,6 +233,14 @@ internal fun removeSuggestion(text: String, hint: String): String? {
     val awaiting = state.replyWait?.entryId?.let { it == bot.selected } == true &&
         bot.liveReply == null && pending.isEmpty() && !bot.offline && bot.syncIssue == null
     val messages = remember(bot.messages) { bot.messages.asReversed() }
+    var aside by remember(bot.asideScope, bot.selected, bot.offline, bot.needsLogin) { mutableStateOf<com.shadow.bot.Message?>(null) }
+    val scopeId = bot.asideScope
+    val entry = bot.selected
+    aside?.let { parent ->
+        if (scopeId != null && entry != null && parent in messages) {
+            ReadOnlyAside({ query -> vm.aside(scopeId, entry, parent, query) }) { aside = null }
+        } else LaunchedEffect(parent) { aside = null }
+    }
     val scope = rememberCoroutineScope()
     val latestThreshold = with(LocalDensity.current) { 120.dp.roundToPx() }
     var followingLatest by remember(scroll, latestThreshold) {
@@ -370,7 +378,9 @@ internal fun removeSuggestion(text: String, hint: String): String? {
                             }
                         }
                         MessageBubble(message.text, message.role == "user", caption, message.attachments, vm, message.id, state.deviceManaged && "companionVoice" in state.bot.capabilities,
-                            message.resourceRef, message.resourceTitle, canQuote = !state.directGateway || "chat" in bot.capabilities)
+                            message.resourceRef, message.resourceTitle, canQuote = !state.directGateway || "chat" in bot.capabilities,
+                            ask = if (scopeId != null && !bot.offline && !bot.needsLogin && message.role == "assistant" &&
+                                message.tripConfirmation == null && message.text.isNotBlank()) ({ aside = message }) else null)
                         message.tripConfirmation?.let { preview ->
                             val active by produceState(false, preview) {
                                 val remaining = preview.until - System.currentTimeMillis()
@@ -541,7 +551,7 @@ internal fun removeSuggestion(text: String, hint: String): String? {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun MessageBubble(text: String, own: Boolean, caption: String, attachments: List<Attachment>, vm: BotViewModel, messageId: String? = null, companionVoice: Boolean = false,
-    resourceRef: ResourceRef? = null, resourceTitle: String = "", canQuote: Boolean = false) {
+    resourceRef: ResourceRef? = null, resourceTitle: String = "", canQuote: Boolean = false, ask: (() -> Unit)? = null) {
     val clipboard = LocalClipboard.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -579,6 +589,7 @@ internal fun removeSuggestion(text: String, hint: String): String? {
                         Icon(Icons.Outlined.MoreVert, "消息操作", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     DropdownMenu(actions, { actions = false }) {
+                        if (ask != null) DropdownMenuItem(text = { Text("只读追问与依据") }, onClick = { actions = false; ask() })
                         if (canQuote && messageId != null && text.isNotBlank()) DropdownMenuItem(text = { Text("引用到草稿") },
                             onClick = { actions = false; vm.quoteMessage(messageId, own) })
                         if (!own && messageId != null && companionVoice) DropdownMenuItem(text = { Text("伙伴音色 · 播放或接续") }, onClick = { actions = false; vm.companionVoice(messageId) })

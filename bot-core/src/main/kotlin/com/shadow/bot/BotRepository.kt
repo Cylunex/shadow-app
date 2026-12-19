@@ -28,6 +28,7 @@ data class BotState(
     val commitments: CommitmentState = CommitmentState(),
     val projectDirectory: ProjectDirectory? = null,
     val browserHandoffCount: Int = 0,
+    val asideScope: String? = null,
 )
 
 /** Serializes user writes with snapshot/event refresh; cursors are never shared between contacts. */
@@ -44,6 +45,16 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
     private var generation: String? = null
     private var cursor = 0L
     private var memoryEpoch = -1L
+    suspend fun aside(scope: String, entry: String, message: Message, query: AsideRequest): AsideResponse {
+        fun valid() = currentSession() && mutable.value.run {
+            connected && !offline && !needsLogin && selected == entry && asideScope == scope &&
+                messages.any { it == message } && "readOnlyAside" in capabilities
+        }
+        if (!valid()) throw ApiFailure(409, "原回答已变化。")
+        val result = api.aside(entry, checkNotNull(generation), memoryEpoch, message, query)
+        if (!valid()) throw ApiFailure(409, "原回答已变化。")
+        return result
+    }
     private var historyExpanded = false
     private var openWorkId: String? = initialWork
     private var openArtifactId: String? = initialArtifact
@@ -645,6 +656,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         }
         cursor = nextCursor
         mutable.value = mutable.value.copy(connected = true, needsLogin = false, roles = roles,
+            asideScope = if ("readOnlyAside" in hello.capabilities) "$projectConnectionId:${hello.generation}:${hello.memoryEpoch}" else null,
             capabilities = hello.capabilities, selected = selected, messages = messages, works = works, historyCursor = historyCursor, syncIssue = null, offline = false, cachedAt = 0,
             browserHandoffCount = browserHandoffCount)
         if (selected == null || "messageContext" !in hello.capabilities) clearMessageContext()

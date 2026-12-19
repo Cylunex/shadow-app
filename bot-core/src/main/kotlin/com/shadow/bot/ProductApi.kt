@@ -74,6 +74,8 @@ interface ProductApi {
     suspend fun artifactContent(artifact: Artifact, entryId: String): ByteArray = throw ApiFailure(503, "当前服务尚未开放成果下载。")
     suspend fun createRole(id: String, name: String): String
     suspend fun inbox(): Inbox
+    suspend fun aside(entryId: String, generation: String, epoch: Long, message: Message, query: AsideRequest): AsideResponse =
+        throw ApiFailure(503, "当前服务尚未开放只读追问。")
     suspend fun work(id: String, entryId: String): WorkDetail
     suspend fun artifact(id: String, entryId: String): ArtifactText
     suspend fun handshake(): Handshake
@@ -331,7 +333,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
             val code = preview.string("code")
             val until = preview.optLong("until")
             if (code.matches(Regex("[a-f0-9]{12}")) && until > 0) TripConfirmation(code, until) else null
-        })
+        }, it.string("projectId").takeIf(String::isNotBlank))
     override suspend fun history(entryId: String, before: String?, query: String): MessagePage {
         val row = request("history?entryId=${encode(entryId)}&query=${encode(query)}" + (before?.let { "&before=${encode(it)}" } ?: ""))
         return MessagePage(row.getString("generation"), row.getString("entryId"), row.getLong("epoch"), row.getString("query"),
@@ -413,12 +415,37 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         return WorkPage(row.getString("generation"), row.getLong("epoch"), row.getString("entryId"), row.getString("query"), row.getString("status"),
             row.getString("revision"), row.getJSONArray("items").objects().map(::parseWork), row.string("next").takeIf(String::isNotEmpty), row.getInt("total"), row.optBoolean("unchanged"))
     }
+    override suspend fun aside(entryId: String, generation: String, epoch: Long, message: Message, query: AsideRequest): AsideResponse {
+        require(message.role == "assistant" && message.tripConfirmation == null && query.history.size <= 2)
+        val body = JSONObject().put("entryId", entryId).put("generation", generation).put("epoch", epoch)
+            .put("id", message.id).put("projectId", message.projectId)
+        if (query.mode == "ask") {
+            require(query.question.isNotBlank() && query.question.length <= 1000)
+            body.put("question", query.question).put("history", JSONArray(query.history.map {
+                JSONObject().put("question", it.question).put("text", it.text).put("proof", it.proof)
+            }))
+        } else {
+            require(query.mode in setOf("original", "evidence", "answerPage"))
+            body.put(query.mode, true).put("sourceId", query.sourceId).put("offset", query.offset)
+        }
+        val row = request("follow-up", body, timeout = 35)
+        if (row.getString("id") != message.id || row.getLong("epoch") != epoch) throw ApiFailure(409, "原回答已变化。")
+        if (query.mode == "ask") return AsideResponse(turn = AsideTurn(row.getString("question"), row.getString("text"), row.getString("proof")))
+        val page = row.getJSONObject("page")
+        val sources = row.getJSONArray("sources")
+        return AsideResponse(text = page.getString("text"), sources = (0 until sources.length()).map(sources::getString),
+            sourceId = page.getString("id"), next = page.optInt("nextOffset", -1).takeIf { it > query.offset })
+    }
+
     override suspend fun work(id: String, entryId: String): WorkDetail = request("work-detail/${encode(id)}?entryId=${encode(entryId)}").let { row ->
         val actions = row.getJSONArray("allowedActions")
         WorkDetail(parseWork(row), row.getJSONArray("plan").objects().map { PlanStep(it.string("content"), it.string("status")) },
             row.getJSONArray("runs").objects().map { WorkRun(it.getString("id"), it.string("state"), it.optLong("startedAt"), it.optLong("finishedAt"), it.string("result"), it.optBoolean("resultTruncated")) },
             row.getJSONArray("artifacts").objects().map { Artifact(it.getString("id"), it.string("name"), it.optLong("size"), it.string("type"), it.optBoolean("textPreview"), it.string("sha256"), it.optBoolean("downloadable"), it.optLong("createdAt")) },
-            (0 until actions.length()).map(actions::getString).toSet(), row.optBoolean("resultTruncated"), row.optBoolean("planTruncated"), row.string("resultDetail").take(64_000))
+            (0 until actions.length()).map(actions::getString).toSet(), row.optBoolean("resultTruncated"), row.optBoolean("planTruncated"), row.string("resultDetail").take(64_000),
+            row.optJSONObject("recovery")?.optJSONObject("parts")?.let { parts ->
+                listOf("text", "attachments").associateWith { parts.string(it) }.filterValues { it.isNotBlank() && it != "none" }
+            }.orEmpty(), row.optJSONArray("related")?.objects()?.map { it.string("label") }.orEmpty())
     }
     override suspend fun artifact(id: String, entryId: String): ArtifactText = request("artifact-text/${encode(id)}?entryId=${encode(entryId)}").let {
         ArtifactText(it.getString("id"), it.getString("workId"), it.getString("name"), it.getString("text"), it.getBoolean("truncated"))
