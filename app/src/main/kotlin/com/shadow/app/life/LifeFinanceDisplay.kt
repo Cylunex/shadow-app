@@ -400,7 +400,7 @@ internal fun recurringCadence(row: JSONObject): String {
     DataCaption("仅折算已知金额的月付和年付计划。下方按所选月份显示明细。")
 }
 
-@Composable internal fun FinanceRecordValue(section: LifeFinanceSection, row: JSONObject, open: (() -> Unit)? = null, asOf: String? = null) {
+@Composable internal fun FinanceRecordValue(section: LifeFinanceSection, row: JSONObject, open: (() -> Unit)? = null, asOf: String? = null, period: YearMonth? = null) {
     val (title, caption) = financeCaption(section, row)
     when (section) {
         LifeFinanceSection.Budgets -> {
@@ -433,6 +433,7 @@ internal fun recurringCadence(row: JSONObject): String {
                 Text(budgetRemainingLabel(remaining, currency), style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                     color = tone.ink)
                 ValueBar(fraction, color = tone.accent)
+                budgetPace(period, LocalDate.now(), limit, used, currency)?.let { DataCaption(it) }
             }
         }
         LifeFinanceSection.Cards -> ValueEntry(title, "剩余 ${row.getInt("remaining_units")} ${row.getString("unit_label")}",
@@ -500,7 +501,7 @@ internal fun recurringCadence(row: JSONObject): String {
                 val (title, info) = financeCaption(section,row)
                 val plan = page.body.reviewRows("recurring_plans").find { it.getString("id") == row.getString("plan_id") }
                 ReviewRow(plan?.reviewText("title") ?: title, info, openRow)
-            } else FinanceRecordValue(section,row,openRow,page.body.reviewText("as_of"))
+            } else FinanceRecordValue(section,row,openRow,page.body.reviewText("as_of"),page.period)
         }
     }
 }

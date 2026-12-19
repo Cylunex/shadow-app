@@ -251,7 +251,7 @@ internal fun financeCaption(s:LifeFinanceSection,r:JSONObject):Pair<String,Strin
         if(p.truncated)Text("本月列表达到服务数量上限。")
     }else{
         val row=p.rows.single()
-        FinanceRecordValue(s,row,asOf=p.body.reviewText("as_of"))
+        FinanceRecordValue(s,row,asOf=p.body.reviewText("as_of"),period=p.period)
         FinanceDetail(model,row,open,source)
         if (s == LifeFinanceSection.Prices) Button(onClick = { compare(row.getString("product")) }) { Text("比较同款") }
         if (s == LifeFinanceSection.Budgets) Button(onClick = {

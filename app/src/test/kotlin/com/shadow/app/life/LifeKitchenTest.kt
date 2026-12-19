@@ -80,6 +80,10 @@ class LifeKitchenTest {
         assertEquals("待核对采购量",shoppingStockLabel(list,row))
         row.put("state","bought")
         assertNull(shoppingStockLabel(list,row))
+        val filtered=android.net.Uri.parse(stockBatchPath(java.time.LocalDate.parse(date),zone,0," 牛奶 & 50% ","urgent"))
+        assertEquals("牛奶 & 50%",filtered.getQueryParameter("stock_q"))
+        assertEquals("urgent",filtered.getQueryParameter("stock_state"))
+        assertEquals("0",filtered.getQueryParameter("stock_offset"))
         assertEquals("100",android.net.Uri.parse(stockBatchPath(java.time.LocalDate.parse(date),zone,100))
             .getQueryParameter("stock_offset"))
     }

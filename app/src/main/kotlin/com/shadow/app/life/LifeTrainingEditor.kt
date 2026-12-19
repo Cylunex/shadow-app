@@ -43,7 +43,8 @@ import java.time.LocalDate
     var query by rememberSaveable { mutableStateOf("") }
     var custom by rememberSaveable { mutableStateOf(false) }
     var drop by remember { mutableStateOf(false) }
-    val selected = if (isPlan) draft.getJSONArray("preferred").trainingStrings() else draft.getJSONArray("rows").mealRows().map { it.getJSONObject("exercise").getString("id") }
+    val rows = if (isPlan) emptyList() else draft.getJSONArray("rows").mealRows()
+    val selected = if (isPlan) draft.getJSONArray("preferred").trainingStrings() else rows.map { it.getJSONObject("exercise").getString("id") }
     fun toggle(row: JSONObject) {
         val itemId = row.getString("id")
         if (!isPlan && replacing >= 0) {
@@ -149,7 +150,6 @@ import java.time.LocalDate
                     }
                 }
             }
-            val rows = draft.getJSONArray("rows").mealRows()
             items(rows,key = { "actual/" + it.getJSONObject("exercise").getString("id") }) { row ->
                 val exercise = row.getJSONObject("exercise")
                 val index = rows.indexOf(row)
@@ -214,6 +214,13 @@ import java.time.LocalDate
         }
         model.error?.let { item { Text(it,color = MaterialTheme.colorScheme.error) } }
         item {
+            if (rows.isNotEmpty()) {
+                val totals = trainingTotals(rows)
+                Text(listOfNotNull("已确认 ${totals.exercises} 个动作","${totals.sets} 组",
+                    if (totals.reps > 0) "${totals.reps} 次" else null,
+                    if (totals.seconds > 0) "${totals.seconds} 秒" else null).joinToString(" · "))
+                if (totals.unconfirmed > 0) DataCaption("另有 ${totals.unconfirmed} 组已填写但未确认，保存时将跳过。")
+            }
             Button(onClick=model::save,enabled=!model.busy,modifier=Modifier.fillMaxWidth()) {
                 Text(if (frozen) "继续保存" else if (isPlan) "保存计划" else "保存已完成组")
             }

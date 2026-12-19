@@ -41,9 +41,14 @@ internal fun kitchenListPath(kind: KitchenKind, day: LocalDate, zone: ZoneId, se
     if (kind == KitchenKind.Recipe) "/api/life/foods?limit=100" + if (search.isBlank()) "" else "&q=" + Uri.encode(search.trim())
     else "/api/life/meal-planning?limit=50&on=$day&time_zone=" + Uri.encode(zone.id)
 
-internal fun stockBatchPath(day: LocalDate, zone: ZoneId, offset: Int): String {
-    require(offset in 1..1_000_000)
-    return "/api/life/meal-planning?limit=1&on=$day&time_zone=${Uri.encode(zone.id)}&stock_offset=$offset"
+internal fun stockFilters(query: String, state: String) = buildString {
+    if (query.isNotBlank()) append("&stock_q=" + Uri.encode(query.trim()))
+    if (state.isNotEmpty()) append("&stock_state=" + Uri.encode(state))
+}
+
+internal fun stockBatchPath(day: LocalDate, zone: ZoneId, offset: Int, query: String = "", state: String = ""): String {
+    require(offset in 0..1_000_000)
+    return "/api/life/meal-planning?limit=1&on=$day&time_zone=${Uri.encode(zone.id)}&stock_offset=$offset" + stockFilters(query,state)
 }
 
 internal fun shoppingStockLabel(list: JSONObject, item: JSONObject): String? {

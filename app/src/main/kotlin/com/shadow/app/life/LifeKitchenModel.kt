@@ -63,6 +63,11 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
         private set
     private var lotRequest: Job? = null
     private var stockOffset = 0
+    var batchQuery by mutableStateOf(saved.get<String>("batchQuery").orEmpty())
+        private set
+    var batchState by mutableStateOf(saved.get<String>("batchState").orEmpty())
+        private set
+    private var lotGeneration = 0
     var tab by mutableStateOf(saved.get<String>("tab") ?: "day")
         private set
     var search by mutableStateOf(saved.get<String>("search").orEmpty())
@@ -124,25 +129,48 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
             ?: error("当前服务的最近列表没有这条记录，请从支持按编号读取的生活服务重新打开。"))
     }
 
+    fun filterLots(query: String, state: String) {
+        batchQuery = query.take(200)
+        batchState = state
+        saved["batchQuery"] = batchQuery
+        saved["batchState"] = state
+        loadLots(reset = true)
+    }
+
     fun moreLots() {
+        if (stockTruncated && !loadingLots && tab == "lots") loadLots(reset = false)
+    }
+
+    private fun loadLots(reset: Boolean) {
         val session = owner ?: return
-        if (!stockTruncated || loadingLots || loading?.isActive == true || tab != "lots") return
-        val existing = rows[KitchenKind.Lot].orEmpty()
+        val generation = ++lotGeneration
+        lotRequest?.cancel()
+        if (reset) {
+            rows = rows + (KitchenKind.Lot to emptyList())
+            stockTruncated = false
+            stockOffset = 0
+        }
         lotError = null
         loadingLots = true
         lotRequest = viewModelScope.launch {
             try {
-                val response = fetch(session, stockBatchPath(day, zone, stockOffset))
+                if (reset && batchQuery.isNotBlank()) kotlinx.coroutines.delay(220)
+                loading?.join()
+                if (generation != lotGeneration || owner != session) return@launch
+                val offset = if (reset) 0 else stockOffset
+                val response = fetch(session,stockBatchPath(day,zone,offset,batchQuery,batchState))
+                if (generation != lotGeneration || owner != session) return@launch
                 val page = response.kRows(KitchenKind.Lot.section)
                 val more = response.getBoolean("stock_truncated")
+                val existing = if (reset) emptyList() else rows[KitchenKind.Lot].orEmpty()
                 val merged = (existing + page).distinctBy { it.getString("id") }
-                check(!more || merged.size > existing.size) { "批次列表已变化，请重新读取库存。" }
+                check(merged.size == existing.size + page.size && (!more || page.isNotEmpty())) { "批次列表已变化，请重新读取库存。" }
                 rows = rows + (KitchenKind.Lot to merged)
-                stockOffset += page.size
+                stockOffset = offset + page.size
                 stockTruncated = more
             } catch (cancel: CancellationException) { throw cancel }
-            catch (failure: Exception) { lotError = describe(failure) }
-            finally { loadingLots = false }
+            catch (failure: Exception) { if (generation == lotGeneration) lotError = describe(failure) }
+            finally { if (generation == lotGeneration) loadingLots = false }
         }
     }
 
@@ -179,6 +207,7 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
     }
 
     fun foreground() {
+        lotGeneration++
         loading?.cancel()
         lotRequest?.cancel()
         lotError = null
@@ -213,7 +242,7 @@ internal class LifeKitchenModel(app: Application, private val saved: SavedStateH
                 if (chosen == null && KitchenKind.Plan.readCapability in caps) {
                     try {
                         val byDate = if (tab == "day") "&plan_date=$day" + (dayCursor?.let { "&after_plan_id=$it" } ?: "") else ""
-                        val plans = fetch(session,kitchenListPath(KitchenKind.Plan,day,zone) + byDate)
+                        val plans = fetch(session,kitchenListPath(KitchenKind.Plan,day,zone) + byDate + stockFilters(batchQuery,batchState))
                         dayFiltered = tab == "day" && plans.kText("plan_date") == day.toString()
                         nextDayCursor = if (dayFiltered) plans.kText("next_plan_id")?.takeIf(kitchenId::matches) else null
                         for (kind in listOf(KitchenKind.Plan,KitchenKind.List,KitchenKind.Lot)) results[kind] = plans.kRows(kind.section)

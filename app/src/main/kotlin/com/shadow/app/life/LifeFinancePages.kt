@@ -37,7 +37,9 @@ import org.json.JSONObject
             line("提醒延至","snoozed_until")
         }
         LifeFinanceSection.Wishes->{line("期望日期","intended_on");line("预计金额","expected_amount")}
-        LifeFinanceSection.Cards->{line("商户","merchant_name");line("启用日期","started_on");line("有效至","expires_on");line("备注","note")}
+        LifeFinanceSection.Cards->{line("商户","merchant_name");line("启用日期","started_on");line("有效至","expires_on");line("备注","note")
+            CardSchedulePanel(r,m.page?.body?.reviewText("as_of"))
+        }
         LifeFinanceSection.Consumables->{
             if(r.optString("usage_state")=="pending" && r.optString("state")=="active"){
                 Button(onClick={m.start(FinanceEdit.Supply,r,openToday=true)},enabled=!m.busy){ Text("今天开封启用") }

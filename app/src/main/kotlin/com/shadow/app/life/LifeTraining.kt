@@ -198,3 +198,29 @@ internal fun trainingCustom(name: String, focus: String, dumbbell: Boolean, time
         .put("focus",focus).put("equipment",if (dumbbell) "dumbbell" else "bodyweight").put("unit",if (timed) "seconds" else "reps")
         .put("difficulty",difficulty).put("guidance",guidance.trim()).put("caution",caution.trim()).put("source_url",source.trim())
 }
+
+internal data class TrainingTotals(val exercises: Int, val sets: Int, val reps: Int, val seconds: Int, val unconfirmed: Int)
+
+internal fun trainingTotals(rows: List<JSONObject>): TrainingTotals {
+    var exercises = 0
+    var sets = 0
+    var reps = 0
+    var seconds = 0
+    var unconfirmed = 0
+    for (row in rows) {
+        val exercise = row.getJSONObject("exercise")
+        val before = sets
+        for (set in row.getJSONArray("sets").mealRows()) {
+            val actual = if (set.optBoolean("done")) runCatching { trainingSet(exercise, set) }.getOrNull() else null
+            if (actual == null) {
+                if (set.optString("value").isNotBlank()) unconfirmed++
+                continue
+            }
+            sets++
+            reps += actual.optInt("reps")
+            seconds += actual.optInt("seconds")
+        }
+        if (sets > before) exercises++
+    }
+    return TrainingTotals(exercises,sets,reps,seconds,unconfirmed)
+}

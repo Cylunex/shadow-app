@@ -130,12 +130,12 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
     val tabs = kitchenTabs(model.caps)
     val tab = model.tab.takeIf { it in tabs } ?: tabs.keys.firstOrNull()
     val kind = when (tab) { "recipes" -> KitchenKind.Recipe; "lots" -> KitchenKind.Lot; "lists" -> KitchenKind.List; else -> KitchenKind.Plan }
-    var batchQuery by rememberSaveable { mutableStateOf("") }
+    val batchQuery = model.batchQuery
+    val batchState = model.batchState
     val loaded = model.rows[kind].orEmpty()
     val records = if (kind != KitchenKind.Lot || batchQuery.isBlank()) loaded else loaded.filter {
-        it.getString("name").contains(batchQuery.trim(), ignoreCase = true)
+        listSearchKey(it.getString("name")).contains(listSearchKey(batchQuery))
     }
-    var urgentLots by rememberSaveable { mutableStateOf(false) }
     var pendingShopping by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable(model.search) { mutableStateOf(model.search) }
     val positions = tabs.keys.associateWith { page ->
@@ -158,7 +158,7 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                     OutlinedButton(onClick = { model.begin(KitchenAction.Plan) }) { Text("创建餐单") }
                 }
                 if (kind == KitchenKind.Lot) item {
-                    ShadowSearchBar(batchQuery, { batchQuery = it.take(200) }, "在已加载的 ${loaded.size} 批中查找食材")
+                    ShadowSearchBar(batchQuery, { model.filterLots(it, batchState) }, "搜索全部食品库存")
                 }
                 if (tab == "lots" && KitchenAction.Stock.capability in model.caps) item {
                     OutlinedButton(onClick = { model.begin(KitchenAction.Stock) }) { Text("添加食材批次") }
@@ -197,9 +197,9 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                 TextButton(onClick = { model.dayPage(true) },enabled = model.nextDayCursor != null) { Text("下一页") }
             } }
         } else if (tab != null) {
-            if (records.isEmpty()) item { ShadowEmptyState(Mark.Meal, when {
+            if (records.isEmpty() && !(kind == KitchenKind.Lot && (model.loadingLots || model.lotError != null))) item { ShadowEmptyState(Mark.Meal, when {
                 tab == "recipes" && model.search.isNotBlank() -> "没有匹配的食谱。"
-                kind == KitchenKind.Lot && batchQuery.isNotBlank() -> "已加载的批次中没有匹配的食材。"
+                kind == KitchenKind.Lot && (batchQuery.isNotBlank() || batchState.isNotEmpty()) -> "当前筛选下没有库存批次。"
                 else -> "暂无${kind.label}。"
             }) }
             val groups = records.groupBy { row -> when (kind) {
@@ -210,15 +210,22 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                 else -> ""
             } }
             val order = if (kind == KitchenKind.Lot) listOf("已到期","七天内到期","较晚到期","到期日未记录","已用完") else listOf("可用食谱","已归档","")
-            if (kind == KitchenKind.Lot && records.isNotEmpty()) item {
+            val lotGroups = mapOf("urgent" to setOf("已到期","七天内到期"), "soon" to setOf("七天内到期"),
+                "past" to setOf("已到期"),"unknown" to setOf("到期日未记录"),"empty" to setOf("已用完"))
+            if (kind == KitchenKind.Lot) item {
                 Text("有效期 · ${model.day}", style = MaterialTheme.typography.titleMedium)
                 val urgent = groups["已到期"].orEmpty().size + groups["七天内到期"].orEmpty().size
+                val combined = if (batchState in setOf("","urgent") && !model.stockTruncated && !model.loadingLots)
+                    "已到期和临期 · $urgent" else "已到期和临期"
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ShadowFilterChip(!urgentLots, { urgentLots = false }, { Text("全部批次", style = MaterialTheme.typography.labelSmall) })
-                    ShadowFilterChip(urgentLots, { urgentLots = true },
-                        { Text("已到期和临期 · $urgent", style = MaterialTheme.typography.labelSmall) })
+                    for ((state,label) in linkedMapOf("" to "全部批次","urgent" to combined,"soon" to "七天内到期","past" to "已到期",
+                        "unknown" to "未记录日期","empty" to "已用完")) {
+                        ShadowFilterChip(batchState == state, { if (batchState != state) model.filterLots(batchQuery,state) },
+                            { Text(label, style = MaterialTheme.typography.labelSmall) })
+                    }
                 }
-                if (urgentLots && urgent == 0) Text("当前批次中没有已到期或七天内到期的食材。")
+                if (model.loadingLots && !model.stockTruncated) LinearProgressIndicator(Modifier.fillMaxWidth())
+                model.lotError?.let { KitchenProblem(it,model::foreground) }
             }
             if (kind == KitchenKind.List && records.isNotEmpty()) item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -230,7 +237,7 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
                 }
             }
             for (group in order) {
-              if (kind == KitchenKind.Lot && urgentLots && group !in setOf("已到期","七天内到期")) continue
+              if (kind == KitchenKind.Lot && lotGroups[batchState]?.contains(group) == false) continue
               val matches = groups[group] ?: continue
               if (group.isNotEmpty()) item { Text("$group · ${matches.size} 项",style = MaterialTheme.typography.labelLarge) }
               val ordered = when {
@@ -296,7 +303,6 @@ private fun kitchenTabs(caps: Set<String>) = buildMap {
             }
         }
         if (error == null && kind == KitchenKind.Lot && model.stockTruncated) item {
-            model.lotError?.let { KitchenProblem(it,model::foreground) }
             OutlinedButton(enabled = !model.loadingLots, onClick = model::moreLots) {
                 Text(if (model.loadingLots) "正在读取批次…" else "加载更多库存")
             }

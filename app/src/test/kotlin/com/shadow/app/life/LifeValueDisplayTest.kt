@@ -856,9 +856,10 @@ class LifeValueDisplayTest {
                     .put("capabilities",JSONArray("""[{"name":"life.meal_planning"},{"name":"life.kitchen_record"}]"""))
                 "/api/life/meal-planning" -> {
                     val next = uri.getQueryParameter("stock_offset") == "1"
-                    val lot = if (next) "土豆" else "番茄"
-                    val id = if (next) "lot_potato" else "lot_tomato"
-                    JSONObject("""{"meal_plans":[],"shopping_lists":[],"stock_truncated":${!next},
+                    val searched = uri.getQueryParameter("stock_q") == "青椒" && uri.getQueryParameter("stock_offset") == "0"
+                    val lot = when { searched -> "有机青椒"; next -> "土豆"; else -> "番茄" }
+                    val id = when { searched -> "lot_pepper"; next -> "lot_potato"; else -> "lot_tomato" }
+                    JSONObject("""{"meal_plans":[],"shopping_lists":[],"stock_truncated":${!next && !searched},
                         "stock_lots":[{"name":"$lot","id":"$id","revision":1,"unit":"个","quantity":"2","expires_on":"2026-11-18"}]}""")
                 }
                 "/api/life/kitchen-records/shopping_list/list_week" -> JSONObject("""{"kind":"shopping_list","record":{
@@ -871,6 +872,12 @@ class LifeValueDisplayTest {
         }) { owner ->
             subject.set(owner.subjectId)
             ActivityScenario.launch<LifeKitchenActivity>(LifeKitchenActivity.intent(app,owner,day=day).putExtra("tab","lots")).use {
+                waitForText("番茄")
+                ui.onNode(hasSetTextAction()).performTextInput("青椒")
+                waitForText("有机青椒")
+                ui.onNodeWithText("番茄").assertDoesNotExist()
+                ui.onNodeWithText("加载更多库存").assertDoesNotExist()
+                ui.onNode(hasSetTextAction()).performTextClearance()
                 waitForText("番茄")
                 ui.onNodeWithText("加载更多库存").performClick()
                 waitForText("土豆")
