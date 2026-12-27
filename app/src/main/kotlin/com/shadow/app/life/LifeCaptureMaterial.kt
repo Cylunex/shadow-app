@@ -28,7 +28,6 @@ import java.time.LocalDate
     var note by remember(owner){mutableStateOf<String?>(null)}
     var sync by remember(owner){mutableStateOf(runCatching{CaptureAppPermissions.sync(app,owner)}.getOrNull())}
     var visual by remember(owner){mutableStateOf(runCatching{CaptureAppPermissions.imageSettings(app,owner)}.getOrNull())}
-    val models=workspace?.travelRows("screenshot_models").orEmpty().associate{it.getString("id") to it.getString("name")}
     LaunchedEffect(owner,status,workspace!=null){
         if(workspace==null){local=emptyList();return@LaunchedEffect}
         local=try{withContext(Dispatchers.IO){
@@ -51,13 +50,12 @@ import java.time.LocalDate
             if(expand)for(v in local)Text(v)
         }
         if(workspace!=null)visual?.let { current->
-            TravelHeading("截图原件处理")
-            fun save(mode:String,id:String){
-                runCatching{CaptureAppPermissions.imageSettings(app,owner,mode,id);visual=CaptureAppPermissions.imageSettings(app,owner)}
+            TravelHeading("截图与分享图片")
+            TravelTabs(mapOf("losna" to "交给 Losna 识别","save" to "仅保存原件"),current){mode->
+                runCatching{CaptureAppPermissions.imageSettings(app,owner,mode);visual=CaptureAppPermissions.imageSettings(app,owner)}
                     .onFailure{note="图片处理方式更新失败，请重新打开。"}
             }
-            TravelTabs(mapOf("save" to "仅保存原件","losna" to "交给 Losna","llm" to "识图模型"),current.first){mode->save(mode,current.second)}
-            if(current.first=="llm")TravelTabs(mapOf("default" to "服务默认模型")+models,current.second){id->save(current.first,id)}
+            DataCaption(if(current=="save") "新图片只保存原件，不自动识别。" else "同步后由 Losna 直接读取原图。未能识别时保留原件。")
         }
         note?.let{Text(it)}
     }

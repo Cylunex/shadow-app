@@ -202,7 +202,7 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
     android.util.Log.i("LifeShake","Order saved at ${Instant.now()}; batch=$id; parts=${encoded.size}")
     SyncScheduler.schedule(this@collectTakeoutOrder,account,expedited=true)
    }
-   val route=when(input.getString("recognition")){"llm"->"同步后请求所选 LLM 识图，结果见资料详情";"save"->"可在资料详情手动选择 LLM 识图";else->"同步后交给 Losna 识别"}
+   val route=if(input.getString("recognition")=="save")"仅保存原件，不自动识别" else "同步后交给 Losna 识别"
    BillShakeStatus.message="本地已保存 $pages 屏${if(encoded.size>1)"，共 ${encoded.size} 段" else "长截图"}，等待上传。$route。可在 Life 订单查看进度"
   }
  }catch(e:CancellationException){if(control.terminal==OrderCaptureAction.Cancel)BillShakeStatus.message="本次采集已取消，未保存";throw e}

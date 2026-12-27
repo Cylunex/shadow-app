@@ -31,6 +31,9 @@ internal data class LifeArticle(
 internal class LibraryRevisionChanged(val latest: Long, expected: Long) :
     IllegalStateException("这条引用指向修订 $expected，资料已更新到修订 $latest。")
 
+internal val LifeArticle.losnaScreenshot: Boolean
+    get() = tags?.let { "截图收录" in it && "losna:process" in it && "losna:save-only" !in it } == true
+
 internal fun LifeLibraryLink.resolve(data: JSONObject): LifeArticle {
     val item = data.getJSONObject("item")
     check(item.getString("id") == id && item.getString("state") == "active") { "这条资料已无法读取。" }
@@ -186,6 +189,7 @@ internal data class LibraryEdit(
         }
         when (action) {
             LibraryAction.Recognize -> {
+                require(!article.losnaScreenshot) { "这份原图已交给 Losna，请在原件处理记录中查看进度。" }
                 val asset = article.originals.firstOrNull { it.id == article.primaryOriginal && it.mime in visionFormats }
                 require(asset != null && processor.isNotBlank() && processor.length <= 86) { "请选择当前可用的原件和识别模型。" }
                 val model = "llm-vision-v1:" + processor

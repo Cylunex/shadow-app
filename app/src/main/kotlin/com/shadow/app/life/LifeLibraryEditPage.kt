@@ -260,7 +260,9 @@ internal fun LifeLibraryPage(
                             TextButton(onClick = { uiScope.launch { list.scrollToItem(index + paragraphStart) } }) { Text("继续阅读") }
                         }
                     }
-                    if (section == "sources" && LibraryAction.Recognize.capability in capabilities && article.originals.any { it.id == article.primaryOriginal && it.mime in visionFormats }) {
+                    if (section == "sources" && article.losnaScreenshot) {
+                        DataCaption(if (article.jobs.none { it.kind == "vision" }) "原图已标记交给 Losna，等待识别。" else "Losna 识别进度见下方原件处理记录。")
+                    } else if (section == "sources" && LibraryAction.Recognize.capability in capabilities && article.originals.any { it.id == article.primaryOriginal && it.mime in visionFormats }) {
                         OutlinedButton(onClick = { editor.change(LibraryEdit(LibraryAction.Recognize,article.revision)) }) { Text("识别原件") }
                     }
                     if (section == "body" && canMark) {
@@ -338,7 +340,7 @@ internal fun LifeLibraryPage(
                         val state = mapOf("queued" to "等待处理","running" to "处理中","completed" to "已完成","failed" to "失败")[job.state] ?: job.state
                         Text("$state · 已尝试 ${job.tries} 次")
                         job.error?.let { Text(it) }
-                        if (job.state == "failed" && LibraryAction.Retry.capability in capabilities) TextButton(onClick = {
+                        if (job.state == "failed" && (article.tags?.contains("截图收录") != true || job.kind == "vision") && LibraryAction.Retry.capability in capabilities) TextButton(onClick = {
                             editor.submit(owner,id,article,capabilities,LibraryEdit(LibraryAction.Retry,article.revision,job=job.id))
                         }) { Text("重新处理") }
                     }

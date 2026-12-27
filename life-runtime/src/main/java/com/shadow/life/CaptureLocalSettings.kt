@@ -24,16 +24,16 @@ object CaptureAppPermissions {
   val app=context.applicationContext as ShadowApp;check(app.activeCaptureSession().sameCaptureOwner(owner))
   return readUsage(context,date).also{check(app.activeCaptureSession().sameCaptureOwner(owner))}
  }
- fun imageSettings(context:Context,owner:ProductSession):Pair<String,String>{
+ fun imageSettings(context:Context,owner:ProductSession):String{
   check((context.applicationContext as ShadowApp).activeCaptureSession().sameCaptureOwner(owner))
-  return OrderCaptureSettings.mode(context,owner.accountId) to OrderCaptureSettings.model(context,owner.accountId)
+  return OrderCaptureSettings.mode(context,owner.accountId)
  }
- fun imageSettings(context:Context,owner:ProductSession,mode:String,model:String){
+ fun imageSettings(context:Context,owner:ProductSession,mode:String){
   check((context.applicationContext as ShadowApp).activeCaptureSession().sameCaptureOwner(owner))
-  require(mode in setOf("losna","llm","save")&&model.matches(Regex("[a-z][a-z0-9_-]{0,39}")))
+  require(mode in setOf("losna","save"))
   val scope=org.json.JSONArray(listOf(owner.accountId,owner.subjectId,owner.apiBase)).toString()
   check(context.getSharedPreferences("activity_capture",0).edit().putString("image_settings_scope:${owner.accountId}",scope)
-   .putString(OrderCaptureSettings.modeKey(owner.accountId),mode).putString(OrderCaptureSettings.modelKey(owner.accountId),model).commit())
+   .putString(OrderCaptureSettings.modeKey(owner.accountId),mode).remove("order_image_model:${owner.accountId}").commit())
  }
  val shakePackages:Set<String> get()=billPlatforms.keys+takeoutPackages.keys
  private fun key(owner:ProductSession,pkg:String)="capture_app:${owner.accountId}:$pkg"
