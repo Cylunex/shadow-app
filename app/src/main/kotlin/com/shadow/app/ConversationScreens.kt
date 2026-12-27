@@ -434,6 +434,13 @@ internal fun ScreenState.canRedraft(entry: String, message: Message): Boolean {
             Text("项目卡片 · ${resource.title.ifBlank { resource.ref.label }}", Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
             IconButton(onClick = vm::removeResourceDraft) { Icon(Icons.Outlined.Close, "移除项目卡片") }
         }
+        if (text.isBlank() && "readingInbox" in bot.capabilities && bot.selected !in state.materials.keys) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+                listOf("最近读到", "待告知", "自动化预检").forEach { label ->
+                    TextButton(onClick = { vm.draft(label) }) { Text(label) }
+                }
+            }
+        }
         state.materials[bot.selected]?.let { item ->
             var expanded by remember(item) { mutableStateOf(false) }
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {

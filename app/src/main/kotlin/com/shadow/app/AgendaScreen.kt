@@ -156,6 +156,7 @@ internal fun agendaDueLabel(remainingMs: Long): String {
             if (page == null || page.items.isEmpty()) {
                 item { ShadowCard(Modifier.padding(bottom = 12.dp)) { AgendaNotice(data, vm::refreshAgenda) } }
             } else {
+                item { DeviceCalendar(page, enabled && !data.loading && data.error == null) }
                 if (page.hasMore) item {
                     Box(Modifier.padding(bottom = 12.dp)) { DataCaption("仅显示接下来的 20 项安排") }
                 }
