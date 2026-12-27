@@ -66,7 +66,7 @@ internal val BotState.currentBrowserPage: BrowserView?
         if (!supported) item { Text("当前服务尚未开放手机浏览器接手。") }
         else {
             if (view == null) item {
-                Text("接手后可操作伙伴正在使用的网页。交回后，可在原事项继续。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("手机输入，操作伙伴设备上的浏览器。仅可填写、点击当前网页控件，交回后在原事项继续。", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (data.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             data.notice?.let { item { Text(it) } }
@@ -139,6 +139,7 @@ internal val BotState.currentBrowserPage: BrowserView?
         Surface(color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxWidth()) {
                 HorizontalDivider(thickness = .5.dp)
+                Text(if (enabled) "现在由你操作 · 手机输入 → 伙伴浏览器" else "正在核对控制权", Modifier.padding(horizontal = 20.dp))
                 key(view.sessionId, view.version) {
                     Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
                         InlineConfirmation("关闭浏览器页面", "确认关闭页面", enabled = enabled,

@@ -94,7 +94,7 @@ import kotlinx.coroutines.launch
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
                 Text(when {
                     state.sharedResource != null -> "选择伙伴，将卡片加入草稿"
-                    state.sharedUris.isEmpty() -> "选择伙伴，编辑分享内容后发送"
+                    state.sharedUris.isEmpty() -> "选择伙伴，再选择材料用途"
                     else -> "选择伙伴，添加 ${state.sharedUris.size} 个附件"
                 }, style = MaterialTheme.typography.bodyMedium)
                 state.sharedResource?.let { Text(it.title.ifBlank { it.ref.label }, style = MaterialTheme.typography.bodySmall) }
@@ -433,6 +433,36 @@ internal fun ScreenState.canRedraft(entry: String, message: Message): Boolean {
         if (resource != null) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("项目卡片 · ${resource.title.ifBlank { resource.ref.label }}", Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
             IconButton(onClick = vm::removeResourceDraft) { Icon(Icons.Outlined.Close, "移除项目卡片") }
+        }
+        if (text.isBlank() && "readingInbox" in bot.capabilities && bot.selected !in state.materials.keys) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+                listOf("最近读到", "待告知", "自动化预检").forEach { label ->
+                    TextButton(onClick = { vm.draft(label) }) { Text(label) }
+                }
+            }
+        }
+        state.materials[bot.selected]?.let { item ->
+            var expanded by remember(item) { mutableStateOf(false) }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
+                Text(if (item.id == null) "外部选文" else if (item.role == "user") "引用我的消息" else "引用伙伴回复",
+                    style = MaterialTheme.typography.labelLarge)
+                Text(item.text, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable { expanded = !expanded })
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    TextButton(onClick = { vm.chooseMaterial("once") }) { Text(if (item.use == "once") "✓ 只问这次" else "只问这次") }
+                    TextButton(onClick = { vm.chooseMaterial("task") }) { Text(if (item.use == "task") "✓ 作为任务资料" else "作为任务资料") }
+                    TextButton(onClick = { vm.collectReference(item.text) }) { Text("收录到 Life") }
+                    TextButton(onClick = { vm.chooseMaterial(null) }) { Text("移除") }
+                }
+                Text(if (item.use == "once") "仅在线问答，材料不进草稿或待发队列。模型可能复述或留存内容。" else
+                    "随消息保存，可离线排队。材料不能授权操作。", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        state.temporaryAnswer?.takeIf { it.first == bot.selected }?.let { reply ->
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
+                TextButton(onClick = { vm.dismissTemporary() }) { Text("关闭本次问答") }
+                SelectionContainer { Text(reply.second) }
+            }
         }
         if (attachments.isNotEmpty()) AttachmentDrafts(attachments, vm)
         if (showProgress && followingLatest && text.isEmpty() && attachments.isEmpty() && resource == null &&

@@ -81,6 +81,10 @@ interface ProductApi {
     suspend fun handshake(): Handshake
     suspend fun snapshot(entryId: String): Snapshot
     suspend fun events(after: Long): Events
+    suspend fun reviewWork(work: Work, generation: String, epoch: Long): String =
+        throw ApiFailure(409, "当前服务不支持只读复核。")
+    suspend fun temporary(entry: String, generation: String, question: String, item: ChatMaterial): String =
+        throw ApiFailure(409, "当前服务不支持临时材料。")
     suspend fun send(message: PendingCommand, generation: String): String
     suspend fun personas(entryId: String): PersonaSettings
     suspend fun savePersona(settings: PersonaSettings): PersonaSettings
@@ -335,7 +339,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
             val until = preview.optLong("until")
             if (code.matches(Regex("[a-f0-9]{12}")) && until > 0) TripConfirmation(code, until) else null
         }, it.string("projectId").takeIf(String::isNotBlank),
-        canRedraft = it.opt("canRedraft") == true && it.string("role") == "user" && it.string("channel") == "web")
+        version = if (it.has("version")) it.getLong("version") else null, canRedraft = it.opt("canRedraft") == true && it.string("role") == "user" && it.string("channel") == "web")
     override suspend fun history(entryId: String, before: String?, query: String): MessagePage {
         val row = request("history?entryId=${encode(entryId)}&query=${encode(query)}" + (before?.let { "&before=${encode(it)}" } ?: ""))
         return MessagePage(row.getString("generation"), row.getString("entryId"), row.getLong("epoch"), row.getString("query"),
@@ -370,9 +374,23 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
     override suspend fun events(after: Long): Events = request("events?after=$after").let {
         Events(it.getString("generation"), it.getLong("cursor"), it.getJSONArray("items").length() > 0, it.optBoolean("resetRequired"), it.optBoolean("hasMore"))
     }
+    override suspend fun reviewWork(work: Work, generation: String, epoch: Long): String {
+        val result = request("follow-up", JSONObject().put("entryId", work.entryId).put("generation", generation)
+            .put("reviewWorkId", work.id).put("version", work.version).put("epoch", epoch), timeout = 40)
+        require(result.getString("generation") == generation && result.getLong("epoch") == epoch)
+        return result.getString("text")
+    }
+    override suspend fun temporary(entry: String, generation: String, question: String, item: ChatMaterial): String {
+        val result = request("follow-up", JSONObject().put("entryId", entry).put("generation", generation)
+            .put("question", question).put("material", item.json()), timeout = 40)
+        require(result.getString("generation") == generation && result.getLong("epoch") == item.epoch)
+        return result.getString("text")
+    }
     override suspend fun send(message: PendingCommand, generation: String): String {
         val body = JSONObject().put("id", message.id).put("generation", generation).put("action", message.action).put("entryId", message.entryId)
-        if (message.action != "work.cancel") body.put("text", message.text)
+        if (message.action !in setOf("work.cancel", "work.confirm")) body.put("text", message.text)
+        message.sourceToForget?.let { body.put("sourceToForget", it) }
+        message.material?.let { body.put("material", it.json()) }
         message.workId?.let { body.put("workId", it).put("expectedVersion", message.expectedVersion) }
         message.commitmentId?.let { body.put("commitmentId", it).put("expectedVersion", message.expectedVersion) }
         message.memoryId?.let { body.put("memoryId", it).put("expectedVersion", message.expectedVersion) }
@@ -424,10 +442,10 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
     override suspend fun aside(entryId: String, generation: String, epoch: Long, message: Message, query: AsideRequest): AsideResponse {
         require(message.role == "assistant" && message.tripConfirmation == null && query.history.size <= 2)
         val body = JSONObject().put("entryId", entryId).put("generation", generation).put("epoch", epoch)
-            .put("id", message.id).put("projectId", message.projectId)
+            .put("id", message.id).put("projectId", message.projectId).put("version", message.version)
         if (query.mode == "ask") {
             require(query.question.isNotBlank() && query.question.length <= 1000)
-            body.put("question", query.question).put("history", JSONArray(query.history.map {
+            body.put("selection", query.selection).put("question", query.question).put("history", JSONArray(query.history.map {
                 JSONObject().put("question", it.question).put("text", it.text).put("proof", it.proof)
             }))
         } else {
@@ -458,7 +476,19 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
             row.optJSONObject("recovery")?.optJSONObject("parts")?.let { parts ->
                 listOf("text", "attachments").associateWith { parts.string(it) }.filterValues { it.isNotBlank() && it != "none" }
             }.orEmpty(), row.optJSONArray("related")?.objects()?.map { it.string("label") }.orEmpty(),
-            timeline = row.optJSONObject("timeline").workTimeline())
+            timeline = row.optJSONObject("timeline").workTimeline(),
+            inputProgress = row.optJSONArray("inputs")?.objects()?.map {
+                "第" + it.optInt("order") + "条 · 修订 " + it.optInt("revision") + " · " + it.string("phase") +
+                    it.string("runId").takeIf(String::isNotBlank)?.let { run -> " · " + run }.orEmpty()
+            }.orEmpty(),
+            dependencyIds = row.optJSONObject("recovery")?.optJSONArray("steps")?.objects()?.map { it.string("workId") }.orEmpty(),
+            dependencyProgress = row.optJSONObject("recovery")?.optJSONArray("steps")?.objects()?.map {
+                it.string("step").ifBlank { "前置步骤" } + " · " + (if (it.has("usedRevision")) "使用 v" + it.optInt("usedRevision") + " / " else "") +
+                    "当前 v" + it.optInt("revision") + (if (it.string("state") == "ready") " · 可用" else " · 待复核") +
+                    if (it.string("oldResult") != it.string("currentResult"))
+                        "\n原依据摘录：" + it.string("oldResult").ifBlank { "不可用" } +
+                        "\n当前摘录：" + it.string("currentResult").ifBlank { "不可用" } else ""
+            }.orEmpty(), confirmed = row.optBoolean("confirmed"), nextAction = row.optJSONObject("recovery")?.string("next").orEmpty())
     }
     override suspend fun artifact(id: String, entryId: String): ArtifactText = request("artifact-text/${encode(id)}?entryId=${encode(entryId)}").let {
         ArtifactText(it.getString("id"), it.getString("workId"), it.getString("name"), it.getString("text"), it.getBoolean("truncated"))
@@ -483,7 +513,8 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
     }
     override suspend fun memory(id: String): MemoryDetail = request("memory/${encode(id)}").let { row ->
         MemoryDetail(parseMemory(row),
-            row.getJSONArray("sources").objects().map { MemorySource(it.getString("id"), it.string("text"), it.string("at"), it.optBoolean("truncated")) })
+            row.getJSONArray("sources").objects().map { MemorySource(it.getString("id"), it.string("text"), it.string("at"), it.optBoolean("truncated"), it.string("speaker")) },
+            row.optBoolean("canUndo"), row.string("learnedAt"), row.optInt("evidenceCount", -1))
     }
     override suspend fun saveContact(role: BotRole, archived: Boolean) {
         request("contact", JSONObject().put("entryId", role.id).put("version", role.contactVersion).put("archived", archived))
