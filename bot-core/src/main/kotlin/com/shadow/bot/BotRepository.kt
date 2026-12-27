@@ -657,7 +657,6 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
             memoryEpoch = hello.memoryEpoch
             historyExpanded = false
         }
-        cursor = nextCursor
         mutable.value = mutable.value.copy(connected = true, needsLogin = false, roles = roles,
             asideScope = if ("readOnlyAside" in hello.capabilities) "$projectConnectionId:${hello.generation}:${hello.memoryEpoch}" else null,
             capabilities = hello.capabilities, selected = selected, messages = messages, works = works, historyCursor = historyCursor, syncIssue = null, offline = false, cachedAt = 0,
@@ -683,6 +682,8 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
                 }
             }
         } }
+        if (!currentSession() || mutable.value.selected != selected || generation != hello.generation) return
+        cursor = nextCursor
         if (selected == null || "workDetails" !in hello.capabilities) clearWorkLocked()
         else if (refreshDetails) refreshWorkLocked()
     }
@@ -881,8 +882,19 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
             throw error
         }
     }
+    suspend fun temporary(entry: String, text: String, material: ChatMaterial): String {
+        val version = requireNotNull(generation)
+        val epoch = memoryEpoch
+        fun valid() = currentSession() && version == generation && epoch == memoryEpoch && mutable.value.run {
+            connected && selected == entry && !needsLogin && !offline && "scopedMaterial" in capabilities
+        }
+        require(valid() && text.isNotBlank() && material.use == "once") { "临时材料仅在线可用，请检查伙伴与连接。" }
+        val answer = api.temporary(entry, version, text, material.copy(epoch = epoch))
+        require(valid()) { "会话已变更，临时结果已丢弃。" }
+        return answer
+    }
     suspend fun send(text: String, attachments: List<Attachment> = emptyList(), resource: ResourceDraft? = null,
-        onQueued: () -> Unit = {}): Boolean {
+        material: ChatMaterial? = null, onQueued: () -> Unit = {}): Boolean {
         var queued = false
         val entryId = mutable.value.selected
         val conversation = mutable.value.roles.find { it.id == entryId }?.conversationId
@@ -897,7 +909,10 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
             require(resource?.ref?.lifeSourceScope == null || "lifeSource" in mutable.value.capabilities) { "当前助手服务无法核对这张生活卡片的来源。" }
             require(attachments.isEmpty() || "attachments" in mutable.value.capabilities) { "当前服务尚未启用附件消息。" }
             require(mutable.value.pending.size < 20) { "请先处理已有待发送消息。" }
-            val message = PendingCommand(UUID.randomUUID().toString(), entryId, text.trim(), System.currentTimeMillis(), attachments = attachments, resource = resource)
+            require(material == null || material.use == "task" && "scopedMaterial" in mutable.value.capabilities &&
+                resource == null && memoryEpoch >= 0 && material.expiresAt > System.currentTimeMillis()) { "材料已过期或当前服务不支持，请重新选择。" }
+            val message = PendingCommand(UUID.randomUUID().toString(), entryId, text.trim(), System.currentTimeMillis(),
+                attachments = attachments, resource = resource, material = material?.copy(epoch = memoryEpoch))
             persist(mutable.value.pending + message, consume = message)
             queued = true
             onQueued()

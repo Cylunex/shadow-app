@@ -316,7 +316,7 @@ internal data class WorkArtifactTarget(val entry: String, val workId: String, va
         if ("work.resume" in detail.allowedActions) item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionTitle("继续这件事")
-                ShadowTextField(draft, vm::workDraft, label = { Text("补充要求或继续方向") }, minLines = 2, maxLines = 6,
+                ShadowTextField(draft, vm::workDraft, label = { Text("补充要求、退回理由或复核范围") }, minLines = 2, maxLines = 6,
                     isError = draft.length > 4000, supportingText = { if (draft.length > 3600) Text("${draft.length} / 4000") },
                     modifier = Modifier.fillMaxWidth())
                 Button(onClick = { vm.submitWork("work.resume") }, enabled = draft.isNotBlank() && draft.length <= 4000 && !state.bot.busy && !state.bot.needsLogin && pending.isEmpty(),
@@ -329,6 +329,15 @@ internal data class WorkArtifactTarget(val entry: String, val workId: String, va
                     vm.submitWork("work.cancel")
                 }
                 Text("已产生的结果和外部操作会保留。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (detail.nextAction.isNotBlank()) item { Text(detail.nextAction) }
+        if (detail.dependencyProgress.isNotEmpty()) item { Text(detail.dependencyProgress.joinToString("\n")) }
+        if (detail.inputProgress.isNotEmpty()) item {
+            var showInputs by rememberSaveable(work.id) { mutableStateOf(false) }
+            Column {
+                TextButton(onClick = { showInputs = !showInputs }) { Text("补充记录 · " + detail.inputProgress.size) }
+                if (showInputs) Text(detail.inputProgress.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
             }
         }
         executionTimeline(detail.timeline, timelineExpanded) { timelineExpanded = !timelineExpanded }

@@ -68,6 +68,7 @@ data class ReplyWait(val entryId: String, val lastReplyId: String?, val delayed:
 data class ScreenState(val bot: BotState = BotState(), val destination: Destination = Destination.Ecosystem,
     val baseUrl: String = "", val loginName: String? = null, val directGateway: Boolean = false, val connecting: Boolean = false, val notice: String? = null,
     val shadowAssistant: Boolean = false,
+    val materials: Map<String, ChatMaterial> = emptyMap(), val temporaryAnswer: Pair<String, String>? = null,
     val drafts: Map<String, String> = emptyMap(), val workDrafts: Map<String, String> = emptyMap(), val sharedText: String? = null, val viewedWorkId: String? = null, val viewedArtifactId: String? = null,
     val commitmentDrafts: Map<String, String> = emptyMap(), val workOrigin: Destination = Destination.Progress,
     val persona: PersonaSettings? = null, val personaDraft: PersonaSettings? = null, val storageError: Boolean = false,
@@ -97,7 +98,11 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
             "当前服务未启用附件，或此对话草稿已超过 8 个附件。"
         }
         return copy(
-            drafts = sharedText?.let { drafts + (entry to SharedText.append(drafts[entry].orEmpty(), it)) } ?: drafts,
+            materials = sharedText?.let {
+                require("scopedMaterial" in bot.capabilities) { "请升级助手服务后重新分享，原文未加入草稿。" }
+                require(entry !in materials) { "请先处理这个伙伴已有的材料。" }
+                materials + (entry to ChatMaterial(it))
+            } ?: materials,
             resourceDrafts = sharedResource?.let { resourceDrafts + (entry to it) } ?: resourceDrafts,
             attachmentDrafts = if (added.isEmpty()) attachmentDrafts else attachmentDrafts + (entry to existing + added),
             sharedText = null, sharedResource = null, sharedUris = emptyList(), systemShare = false,
@@ -641,6 +646,9 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             if (bot.needsLogin || bot.projectDirectory != recentDirectory) summaries.clear()
             if (bot.needsLogin || mutable.value.bot.selected != bot.selected || "attachments" !in bot.capabilities) thumbnails.evictAll()
             if (bot.needsLogin || spokenText != null && bot.messages.none { it.text == spokenText } || spokenMessage != null && bot.messages.none { it.id == spokenMessage && it.role == "assistant" }) stopSpeaking()
+            val prior = mutable.value.bot
+            if (bot.needsLogin || prior.asideScope != bot.asideScope || prior.selected != bot.selected)
+                mutable.value = mutable.value.copy(materials = emptyMap(), temporaryAnswer = null)
             val current = if (bot.needsLogin) mutable.value.copy(bot = bot, devices = emptyList(), persona = null, personaDraft = null)
                 else mutable.value.copy(bot = bot)
             val preview = current.attachmentPreview?.takeIf { it.source.visible(current, it.attachment) }
@@ -1083,8 +1091,12 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         val entry = state.bot.selected ?: return
         if (state.destination != Destination.Chat || state.connecting || state.bot.needsLogin || !canDiscuss()) return
         val message = state.bot.messages.find { it.id == messageId && (it.role == "user") == own } ?: return
-        try { draft(SharedText.quote(state.drafts[entry].orEmpty(), message.text)) }
-        catch (error: IllegalArgumentException) { shareError(error.message ?: "暂时无法引用这条消息。") }
+        if (message.version == null || "scopedMaterial" !in state.bot.capabilities) {
+            shareError("请联网刷新或升级服务后再引用。")
+            return
+        }
+        mutable.value = state.copy(materials = state.materials + (entry to ChatMaterial(message.text,
+            id = message.id, role = message.role, version = message.version)), temporaryAnswer = null)
     }
 
     fun collectMessage(messageId: String, own: Boolean) {
@@ -1528,6 +1540,13 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         val id = mutable.value.bot.selected ?: return
         bufferText(DraftField.Chat, id, value, mutable.value.copy(drafts = mutable.value.drafts + (id to value)))
     }
+    fun chooseMaterial(use: String?) {
+        val state = mutable.value
+        val entry = state.bot.selected ?: return
+        val item = state.materials[entry] ?: return
+        mutable.value = state.copy(temporaryAnswer = null, materials = if (use == null) state.materials - entry
+            else state.materials + (entry to item.copy(use = use)))
+    }
     fun send(text: String) {
         stopSpeaking()
         if (mutable.value.connecting || mutation?.isActive == true) return
@@ -1537,17 +1556,35 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         if (drafts.any { it.uploaded == null }) return
         val attachments = drafts.mapNotNull { it.uploaded }
         val resource = mutable.value.resourceDrafts[id]
+        val material = mutable.value.materials[id]
         val repo = repository ?: return
         mutation = viewModelScope.launch {
             val owner = attachedSession ?: return@launch
             if (!flushText(owner) || repository !== repo || mutable.value.bot.selected != id ||
                 repo.state.value.selected != id || repo.state.value.roles.none { it.id == id && it.conversationId == conversation }) return@launch
+            if (material != mutable.value.materials[id]) return@launch
+            if (material?.use == "once") {
+                if (attachments.isNotEmpty() || resource != null || text.isBlank()) {
+                    shareError("请单独输入临时问题，附件和项目卡片须另发。")
+                    return@launch
+                }
+                val nav = navigationEpoch
+                try {
+                    val result = repo.temporary(id, text, material)
+                    if (repository === repo && nav == navigationEpoch && mutable.value.materials[id] == material &&
+                        mutable.value.bot.selected == id && mutable.value.destination == Destination.Chat)
+                        mutable.value = mutable.value.copy(temporaryAnswer = id to result)
+                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { if (repository === repo && nav == navigationEpoch) shareError("本次问答不可用，材料未加入待发队列。") }
+                return@launch
+            }
             val lastReply = repo.state.value.latestAssistantReplyId()
-            val queued = repo.send(text, attachments, resource) afterQueued@{
+            val queued = repo.send(text, attachments, resource, material) afterQueued@{
                 if (repository !== repo) return@afterQueued
                 val waiting = ReplyWait(id, lastReply, commandId = repo.state.value.pending.lastOrNull { it.entryId == id && it.action == "message" }?.id)
                 mutable.value = mutable.value.copy(
-                    replyWait = waiting,
+                    replyWait = waiting, temporaryAnswer = null,
+                    materials = if (mutable.value.materials[id] == material) mutable.value.materials - id else mutable.value.materials,
                     resourceDrafts = if (mutable.value.resourceDrafts[id] == resource) mutable.value.resourceDrafts - id else mutable.value.resourceDrafts,
                     drafts = if (mutable.value.drafts[id] == text) mutable.value.drafts - id else mutable.value.drafts,
                     attachmentDrafts = mutable.value.attachmentDrafts + (id to mutable.value.attachmentDrafts[id].orEmpty().filter { current -> drafts.any { it.id == current.id }.not() }))
