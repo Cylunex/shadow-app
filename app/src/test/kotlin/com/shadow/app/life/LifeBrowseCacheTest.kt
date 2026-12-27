@@ -1,7 +1,6 @@
 package com.shadow.app.life
 
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import java.net.ServerSocket
 import java.net.SocketException
@@ -11,7 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -26,8 +25,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto","com.shadow.life"],
-    shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+@Config(sdk = [34], application = ShadowApp::class,
+    shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
 class LifeBrowseCacheTest {
     @get:Rule val compose = createComposeRule()
 

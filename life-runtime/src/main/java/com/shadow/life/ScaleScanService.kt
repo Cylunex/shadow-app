@@ -33,7 +33,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withContext
-import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
@@ -43,6 +42,7 @@ import kotlin.math.roundToLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+@ConsistentCopyVisibility
 data class ScaleScanProgress internal constructor(
   val accountId: String, val subjectId: String, val generation: Long,
   val stage: String, val message: String, val weight: String?,
@@ -201,7 +201,20 @@ class ScaleScanService:Service(){
     scope.launch{writes.joinAll();handler.post{if(generation==scanGeneration)stopSelf()}}
   }
   @SuppressLint("MissingPermission")
-  private fun stopScan(){val active=callback;if(active!=null&&hasBluetoothScanPermission())runCatching{scanner?.stopScan(active)};callback=null;scanner=null}
+  private fun stopScan() {
+    val active = callback
+    val current = scanner
+    callback = null
+    scanner = null
+    if (active == null || current == null || !hasBluetoothScanPermission()) return
+    try {
+      current.stopScan(active)
+    } catch (_: SecurityException) {
+      // Bluetooth permission was revoked between the check and stopScan.
+    } catch (_: IllegalStateException) {
+      // The Bluetooth adapter is already off.
+    }
+  }
 
   private fun hasBluetoothScanPermission():Boolean=if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.S){
     ContextCompat.checkSelfPermission(this,Manifest.permission.BLUETOOTH_SCAN)==PackageManager.PERMISSION_GRANTED&&ContextCompat.checkSelfPermission(this,Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED
@@ -250,9 +263,10 @@ class ScaleScanService:Service(){
     update("已收到 $formatted kg，等待体成分")
     updateStatus("collecting","等待体成分",formatted)
   }
-  private fun broadcastId(address:String,data:ByteArray)=sha256(address.uppercase(Locale.US)+":"+data.joinToString(""){"%02x".format(it)})
+  private fun broadcastId(address: String, data: ByteArray) =
+    sha256Hex(address.uppercase(Locale.US) + ":" + data.toHexString())
   private val broadcasts by lazy { getSharedPreferences("scale-broadcasts",MODE_PRIVATE) }
-  private fun broadcastOwner(owner: Owner) = sha256(listOf(owner.id, owner.subject, owner.api.trimEnd('/')).joinToString("\u0000"))
+  private fun broadcastOwner(owner: Owner) = sha256Hex(listOf(owner.id, owner.subject, owner.api.trimEnd('/')).joinToString("\u0000"))
   private fun alreadySaved(id:String):Boolean {
     val account=scanOwner?.let(::broadcastOwner)?:return false
     val key="saved:$account:$id"
@@ -261,14 +275,14 @@ class ScaleScanService:Service(){
   }
   private fun clearSavedBroadcast(address:String,profile:Int?) {
     val account=scanOwner?.let(::broadcastOwner)?:return
-    val group="group:$account:${sha256(address)}:$profile"
+    val group="group:$account:${sha256Hex(address)}:$profile"
     val ids=broadcasts.getStringSet(group,null).orEmpty()
     val edit=broadcasts.edit().remove(group)
     for(id in ids)edit.remove("saved:$account:$id")
     edit.apply()
   }
   private fun rememberBroadcast(measurement:ScaleMeasurement,account:String) {
-    val group="group:$account:${sha256(measurement.address)}:${measurement.frame.profileId}"
+    val group="group:$account:${sha256Hex(measurement.address)}:${measurement.frame.profileId}"
     val edit=broadcasts.edit()
     val now=SystemClock.elapsedRealtime()
     for((key,value) in broadcasts.all)if(key.startsWith("saved:") && value is Long && now-value !in 0..30_000)edit.remove(key)
@@ -283,7 +297,7 @@ class ScaleScanService:Service(){
     // Use the scale's timestamp when it provides one. For radio-only frames
     // the first observed instant belongs to this scan, independent of rounding.
     val identity=frame.measuredAt?.let{"clock:$it"}?:"received:${instant.toEpochMilli()}"
-    val key="scale-v2-"+sha256("$address|$identity|${frame.profileId}|${frame.weightKg}").take(40)
+    val key="scale-v2-"+sha256Hex("$address|$identity|${frame.profileId}|${frame.weightKg}").take(40)
     return ScaleMeasurement(key,address,frame,setOf(broadcast),instant,zone)
   }
   private fun normalize(value:LocalDateTime?,zone:ZoneId):Instant{val now=Instant.now();if(value==null)return now;val candidate=runCatching{value.atZone(zone).toInstant()}.getOrElse{return now};val delta=Duration.between(candidate,now).toMillis();if(kotlin.math.abs(delta)<=10*60_000)return candidate;val quantum=15*60_000L;return candidate.plusMillis((delta.toDouble()/quantum).roundToLong()*quantum)}
@@ -329,7 +343,8 @@ class ScaleScanService:Service(){
       }
       val settings = runCatching { scalePreferences.bodyProfile(session) }
       val payload = scaleMeasurementPayload(measurement.frame, settings.getOrNull()?.profile(), measurement.instant, measurement.zone)
-      val instance="android-scale-${sha256(measurement.address).take(24)}";val fingerprint=sha256("${measurement.frame.model}|${measurement.address}")
+      val instance = "android-scale-${sha256Hex(measurement.address).take(24)}"
+      val fingerprint = sha256Hex("${measurement.frame.model}|${measurement.address}")
       val command=healthDeviceRecordCommand(session.accountId,session.subjectId,"scale",instance,fingerprint,"body",measurement.key,measurement.instant.toEpochMilli(),payload,"xiaomi-ble-2")
       val inserted=app.queue.enqueueCommand(session,command.commandId,command.capability,command.body)>=0
       rememberBroadcast(measurement,broadcastOwner(session.scaleOwner()))
@@ -353,7 +368,6 @@ class ScaleScanService:Service(){
         }
       }
   }
-  private fun sha256(value:String)=MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString(""){"%02x".format(it)}
   private fun notification(text:String):Notification{val open=PendingIntent.getActivity(this,0,lifeWorkspaceIntent(this),PendingIntent.FLAG_IMMUTABLE);return NotificationCompat.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_life_mark).setContentTitle("Shadow Life 体脂秤").setContentText(text).setContentIntent(open).setOngoing(true).build()}
   private fun update(text:String){getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID,notification(text))}
   private fun advertisement(model:String){if(sawAdvertisement)return;sawAdvertisement=true;Log.i(TAG,"BLE advertisement detected model=$model");updateStatus("detected","已发现 $model 广播，等待稳定读数")}

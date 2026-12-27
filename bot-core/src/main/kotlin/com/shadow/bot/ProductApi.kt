@@ -144,8 +144,8 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
                 413 -> if (path == "speech") "这段回复较长，请使用手机朗读。" else "消息过长，请缩短后发送。"
                 else -> "服务暂时不可用（${response.code}）。"
             })
-            if (response.body?.contentType()?.subtype != "json") throw IOException("地址未返回助手数据，请检查服务地址与路径。")
-            val jsonBody = requireNotNull(response.body)
+            val jsonBody = response.body
+            if (jsonBody.contentType()?.subtype != "json") throw IOException("地址未返回助手数据，请检查服务地址与路径。")
             val limit = when {
                 path.startsWith("project-activity?") -> 384 * 1024L
                 path.startsWith("resource?") -> 640 * 1024L // A meal can contain 100 foods with names and nutrition.
@@ -158,7 +158,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
     }
     private fun productError(response: okhttp3.Response): String? {
         if (gateway != null || response.code !in setOf(400, 404, 409, 422) ||
-            response.body?.contentType()?.subtype != "json") return null
+            response.body.contentType()?.subtype != "json") return null
         return runCatching {
             val body = response.peekBody(4097).string().takeIf { it.length <= 4096 } ?: return null
             (JSONObject(body).opt("error") as? String)?.trim()?.takeIf { message ->
@@ -358,7 +358,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         client.newCall(authorized(request)).readResponse { response ->
             if (!response.isSuccessful) throw ApiFailure(response.code, "成果暂不可用，请返回事项刷新。")
             val bytes = ByteArray(artifact.size.toInt())
-            response.body!!.byteStream().use { input ->
+            response.body.byteStream().use { input ->
                 var offset = 0
                 while (offset < bytes.size) {
                     val count = input.read(bytes, offset, bytes.size - offset)
@@ -547,7 +547,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
         val request = Request.Builder().url(url).header("X-Losna-Request", "1").post(body).build()
         client.newBuilder().callTimeout(120, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).build().newCall(authorized(request)).readResponse { response ->
             if (!response.isSuccessful) throw ApiFailure(response.code, if (response.code == 401) "登录已过期，请重新连接后重试附件。" else "附件上传未完成（${response.code}），请重试。")
-            val receipt = parseAttachment(JSONObject(response.body!!.string()))
+            val receipt = parseAttachment(JSONObject(response.body.string()))
             require(receipt.id == id && receipt.name == name && receipt.bytes == size && receipt.sha256 == hash) { "附件回执不匹配，请重试原附件。" }
             receipt
         }

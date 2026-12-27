@@ -93,6 +93,7 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
     internal fun acceptShare(entry: String, added: List<AttachmentDraft>): ScreenState {
         require(!directGateway || "chat" in bot.capabilities) { "当前助手网关没有提供聊天功能。" }
         require(sharedResource == null || "nativeResources" in bot.capabilities) { "当前服务尚未支持项目卡片。" }
+        require(added.map { it.uri } == sharedUris) { "分享的附件已变化，请重新选择。" }
         val existing = attachmentDrafts[entry].orEmpty()
         require(added.isEmpty() || "attachments" in bot.capabilities && existing.size + added.size <= 8) {
             "当前服务未启用附件，或此对话草稿已超过 8 个附件。"
@@ -100,6 +101,7 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
         return copy(
             materials = sharedText?.let {
                 require("scopedMaterial" in bot.capabilities) { "请升级助手服务后重新分享，原文未加入草稿。" }
+                require(it.isNotBlank() && it.length <= 4000) { "请分享 1–4000 字的文字。" }
                 require(entry !in materials) { "请先处理这个伙伴已有的材料。" }
                 materials + (entry to ChatMaterial(it))
             } ?: materials,
@@ -110,7 +112,7 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
     }
 }
 
-class BotViewModel(application: Application, private val savedNavigation: SavedStateHandle = SavedStateHandle()) : AndroidViewModel(application) {
+class BotViewModel(application: Application, private val savedNavigation: SavedStateHandle) : AndroidViewModel(application) {
     internal val holdingMemory = FoliantMemory()
     internal val overviewMemory = OverviewMemory()
     private val lifeResultKey = "life.workspace.return"
@@ -194,11 +196,11 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             novelProgressLock.withLock {
                 if (key != novelProgressKey(directory, book)) return@withLock
                 withContext(Dispatchers.IO) {
-                    runCatching {
+                    bestEffort("Save reading progress") {
                         val all = store.readPrivate("novel-progress")?.let(::JSONObject) ?: JSONObject()
                         val previous = all.optJSONObject(key)
                         val next = edit(previous)
-                        if (previous?.toString() == next?.toString()) return@runCatching
+                        if (previous?.toString() == next?.toString()) return@bestEffort
                         all.remove(key)
                         val oldKeys = all.keys().asSequence().toList()
                         for (old in oldKeys.take((oldKeys.size - 127).coerceAtLeast(0))) all.remove(old)
@@ -306,12 +308,12 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             if (!hasCard) null else {
                 require(ticket.gateway != null && data?.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION) == ticket.gateway)
                 if (project != null) {
-                    require(com.shadow.app.life.lifeHostProjectIds.containsValue(project) && data?.hasExtra(LifeWorkspaceActivity.CARD_KIND) != true)
-                    require(!data?.getStringExtra(LifeWorkspaceActivity.CARD_SCOPE).isNullOrBlank())
+                    require(com.shadow.app.life.lifeHostProjectIds.containsValue(project) && !data.hasExtra(LifeWorkspaceActivity.CARD_KIND))
+                    require(!data.getStringExtra(LifeWorkspaceActivity.CARD_SCOPE).isNullOrBlank())
                     null
-                } else ResourceRef(requireNotNull(data?.getStringExtra(LifeWorkspaceActivity.CARD_KIND)),
-                    requireNotNull(data?.getStringExtra(LifeWorkspaceActivity.CARD_ID)),
-                    requireNotNull(data?.getStringExtra(LifeWorkspaceActivity.CARD_SCOPE)), data.getStringExtra(LifeWorkspaceActivity.CARD_PARENT))
+                } else ResourceRef(requireNotNull(data.getStringExtra(LifeWorkspaceActivity.CARD_KIND)),
+                    requireNotNull(data.getStringExtra(LifeWorkspaceActivity.CARD_ID)),
+                    requireNotNull(data.getStringExtra(LifeWorkspaceActivity.CARD_SCOPE)), data.getStringExtra(LifeWorkspaceActivity.CARD_PARENT))
             }
         }
         if (result.isFailure) {
@@ -529,7 +531,17 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         try { draft(SharedText.append(mutable.value.drafts[entry].orEmpty(), text)) }
         catch (_: IllegalArgumentException) { shareError("识别内容过长，请分段输入。"); }
     }
-    override fun onCleared() { if (monitoringNetwork) runCatching { connectivity.unregisterNetworkCallback(networkCallback) }; mutable.value.attachmentPreview?.close(); attachedSession?.let { runCatching { textBuffer.flush(it) } }; companionPlayback?.stop(); speech?.close(); super.onCleared() }
+    override fun onCleared() {
+        if (monitoringNetwork) {
+            try { connectivity.unregisterNetworkCallback(networkCallback) } catch (_: IllegalArgumentException) { }
+        }
+        mutable.value.attachmentPreview?.close()
+        attachedSession?.let { session ->
+            try { textBuffer.flush(session) } catch (_: Exception) { /* Continue releasing playback resources. */ }
+        }
+        companionPlayback?.stop()
+        speech?.close()
+    }
     private val uploads = mutableMapOf<String, Job>()
     private val uploadLimit = Semaphore(1)
     private val imageReads = Semaphore(2)
@@ -559,7 +571,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         personaEditorEpoch++
         personaImportTarget = null
         personaExportTarget = null
-        runCatching { stopSpeaking() }
+        bestEffort("Stop playback") { stopSpeaking() }
     }
     private fun restoreConnection(coldStart: Boolean = false, cleanupIncomplete: Boolean = false, reconnecting: Boolean = false) {
         try {
@@ -590,7 +602,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             previous.destination in setOf(Destination.Library, Destination.Investments, Destination.Settings) ||
             previous.destination is Destination.InvestmentTrade || previous.destination is Destination.InvestmentHolding ||
             previous.destination is Destination.InvestmentSearch)
-        runCatching { BackgroundChecks.bind(getApplication(), attachedSession, session, coldStart) }
+        bestEffort("Schedule background checks") { BackgroundChecks.bind(getApplication(), attachedSession, session, coldStart) }
         mutable.value.attachmentPreview?.close()
         artifactPicker = null
         attachedSession = session
@@ -600,7 +612,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         personaEditorEpoch++
         personaImportTarget = null
         personaExportTarget = null
-        runCatching { RealtimePush.reconnect(getApplication()) }
+        bestEffort("Reconnect push") { RealtimePush.reconnect(getApplication()) }
         uploads.values.forEach { it.cancel() }; uploads.clear()
         polling?.cancel(); collector?.cancel(); repository?.clearMemories(close = true); repository?.clearWorks(close = true)
         repository?.clearBrowser(close = true); repository?.clearCommitments(close = true)
@@ -869,7 +881,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             polling = null
             foregroundRead?.cancel()
             detailLoad?.cancel()
-            if (monitoringNetwork) runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
+            if (monitoringNetwork) bestEffort("Unregister network callback") { connectivity.unregisterNetworkCallback(networkCallback) }
             monitoringNetwork = false
             return
         }
@@ -881,7 +893,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         if (attachedSession?.let { it.usesShadowAccount() && !it.belongsTo(owner) } == true)
             restoreConnection(coldStart = true)
         if (recoverShadowConnection()) return
-        runCatching { RealtimePush.reconnect(getApplication()) }
+        bestEffort("Reconnect push") { RealtimePush.reconnect(getApplication()) }
         val repo = repository
         foregroundRead = viewModelScope.launch {
             val initialRead = attachRead?.takeIf { it.isActive }
@@ -1010,7 +1022,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 repository === repo && navigationEpoch == epoch && !now.connecting &&
                     now.sharedText == request.sharedText && now.sharedUris == request.sharedUris && now.sharedResource == request.sharedResource
             }, beforeSelect = { bot ->
-                // Only the winning selection consumes the entire share, in one durable write.
+                // Persist attachments only for the winning selection. Temporary material stays in memory.
                 if (!request.hasShare) true else {
                     require(!bot.needsLogin && bot.roles.any { it.id == role.id && it.conversationId == role.conversationId }) {
                         "对话已变化，请重新选择伙伴。"
@@ -1143,7 +1155,10 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             !mutable.value.connecting && mutable.value.destination == origin
         fun available(bot: BotState) = bot.connected && !bot.offline && !bot.needsLogin && bot.syncIssue == null &&
             bot.roles.any { !it.archived && it.id == partner.id && it.conversationId == partner.conversationId }
-        viewModelScope.launch {
+        // Queue the selection so a newer tap or navigation in this turn can invalidate it,
+        // even when the repository completes its refresh without suspending.
+        viewModelScope.launch(Dispatchers.Main) {
+            if (!requested()) return@launch
             repo.select(partner.id, stillRequested = ::requested, beforeSelect = { bot ->
                 require(available(bot)) { "伙伴或连接已变化，请重新选择。" }
                 true
@@ -1573,6 +1588,10 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 repo.state.value.selected != id || repo.state.value.roles.none { it.id == id && it.conversationId == conversation }) return@launch
             if (material != mutable.value.materials[id]) return@launch
             if (material?.use == "once") {
+                if (attachments.isNotEmpty() && resource == null) {
+                    shareError("如需和附件一起发送，请选择「作为任务资料」。只问这次需先移除附件。")
+                    return@launch
+                }
                 if (attachments.isNotEmpty() || resource != null || text.isBlank()) {
                     shareError("请单独输入临时问题，附件和项目卡片须另发。")
                     return@launch
@@ -1603,7 +1622,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         }
     }
     private fun pruneAttachments() {
-        viewModelScope.launch(Dispatchers.IO) { runCatching { store.pruneDraftFiles() } }
+        viewModelScope.launch(Dispatchers.IO) { bestEffort("Prune attachment drafts") { store.pruneDraftFiles() } }
     }
     fun addAttachments(uris: List<Uri>, entryId: String? = mutable.value.bot.selected) {
         val entry = entryId ?: return
@@ -1645,7 +1664,13 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                     if (repository === repo) updateAttachment(entry, draft.id) { it.copy(status = "ready", uploaded = attachment) }
                 }
             } catch (error: CancellationException) { throw error }
-            catch (error: Exception) { if (repository === repo) runCatching { updateAttachment(entry, draft.id) { it.copy(status = "failed", error = if (error is ApiFailure || error is IllegalArgumentException) error.message else "上传失败，请重试或重新选择文件。") } } }
+            catch (error: Exception) {
+                if (repository === repo) bestEffort("Record failed attachment") {
+                    val reason = if (error is ApiFailure || error is IllegalArgumentException) error.message
+                        else "上传失败，请重试或重新选择文件。"
+                    updateAttachment(entry, draft.id) { it.copy(status = "failed", error = reason) }
+                }
+            }
             finally { if (uploads[draft.id] === coroutineContext[Job]) uploads.remove(draft.id) }
         }
     }

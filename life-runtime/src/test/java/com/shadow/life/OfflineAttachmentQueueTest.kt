@@ -110,6 +110,52 @@ class OfflineAttachmentQueueTest {
     assertFalse(target.exists())
   }
 
+  @Test fun completedUploadQueuesOneCommandBeforeCleaningItsFile() = runBlocking {
+    val dao = database.commands()
+    enqueue("original".byteInputStream())
+    val upload = requireNotNull(dao.attachment("item"))
+    dao.markAttachmentAttempt(upload.id, "uploading")
+    val completed = requireNotNull(queue.completeAttachment(owner, upload, "assetv_one"))
+    assertEquals("committed", completed.state)
+    assertEquals(completed, dao.attachment(upload.id))
+    assertTrue(target.exists())
+    val command = requireNotNull(dao.command(upload.commandId))
+    assertEquals("library.capture", command.capability)
+    assertEquals(upload.createdAt, command.createdAt)
+    assertTrue(queue.commandBody(command).contains("assetv_one"))
+    assertNull(queue.completeAttachment(owner, upload, "assetv_two"))
+    assertEquals(command, dao.command(upload.commandId))
+    queue.removeCompletedAttachment(completed)
+    assertFalse(target.exists())
+    assertNull(dao.attachment(upload.id))
+    assertEquals(command, dao.command(upload.commandId))
+  }
+
+  @Test fun conflictingCommandCannotConsumeAnUploadedFile() = runBlocking {
+    val dao = database.commands()
+    enqueue("original".byteInputStream())
+    val upload = requireNotNull(dao.attachment("item"))
+    dao.markAttachmentAttempt(upload.id, "uploading")
+    queue.enqueueCommand(owner, upload.commandId, "library.capture", "different")
+    assertNull(queue.completeAttachment(owner, upload, "assetv_one"))
+    assertEquals("blocked", dao.attachment(upload.id)?.state)
+    assertEquals("conflict", dao.attachment(upload.id)?.failureReason)
+    assertTrue(target.exists())
+    assertEquals("different", queue.commandBody(requireNotNull(dao.command(upload.commandId))))
+  }
+
+  @Test fun staleUploadCompletionCannotConsumeAnotherAttempt() = runBlocking {
+    val dao = database.commands()
+    enqueue("original".byteInputStream())
+    val upload = requireNotNull(dao.attachment("item"))
+    dao.markAttachmentAttempt(upload.id, "uploading")
+    dao.markAttachmentAttempt(upload.id, "uploading")
+    assertNull(queue.completeAttachment(owner, upload, "assetv_one"))
+    assertNull(dao.command(upload.commandId))
+    assertEquals(2, dao.attachment(upload.id)?.attempts)
+    assertOriginal()
+  }
+
   @Test fun batchRollbackRemovesOnlyFilesPublishedByThatBatch() = runBlocking {
     assertTrue(enqueue("original".byteInputStream()) > 0L)
     fun capture(id:String) = CaptureAttachment(id, id.toByteArray(), File(directory.root, "$id.enc"), "2026-11-20", "photo", "")

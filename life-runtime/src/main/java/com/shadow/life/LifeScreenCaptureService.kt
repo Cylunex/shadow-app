@@ -22,7 +22,6 @@ import android.widget.Toast
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
-import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.Executors
@@ -96,7 +95,7 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
      try{paymentReader.execute{
        val text=try{
          val root=rootInActiveWindow
-         if(root==null)null else if(root.packageName?.toString()!=pkg||root.windowId!=window){root.recycle();null}
+         if(root==null)null else if(root.packageName?.toString()!=pkg||root.windowId!=window){root.releaseNode();null}
          else readCapturePage(root,billOnly=true)
        }catch(_:Exception){null}finally{paymentReading.set(false)}
        // A late Binder response must not authorize capture of the old window.
@@ -224,11 +223,11 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
    val root=rootInActiveWindow
    val pkg=root?.packageName?.toString()
    android.util.Log.i("LifeShake","Gesture recognized; source=${pkg?:"unavailable"}")
-   if(pkg==packageName){root.recycle();feedback("已识别摇动。打开已启用的账单、订单或投资列表后再摇动");return}
-   if(pkg==null){root?.recycle();feedback("已识别摇动，但当前页面不可读取，请打开单笔账单详情");return}
+   if(pkg==packageName){root.releaseNode();feedback("已识别摇动。打开已启用的账单、订单或投资列表后再摇动");return}
+   if(pkg==null){root?.releaseNode();feedback("已识别摇动，但当前页面不可读取，请打开单笔账单详情");return}
    if(InvestmentScene.entries.any { it.pkg==pkg && InvestmentShake.enabled(this,owner,it) }) {
      val window=root.windowId
-     root.recycle()
+     root.releaseNode()
      if(takeoutWork?.isActive==true)return
      pending?.cancel();automatic?.cancel();autoCycle.invalidate()
      takeoutWork=scope.launch(Dispatchers.Main) {
@@ -239,7 +238,7 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
      return
    }
    if(pkg !in billPlatforms){
-     root.recycle();if(takeoutWork?.isActive==true)return
+     root.releaseNode();if(takeoutWork?.isActive==true)return
      if(!CaptureAppPermissions.shake(this,owner,pkg)){
        if(pkg in takeoutPackages)feedback("此应用的摇一摇尚未开启，请到 Life「订单 → 摇一摇与自动记账设置」选择此应用并打开开关")
        return
@@ -253,7 +252,10 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
      }catch(e:TimeoutCancellationException){feedback("订单采集超时，请使用系统长截图分享给 Life")}catch(e:CancellationException){throw e}catch(e:Exception){feedback(e.message?:"订单采集未完成，请分享长截图")}}
      return
    }
-   if(pkg !in billPlatforms || !CaptureAppPermissions.shake(this,owner,pkg)){root.recycle();return}
+   if (!CaptureAppPermissions.shake(this, owner, pkg)) {
+     root.releaseNode()
+     return
+   }
    val text=readCapturePage(root,billOnly=true)
    if(text==null || !resemblesBillDetail(text)){
      feedback("已识别摇动，未读到单笔账单详情；请点进一笔账单并展开交易号");return
@@ -267,21 +269,22 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
  private suspend fun captureInvestmentOrBill(app:ShadowApp,owner:ProductSession,pkg:String,window:Int) {
    fun sameWindow():Boolean {
      val root=rootInActiveWindow ?: return false
-     return try { root.windowId==window && root.packageName?.toString()==pkg } finally { root.recycle() }
+     return try { root.windowId==window && root.packageName?.toString()==pkg } finally { root.releaseNode() }
    }
    val metrics=resources.displayMetrics
    val boxes=orderReader.read {
      val root=rootInActiveWindow ?: return@read null
-     if(root.windowId!=window || root.packageName?.toString()!=pkg){root.recycle();return@read null}
+     if(root.windowId!=window || root.packageName?.toString()!=pkg){root.releaseNode();return@read null}
      readTakeoutNodeBoxes(root,metrics.widthPixels,metrics.heightPixels)
    }
    if(!app.activeCaptureSession().sameCaptureOwner(owner) || !unlocked() || !sameWindow())return
    val snapshot=boxes?.let{investmentSnapshot(pkg,it)}
    if(snapshot!=null) {
      if(!InvestmentShake.enabled(this,owner,snapshot.scene)){feedback("此投资列表的摇一摇尚未开启。");return}
-	     val zone = if (snapshot.scene == InvestmentScene.Trades) ZoneId.of("Asia/Shanghai") else ZoneId.systemDefault()
-	     val target=lifeWorkspaceIntent(this,"com.shadow.life.INVESTMENT_PREVIEW_ACTIVITY").bindCaptureOwner(owner)
-	       .putExtra("investment_snapshot",snapshot.json().toString()).putExtra("investment_date",java.time.LocalDate.now(zone).toString())
+     val zone = if (snapshot.scene == InvestmentScene.Trades) ZoneId.of("Asia/Shanghai") else ZoneId.systemDefault()
+     val target = lifeWorkspaceIntent(this, "com.shadow.life.INVESTMENT_PREVIEW_ACTIVITY").bindCaptureOwner(owner)
+       .putExtra("investment_snapshot", snapshot.json().toString())
+       .putExtra("investment_date", java.time.LocalDate.now(zone).toString())
        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
      startActivity(target)
      return
@@ -305,7 +308,7 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
    var name=event.packageName?.toString();var window=event.windowId
    if(event.eventType==AccessibilityEvent.TYPE_WINDOWS_CHANGED){
      val root=rootInActiveWindow?:return
-     name=root.packageName?.toString();window=root.windowId;root.recycle()
+     name=root.packageName?.toString();window=root.windowId;root.releaseNode()
    }
    val pkg=name?:return
    if(event.eventType!=AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED&&automaticTarget!="${session.accountId}:$pkg:$window"){
@@ -331,7 +334,7 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
      if(!app.activeCaptureSession().sameCaptureOwner(session)||!unlocked())return@launch
      if(!CaptureAppPermissions.screen(this@LifeScreenCaptureService,session,pkg))return@launch
      val root=rootInActiveWindow?:return@launch
-     if(root.packageName?.toString()!=pkg){root.recycle();return@launch}
+     if(root.packageName?.toString()!=pkg){root.releaseNode();return@launch}
      val text=readCapturePage(root)?:return@launch
      try{savePage(app,session,pkg,text,false)}catch(e:CancellationException){throw e}catch(_:Exception){/* A later page event can retry. */}
    }
@@ -345,14 +348,14 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
    val account=owner.accountId
    if(paymentRule!=null&&(autoRule(account,name)!=paymentRule||!unlocked()))throw CancellationException("付款识别已关闭")
    val now=Instant.now()
-   fun hash(value:String)=MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString(""){"%02x".format(it)}
-   val contentHash=hash(text);val key="${owner.subjectId}:${owner.apiBase}:$account:$name:${if(paymentRule!=null)"automatic" else if(shaken)"expense" else "observe"}"
+   val contentHash = sha256Hex(text)
+   val key = "${owner.subjectId}:${owner.apiBase}:$account:$name:${if(paymentRule!=null)"automatic" else if(shaken)"expense" else "observe"}"
    val previous=last[key]
    if(paymentRule==null&&previous!=null&&previous.first==contentHash&&now.epochSecond-previous.second<600){
      if(shaken)feedback("这页账单近期已保存，请在首页「最近记录」查看")
      return
    }
-   val digest=hash("$key:${now.toEpochMilli()}:${java.util.UUID.randomUUID()}")
+   val digest = sha256Hex("$key:${now.toEpochMilli()}:${java.util.UUID.randomUUID()}")
    val item=JSONObject().put("source_id","screen_$digest").put("kind","screen_text").put("title",if(paymentRule!=null)"付款自动识别 · "+(if(paymentRule.platform=="wechat")"微信" else "支付宝") else if(shaken)"摇一摇补记 · "+(if(billPlatforms[name]=="wechat")"微信" else "支付宝") else text.lineSequence().first().take(200)).put("text",text).put("app_package",name).put("started_at",now.toString()).put("ended_at",now.toString()).put("time_zone",ZoneId.systemDefault().id)
    if(paymentRule!=null)item.put("payment_context",JSONObject().put("platform",paymentRule.platform).put("source_account",paymentRule.sourceAccount).put("trigger","payment_success"))
    app.enqueueActivities(this,JSONArray().put(item),account,recordExpenses=shaken||paymentRule!=null,expectedOwner=owner,
@@ -373,7 +376,13 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
  override fun onDestroy(){disconnect();unregisterReceiver(screenState);paymentReader.shutdownNow();orderReader.close();scope.cancel();super.onDestroy()}
 }
 
-/** Reads visible text and descriptions; a truncated or sensitive tree is never accepted. */
+// AccessibilityNodeInfo was pooled only before Android 13.
+@Suppress("DEPRECATION")
+internal fun AccessibilityNodeInfo.releaseNode() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) recycle()
+}
+
+/** Takes ownership of the entire tree, including the root, even if reading fails. */
 internal fun readCapturePage(root:AccessibilityNodeInfo,billOnly:Boolean=false):String? = readCompleteCaptureText(AndroidCaptureTextNode(root),billOnly)
 private class AndroidCaptureTextNode(private val node:AccessibilityNodeInfo):CaptureTextNode{
  override val visible get()=node.isVisibleToUser
@@ -383,5 +392,5 @@ private class AndroidCaptureTextNode(private val node:AccessibilityNodeInfo):Cap
  override val description get()=node.contentDescription?.toString()
  override val childCount get()=node.childCount
  override fun child(index:Int)=node.getChild(index)?.let(::AndroidCaptureTextNode)
- override fun release(){node.recycle()}
+ override fun release() = node.releaseNode()
 }

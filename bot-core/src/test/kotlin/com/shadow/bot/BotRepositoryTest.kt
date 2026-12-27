@@ -833,6 +833,72 @@ class BotRepositoryTest {
         assertEquals((1..7).map(::row), repo.state.value.messages)
     }
 
+    @Test fun unchangedStoreSkipsDecryptionButEveryWriteInvalidatesTheSessionCheck() = runBlocking {
+        val store = object : StateStore {
+            var saved = SavedState(Session("https://example.com/", emptyList(), id = "one"))
+            override var stateRevision = 0L
+            var reads = 0
+            override fun read() = saved.also { reads++ }
+            override fun write(state: SavedState) {
+                stateRevision++
+                saved = state
+            }
+        }
+        val api = Api()
+        val repo = BotRepository(api, store, initialEntry = "losna")
+        repo.refresh()
+        repeat(10) { repo.poll() }
+        assertEquals(1, store.reads)
+        store.update { it.copy(drafts = mapOf("losna" to "draft")) }
+        repo.poll()
+        repo.poll()
+        assertEquals(3, store.reads)
+        store.write(SavedState(store.saved.session!!.copy(id = "two")))
+        api.cursor++
+        repo.poll()
+        assertEquals(4, store.reads)
+        assertEquals(1, api.reads)
+    }
+
+    @Test fun switchingAccountsDuringALiveReadDoesNotPublishOrContinuePolling() = runBlocking {
+        val store = Store()
+        val delegate = Api().apply { resourceGrants = setOf("liveReplies") }
+        val api = object : ProductApi by delegate {
+            var events = 0
+            override suspend fun live(entryId: String): LiveReplyState {
+                store.saved = SavedState(store.saved.session!!.copy(id = "changed"))
+                return LiveReplyState("one", entryId, LiveReply("answer", "old"))
+            }
+            override suspend fun events(after: Long): Events {
+                events++
+                return Events("one", after, false, false, false)
+            }
+        }
+        val repo = BotRepository(api, store, initialEntry = "losna")
+        repo.refresh()
+        repo.poll()
+        assertNull(repo.state.value.liveReply)
+        assertEquals(0, api.events)
+    }
+
+    @Test fun successfulPollRecoversFromOfflineEvenWithoutNewEvents() = runBlocking {
+        val api = Api()
+        val repo = BotRepository(api, Store(), initialEntry = "losna")
+        repo.refresh()
+        api.handshakeError = IOException("offline")
+        repo.refresh()
+        assertTrue(repo.state.value.offline)
+        assertNull(repo.state.value.syncIssue)
+
+        api.handshakeError = null
+        repo.poll()
+        assertFalse(repo.state.value.offline)
+        assertEquals(0L, repo.state.value.cachedAt)
+        assertEquals(2, api.reads)
+        repo.poll()
+        assertEquals(2, api.reads)
+    }
+
     @Test fun historyAndSearchKeepBothAuthorsAndIgnoreRepeatedBoundaryRows() = runBlocking<Unit> {
         val api = Api()
         val repo = BotRepository(api, Store(), initialEntry = "losna")
@@ -851,6 +917,86 @@ class BotRepositoryTest {
         repo.searchMessages("text")
         repo.searchMessages("text", more = true)
         assertEquals(listOf(reply, prompt), repo.state.value.searchResults)
+    }
+
+    @Test fun searchPaginationRejectsStaleQueriesAndRepeatedCursors() = runBlocking {
+        val api = Api()
+        val repo = BotRepository(api, Store(), initialEntry = "losna")
+        repo.refresh()
+        val match = Message("first", "user", "text", 1)
+        val page = MessagePage("one", "losna", 0, "text", listOf(match), "before")
+        api.pages.add(page)
+        api.pages.add(page)
+        repo.searchMessages("text")
+        repo.searchMessages("previous", more = true)
+        assertEquals("text", repo.state.value.searchQuery)
+        assertEquals(1, api.pages.size)
+        repo.searchMessages("text", more = true)
+        assertNull(repo.state.value.searchCursor)
+        assertEquals(listOf(match), repo.state.value.searchResults)
+        assertNotNull(repo.state.value.error)
+    }
+
+    @Test fun withdrawingGatewayHistoryAlsoHidesExpandedMessagesAndSearchBeforeSnapshot() = runBlocking {
+        val api = Api().apply {
+            resourceGrants = setOf("messageHistory")
+            historyCursor = "before"
+            rows.add(Message("recent", "user", "recent", 2))
+        }
+        val store = Store().apply {
+            saved = SavedState(Session("https://example.com/", emptyList(), gateway = GatewayAccess("synthetic")))
+        }
+        val repo = BotRepository(api, store, initialEntry = "losna")
+        repo.refresh()
+        val page = MessagePage("one", "losna", 0, "", listOf(Message("old", "user", "old", 1)), null)
+        api.pages.add(page)
+        api.pages.add(page.copy(query = "old"))
+        repo.loadHistory()
+        repo.searchMessages("old")
+        assertEquals(2, repo.state.value.messages.size)
+        assertTrue(repo.state.value.searchDone)
+        repo.refresh()
+        assertEquals(api.rows, store.cache?.messages)
+        assertEquals(2, repo.state.value.messages.size)
+
+        api.resourceGrants = emptySet()
+        api.beforeSnapshot = { throw IOException("offline") }
+        repo.refresh()
+        assertTrue(repo.state.value.searchResults.isEmpty())
+        assertFalse(repo.state.value.searchDone)
+        assertEquals(api.rows, repo.state.value.messages)
+        api.pages.add(page.copy(query = "old"))
+        repo.searchMessages("old")
+        assertEquals(1, api.pages.size)
+        api.beforeSnapshot = {}
+        repo.refresh()
+        assertNull(repo.state.value.historyCursor)
+        assertEquals(api.rows, store.cache?.messages)
+    }
+
+    @Test fun duplicateSearchPageRequestsOnlyAdvanceOnce() = runBlocking {
+        val api = Api()
+        val repo = BotRepository(api, Store(), initialEntry = "losna")
+        repo.refresh()
+        val page = MessagePage("one", "losna", 0, "text", emptyList(), "first")
+        api.pages.add(page)
+        api.pages.add(page.copy(next = "second"))
+        api.pages.add(page.copy(next = null))
+        repo.searchMessages("text")
+        val release = CompletableDeferred<Unit>()
+        api.beforeContext = { release.await() }
+        api.contexts.add(context("anchor"))
+        val reading = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            repo.openMessageContext(MessageRef("anchor", "user"))
+        }
+        val requests = List(2) {
+            async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { repo.searchMessages("text", more = true) }
+        }
+        release.complete(Unit)
+        reading.await()
+        requests.forEach { it.await() }
+        assertEquals(1, api.pages.size)
+        assertEquals("second", repo.state.value.searchCursor)
     }
 
     @Test fun leavingSearchWhileWaitingForSyncDiscardsTheQueuedQuery() = runBlocking<Unit> {
@@ -1173,6 +1319,29 @@ class BotRepositoryTest {
     }
     private fun context(vararg ids: String, before: String? = "older", after: String? = "newer") =
         MessageContextPage("one", "losna", 0, MessageRef("anchor", "user"), ids.map { Message(it, "user", it, 1) }, before, after)
+
+    @Test fun contextDoesNotReadAQueuedCursorTwiceOrPublishForAReplacedLogin() = runBlocking {
+        val api = Api()
+        val store = Store()
+        val repo = BotRepository(api, store, initialEntry = "losna")
+        repo.refresh()
+        api.contexts.add(context("anchor"))
+        repo.openMessageContext(MessageRef("anchor", "user"))
+        val release = CompletableDeferred<Unit>()
+        api.beforeContext = { release.await() }
+        api.contexts.add(context("first", before = "more"))
+        val requests = List(2) {
+            async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { repo.moreMessageContext(true) }
+        }
+        release.complete(Unit)
+        requests.forEach { it.await() }
+        assertEquals(2, api.contextPositions.size)
+        assertEquals("more", repo.state.value.messageContext?.before)
+        api.beforeContext = { store.saved = SavedState(store.saved.session!!.copy(id = "changed")) }
+        api.contexts.add(context("second", before = null))
+        repo.moreMessageContext(true)
+        assertEquals(listOf("first", "anchor"), repo.state.value.messageContext?.items?.map { it.id })
+    }
 
     @Test fun contextMergesBothDirectionsAndNeverEntersOfflineCache() = runBlocking<Unit> {
         val api = Api(); val store = Store(); val repo = BotRepository(api, store)

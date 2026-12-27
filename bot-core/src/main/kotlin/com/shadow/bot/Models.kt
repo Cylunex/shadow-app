@@ -132,6 +132,8 @@ data class SavedState(val session: Session? = null, val pending: List<PendingCom
     val attachmentDrafts: Map<String, List<AttachmentDraft>> = emptyMap(), val commitmentDrafts: Map<String, String> = emptyMap(),
     val resourceDrafts: Map<String, ResourceDraft> = emptyMap(), val parked: Map<String, String> = emptyMap())
 interface StateStore {
+    // Only single-process stores which invalidate across all writers can skip repeat identity reads.
+    val stateRevision: Long? get() = null
     fun read(): SavedState
     fun write(state: SavedState)
     fun update(change: (SavedState) -> SavedState): SavedState = change(read()).also(::write)

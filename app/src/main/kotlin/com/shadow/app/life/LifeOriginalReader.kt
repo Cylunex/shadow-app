@@ -9,6 +9,7 @@ import androidx.compose.ui.text.style.TextAlign
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.core.graphics.createBitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
@@ -141,8 +142,7 @@ private fun renderOriginal(file: OriginalFile, mime: String, page: Int): Origina
             check(page in 0 until pdf.pageCount) { "引用的页码已超出原件范围。" }
             pdf.openPage(page).use { sheet ->
                 val scale = 1600f / maxOf(sheet.width, sheet.height)
-                val bitmap = Bitmap.createBitmap(maxOf(1, (sheet.width * scale).toInt()),
-                    maxOf(1, (sheet.height * scale).toInt()), Bitmap.Config.ARGB_8888)
+                val bitmap = createBitmap(maxOf(1, (sheet.width * scale).toInt()), maxOf(1, (sheet.height * scale).toInt()))
                 bitmap.eraseColor(Color.WHITE)
                 sheet.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 OriginalPage(bitmap, pdf.pageCount)

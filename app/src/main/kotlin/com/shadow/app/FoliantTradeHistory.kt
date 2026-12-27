@@ -1,5 +1,6 @@
 package com.shadow.app
 
+import androidx.core.content.edit
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -242,7 +243,7 @@ private data class TradeFilters(val query: String, val start: LocalDate?, val en
                     FoliantFilterMenu(daily, listOf(initialQuery.isBlank(), initialQuery.isNotBlank()),
                         { if (it) "按日汇总" else "逐笔明细" }) {
                         daily = it
-                        if (initialQuery.isBlank()) prefs?.edit()?.putBoolean("daily", it)?.apply()
+                        if (initialQuery.isBlank()) prefs?.edit { putBoolean("daily", it) }
                     }
                 }
                 if (error != null) {

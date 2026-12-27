@@ -9,7 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import com.shadow.bot.*
 import org.junit.Assert.assertEquals
@@ -69,7 +69,7 @@ class AssistantDataViewsTest {
     }
 
     @Test fun followUpCalendarUsesTheScheduledDateAndPreservesUnscheduledWork() {
-        val vm = BotViewModel(ui.activity.application)
+        val vm = testBotViewModel(ui.activity.application)
         val day = java.time.LocalDate.of(2026, 12, 3)
         val due = day.atTime(10, 30).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         val task = Commitment("read", "entry", "询问验收结果", "waiting", "commitment", "ongoing", 1,
@@ -87,7 +87,7 @@ class AssistantDataViewsTest {
     }
 
     @Test fun timelineKeepsExecutionOutcomeSeparateFromDeliveryAndCanBeCollapsed() {
-        val vm = BotViewModel(ui.activity.application)
+        val vm = testBotViewModel(ui.activity.application)
         val work = Work("w", "entry", "核对报告", "waiting", "", "", outcomeStatus = "partial",
             paused = true, waitingReason = "background_running", waitDetail = "核对已生成的报告", nativeActivity = listOf(WorkActivity(ActivityKind.Jobs, 0, 1, 1, 0)))
         val timeline = WorkTimeline(listOf(
@@ -117,7 +117,7 @@ class AssistantDataViewsTest {
     }
 
     @Test fun unboundEventsDoNotPromiseAnAutomaticCheckOrOfferResume() {
-        val vm = BotViewModel(ui.activity.application)
+        val vm = testBotViewModel(ui.activity.application)
         val task = Commitment("event", "entry", "等更新", "paused", "commitment", "ongoing", 1,
             "", false, "external_event", "", 1000, null, setOf("commitment.cancel"), eventBinding = "unbound")
         val page = CommitmentPage("entry", "host", 0, "r", listOf(task), false)
@@ -132,7 +132,7 @@ class AssistantDataViewsTest {
     }
 
     @Test fun groupCountsIncludeOnlyLoadedWorkAndAllOriginalGoalsRemainReachable() {
-        val vm = BotViewModel(ui.activity.application)
+        val vm = testBotViewModel(ui.activity.application)
         val rows = listOf(Work("a", "entry", "核对附件", "running", "", "读原始照片"),
             Work("b", "entry", "归档出行记录", "completed", "已入库", ""),
             Work("c", "entry", "整理下一次清单", "running", "", "收集条目"))

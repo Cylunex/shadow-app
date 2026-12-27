@@ -3,6 +3,7 @@ package com.shadow.app.life
 import com.shadow.app.ShadowFilterChip
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -54,9 +55,10 @@ internal class LifeHomeLayout(context:Context,account:String,subject:String) {
     }
     fun save(tiles:List<HomeTile>){
         require(tiles.map{it.section}.toSet()==HomeSection.entries.toSet() && tiles.size==HomeSection.entries.size)
-        prefs.edit().putString(key, tiles.joinToString(",") {
+        val layout = tiles.joinToString(",") {
             (if (it.visible) "" else "-") + (if (it.compact && it.section.compactable) "~" else "") + it.section.name
-        }).apply()
+        }
+        prefs.edit { putString(key, layout) }
     }
     fun applyLegacy(cards:String?,compact:String?,replace:Boolean=false):Boolean {
         if(cards==null && compact==null || !replace && prefs.contains(key))return false

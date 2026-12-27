@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.previewPan
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -138,12 +139,10 @@ import com.shadow.app.shadowCardBorder
                                 val density = androidx.compose.ui.platform.LocalDensity.current
                                 val maxX = with(density) { maxWidth.toPx() }
                                 val maxY = with(density) { maxHeight.toPx() }
-                                val gesture = rememberTransformableState { factor, delta, _ ->
-                                    zoom = (zoom * factor).coerceIn(1f, 5f)
-                                    val boundX = maxX * (zoom - 1f) / 2f
-                                    val boundY = maxY * (zoom - 1f) / 2f
-                                    pan = Offset((pan.x + delta.x).coerceIn(-boundX, boundX),
-                                        (pan.y + delta.y).coerceIn(-boundY, boundY))
+                                val gesture = rememberTransformableState { centroid, factor, movement, _ ->
+                                    val next = (zoom * factor).coerceIn(1f, 5f)
+                                    pan = pan.previewPan(centroid, movement, maxX, maxY, zoom, next)
+                                    zoom = next
                                     zoomedPage = index.takeIf { zoom > 1f }
                                 }
                                 Image(image.asImageBitmap(), "${photo.label}预览", Modifier.fillMaxSize()

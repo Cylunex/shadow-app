@@ -45,10 +45,13 @@ private class AndroidTakeoutNode(private val node:AccessibilityNodeInfo):Takeout
  override val description get()=node.contentDescription?.toString()
  override val childCount get()=node.childCount
  override val bounds get()=Rect().also(node::getBoundsInScreen).let{
-  OrderTextBox(it.left,it.top,it.width(),it.height(),"",node.viewIdResourceName,node.isSelected || node.isChecked)
+  @Suppress("DEPRECATION")
+  val checked = if (Build.VERSION.SDK_INT >= 36) node.getChecked() == AccessibilityNodeInfo.CHECKED_STATE_TRUE
+    else node.isChecked
+  OrderTextBox(it.left, it.top, it.width(), it.height(), "", node.viewIdResourceName, node.isSelected || checked)
  }
  override fun child(index:Int)=node.getChild(index)?.let(::AndroidTakeoutNode)
- override fun release(){node.recycle()}
+ override fun release() = node.releaseNode()
 }
 
 /** WebViews sometimes expose currency, integer/fraction and quantity as separate nodes. */

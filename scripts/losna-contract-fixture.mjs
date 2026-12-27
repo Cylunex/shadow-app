@@ -212,7 +212,7 @@ if (process.argv[4] === 'growth') {
     text: '以后回复简短一点。', receivedAt: now, occurredAt: new Date(now).toISOString(), state: 'processed' });
   runtime.behavior.observe(source);
   store.put('sources', { ...source, id: 'growth-reading-source', text: '合成阅读依据' });
-  const reading = { id: 'synthetic-reading', kind: 'reading', person: 'owner', entryId: 'losna', personaId: persona.id,
+  const reading = { id: 'synthetic-reading', kind: 'reading', automatic: false, person: 'owner', entryId: 'losna', personaId: persona.id,
     basePersonaId: persona.baseId, sourceIds: ['growth-reading-source'], epoch: store.epoch('owner'),
     title: '合成现场录音', url: 'https://example.com/reading', text: '合成材料记下了一段现场留白。', summary: '合成阅读摘要',
     contentHash: 'synthetic-content', state: 'completed', createdAt: now };

@@ -67,8 +67,8 @@ import java.util.UUID
         if (result.resultCode == android.app.Activity.RESULT_OK) {
             val data = result.data
             if (gateway != null && data?.getStringExtra(LifeWorkspaceActivity.GATEWAY_SESSION) == gateway) {
-                host?.setResult(android.app.Activity.RESULT_OK, data)
-                host?.finish()
+                host.setResult(android.app.Activity.RESULT_OK, data)
+                host.finish()
             } else complete()
         }
     }
@@ -96,8 +96,8 @@ import java.util.UUID
                         .putExtra("initialType", mealType).putExtra("initialNote", note.trim()).putStringArrayListExtra("names", ArrayList(foods))
                         .putExtra("command", commandId)
                     if (gateway != null) request.putExtra(LifeWorkspaceActivity.GATEWAY_SESSION, gateway)
-                        .putStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES, host?.intent?.getStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES))
-                        .putExtra(LifeWorkspaceActivity.RECORD_CARDS, host?.intent?.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false) == true)
+                        .putStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES, host.intent?.getStringArrayListExtra(LifeWorkspaceActivity.CARD_FEATURES))
+                        .putExtra(LifeWorkspaceActivity.RECORD_CARDS, host.intent?.getBooleanExtra(LifeWorkspaceActivity.RECORD_CARDS, false) == true)
                     advanced.launch(request)
                 }) { Text("逐项记餐 · 份量、营养、照片和付款") }
             }

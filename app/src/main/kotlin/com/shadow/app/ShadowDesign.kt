@@ -1,5 +1,6 @@
 package com.shadow.app
 
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -12,7 +13,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -271,11 +271,11 @@ internal fun Modifier.shadowExpansion() = animateContentSize(
         onSubmit?.invoke()
         keyboard?.hide()
     }
-    BasicTextField(value, change, modifier.fillMaxWidth().focusRequester(requester).onFocusChanged { focused = it.isFocused }
-        .semantics { contentDescription = placeholder }, singleLine = true,
+    BasicTextField(rememberBoundTextField(value, change), modifier.fillMaxWidth().focusRequester(requester).onFocusChanged { focused = it.isFocused }
+        .semantics { contentDescription = placeholder }, lineLimits = TextFieldLineLimits.SingleLine,
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
         cursorBrush = SolidColor(colors.primary), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { submit() }), decorationBox = { field ->
+        onKeyboardAction = { submit() }, decorator = { field ->
             Row(Modifier.fillMaxWidth().background(colors.surface, CircleShape)
                 .border(1.dp, borderColor, CircleShape).heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically) {

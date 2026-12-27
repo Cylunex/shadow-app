@@ -46,6 +46,10 @@ internal fun highlightedMessage(text: String, query: String, style: SpanStyle): 
 }
 
 @Composable internal fun MessageSearchScreen(state: ScreenState, vm: BotViewModel, listState: LazyListState = rememberLazyListState()) {
+    if (state.directGateway && "messageHistory" !in state.bot.capabilities) {
+        Box(Modifier.padding(20.dp)) { ShadowEmptyState(Mark.Assistant, "当前连接未开放历史消息搜索。") }
+        return
+    }
     var query by androidx.compose.runtime.saveable.rememberSaveable(state.bot.selected) { mutableStateOf(state.bot.searchQuery) }
     val keyboard = LocalSoftwareKeyboardController.current
     fun search() { if (query.isNotBlank() && !state.bot.busy) { keyboard?.hide(); vm.searchMessages(query.trim()) } }

@@ -1,7 +1,6 @@
 package com.shadow.app.life
 
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -14,8 +13,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[34],application=ShadowApp::class,instrumentedPackages=["androidx.security.crypto","com.shadow.life"],
-    shadows=[TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
+@Config(sdk=[34],application=ShadowApp::class,
+    shadows=[TestLifeEncryptedPreferences::class,JournalTestKeys::class])
 class LifeTravelTest {
     @Test fun confirmedBookingsOnlyOverlapWithinTheirGroup() {
         fun row(id:String,start:String,end:String,type:String="rail") = JSONObject().put("id",id).put("title",id)

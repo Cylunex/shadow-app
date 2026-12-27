@@ -113,7 +113,9 @@ internal fun mergeMealFoods(foods: JSONArray, add: List<JSONObject>): JSONArray 
                         if(checked) remove(row.key) else put(row.key,JSONObject().put("name",row.name).put("id",row.id).put("snapshot",row.snapshot))
                     }.toString()
                 },enabled=!adding && (checked || selectedKeys.size<max),shape=MaterialTheme.shapes.medium) {
-                    ListItem(headlineContent={Text(row.name)},supportingContent={Text(row.caption)},trailingContent={Checkbox(checked,null)})
+                    ListItem(supportingContent = { Text(row.caption) }, trailingContent = { Checkbox(checked, null) }) {
+                        Text(row.name)
+                    }
                 }
             }
             next?.let { item { TextButton(onClick={cursor=it},enabled=!adding && !loading){Text("更多菜品")} } }

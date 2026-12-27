@@ -2,9 +2,8 @@ package com.shadow.app.life
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -21,8 +20,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[34],application=ShadowApp::class,instrumentedPackages=["androidx.security.crypto","com.shadow.life"],
-    shadows=[TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
+@Config(sdk=[34],application=ShadowApp::class,
+    shadows=[TestLifeEncryptedPreferences::class,JournalTestKeys::class])
 class LifeDietDiaryTest {
     @get:Rule val ui=createComposeRule()
     private val app get()=RuntimeEnvironment.getApplication() as ShadowApp

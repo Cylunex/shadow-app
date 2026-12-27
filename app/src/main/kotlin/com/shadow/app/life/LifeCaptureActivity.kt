@@ -32,12 +32,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.DateRange
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.ShoppingCart
-import androidx.compose.ui.Alignment
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -421,14 +418,25 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     val range = draggedRange ?: (start.toFloat()..end.toFloat())
                     Text("选段 ${secTime(range.start.toInt())} — ${secTime(range.endInclusive.toInt())}")
                     if (duration > 1) {
-                        RangeSlider(range, { draggedRange = it },
+                        val slider = remember(duration) {
+                            RangeSliderState(range.start, range.endInclusive, trackRange = 0f..duration.toFloat())
+                        }
+                        // A new selection may lie entirely beyond the previous end.
+                        if (range.start > slider.endValue) {
+                            slider.endValue = range.endInclusive
+                            slider.startValue = range.start
+                        } else {
+                            slider.startValue = range.start
+                            slider.endValue = range.endInclusive
+                        }
+                        RangeSlider(state = slider, onValueChange = { draggedRange = it },
                             onValueChangeFinished = {
                                 draggedRange?.let {
                                     start = it.start.toInt().coerceIn(0, duration - 1)
                                     end = it.endInclusive.toInt().coerceIn(start + 1, duration)
                                 }
                                 draggedRange = null
-                            }, valueRange = 0f..duration.toFloat())
+                            })
                     }
                     val segment=remember(target.id,row,start,end){JSONObject().put("start_ms",start).put("end_ms",end).put("asset_version_id",row.getString("asset_version_id"))}
                     LifeClipPlayback(model.app,owner,segment)

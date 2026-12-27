@@ -2,11 +2,10 @@ package com.shadow.app.life
 
 import android.os.Looper
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -28,8 +27,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[34],application=ShadowApp::class,instrumentedPackages=["androidx.security.crypto","com.shadow.life"],
-    shadows=[TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
+@Config(sdk=[34],application=ShadowApp::class,
+    shadows=[TestLifeEncryptedPreferences::class,JournalTestKeys::class])
 class LifeAfterSaleTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val app get() = RuntimeEnvironment.getApplication() as ShadowApp
@@ -100,7 +99,7 @@ class LifeAfterSaleTest {
                     socket.accept().use { client ->
                         val lines = client.getInputStream().bufferedReader()
                         val request = lines.readLine().orEmpty()
-                        while (!lines.readLine().isNullOrEmpty()) Unit
+                        lines.skipHttpHeaders()
                         val ok = request.startsWith("GET /api/money/return-cases?case_id=$caseId&limit=1 ")
                         val bytes = (if (ok) body.get() else "{}").toByteArray()
                         client.getOutputStream().apply {

@@ -2,10 +2,9 @@ package com.shadow.app.life
 
 import android.os.Looper
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -24,8 +23,8 @@ import java.time.LocalDate
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-    shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+@Config(sdk = [34], application = ShadowApp::class,
+    shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
 class LifeMealItemsTest {
     @Test fun replacingLinkedFoodKeepsOnlyManualFieldsAndExplicitRenameKeepsTheLink() {
         fun linked() = JSONObject("""{"name":"米饭","food_ref_id":"dish_example","provenance":"reference_snapshot",
@@ -257,10 +256,7 @@ class LifeMealItemsTest {
                 compose.onNodeWithText("暂时无法联网核实，沿用本次已确认的原币设置。").assertExists()
                 compose.onNodeWithText("保存这餐").assertIsEnabled().performClick()
                 awaitText("完成")
-                val row = runBlocking {
-                    val saved = AndroidLifeJournalStore(app).submissions(owner).first { it.isNotEmpty() }.single()
-                    requireNotNull(app.database.commands().command(saved.commandId))
-                }
+                val row = compose.awaitSubmittedCommand(app, owner)
                 val payment = JSONObject(app.queue.commandBody(row)).getJSONObject("input").getJSONObject("payment")
                 assertEquals("USD", payment.getString("currency"))
                 assertEquals("15.1234", payment.getString("amount"))

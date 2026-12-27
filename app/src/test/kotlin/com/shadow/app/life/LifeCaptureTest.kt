@@ -2,7 +2,7 @@ package com.shadow.app.life
 
 import android.os.Looper
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -12,7 +12,6 @@ import kotlin.concurrent.thread
 import org.junit.Rule
 import org.robolectric.Shadows.shadowOf
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,8 +25,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[34],application=ShadowApp::class,instrumentedPackages=["androidx.security.crypto","com.shadow.life"],
-    shadows=[TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
+@Config(sdk=[34],application=ShadowApp::class,
+    shadows=[TestLifeEncryptedPreferences::class,JournalTestKeys::class])
 class LifeCaptureTest {
     @get:Rule val compose=createEmptyComposeRule()
     private val day=LocalDate.of(2026,11,30)
@@ -219,7 +218,9 @@ class LifeCaptureTest {
         val alternatives=JSONArray().put(JSONObject(route.toString()).put("distanceMeters",1800).put("routeLabels",JSONArray().put("DEFAULT_ROUTE_ALTERNATE")))
             .put(JSONObject(route.toString()).put("routeLabels",JSONArray().put("DEFAULT_ROUTE")))
         assertEquals(listOf(1250,1800),parseTravelRoads(JSONObject().put("routes",alternatives)).map{it.meters})
-        route.getJSONObject("polyline").put("encodedPolyline","___");assertThrows(IllegalArgumentException::class.java){parseTravelRoads(response).single()}
+        route.getJSONObject("polyline").put("encodedPolyline", "___")
+        val invalidRoute = runCatching { parseTravelRoads(response) }
+        assertTrue(invalidRoute.exceptionOrNull() is IllegalArgumentException)
         val many=(0..41).map{TravelPoint(0.0,it.toDouble())}
         val parts=roadSections(listOf(many,listOf(a,b)));assertEquals(3,parts.size);assertEquals(parts[0].last(),parts[1].first())
         assertEquals(listOf(a,b),parts[2]);assertEquals(listOf(TravelProvider.Offline),travelProviders(false,"configured","configured"))

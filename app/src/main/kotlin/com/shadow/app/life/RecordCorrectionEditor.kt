@@ -115,7 +115,7 @@ internal class CorrectionPanel(val dirty: Boolean, val busy: Boolean, val conten
 @Composable internal fun rememberCorrectionPanel(app: ShadowApp, owner: ProductSession?, form: RecoveredForm?,
     loading: Boolean, refresh: () -> Unit, close: () -> Unit): CorrectionPanel {
     // The activity is bound to one record and login generation. A reload can temporarily hide the form.
-    var original by rememberSaveable { mutableStateOf<HashMap<String, String>?>(null) }
+    var original by rememberSaveable { mutableStateOf<Map<String, String>?>(null) }
     val editing = original != null
     val editingRevision = original?.get("revision")
     val originalUnit = original?.get("secondary")
@@ -197,7 +197,7 @@ internal class CorrectionPanel(val dirty: Boolean, val busy: Boolean, val conten
     val title = if (form.source?.kind == "visit") "到访" else "手动测量"
     val measureChanged = originalUnit != base["secondary"] || originalMetric != base["metric"]
     fun bind(keepChanges: Boolean) {
-        original = HashMap(base)
+        original = base.toMap()
         if (!keepChanges || !dateEdited || base["canChangeDate"] != "true") date = base["date"].orEmpty()
         if (!keepChanges || !labelEdited || measureChanged) option = base["option"].orEmpty()
         if (!keepChanges || !primaryEdited) primary = base.getValue("primary")

@@ -2,6 +2,7 @@ package com.shadow.app.life
 
 import android.app.Application
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -175,7 +176,7 @@ internal class LifeImportModel(application: Application, private val saved: Save
         if (!home || plans.isNotEmpty()) return
         launch(o) {
             val s = source
-            val uri = Uri.parse(requireNotNull(s.importText("uri")) { "请选择账单文件。" })
+            val uri = requireNotNull(s.importText("uri")) { "请选择账单文件。" }.toUri()
             val name = requireNotNull(s.importText("name"))
             val options = importSourceOptions(name,s.optString("platform"),s.optString("account"),s.getString("zone"))
             val isFile = s.getString("mode") == "file"

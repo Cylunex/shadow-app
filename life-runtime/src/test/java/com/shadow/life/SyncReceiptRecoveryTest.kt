@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,6 +32,21 @@ class SyncReceiptRecoveryTest {
     assertEquals(ReceiptLookup.Verified(receipt), classifyReceiptLookup(200, receipt, command))
     assertEquals(ReceiptLookup.Deferred, classifyReceiptLookup(200, receipt.replace("cmd_samsung_fixture", "cmd_other"), command))
     assertEquals(ReceiptLookup.Deferred, classifyReceiptLookup(200, receipt.replace("health.ingest_raw", "money.record"), command))
+    for (invalid in listOf("null", "42", "{}", "\"\"")) {
+      assertEquals(ReceiptLookup.Deferred, classifyReceiptLookup(200, receipt.replace("\"exec_fixture\"", invalid), command))
+    }
+  }
+
+  @Test fun `duplicate batch results require reconciliation without dropping unrelated receipts`() {
+    val response = JSONObject("""{"items":[
+      {"command_id":"a","http_status":200},
+      {"command_id":"b","http_status":201},
+      {"command_id":"a","http_status":409},
+      {"command_id":"a","http_status":200}
+    ]}""")
+    val byId = uniqueBatchItems(response)
+    assertEquals(null, byId["a"])
+    assertEquals(201, byId["b"]?.getInt("http_status"))
   }
 
   @Test fun `only the Life not found response allows the same command to be sent`() {

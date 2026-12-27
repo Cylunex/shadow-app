@@ -8,11 +8,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import com.shadow.app.BotTheme
 import com.shadow.app.Mark
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.app.captureUiPage
 import com.shadow.life.ShadowApp
 import org.json.JSONObject
@@ -94,8 +93,8 @@ class LifePlanningBrowseTest {
     }
 
     @Test
-    @Config(application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    @Config(application = ShadowApp::class,
+        shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
     fun interactiveCalendarFiltersChangesDayAndOpensTheFullAnniversary() {
         val app = ui.activity.application as ShadowApp
         val seen = CopyOnWriteArrayList<Uri>()

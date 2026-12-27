@@ -3,7 +3,7 @@ package com.shadow.app.life
 import android.app.Activity
 import android.content.Intent
 import android.os.Looper
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -17,7 +17,6 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -39,8 +38,8 @@ import kotlin.concurrent.thread
 
 // Three signed responses from a fresh PostgreSQL database, retrieved through Life's authenticated HTTP routes.
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto"],
-    shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class])
+@Config(sdk = [34], application = ShadowApp::class,
+    shadows = [TestLifeEncryptedPreferences::class])
 class LifeTripExportTest {
     @get:Rule val compose = createEmptyComposeRule()
 

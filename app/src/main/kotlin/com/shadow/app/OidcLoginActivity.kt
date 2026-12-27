@@ -1,15 +1,12 @@
 package com.shadow.app
-import com.shadow.auth.OidcConnections
-import com.shadow.auth.strictAuthConfiguration
-
-import androidx.activity.enableEdgeToEdge
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -21,6 +18,9 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import com.shadow.auth.OidcConnections
+import com.shadow.auth.strictAuthConfiguration
 import com.shadow.bot.*
 import kotlinx.coroutines.*
 import net.openid.appauth.*
@@ -38,6 +38,10 @@ class OidcLoginActivity : ComponentActivity() {
     private val domain get() = if (foliant) "foliant" else "losna"
     private val attemptFile get() = if (foliant) "foliant-login" else "oidc-login"
     private var attemptId = ""
+    private val authorization = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        handleLoginResult(it.data)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         applyShadowTheme()
         super.onCreate(savedInstanceState)
@@ -97,7 +101,7 @@ class OidcLoginActivity : ComponentActivity() {
                         require(pinned.isBlank() || pinned == it.issuer) { "统一账号发行方不匹配。" }
                     }
                 }
-                AuthorizationServiceConfiguration.fetchFromIssuer(Uri.parse(config.issuer), { discovery, error ->
+                AuthorizationServiceConfiguration.fetchFromIssuer(config.issuer.toUri(), { discovery, error ->
                     if (isFinishing || isDestroyed) return@fetchFromIssuer
                     try {
                         require(discovery != null && error == null) { "无法连接统一认证，请稍后重试。" }
@@ -109,7 +113,8 @@ class OidcLoginActivity : ComponentActivity() {
                         }
                         require(document.optJSONArray("code_challenge_methods_supported")?.let { (0 until it.length()).any { i -> it.getString(i) == "S256" } } == true)
                         require(!document.optBoolean("require_pushed_authorization_requests")) { "当前认证要求暂不支持的登录方式。" }
-                        val request = AuthorizationRequest.Builder(discovery, config.clientId, ResponseTypeValues.CODE, Uri.parse(if (foliant) FoliantClient.redirect else OIDC_REDIRECT))
+                        val redirect = if (foliant) FoliantClient.redirect else OIDC_REDIRECT
+                        val request = AuthorizationRequest.Builder(discovery, config.clientId, ResponseTypeValues.CODE, redirect.toUri())
                             .setScope(config.authorizationScope ?: if (foliant) FoliantClient.scope else "openid profile offline_access")
                             .setAdditionalParameters(mapOf("resource" to config.resource)).build()
                         check(request.codeVerifier != null && request.nonce != null && request.state != null)
@@ -118,8 +123,7 @@ class OidcLoginActivity : ComponentActivity() {
                             .put("previous", (if (foliant) null else store.read().session?.id)).put("base", config.base).put("issuer", config.issuer)
                             .put("request", request.jsonSerializeString()).toString())
                         message = "请在浏览器完成登录，完成后会自动返回。"
-                        @Suppress("DEPRECATION")
-                        startActivityForResult(service.getAuthorizationRequestIntent(request), 110)
+                        authorization.launch(service.getAuthorizationRequestIntent(request))
                     } catch (failure: Exception) { failed((failure as? IllegalArgumentException)?.message ?: "无法开始统一登录，请稍后重试。") }
                 }, OidcConnections)
             } catch (error: CancellationException) { throw error }
@@ -133,13 +137,12 @@ class OidcLoginActivity : ComponentActivity() {
     private fun pending(): JSONObject? = runCatching { validLoginAttempt(store.readPrivate(attemptFile), attemptId, System.currentTimeMillis()) }.getOrNull()
     private fun cancelAttempt() {
         com.shadow.auth.BrowserLogin.finish(this, domain, attemptId)
-        runCatching { if (store.readPrivate(attemptFile)?.let(::JSONObject)?.optString("id") == attemptId) store.writePrivate(attemptFile, "{}") }
+        bestEffort("Clear login attempt") {
+            if (store.readPrivate(attemptFile)?.let(::JSONObject)?.optString("id") == attemptId) store.writePrivate(attemptFile, "{}")
+        }
     }
     override fun onSaveInstanceState(outState: Bundle) { outState.putString("attempt", attemptId); super.onSaveInstanceState(outState) }
-    @Deprecated("AppAuth uses the platform activity result contract")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != 110) return
+    private fun handleLoginResult(data: Intent?) {
         try {
             check(com.shadow.auth.BrowserLogin.owns(this@OidcLoginActivity, domain, attemptId))
             val attempt = pending() ?: error("Expired attempt")

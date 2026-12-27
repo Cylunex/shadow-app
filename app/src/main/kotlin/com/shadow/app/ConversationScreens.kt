@@ -1,5 +1,6 @@
 package com.shadow.app
 
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -335,7 +336,7 @@ internal fun ScreenState.canRedraft(entry: String, message: Message): Boolean {
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (awaiting) item(key = "waiting-for-reply") {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        if (state.replyWait?.delayed == true) {
+                        if (state.replyWait.delayed) {
                             Text("暂未收到回复，可稍后查看。", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
                             TextButton(onClick = vm::dismissReplyWait) { Text("关闭") }
                             TextButton(onClick = vm::refresh, enabled = !bot.busy) { Text("刷新") }
@@ -374,7 +375,7 @@ internal fun ScreenState.canRedraft(entry: String, message: Message): Boolean {
                             Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 20.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                         val sameMinute = older != null && older.at > 0 && message.at > 0 && older.at / 60_000 == message.at / 60_000
-                        val author = message.personaName.takeUnless { message.role == "user" || sameMinute && older?.role == message.role && older?.personaName == it }
+                        val author = message.personaName.takeUnless { message.role == "user" || sameMinute && older.role == message.role && older.personaName == it }
                         val caption = listOfNotNull(author?.takeIf(String::isNotBlank), if (sameMinute) null else messageTime(message.at).ifBlank { null }).joinToString(" · ")
                         if (message.role == "assistant" && message.id == state.speakingMessageId) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -496,6 +497,9 @@ internal fun ScreenState.canRedraft(entry: String, message: Message): Boolean {
         modifier = Modifier.padding(horizontal = 16.dp))
 }
 
+internal fun String.limitChatDraft(): String =
+    if (length <= 4000) this else take(4000).dropLastWhile(Char::isHighSurrogate)
+
 @Composable private fun Composer(text: String, attachments: List<AttachmentDraft>, canAttach: Boolean, enabled: Boolean,
     canPickResource: Boolean, hasResource: Boolean, onPickResource: () -> Unit, onChange: (String) -> Unit, onSend: () -> Unit,
     onFiles: (List<android.net.Uri>) -> Unit, onDictate: (String) -> Unit, onVoiceStart: () -> Unit, onVoiceError: (String) -> Unit) {
@@ -538,15 +542,16 @@ internal fun ScreenState.canRedraft(entry: String, message: Message): Boolean {
                         if (canAttach) DropdownMenuItem(text = { Text("选择文件") }, enabled = attachments.size < 8, onClick = { attachmentMenu = false; files.launch(arrayOf("*/*")) })
                     }
                 }
-                BasicTextField(text, { value ->
-                    tooLong = value.length > 4000
-                    onChange(if (tooLong) value.take(4000).dropLastWhile(Char::isHighSurrogate) else value)
+                BasicTextField(state = rememberBoundTextField(text) { value ->
+                    val limited = value.limitChatDraft()
+                    tooLong = limited.length < value.length
+                    onChange(limited)
                 },
                     modifier = Modifier.weight(1f).heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 11.dp)
-                        .semantics { contentDescription = "消息输入框" }, maxLines = 6, interactionSource = interactions,
+                        .semantics { contentDescription = "消息输入框" }, lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6), interactionSource = interactions,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    decorationBox = { inner ->
+                    decorator = { inner ->
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                             if (text.isEmpty()) Text("说点什么…", color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -652,7 +657,7 @@ internal fun ScreenState.canRedraft(entry: String, message: Message): Boolean {
         }
     }
     if (selecting) ModalBottomSheet(onDismissRequest = { selecting = false }, sheetGesturesEnabled = false,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberExpandedSheetState(),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 20.dp)) {

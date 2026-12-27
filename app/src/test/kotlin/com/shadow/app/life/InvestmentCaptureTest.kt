@@ -3,10 +3,9 @@ package com.shadow.app.life
 import android.content.Intent
 import android.os.Looper
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -25,8 +24,8 @@ import java.time.Duration
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[34],application=ShadowApp::class,qualifiers="w320dp-h680dp-mdpi",instrumentedPackages=["androidx.security.crypto","com.shadow.life"],
-    shadows=[TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
+@Config(sdk=[34],application=ShadowApp::class,qualifiers="w320dp-h680dp-mdpi",
+    shadows=[TestLifeEncryptedPreferences::class,JournalTestKeys::class])
 class InvestmentCaptureTest {
     @get:Rule val compose=createEmptyComposeRule()
     private val source="""{"version":1,"scene":"Trades","columns":["证券代码","方向","成交价","成交数量"],"rows":[["000001","买入","80.200","100"],["000001","卖出","79.000","300"]]}"""

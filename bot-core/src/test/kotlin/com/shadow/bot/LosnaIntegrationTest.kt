@@ -2,6 +2,7 @@ package com.shadow.bot
 
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Test
@@ -216,7 +217,7 @@ class LosnaIntegrationTest {
             assertTrue(api.browserSessions("losna").items.isEmpty()); assertEquals("waiting", api.work("fixture-work", "losna").work.state)
             val memory = api.memories().single()
             api.send(PendingCommand("forget-browser-evidence", "losna", "", 1, action = "memory.forget", memoryId = memory.id, expectedVersion = memory.version), hello.generation)
-            try { api.browser("losna", hello.generation, session.id, view.version!!, "inspect"); fail("forgotten source") }
+            try { api.browser("losna", hello.generation, session.id, view.version, "inspect"); fail("forgotten source") }
             catch (error: ApiFailure) { assertTrue(error.status in listOf(404, 409)) }
         } finally { process.outputStream.close(); if (!process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) process.destroyForcibly() }
     }
@@ -353,13 +354,16 @@ class LosnaIntegrationTest {
             val card = PendingCommand(UUID.randomUUID().toString(), "losna", "", 1, resource = ResourceDraft(bound, "本地标题"))
             val cardId = api.send(card, hello.generation)
             assertEquals(cardId, api.send(card, hello.generation))
-            var cardMessages = api.snapshot("losna").messages
-            repeat(90) {
-                if (cardMessages.none { it.role == "assistant" && it.resourceRef == bound }) {
-                    delay(100)
-                    cardMessages = api.snapshot("losna").messages
+            // Resolving a bound card launches the real Life CLI, sometimes behind an earlier turn.
+            suspend fun messagesWithReply(ref: ResourceRef): List<Message> = withTimeout(120_000) {
+                var messages = api.snapshot("losna").messages
+                while (messages.none { it.role == "assistant" && it.resourceRef == ref }) {
+                    delay(250)
+                    messages = api.snapshot("losna").messages
                 }
+                messages
             }
+            val cardMessages = messagesWithReply(bound)
             assertEquals(detail.title, cardMessages.single { it.id == cardId }.resourceTitle)
             val reply = cardMessages.single { it.role == "assistant" && it.resourceRef == bound }
             val history = api.history("losna", query = detail.title)
@@ -392,13 +396,7 @@ class LosnaIntegrationTest {
             val eventCommand = card.copy(id = UUID.randomUUID().toString(), resource = ResourceDraft(event, "旧标题"))
             val eventId = api.send(eventCommand, hello.generation)
             assertEquals(eventId, api.send(eventCommand, hello.generation))
-            var eventMessages = api.snapshot("losna").messages
-            repeat(150) {
-                if (eventMessages.none { it.role == "assistant" && it.resourceRef == event }) {
-                    delay(100)
-                    eventMessages = api.snapshot("losna").messages
-                }
-            }
+            val eventMessages = messagesWithReply(event)
             val eventReply = eventMessages.single { it.role == "assistant" && it.resourceRef == event }
             assertEquals(eventPage.title, eventMessages.single { it.id == eventId }.resourceTitle)
             val eventHistory = api.history("losna", query = eventPage.title)
@@ -407,14 +405,7 @@ class LosnaIntegrationTest {
             assertEquals(eventPage, api.resource(requireNotNull(eventContext.items.single { it.id == eventReply.id }.resourceRef)))
             val plan = ResourceRef("life.workout_plan", "plan_fixture", scope)
             api.send(PendingCommand(UUID.randomUUID().toString(), "losna", "把我的训练计划发给我", 1), hello.generation)
-            val offered = kotlinx.coroutines.withTimeout(60_000) {
-                var messages = api.snapshot("losna").messages
-                while (messages.none { it.role == "assistant" && it.resourceRef == plan }) {
-                    delay(250)
-                    messages = api.snapshot("losna").messages
-                }
-                messages.single { it.role == "assistant" && it.resourceRef == plan }
-            }
+            val offered = messagesWithReply(plan).single { it.role == "assistant" && it.resourceRef == plan }
             assertEquals("周末训练", api.resource(requireNotNull(offered.resourceRef)).title)
             val document = "synthetic attachment original".toByteArray()
             val id = UUID.randomUUID().toString()

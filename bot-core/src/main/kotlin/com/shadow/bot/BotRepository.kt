@@ -36,11 +36,29 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
     initialWork: String? = null, initialArtifact: String? = null) {
     private val mutex = Mutex()
     private val projectConnectionId = UUID.randomUUID().toString()
-    private val boundSession = store.read().session
-    private fun currentSession(session: Session? = store.read().session) = session?.id == boundSession?.id &&
-        (session == null && boundSession == null || session != null && boundSession != null && session.sameAccount(boundSession))
+    private val boundSession: Session?
+    @Volatile private var verifiedRevision = store.stateRevision
+    private val mutable: MutableStateFlow<BotState>
+
+    init {
+        val saved = store.read()
+        boundSession = saved.session
+        mutable = MutableStateFlow(BotState(pending = saved.pending, selected = initialEntry))
+    }
+
+    private fun currentSession(session: Session?) =
+        if (boundSession == null) session == null else boundSession.sameConnection(session)
+
+    private fun currentSession(): Boolean {
+        // Sample before reading. A concurrent write can only cause another read, not certify a newer revision.
+        val revision = store.stateRevision
+        if (revision != null && revision == verifiedRevision) return true
+        if (!currentSession(store.read().session)) return false
+        verifiedRevision = revision
+        return true
+    }
+
     private fun cacheForSession() = store.readCache()?.takeIf { it.server == boundSession?.baseUrl && it.sessionId == boundSession.id }
-    private val mutable = MutableStateFlow(BotState(pending = store.read().pending, selected = initialEntry))
     val state = mutable.asStateFlow()
     private var generation: String? = null
     private var cursor = 0L
@@ -58,7 +76,10 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         if (!valid()) throw ApiFailure(409, "原回答已变化。")
         return result
     }
-    private var historyExpanded = false
+    // Only the prefix came from paging. The recent snapshot remains visible if history is withdrawn.
+    private var historyPrefixSize = 0
+    private fun canReadHistory(capabilities: Set<String>) =
+        boundSession?.gateway == null || "messageHistory" in capabilities
     private var openWorkId: String? = initialWork
     private var openArtifactId: String? = initialArtifact
     private var contextRequest = 0L
@@ -455,15 +476,20 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
     }
     private suspend fun contextPage(entry: String, anchor: MessageRef, request: Long, before: String? = null, after: String? = null) = operation {
         if (request != contextRequest || entry != mutable.value.selected) return@operation
+        val old = mutable.value.messageContext
+        if ((before != null && before != old?.before) || (after != null && after != old?.after)) return@operation
+        if (old != null && old.items.size >= 600) return@operation
         require("messageContext" in mutable.value.capabilities) { "当前服务尚未开放消息定位。" }
         mutable.value = mutable.value.copy(contextBusy = true, contextError = null)
         try {
-            val old = mutable.value.messageContext
-            if (old != null && old.items.size >= 600) return@operation
             val page = api.messageContext(entry, anchor, memoryEpoch, before, after, minOf(30, 600 - (old?.items?.size ?: 0)))
-            if (request != contextRequest || entry != mutable.value.selected) return@operation
+            if (request != contextRequest || entry != mutable.value.selected || !currentSession()) return@operation
             check(page.entryId == entry && page.anchor == anchor)
             if (page.generation != generation || page.epoch != memoryEpoch) throw ApiFailure(409, "历史已更新，请重新搜索。")
+            if ((before != null && before == page.before) || (after != null && after == page.after)) {
+                mutable.value = mutable.value.copy(messageContext = null, contextError = "前后文分页位置没有前进，请返回重新定位。")
+                return@operation
+            }
             val items = when {
                 before != null -> page.items + old?.items.orEmpty()
                 after != null -> old?.items.orEmpty() + page.items
@@ -492,7 +518,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         generation = null
         memoryEpoch = -1L
         cursor = 0
-        historyExpanded = false
+        historyPrefixSize = 0
         mutable.value = BotState(pending = mutable.value.pending, needsLogin = error.status == 401 || error.accountDenied, error = error.message)
         boundSession?.let(store::clearCacheFor)
     }
@@ -561,6 +587,14 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
             openArtifactId = null
             mutable.value = mutable.value.copy(artifactText = null)
         }
+        val historyAllowed = canReadHistory(hello.capabilities)
+        if (!historyAllowed && canReadHistory(mutable.value.capabilities)) {
+            clearMessageSearch()
+            clearMessageContext()
+            mutable.value = mutable.value.copy(messages = mutable.value.messages.drop(historyPrefixSize), historyCursor = null)
+            historyPrefixSize = 0
+        }
+        if ("messageContext" !in hello.capabilities) clearMessageContext()
         if (mutable.value.capabilities != hello.capabilities) {
             // Apply withdrawals before the next network read. Don't grant new native tools
             // until the matching inbox or snapshot has been checked.
@@ -585,7 +619,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         if (epochChanged) {
             clearMessageContext()
             clearMessageSearch()
-            historyExpanded = false
+            historyPrefixSize = 0
             generation = null
             mutable.value = mutable.value.copy(messages = emptyList(), historyCursor = null, roles = hello.roles,
                 works = emptyList(), workDetail = null, artifactText = null, liveReply = null, browserHandoffCount = 0)
@@ -598,6 +632,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         val previous = mutable.value
         val selected = nextRole?.id
         var messages = emptyList<Message>()
+        var cacheMessages = emptyList<Message>()
         var historyCursor: String? = null
         var works = emptyList<Work>()
         var browserHandoffCount = 0
@@ -640,14 +675,20 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
                 clearWorks()
                 clearMemories()
                 clearMessageContext()
-                historyExpanded = false
+                historyPrefixSize = 0
                 mutable.value = mutable.value.copy(liveReply = null)
                 mutable.value = mutable.value.copy(searchResults = emptyList(), searchCursor = null, searchDone = false)
             }
             memoryEpoch = snapshot.memoryEpoch
-            messages = if (historyExpanded) mergeHistory(previous.messages, snapshot) else snapshot.messages
-            historyExpanded = messages.size > snapshot.messages.size
-            historyCursor = if (historyExpanded) previous.historyCursor else snapshot.historyCursor
+            messages = if (historyPrefixSize > 0 && historyAllowed) mergeHistory(previous.messages, snapshot) else snapshot.messages
+            // On independent gateways history is a separate grant, so never persist that prefix.
+            cacheMessages = if (boundSession?.gateway != null) snapshot.messages else messages
+            historyPrefixSize = messages.size - snapshot.messages.size
+            historyCursor = when {
+                !historyAllowed -> null
+                historyPrefixSize > 0 -> previous.historyCursor
+                else -> snapshot.historyCursor
+            }
             works = if (boundSession?.gateway == null || "work" in hello.capabilities) snapshot.works.filter { it.entryId == selected } else emptyList()
             if ("browserHandoff" in hello.capabilities) browserHandoffCount = snapshot.browserHandoffCount
         }
@@ -655,13 +696,13 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         generation = hello.generation
         if (selected == null) {
             memoryEpoch = hello.memoryEpoch
-            historyExpanded = false
+            historyPrefixSize = 0
         }
         mutable.value = mutable.value.copy(connected = true, needsLogin = false, roles = roles,
             asideScope = if ("readOnlyAside" in hello.capabilities) "$projectConnectionId:${hello.generation}:${hello.memoryEpoch}" else null,
             capabilities = hello.capabilities, selected = selected, messages = messages, works = works, historyCursor = historyCursor, syncIssue = null, offline = false, cachedAt = 0,
             browserHandoffCount = browserHandoffCount)
-        if (selected == null || "messageContext" !in hello.capabilities) clearMessageContext()
+        if (selected == null) clearMessageContext()
         if (selected == null) clearWorks(close = true)
         if (selected == null) clearBrowser(close = true)
         if (selected == null) clearCommitments(close = true)
@@ -675,7 +716,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
                     saved.takeIf { roles.any { it.id == saved.entryId && it.conversationId == conversation } }
                 }
                 val saved = OfflineCache(server, hello.memoryEpoch, System.currentTimeMillis(), roles, selected ?: retained?.entryId,
-                    if (selected != null) messages.takeLast(200).map { it.offlineCopy() } else retained?.messages.orEmpty(), boundSession.id)
+                    if (selected != null) cacheMessages.takeLast(200).map { it.offlineCopy() } else retained?.messages.orEmpty(), boundSession.id)
                 if (old?.copy(savedAt = saved.savedAt) != saved) {
                     if (retained != null) store.writeCacheIfUnchanged(retained, saved)
                     else store.writeCache(saved)
@@ -727,17 +768,22 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         clearMemories(close = true)
         clearMessageContext()
         clearMessageSearch()
-        cursor = 0; memoryEpoch = -1; historyExpanded = false
+        cursor = 0; memoryEpoch = -1; historyPrefixSize = 0
         mutable.value = mutable.value.copy(commitments = CommitmentState(), selected = entryId, messages = emptyList(), works = emptyList(),
             liveReply = null, workBrowser = WorkBrowserState(), browserHandoffCount = 0, historyCursor = null)
         clearWorkLocked()
     }
     suspend fun poll() = operation(silent = true) {
-        if (mutable.value.needsLogin) return@operation
-        if (generation == null || mutable.value.selected == null || mutable.value.syncIssue != null) { refreshLocked(); return@operation }
-        if ("liveReplies" in mutable.value.capabilities) {
-            val entry = requireNotNull(mutable.value.selected)
+        val state = mutable.value
+        if (state.needsLogin) return@operation
+        if (generation == null || state.selected == null || state.syncIssue != null || state.offline) {
+            refreshLocked()
+            return@operation
+        }
+        if ("liveReplies" in state.capabilities) {
+            val entry = state.selected
             val live = api.live(entry)
+            if (!currentSession()) return@operation
             check(live.entryId == entry)
             if (live.generation != generation) { mutable.value = mutable.value.copy(liveReply = null); refreshLocked(); return@operation }
             val ended = mutable.value.liveReply != null && live.reply == null
@@ -745,6 +791,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
             if (ended) { refreshLocked(); return@operation }
         }
         val events = api.events(cursor)
+        if (!currentSession()) return@operation
         if (events.generation != generation || events.resetRequired || events.changed || events.hasMore) refreshLocked()
         else if (events.cursor >= cursor) { cursor = events.cursor; mutable.value = mutable.value.copy(syncIssue = null) }
         else refreshLocked()
@@ -785,7 +832,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         if (requested.historyBusy) return
         operation(silent = true) {
             if (entry != mutable.value.selected || before != mutable.value.historyCursor) return@operation
-            if (boundSession?.gateway != null && "messageHistory" !in mutable.value.capabilities) return@operation
+            if (!canReadHistory(mutable.value.capabilities)) return@operation
             loadHistoryPage(entry, before)
         }
     }
@@ -794,12 +841,13 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         mutable.value = mutable.value.copy(historyBusy = true)
         try {
             val page = api.history(entry, before)
+            if (!currentSession()) return
             if (page.generation != generation || page.epoch != memoryEpoch) { refreshLocked(); return }
             check(page.entryId == entry && page.query.isEmpty())
             val loaded = mutable.value.messages
             val additions = newMessages(loaded, page.items)
             if (page.next == before) throw ApiFailure(409, "历史分页位置没有前进，请重新读取。")
-            if (additions.isNotEmpty()) historyExpanded = true
+            historyPrefixSize += additions.size
             mutable.value = mutable.value.copy(messages = if (additions.isEmpty()) loaded else additions + loaded,
                 historyCursor = page.next)
         } catch (error: ApiFailure) {
@@ -815,20 +863,30 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
 
     suspend fun searchMessages(query: String, more: Boolean = false) {
         val request = messageSearchRequest
-        val entry = mutable.value.selected ?: return
-        operation { searchPage(entry, request, query, more) }
+        val state = mutable.value
+        val entry = state.selected ?: return
+        val before = if (more) {
+            if (state.searchQuery != query) return
+            state.searchCursor ?: return
+        } else null
+        operation { searchPage(entry, request, query, before) }
     }
 
-    private suspend fun searchPage(entry: String, request: Long, query: String, more: Boolean) {
-        if (request != messageSearchRequest || entry != mutable.value.selected) return
+    private suspend fun searchPage(entry: String, request: Long, query: String, before: String?) {
+        val state = mutable.value
+        if (request != messageSearchRequest || entry != state.selected || !canReadHistory(state.capabilities)) return
+        if (before != null && (state.searchQuery != query || state.searchCursor != before)) return
         require(query.isNotBlank() && query.length <= 200) { "请输入 1–200 字的搜索词。" }
-        val before = if (more && mutable.value.searchQuery == query) mutable.value.searchCursor ?: return else null
         if (before == null) mutable.value = mutable.value.copy(searchQuery = query, searchResults = emptyList(), searchCursor = null, searchDone = false)
         try {
             val page = api.history(entry, before, query)
-            if (request != messageSearchRequest) return
+            if (request != messageSearchRequest || !currentSession()) return
             check(page.entryId == entry && page.query == query.trim())
             if (page.generation != generation || page.epoch != memoryEpoch) throw ApiFailure(409, "历史已更新，请重新搜索。")
+            if (before != null && page.next == before) {
+                mutable.value = mutable.value.copy(searchCursor = null, error = "搜索分页位置没有前进，请重新搜索。")
+                return
+            }
             val loaded = mutable.value.searchResults
             mutable.value = mutable.value.copy(searchResults = loaded + newMessages(loaded, page.items.asReversed()),
                 searchCursor = page.next, searchDone = true)

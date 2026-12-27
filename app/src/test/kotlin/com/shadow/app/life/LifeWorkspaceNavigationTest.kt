@@ -1,11 +1,10 @@
 package com.shadow.app.life
 
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -18,8 +17,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-    shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+@Config(sdk = [34], application = ShadowApp::class,
+    shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
 class LifeWorkspaceNavigationTest {
     @get:Rule val compose = createEmptyComposeRule()
 

@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.bestEffort
 import android.app.Application
 import androidx.room.withTransaction
 import com.shadow.life.ProductSession
@@ -62,7 +63,7 @@ internal class AndroidLifeJournalStore(private val application: Application) : L
         }
         // The row is durable even if WorkManager is temporarily unavailable. A manual retry or
         // the runtime's startup recovery schedules this same id again.
-        runCatching { SyncScheduler.schedule(app, session.accountId) }
+        bestEffort("Schedule journal sync") { SyncScheduler.schedule(app, session.accountId) }
         Unit
     }
 

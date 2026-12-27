@@ -9,12 +9,11 @@ import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.enqueueLifeCommand
 import com.shadow.life.DeviceSyncStatus
 import org.json.JSONObject
@@ -37,8 +36,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], instrumentedPackages = ["androidx.security.crypto"],
-    shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class])
+@Config(sdk = [34],
+    shadows = [TestLifeEncryptedPreferences::class])
 class DeviceSettingsActivityTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val app get() = RuntimeEnvironment.getApplication() as ShadowApp
@@ -194,11 +193,17 @@ class DeviceSettingsActivityTest {
     }
 
     @Test fun nearbyPermissionsFollowAndroidVersionAndApproximateLocationCanStartAStay() {
-        assertFalse(DeviceCapture.Scale.allowed(33) { it == Manifest.permission.BLUETOOTH_SCAN })
-        assertTrue(DeviceCapture.Scale.allowed(33) { it in setOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT) })
-        assertTrue(DeviceCapture.Scale.allowed(30) { it == Manifest.permission.ACCESS_FINE_LOCATION })
-        assertTrue(DeviceCapture.Location.allowed(34) { it == Manifest.permission.ACCESS_COARSE_LOCATION })
-        assertFalse(DeviceCapture.Recording.allowed(34) { it == Manifest.permission.ACCESS_COARSE_LOCATION })
+        assertFalse(DeviceCapture.Scale.allowed { it == Manifest.permission.BLUETOOTH_SCAN })
+        assertTrue(DeviceCapture.Scale.allowed { it in setOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT) })
+        assertTrue(DeviceCapture.Location.allowed { it == Manifest.permission.ACCESS_COARSE_LOCATION })
+        assertFalse(DeviceCapture.Recording.allowed { it == Manifest.permission.ACCESS_COARSE_LOCATION })
+    }
+
+    @Test @Config(sdk = [30])
+    fun android11ScaleUsesFineLocationWithoutBluetoothRuntimePermissions() {
+        assertEquals(listOf(Manifest.permission.ACCESS_FINE_LOCATION), DeviceCapture.Scale.permissions())
+        assertTrue(DeviceCapture.Scale.allowed { it == Manifest.permission.ACCESS_FINE_LOCATION })
+        assertFalse(DeviceCapture.Scale.allowed { it == Manifest.permission.ACCESS_COARSE_LOCATION })
     }
 
     private fun login(id: String): DeviceOwner {
@@ -342,8 +347,8 @@ class DeviceSettingsActivityTest {
         }
     }
 
-    @Test @Config(qualifiers = "w360dp-h760dp-mdpi", instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    @Test @Config(qualifiers = "w360dp-h760dp-mdpi",
+        shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun readingDetailsOpenWithoutScanningAndFollowOnlyTheirOwnUpload() {
         val session = testLifeSession(app, "scale_details")
@@ -404,8 +409,12 @@ class DeviceSettingsActivityTest {
         val route = DeviceSettingsActivity.measurementIntent(app, owner)
         ActivityScenario.launch<DeviceSettingsActivity>(route).use { scenario ->
             requireNotNull(appShadow.nextStartedService)
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(4_500)
+            compose.onNodeWithText("暂未收到扫描状态，可以重新开始。").assertIsDisplayed()
             app.deviceSync.updateScale(owner.accountId, "bluetooth_off", "蓝牙未开启")
             compose.waitUntil(6_000) { compose.onAllNodesWithText("打开蓝牙设置").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("暂未收到扫描状态，可以重新开始。").assertDoesNotExist()
             compose.onNodeWithText("蓝牙未开启").assertIsDisplayed()
             compose.onNodeWithText("打开蓝牙设置").performClick()
             scenario.onActivity { host ->
@@ -471,8 +480,7 @@ class DeviceSettingsActivityTest {
     }
 
     @Test
-    @Config(instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    @Config(shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
     fun onlyTheOriginalPersonCanRecoverAnEncryptedStayAndRetryUsesOneCommand() = runBlocking {
         if (!androidx.work.WorkManager.isInitialized()) androidx.work.WorkManager.initialize(app, androidx.work.Configuration.Builder().build())
         val first = testLifeSession(app, "capture")

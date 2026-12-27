@@ -158,11 +158,11 @@ class InvestmentCaptureActivity : ComponentActivity() {
         session.subjectId == intent.getStringExtra("account_subject") && session.generation == intent.getLongExtra("account_generation", -1L) &&
         scene?.let { InvestmentShake.enabled(app, session, it) } == true
 
-    override fun onSaveInstanceState(out: Bundle) {
-        super.onSaveInstanceState(out)
-        out.putString("submission", submissionId ?: savingId)
-        out.putString("submission_draft_version", submittedDraftVersion)
-        out.putString("foliant_receipt", foliantReceipt)
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("submission", submissionId ?: savingId)
+        outState.putString("submission_draft_version", submittedDraftVersion)
+        outState.putString("foliant_receipt", foliantReceipt)
     }
 
     override fun onPause() {

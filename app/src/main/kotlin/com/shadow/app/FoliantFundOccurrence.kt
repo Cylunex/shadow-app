@@ -11,7 +11,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -198,7 +197,7 @@ private val fundReceiptSaver = listSaver<FundReceiptDraft, String>(
             dismissButton = { TextButton(onClick = close, enabled = !busy) { Text(closeLabel) } })
         return
     }
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !busy })
+    val sheet = rememberExpandedSheetState(canDismiss = !busy)
     ModalBottomSheet(onDismissRequest = { if (!busy) close() }, sheetState = sheet, sheetGesturesEnabled = !busy) {
         Column(Modifier.fillMaxHeight(.96f).navigationBarsPadding().imePadding().padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {

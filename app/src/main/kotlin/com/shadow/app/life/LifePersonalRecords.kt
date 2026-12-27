@@ -56,7 +56,11 @@ internal data class PersonalField(val key: String, val title: String, val type: 
 private fun List<String>.singleId(index: Int) = get(index).also { require(Regex("[a-z][a-z0-9_]{7,127}").matches(it)) }
 
 internal fun personalTime(text: String, zone: ZoneId): String {
-    runCatching { return OffsetDateTime.parse(text).toInstant().toString() }
+    try {
+        return OffsetDateTime.parse(text).toInstant().toString()
+    } catch (_: java.time.format.DateTimeParseException) {
+        // Without an explicit offset the local time must identify a unique instant.
+    }
     val local = LocalDateTime.parse(text.replace(' ', 'T'))
     val offsets = zone.rules.getValidOffsets(local)
     require(offsets.size == 1) { "此当地时刻有时区歧义或不存在，请提供带时差的时刻。" }

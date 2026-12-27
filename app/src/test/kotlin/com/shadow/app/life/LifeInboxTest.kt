@@ -3,7 +3,6 @@ package com.shadow.app.life
 import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.*
@@ -182,8 +181,8 @@ class LifeInboxTest {
     }
 
     @Test
-    @Config(application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    @Config(application = ShadowApp::class,
+        shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
     fun accountBoundReadCommandsAreEncryptedDeduplicatedAndRetriedUnderTheirOriginalIds() = runBlocking {
         val app = RuntimeEnvironment.getApplication() as ShadowApp
         if (!WorkManager.isInitialized()) WorkManager.initialize(app, Configuration.Builder().build())

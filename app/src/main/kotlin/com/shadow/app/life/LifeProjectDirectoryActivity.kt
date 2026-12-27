@@ -9,7 +9,7 @@ import com.shadow.app.ShadowTopAppBar
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.text.Html
 import android.text.style.URLSpan
 import android.text.style.StyleSpan
@@ -187,7 +187,11 @@ class LifeProjectDirectoryActivity:ComponentActivity() {
                 val retained=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                 val paragraphs=remember(article){article?.let(::gardenParagraphs).orEmpty()}
                 fun openLink(url:String){
-                    try{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}catch(_:android.content.ActivityNotFoundException){showError("当前设备没有可打开链接的应用。")}
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        showError("当前设备没有可打开链接的应用。")
+                    }
                 }
                 retained.SaveableStateProvider(garden.orEmpty()+"/"+postId) { LazyColumn(
                     Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentPadding = PaddingValues(20.dp),

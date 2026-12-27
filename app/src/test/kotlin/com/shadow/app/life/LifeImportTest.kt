@@ -2,10 +2,9 @@ package com.shadow.app.life
 
 import android.os.Looper
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import java.io.ByteArrayInputStream
 import java.net.InetAddress
@@ -29,8 +28,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[34],application=ShadowApp::class,instrumentedPackages=["androidx.security.crypto","com.shadow.life"],
-    shadows=[TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
+@Config(sdk=[34],application=ShadowApp::class,
+    shadows=[TestLifeEncryptedPreferences::class,JournalTestKeys::class])
 class LifeImportTest {
     @get:Rule val compose=createEmptyComposeRule()
     private val batch="import_batch_fruit"
@@ -98,7 +97,7 @@ class LifeImportTest {
             val worker=thread(isDaemon=true) {
                 try { while(!server.isClosed) server.accept().use { client ->
                     val input=client.getInputStream().bufferedReader(); val first=input.readLine()
-                    while(!input.readLine().isNullOrEmpty()) Unit
+                    input.skipHttpHeaders()
                     val ok=first.startsWith("GET /api/money/imports/$batch ")
                     val bytes=(if(ok) body.get() else "{}").toByteArray()
                     client.getOutputStream().apply { write("HTTP/1.1 ${if(ok)"200 OK" else "404 Not Found"}\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray());write(bytes);flush() }

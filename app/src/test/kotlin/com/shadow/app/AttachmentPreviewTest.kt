@@ -13,7 +13,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.doubleClick
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
@@ -39,6 +39,16 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w320dp-h640dp-mdpi")
 class AttachmentPreviewTest {
+    @Test fun pinchRespectsTheCentroidAndClampsWhenZoomingOut() {
+        val focus = Offset(75f, 25f)
+        val pan = Offset.Zero.previewPan(focus, Offset.Zero, 100f, 100f, 1f, 2f)
+        org.junit.Assert.assertEquals(Offset(-25f, 25f), pan)
+        val edge = pan.previewPan(Offset.Unspecified, Offset(200f, -200f), 100f, 100f, 2f, 2f)
+        org.junit.Assert.assertEquals(Offset(50f, -50f), edge)
+        val reset = edge.previewPan(focus, Offset.Zero, 100f, 100f, 2f, 1f)
+        org.junit.Assert.assertEquals(0f, reset.getDistance(), 0f)
+    }
+
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)

@@ -2,7 +2,6 @@ package com.shadow.app.life
 
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -164,15 +163,15 @@ import kotlinx.coroutines.flow.catch
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (awaitingPermission) {
             awaitingPermission = false
-            if (capture.allowed(Build.VERSION.SDK_INT, ::granted)) control(false)
+            if (capture.allowed(::granted)) control(false)
             else notice = "请允许蓝牙扫描权限后再称重。"
         }
     }
     fun start() {
         if (!currentOwner() || awaitingPermission || starting || live != null) return
-        if (capture.allowed(Build.VERSION.SDK_INT, ::granted)) control(false) else {
+        if (capture.allowed(::granted)) control(false) else {
             awaitingPermission = true
-            try { permissions.launch(capture.permissions(Build.VERSION.SDK_INT).toTypedArray()) }
+            try { permissions.launch(capture.permissions().toTypedArray()) }
             catch (_: RuntimeException) { awaitingPermission = false; notice = "无法请求权限，请检查应用设置。" }
         }
     }
@@ -249,7 +248,7 @@ import kotlinx.coroutines.flow.catch
             else -> "等待首次称重"
         }
         val stable = weight != null && live?.weight == null
-        val grade = if (stable) settings?.status("weight", weight?.toDoubleOrNull(), "kg") else null
+        val grade = if (stable) settings?.status("weight", weight.toDoubleOrNull(), "kg") else null
         FeaturedScaleCard(overview, weight?.healthNumberText("weight", settings, "kg"), caption, grade,
             status.scaleMeasuredAt.takeIf { stable && saved != null },
             uploadState.takeIf { live?.weight == null }, button, action, openDetails, measuring, details)

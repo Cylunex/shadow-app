@@ -2,10 +2,9 @@ package com.shadow.app.life
 
 import android.os.Looper
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -27,8 +26,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto","com.shadow.life"],
-    shadows = [TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
+@Config(sdk = [34], application = ShadowApp::class,
+    shadows = [TestLifeEncryptedPreferences::class,JournalTestKeys::class])
 class LifeMoneyCorrectionTest {
     @Test fun yuanCorrectionsPadIntegersAndPreserveUnchangedHistoricalPrecision() {
         val record = MoneyCorrectionRecord.read(fixture().also {
@@ -118,7 +117,7 @@ class LifeMoneyCorrectionTest {
                     server.accept().use { client ->
                         val reader = client.getInputStream().bufferedReader()
                         val request = reader.readLine().orEmpty()
-                        while (!reader.readLine().isNullOrEmpty()) Unit
+                        reader.skipHttpHeaders()
                         val ok = request.startsWith("GET /api/life/records/$eid?sections=money ")
                         val bytes = (if (ok) response.get() else "{}").toByteArray()
                         client.getOutputStream().apply {

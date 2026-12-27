@@ -245,7 +245,7 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp), content = overviewItems)
     }
-    if (sheet != null) ModalBottomSheet(sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), onDismissRequest = { sheet = null }, containerColor = MaterialTheme.colorScheme.surface) {
+    if (sheet != null) ModalBottomSheet(sheetState = rememberExpandedSheetState(), onDismissRequest = { sheet = null }, containerColor = MaterialTheme.colorScheme.surface) {
         if (sheet == "quick") {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

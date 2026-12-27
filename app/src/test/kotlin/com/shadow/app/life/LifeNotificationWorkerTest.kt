@@ -10,7 +10,6 @@ import androidx.work.WorkerParameters
 import androidx.work.impl.utils.taskexecutor.WorkManagerTaskExecutor
 import androidx.work.workDataOf
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.NotificationSyncWorker
 import com.shadow.life.ShadowApp
 import com.shadow.life.SyncScheduler
@@ -29,8 +28,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-    shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+@Config(sdk = [34], application = ShadowApp::class,
+    shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
 class LifeNotificationWorkerTest {
     @SuppressLint("RestrictedApi")
     @Test fun failingLaterPageStillSchedulesTheFirstPageReceiptAndRetryDoesNotRepost() = withLifeTestServer(

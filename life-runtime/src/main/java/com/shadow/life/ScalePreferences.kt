@@ -2,9 +2,6 @@ package com.shadow.life
 
 import android.content.Context
 import android.content.pm.PackageManager
-import java.security.MessageDigest
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import java.time.LocalDate
 
 data class ScaleProfileSettings(val sex:String="",val birthDate:String="",val heightCm:String="",val s400Bindkey:String="") {
@@ -16,17 +13,12 @@ data class ScaleProfileSettings(val sex:String="",val birthDate:String="",val he
 class ScalePreferences(context:Context) {
   private val accountProfiles = context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA)
     .metaData?.getBoolean("com.shadow.life.ACCOUNT_SCALE_PROFILES", false) == true
-  private val values=EncryptedSharedPreferences.create(
-    context,"shadow-life-scale",
-    MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-  )
+  private val values = EncryptedStorage.preferences(context, "shadow-life-scale")
   fun current()=ScaleProfileSettings(values.getString("sex","").orEmpty(),values.getString("birth_date","").orEmpty(),values.getString("height_cm","").orEmpty(),values.getString("s400_bindkey","").orEmpty())
   fun s400Bindkey():String?=values.getString("s400_bindkey",null)
   private fun profilePrefix(owner:ProductSession):String {
     val identity=listOf(owner.apiBase.trimEnd('/'),owner.accountId,owner.subjectId).joinToString("\u0000")
-    val digest=MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).joinToString(""){"%02x".format(it)}
+    val digest = sha256Hex(identity)
     return "profile_${digest}_"
   }
 

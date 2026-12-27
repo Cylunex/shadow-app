@@ -29,8 +29,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
-import java.time.Instant
-import java.time.ZoneOffset
 import java.util.concurrent.TimeUnit
 
 private val uploadMutex = Mutex()
@@ -93,49 +91,93 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
     if (reconciliation.stop != null) return reconciliation.stop
     var needsRetry = reconciliation.needsRetry
 
-    for(attachment in dao.readyAttachments(accountId,session.subjectId,CaptureLocalSettings.canSync(applicationContext,app,accountId),MAX_ATTACHMENTS_PER_RUN)){
-      if(attachment.captureMetadata.isNotBlank()&&!CaptureLocalSettings.canSync(applicationContext,app,accountId))continue
-      val file=File(attachment.localPath)
-      if(!file.isFile){dao.markAttachment(attachment.id,"failed","file_missing");continue}
-      dao.markAttachmentAttempt(attachment.id,"uploading")
-      if (attachment.commandId.startsWith("cmd_order_")) Log.i(TAG,"Order part uploading; id=${attachment.id}")
-      var connection:HttpURLConnection?=null
-      try{
-        val activeConnection=(URL("${session.apiBase}/api/assets").openConnection() as HttpURLConnection).apply{
-          requestMethod="POST";connectTimeout=15_000;readTimeout=30_000
-          setRequestProperty("Authorization","Bearer $accessToken");setRequestProperty("Content-Type",attachment.mediaType)
-          setRequestProperty("X-Request-Id",requestId(attachment.commandId,attachment.attempts,"asset"))
-          doOutput=true;setChunkedStreamingMode(64*1024)
+    val attachments = dao.readyAttachments(accountId, session.subjectId,
+      CaptureLocalSettings.canSync(applicationContext, app, accountId), MAX_ATTACHMENTS_PER_RUN)
+    for (attachment in attachments) {
+      val capture = attachment.captureMetadata.isNotBlank()
+      if (capture && !CaptureLocalSettings.canSync(applicationContext, app, accountId)) continue
+      val file = File(attachment.localPath)
+      if (!file.isFile) {
+        dao.markAttachment(attachment.id, "failed", "file_missing")
+        continue
+      }
+      suspend fun deferAttachment(reason: String) {
+        if (attachment.attempts + 1 >= MAX_ATTACHMENT_ATTEMPTS) {
+          dao.markAttachment(attachment.id, "failed", reason)
+        } else {
+          dao.markAttachment(attachment.id, "unknown")
+          needsRetry = true
         }
-        connection=activeConnection
-        file.inputStream().use{input->activeConnection.outputStream.use{output->app.queue.copyAttachment(attachment,input,object:java.io.FilterOutputStream(output){override fun write(bytes:ByteArray,offset:Int,length:Int){if(attachment.captureMetadata.isNotBlank()&&!CaptureLocalSettings.canSync(applicationContext,app,accountId))throw CaptureSyncPaused();out.write(bytes,offset,length)};override fun write(value:Int){if(attachment.captureMetadata.isNotBlank()&&!CaptureLocalSettings.canSync(applicationContext,app,accountId))throw CaptureSyncPaused();out.write(value)}})}}
-        val code=activeConnection.responseCode
-        if(code==401){dao.markAttachment(attachment.id,"unknown");app.sessions.revoke(accountId);return Result.failure(workDataOf("reason" to "reauth_required"))}
-        if(code !in listOf(200,201)){
+      }
+      dao.markAttachmentAttempt(attachment.id, "uploading")
+      var connection: HttpURLConnection? = null
+      val completed = try {
+        val activeConnection = (URL("${session.apiBase}/api/assets").openConnection() as HttpURLConnection).apply {
+          instanceFollowRedirects = false
+          requestMethod = "POST"
+          connectTimeout = 15_000
+          readTimeout = 30_000
+          setRequestProperty("Authorization", "Bearer $accessToken")
+          setRequestProperty("Content-Type", attachment.mediaType)
+          setRequestProperty("X-Request-Id", requestId(attachment.commandId, attachment.attempts, "asset"))
+          doOutput = true
+          setChunkedStreamingMode(64 * 1024)
+        }
+        connection = activeConnection
+        val content = file.inputStream().use { input ->
+          activeConnection.outputStream.use { output ->
+            val upload = AttachmentUpload(output) {
+              if (capture && !CaptureLocalSettings.canSync(applicationContext, app, accountId)) throw CaptureSyncPaused()
+            }
+            app.queue.copyAttachment(attachment, input, upload)
+            upload.finish()
+          }
+        }
+        val code = activeConnection.responseCode
+        if (code == 401) {
+          dao.markAttachment(attachment.id, "unknown")
+          app.sessions.revoke(accountId)
+          return Result.failure(workDataOf("reason" to "reauth_required"))
+        }
+        if (code != 200 && code != 201) {
           if (gatewayBackoff(code)) {
             dao.markAttachment(attachment.id, "unknown")
             return Result.retry()
           }
-          if(code>=500){if(attachment.attempts>=7)dao.markAttachment(attachment.id,"failed",queueHttpIssue(code))else{dao.markAttachment(attachment.id,"unknown");needsRetry=true};continue}
-          dao.markAttachment(attachment.id,if(code in listOf(403,409,413,422))"blocked" else "failed",queueHttpIssue(code))
+          if (code >= 500) deferAttachment(queueHttpIssue(code))
+          else dao.markAttachment(attachment.id,
+            if (code in listOf(403, 409, 413, 422)) "blocked" else "failed", queueHttpIssue(code))
           continue
         }
-        val uploadedText=activeConnection.inputStream.bufferedReader().use{it.readText()}
-        val uploaded=runCatching{JSONObject(uploadedText)}.getOrNull()
-        val assetVersionId=uploaded?.optString("asset_version_id").orEmpty()
-        val valid=uploaded?.optString("protocol")=="shadow.asset"&&assetVersionId.isNotBlank()&&uploaded.optString("sha256").isNotBlank()&&uploaded.optString("media_type")==attachment.mediaType
-        if(!valid){if(attachment.attempts>=7)dao.markAttachment(attachment.id,"failed","unverified")else{dao.markAttachment(attachment.id,"unknown");needsRetry=true};continue}
-        val (capability,commandInput)=attachmentSubmission(attachment.commandId,attachment.mediaType,attachment.displayName,
-          attachment.capturedOn,attachment.createdAt,app.queue.attachmentMetadata(attachment),assetVersionId)
-        val body=JSONObject().put("protocol","shadow.command").put("capability",capability).put("command_id",attachment.commandId).put("input",commandInput).toString()
-        app.queue.enqueueCommand(session,attachment.commandId,capability,body,createdAt=attachment.createdAt)
-        dao.markAttachment(attachment.id,"committed")
-        if(!file.exists()||file.delete())dao.clearTerminalAttachment(attachment.id)
-      }catch(_:CaptureSyncPaused){dao.markAttachment(attachment.id,"pending")
-      }catch(error:CancellationException){dao.markAttachment(attachment.id,"unknown");throw error
-      }catch(_:QueueKeyUnavailableException){dao.markAttachment(attachment.id,"blocked","key_unavailable")
-      }catch(_:Exception){if(attachment.attempts>=7)dao.markAttachment(attachment.id,"failed","transport")else{dao.markAttachment(attachment.id,"unknown");needsRetry=true}
-      }finally{connection?.disconnect()}
+        val uploadedText = activeConnection.inputStream.bufferedReader().use { it.readText() }
+        val assetVersionId = content.verifiedVersion(uploadedText, attachment.mediaType)
+        if (assetVersionId == null) {
+          deferAttachment("unverified")
+          continue
+        }
+        app.queue.completeAttachment(session, attachment, assetVersionId) ?: continue
+      } catch (_: CaptureSyncPaused) {
+        dao.markAttachment(attachment.id, "pending")
+        continue
+      } catch (error: CancellationException) {
+        // An interrupted upload is already eligible for recovery. Never undo a committed transaction.
+        throw error
+      } catch (_: QueueKeyUnavailableException) {
+        dao.markAttachment(attachment.id, "blocked", "key_unavailable")
+        continue
+      } catch (_: Exception) {
+        deferAttachment("transport")
+        continue
+      } finally {
+        connection?.disconnect()
+      }
+      try {
+        app.queue.removeCompletedAttachment(completed)
+      } catch (error: CancellationException) {
+        throw error
+      } catch (_: Exception) {
+        Log.w(TAG, "Attachment cleanup deferred")
+      }
     }
 
     val pendingCommands=dao.readyCommands(accountId,session.subjectId,CaptureLocalSettings.canSync(applicationContext,app,accountId),
@@ -311,7 +353,7 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
       }
       val response=JSONObject(activeConnection.inputStream.bufferedReader().use{it.readText()})
       if(response.optString("protocol")!="shadow.command-batch-result")return deferBatchReceipts(app, batch)
-      val byId=response.optJSONArray("items")?.let{items->(0 until items.length()).mapNotNull{items.optJSONObject(it)}.associateBy{it.optString("command_id")}}.orEmpty()
+      val byId = uniqueBatchItems(response)
       var committed=0;var retry=false
       for((command,_) in batch){
         val item=byId[command.commandId]
@@ -387,6 +429,7 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
   companion object{
     private const val TAG="SyncWorker"
     private const val MAX_COMMAND_ATTEMPTS=8
+    private const val MAX_ATTACHMENT_ATTEMPTS = 8
     private const val MAX_COMMANDS_PER_RUN=24
     private const val MAX_ATTACHMENTS_PER_RUN=4
     private const val MAX_CONCURRENT_RECEIPT_LOOKUPS=4
@@ -412,10 +455,25 @@ internal fun classifyReceiptLookup(status:Int,body:String,command:PendingCommand
   else->ReceiptLookup.Deferred
 }
 
-private fun validReceipt(text:String,command:PendingCommand):Boolean=runCatching{
-  val receipt=JSONObject(text)
-  receipt.optString("protocol")=="shadow.execution-result"&&receipt.optString("status")=="committed"&&receipt.optString("command_id")==command.commandId&&receipt.optString("capability")==command.capability&&receipt.optString("execution_id").isNotBlank()
-}.getOrDefault(false)
+// Never let the last of two conflicting receipts decide whether to discard a queued write.
+internal fun uniqueBatchItems(response: JSONObject): Map<String, JSONObject?> {
+  val items = response.optJSONArray("items") ?: return emptyMap()
+  val byId = mutableMapOf<String, JSONObject?>()
+  for (index in 0 until items.length()) {
+    val item = items.optJSONObject(index) ?: continue
+    val id = item.opt("command_id") as? String ?: continue
+    byId[id] = if (id in byId) null else item
+  }
+  return byId
+}
+
+private fun validReceipt(text: String, command: PendingCommand): Boolean {
+  val receipt = runCatching { JSONObject(text) }.getOrNull() ?: return false
+  val execution = receipt.opt("execution_id") as? String ?: return false
+  return receipt.opt("protocol") == "shadow.execution-result" && receipt.opt("status") == "committed" &&
+    receipt.opt("command_id") == command.commandId && receipt.opt("capability") == command.capability &&
+    execution.isNotBlank() && execution != "null"
+}
 
 internal data class BatchUploadOutcome(val committed:Int=0,val needsRetry:Boolean=false,val reauthRequired:Boolean=false,val fallbackToSingles:Boolean=false,val pauseUploads:Boolean=false)
 internal fun gatewayBackoff(status: Int) = status == 429 || status == 502 || status == 503 || status == 504

@@ -31,7 +31,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -400,7 +399,7 @@ private fun LibraryWriteForm(
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     ShadowTextField(draft.category.orEmpty(), { change(draft.copy(category = it.take(80))) },
                         Modifier.fillMaxWidth(), label = { Text("分类") }, singleLine = true, imeAction = ImeAction.Next,
-                        keyboardActions = KeyboardActions(onNext = { tags.requestFocus() }))
+                        onKeyboardAction = { tags.requestFocus() })
                     ShadowDateField(draft.documentDate.orEmpty(), "资料日期（可选）") { change(draft.copy(documentDate = it)) }
                     ShadowTextField(draft.tagLines.orEmpty(), { change(draft.copy(tagLines = it.take(1980))) },
                         Modifier.fillMaxWidth().focusRequester(tags), label = { Text("标签（每行一个）") }, maxLines = 5)

@@ -2,10 +2,9 @@ package com.shadow.app.life
 
 import android.os.Looper
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -28,8 +27,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto","com.shadow.life"],
-    shadows = [TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
+@Config(sdk = [34], application = ShadowApp::class,
+    shadows = [TestLifeEncryptedPreferences::class,JournalTestKeys::class])
 class LifeKitchenTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val zone = ZoneId.of("Asia/Shanghai")
@@ -163,7 +162,7 @@ class LifeKitchenTest {
                     server.accept().use { client ->
                         val reader = client.getInputStream().bufferedReader()
                         val path = reader.readLine()?.split(' ')?.getOrNull(1) ?: return@use
-                        while (!reader.readLine().isNullOrEmpty()) Unit
+                        reader.skipHttpHeaders()
                         val data = when (path) {
                             "/api/capabilities" -> JSONObject().put("subject_id",session.subjectId).put("capabilities",JSONArray(listOf("life.kitchen_record",
                                 "life.meal_planning","life.update_shopping_item").map { JSONObject().put("name",it) }))

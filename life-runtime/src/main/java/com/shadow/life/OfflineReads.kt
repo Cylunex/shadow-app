@@ -2,8 +2,6 @@ package com.shadow.life
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import org.json.JSONObject
 
 private const val MAX_READS_PER_OWNER = 128
@@ -12,10 +10,7 @@ private val uncachedPrefixes = listOf("/api/operations", "/api/threads", "/api/r
     "/api/assets", "/api/session", "/api/auth", "/api/commands", "/api/capabilities", "/api/life/assistant-records")
 
 class OfflineReadCache internal constructor(private val preferences: SharedPreferences) {
-    internal constructor(context: Context) : this(EncryptedSharedPreferences.create(context, "shadow-life-read-cache",
-        MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM))
+    internal constructor(context: Context) : this(EncryptedStorage.preferences(context, "shadow-life-read-cache"))
 
     private val timestamps by lazy {
         preferences.all.mapValuesTo(mutableMapOf()) { (_, value) ->

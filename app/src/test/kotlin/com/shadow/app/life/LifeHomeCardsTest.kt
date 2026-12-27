@@ -2,7 +2,6 @@ package com.shadow.app.life
 
 import android.content.Context
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -31,8 +30,8 @@ class LifeHomeCardsTest {
     private val date=LocalDate.parse("2026-11-30")
 
     @Test
-    @Config(application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    @Config(application = ShadowApp::class,
+        shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
     fun compactCardsPublishOnceAndSkipHiddenOrUnauthorizedDetails() {
         val app = RuntimeEnvironment.getApplication() as ShadowApp
         val paths = CopyOnWriteArrayList<String>()

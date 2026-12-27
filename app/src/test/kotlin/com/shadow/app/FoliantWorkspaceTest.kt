@@ -11,7 +11,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import com.shadow.bot.ApiFailure
 import org.json.JSONObject
@@ -419,7 +419,7 @@ class FoliantWorkspaceTest {
         assertOrder("证券甲", "证券乙", "证券丙")
         select("市值", "累计盈亏")
         val layouts = mutableListOf<TextLayoutResult>()
-        ui.onNodeWithText("+12.35万 元", useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        ui.onNodeWithText("+12.35万 元", useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { org.junit.Assert.assertTrue(it(layouts)) }
         assertEquals(1, layouts.single().lineCount)
         assertOrder("证券乙", "证券甲", "证券丙")
         ui.onNodeWithText("降序").performClick()
@@ -667,7 +667,7 @@ class FoliantWorkspaceTest {
         scroll("-0.000012345678901234")
         val reading = mutableListOf<TextLayoutResult>()
         ui.onNodeWithText("-0.000012345678901234", useUnmergedTree = true)
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { getLayout -> getLayout(reading) }
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { getLayout -> org.junit.Assert.assertTrue(getLayout(reading)) }
         assertEquals(1, reading.single().lineCount)
         scroll("1.234567890123450%")
         capture("货币基金历史披露")

@@ -7,7 +7,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.room.Room
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.*
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -25,8 +24,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[34],application=ShadowApp::class,instrumentedPackages=["androidx.security.crypto","com.shadow.life"],
-    shadows=[TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
+@Config(sdk=[34],application=ShadowApp::class,
+    shadows=[TestLifeEncryptedPreferences::class,JournalTestKeys::class])
 class LifeHandoffTest {
     private val app get()=RuntimeEnvironment.getApplication() as ShadowApp
     private val owner=ProductSession("test-login","test-subject","https://example.com/life","test-token-never-exported",

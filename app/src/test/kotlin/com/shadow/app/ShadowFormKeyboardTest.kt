@@ -1,5 +1,11 @@
 package com.shadow.app
 
+import org.junit.Assert.assertTrue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.semantics.SemanticsActions
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
@@ -10,7 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.input.ImeAction
 import org.junit.Rule
 import org.junit.Test
@@ -22,6 +28,58 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], application = Application::class)
 class ShadowFormKeyboardTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun controlledFieldNormalizesRejectsAndResetsWithoutEchoingExternalEdits() {
+        val value = mutableStateOf("原文")
+        val edits = mutableListOf<String>()
+        compose.setContent {
+            BotTheme {
+                ShadowTextField(value.value, { input ->
+                    edits.add(input)
+                    if (input.length <= 5) value.value = input.trim()
+                }, Modifier.testTag("input"))
+            }
+        }
+        val input = compose.onNodeWithTag("input")
+        input.performTextReplacement("  中文 ")
+        input.assertTextEquals("中文")
+        input.performTextReplacement("不能接受过长的内容")
+        input.assertTextEquals("中文")
+        compose.runOnIdle { value.value = "" }
+        input.assertTextEquals("")
+        input.performTextInput("下一条")
+        input.assertTextEquals("下一条")
+        compose.runOnIdle { assertEquals(listOf("  中文 ", "不能接受过长的内容", "下一条"), edits) }
+    }
+
+    @Test fun passwordVisibilityKeepsTheSameBufferAndBlocksCopying() {
+        val value = mutableStateOf("")
+        val reveal = mutableStateOf(false)
+        compose.setContent {
+            BotTheme {
+                ShadowTextField(value.value, { value.value = it }, Modifier.testTag("secret"),
+                    password = true, revealPassword = reveal.value, singleLine = true)
+            }
+        }
+        val secret = compose.onNodeWithTag("secret")
+        secret.performClick().performTextInput("abc123")
+        // Secure fields mask glyphs at layout time. EditableText still exposes the input to tests.
+        fun displayed(): String {
+            val layouts = mutableListOf<TextLayoutResult>()
+            secret.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+            return layouts.single().layoutInput.text.text
+        }
+        assertEquals(6, displayed().length)
+        assertFalse(displayed().contains("abc123"))
+        secret.performTextInputSelection(TextRange(0, 6))
+        assertFalse(secret.fetchSemanticsNode().config.contains(SemanticsActions.CopyText))
+        compose.runOnIdle { reveal.value = true }
+        secret.assertIsFocused()
+        assertEquals("abc123", displayed())
+        compose.runOnIdle { reveal.value = false }
+        assertFalse(displayed().contains("abc123"))
+        compose.runOnIdle { assertEquals("abc123", value.value) }
+    }
 
     @Test fun nextSkipsADisabledFieldAcrossListItemsAndDoneClearsFocus() {
         compose.setContent {

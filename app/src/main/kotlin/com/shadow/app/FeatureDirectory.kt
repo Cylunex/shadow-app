@@ -27,7 +27,7 @@ import com.shadow.app.life.DataCaption
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun FeatureDirectorySheet(module: ShadowModule?, launcher: ModuleLauncher, close: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberExpandedSheetState(),
         containerColor = MaterialTheme.colorScheme.background) {
         FeatureDirectory(module, launcher, close)
     }

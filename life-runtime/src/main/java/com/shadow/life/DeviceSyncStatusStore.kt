@@ -2,8 +2,6 @@ package com.shadow.life
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -34,12 +32,7 @@ data class DeviceSyncStatus(
 class DeviceSyncStatusStore(context:Context){
   private val writer=CoroutineScope(SupervisorJob()+Dispatchers.IO)
   private val writeMutex=Mutex()
-  private val values=EncryptedSharedPreferences.create(
-    context,"shadow-life-device-sync",
-    MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-  )
+  private val values = EncryptedStorage.preferences(context, "shadow-life-device-sync")
   fun current(accountId:String):DeviceSyncStatus {
     val state=values.getString(key(accountId,"samsung_state"),"idle").orEmpty()
     val updatedAt=values.getLong(key(accountId,"samsung_updated_at"),0)

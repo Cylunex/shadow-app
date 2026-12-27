@@ -6,10 +6,9 @@ import android.graphics.Canvas
 import android.net.Uri
 import android.os.Looper
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.InvestmentEvidence
 import com.shadow.life.InvestmentScene
 import com.shadow.life.ProductSession
@@ -34,8 +33,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[34],application=ShadowApp::class,qualifiers="w360dp-h760dp-mdpi",instrumentedPackages=["androidx.security.crypto","com.shadow.life"],
-    shadows=[TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
+@Config(sdk=[34],application=ShadowApp::class,qualifiers="w360dp-h760dp-mdpi",
+    shadows=[TestLifeEncryptedPreferences::class,JournalTestKeys::class])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LifeHealthTravelDisplayTest {
     @get:Rule val ui = createEmptyComposeRule()
@@ -51,7 +50,7 @@ class LifeHealthTravelDisplayTest {
                     while (!server.isClosed) server.accept().use { client ->
                         val input = client.getInputStream().bufferedReader()
                         val uri = Uri.parse(input.readLine().substringAfter(' ').substringBefore(' '))
-                        while (!input.readLine().isNullOrEmpty()) Unit
+                        input.skipHttpHeaders()
                         val data = response(uri).toString().toByteArray()
                         client.getOutputStream().apply {
                             write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${data.size}\r\nConnection: close\r\n\r\n".toByteArray())

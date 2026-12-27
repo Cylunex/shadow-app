@@ -2,12 +2,11 @@ package com.shadow.app.life
 
 import android.os.Looper
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -37,8 +36,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[34],application=ShadowApp::class,instrumentedPackages=["androidx.security.crypto","com.shadow.life"],
-    shadows=[TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
+@Config(sdk=[34],application=ShadowApp::class,
+    shadows=[TestLifeEncryptedPreferences::class,JournalTestKeys::class])
 class LifeAssistantTest {
     @get:Rule val compose=createEmptyComposeRule()
     private val t="thread_existing"
@@ -94,7 +93,7 @@ class LifeAssistantTest {
                 server.accept().use { socket ->
                     socket.soTimeout = 5_000
                     val input = socket.getInputStream().bufferedReader()
-                    while (!input.readLine().isNullOrEmpty()) Unit
+                    input.skipHttpHeaders()
                     val headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 1000000\r\n\r\n"
                     val frame = "event: run.page\nid: 1\ndata: $item\n\n"
                     socket.getOutputStream().apply { write((headers + frame).toByteArray()); flush() }
@@ -123,7 +122,7 @@ class LifeAssistantTest {
                 server.accept().use { socket ->
                     socket.soTimeout = 5_000
                     val input = socket.getInputStream().bufferedReader()
-                    while (!input.readLine().isNullOrEmpty()) Unit
+                    input.skipHttpHeaders()
                     socket.getOutputStream().apply {
                         write("HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n{".toByteArray())
                         flush()
@@ -322,7 +321,7 @@ class LifeAssistantTest {
             val worker=thread(isDaemon=true){
                 try{while(!server.isClosed)server.accept().use{c->
                     val input=c.getInputStream().bufferedReader();val path=input.readLine().substringAfter(' ').substringBefore(' ')
-                    while(!input.readLine().isNullOrEmpty())Unit
+                    input.skipHttpHeaders()
                     val body = when (path) {
                         "/api/threads/$t/messages?limit=30" -> msg
                         "/api/threads/$t/messages?limit=30&cursor=older" -> older

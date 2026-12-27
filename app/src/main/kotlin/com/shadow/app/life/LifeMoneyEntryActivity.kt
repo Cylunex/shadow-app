@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.bestEffort
 import com.shadow.app.ShadowTopAppBar
 
 import com.shadow.app.ShadowTextField
@@ -296,12 +297,13 @@ class LifeMoneyEntryActivity : ComponentActivity() {
                                 val categories = recentCategories
                                 val counterparties = recentCounterparties
                                 withContext(Dispatchers.IO) {
-                                    if (category.isNotEmpty()) {
-                                        runCatching { vault.writePrivate(categoryKey, JSONArray(categories).toString()) }
+                                    fun saveRecent(key: String, items: List<String>) {
+                                        bestEffort("Save recent transaction suggestions") {
+                                            vault.writePrivate(key, JSONArray(items).toString())
+                                        }
                                     }
-                                    if (counterparty.isNotEmpty()) {
-                                        runCatching { vault.writePrivate(counterpartyKey, JSONArray(counterparties).toString()) }
-                                    }
+                                    if (category.isNotEmpty()) saveRecent(categoryKey, categories)
+                                    if (counterparty.isNotEmpty()) saveRecent(counterpartyKey, counterparties)
                                 }
                             } catch (cancel: CancellationException) { throw cancel }
                             catch (invalid: IllegalArgumentException) { error = invalid.message ?: "请核对交易信息。" }

@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.bestEffort
 import android.app.NotificationManager
 import android.content.Context
 import android.net.Uri
@@ -208,7 +209,7 @@ internal class AndroidLifeNoticeStore(private val app: ShadowApp) : LifeNoticeSt
                 previous.first
             }
         }
-        runCatching { SyncScheduler.schedule(app, owner.accountId) }
+        bestEffort("Schedule inbox sync") { SyncScheduler.schedule(app, owner.accountId) }
         app.checkLifeAccount(owner)
         commandId
     }

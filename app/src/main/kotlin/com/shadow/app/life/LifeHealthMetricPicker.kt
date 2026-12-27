@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.rememberExpandedSheetState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
@@ -69,7 +70,7 @@ internal fun matchingBodyMetrics(visible: Map<String, String>, query: String): M
     if (!expanded) return
     ModalBottomSheet(
         onDismissRequest = { expanded = false },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberExpandedSheetState(),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         var query by rememberSaveable { mutableStateOf("") }

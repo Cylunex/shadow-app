@@ -3,7 +3,8 @@ package com.shadow.app
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
-import android.media.ExifInterface
+import androidx.core.graphics.scale
+import androidx.exifinterface.media.ExifInterface
 import java.io.InputStream
 
 // Reopen the bounded source for each pass. Never copy a full-size original into a bitmap just for a thumbnail.
@@ -37,8 +38,7 @@ internal fun decodeAttachmentImage(edge: Int, open: () -> InputStream): Bitmap {
 }
 
 internal fun Bitmap.attachmentThumbnail(): Bitmap {
-    val scale = 144f / maxOf(width, height)
-    if (scale >= 1f) return this
-    return Bitmap.createScaledBitmap(this, (width * scale).toInt().coerceAtLeast(1),
-        (height * scale).toInt().coerceAtLeast(1), true)
+    val ratio = 144f / maxOf(width, height)
+    if (ratio >= 1f) return this
+    return scale((width * ratio).toInt().coerceAtLeast(1), (height * ratio).toInt().coerceAtLeast(1))
 }

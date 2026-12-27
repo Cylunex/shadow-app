@@ -3,8 +3,6 @@ package com.shadow.life
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.room.withTransaction
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import java.io.*
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -32,8 +30,8 @@ fun handoffTrusted(context:Context,peer:String):Boolean = runCatching {
     val pm=context.packageManager
     pm.getPackageInfo(peer,0)
     if(pm.checkSignatures(context.packageName,peer)==PackageManager.SIGNATURE_MATCH) return@runCatching true
-    val key=context.resources.getIdentifier("life_handoff_peer_sha256","string",context.packageName)
-    val allowed=if(key==0) emptyList() else context.getString(key).split(',').map(String::trim).filter{it.matches(Regex("[a-fA-F0-9]{64}"))}
+    val allowed = context.getString(com.shadow.life.core.data.R.string.life_handoff_peer_sha256)
+        .split(',').map(String::trim).filter { it.matches(Regex("[a-fA-F0-9]{64}")) }
     allowed.any { digest -> pm.hasSigningCertificate(peer,digest.chunked(2).map{it.toInt(16).toByte()}.toByteArray(),PackageManager.CERT_INPUT_SHA256) }
 }.getOrDefault(false)
 
@@ -45,9 +43,7 @@ fun matchesHandoffOwner(s:ProductSession,owner:JSONObject):Boolean {
 }
 private fun DataOutputStream.text(value:String) { val bytes=value.toByteArray();require(bytes.size<=maxText);writeInt(bytes.size);write(bytes) }
 private fun DataInputStream.text():String { val n=readInt();require(n in 0..maxText);return ByteArray(n).also(::readFully).toString(Charsets.UTF_8) }
-private fun digest(value:String)=MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString(""){"%02x".format(it)}
-private fun securePrefs(c:Context,name:String)=EncryptedSharedPreferences.create(c,name,MasterKey.Builder(c).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
+private fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).toHexString()
 private fun Mac.copy(input:InputStream,output:OutputStream){
     val buffer=ByteArray(64*1024)
     while(true){val n=input.read(buffer);if(n<0)break;update(buffer,0,n);output.write(buffer,0,n)}
@@ -69,15 +65,18 @@ class LocalHandoff(private val ctx:Context,private val db:ShadowDatabase,private
     }
     private fun legacyFields(s:ProductSession):Map<String,String>{
         val hash=digest(s.accountId);val out=linkedMapOf<String,String>()
-        val old=securePrefs(ctx,"shadow-life-ui-drafts");old.all.forEach{(k,v)->if(k.startsWith("$hash/") && v is String)out["draft/"+k.removePrefix("$hash/")]=v}
-        securePrefs(ctx,"shadow-life-training-drafts").getString(s.accountId,null)?.let{out["training/current"]=it}
+        val old = EncryptedStorage.preferences(ctx, "shadow-life-ui-drafts")
+        old.all.forEach { (key, value) ->
+            if (key.startsWith("$hash/") && value is String) out["draft/" + key.removePrefix("$hash/")] = value
+        }
+        EncryptedStorage.preferences(ctx, "shadow-life-training-drafts").getString(s.accountId, null)?.let { out["training/current"] = it }
         ctx.getSharedPreferences("life_today_cards",0).getString("cards:"+s.accountId,null)?.let{out["display/cards"]=it}
         ctx.getSharedPreferences("life_today_cards",0).getStringSet("compact:"+s.accountId,null)?.let{out["display/compact"]=it.sorted().joinToString(",")}
         ctx.getSharedPreferences("life_health_metric_visibility",0).getString("hidden:"+s.accountId,null)?.let{out["display/hidden"]=it}
         ctx.getSharedPreferences("health-display-$hash",0).getString("references",null)?.let{out["display/references"]=it}
         return out
     }
-    private fun fieldStore()=securePrefs(ctx,"shadow-life-handoff-fields")
+    private fun fieldStore() = EncryptedStorage.preferences(ctx, "shadow-life-handoff-fields")
     private fun prefix(s:ProductSession)=digest(handoffOwner(s).toString())+"/"
     fun importedFields(s:ProductSession):Map<String,String>{
         verify(s);val p=prefix(s)

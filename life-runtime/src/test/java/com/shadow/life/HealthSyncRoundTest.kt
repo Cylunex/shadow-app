@@ -80,9 +80,9 @@ private class FakeStore:HealthRoundStore {
 
   val initial=FakeStore();val initialTypes=mutableListOf<String>()
   repeat(4){index->
-    verify(runHealthSyncRound(if(index==0)"round_initial"else null,initial){type->
+    verify(runHealthSyncRound(if (index == 0) "round_initial" else null, initial) { type ->
       initialTypes+=type
-      HealthRoundRead.Page(context.copy(recordType=type,previousCursor=if(type=="body")"old_body"else null),
+      HealthRoundRead.Page(context.copy(recordType = type, previousCursor = if (type == "body") "old_body" else null),
         HealthPage(emptyList(),"first_$type",rescan=if(type=="body")null else rescan("hcscan_first_$type")))
     }==HealthRoundResult.QUEUED,"advancing empty body cannot starve first bootstrap of remaining types")
     val id=initial.saved!!.waitingCommandId!!
@@ -100,7 +100,8 @@ private class FakeStore:HealthRoundStore {
     return HealthRoundRead.Page(context.copy(previousCursor=committedCursor),HealthPage(if(bodyPages==1)listOf(record("provider_page"))else emptyList(),"body_$bodyPages",hasMore=bodyPages<3))
   }
   repeat(3){page->
-    verify(runHealthSyncRound(if(page==0)"round_paged"else null,paged,::pagedProvider)==HealthRoundResult.QUEUED,"hasMore page queued")
+    verify(runHealthSyncRound(if (page == 0) "round_paged" else null, paged, ::pagedProvider) == HealthRoundResult.QUEUED,
+      "hasMore page queued")
     val state=paged.saved!!;val id=state.waitingCommandId!!;val command=paged.commands.getValue(id)
     verify(JSONObject(command.body).getJSONObject("input").getString("previous_cursor")==committedCursor,"page starts at committed predecessor")
     verify(runHealthSyncRound(null,paged,::pagedProvider)==HealthRoundResult.WAITING_FOR_RECEIPT&&bodyPages==page+1,"hasMore waits for real receipt")

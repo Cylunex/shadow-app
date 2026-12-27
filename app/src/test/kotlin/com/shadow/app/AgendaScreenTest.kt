@@ -9,7 +9,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.*
 import org.junit.Assert.assertEquals
@@ -50,7 +50,7 @@ class AgendaScreenTest {
     }
 
     @Test fun dailyPageExpandsTheRightEntryAndWithdrawsOnLostGrant() {
-        val vm = BotViewModel(ui.activity.application)
+        val vm = testBotViewModel(ui.activity.application)
         val model = mutableStateOf(bot)
         ui.setContent { BotTheme { BotScreen(ScreenState(bot = model.value, destination = Destination.Agenda), vm) } }
         ui.onNodeWithText("19:10").assertIsDisplayed()
@@ -75,7 +75,7 @@ class AgendaScreenTest {
     }
 
     @Test fun readOnlyAgendaHasNoEmptyExpandControls() {
-        val vm = BotViewModel(ui.activity.application)
+        val vm = testBotViewModel(ui.activity.application)
         val readOnly = bot.copy(capabilities = setOf("agenda"))
         ui.setContent { BotTheme { AgendaScreen(ScreenState(bot = readOnly, directGateway = true), vm) } }
         ui.onNodeWithText("核对周末出行的改签邮件").assertIsDisplayed().assertHasNoClickAction()
@@ -85,7 +85,7 @@ class AgendaScreenTest {
     }
 
     @Test fun previewShowsOnlyTwoAndNeverLeaksAcrossPartners() {
-        val vm = BotViewModel(ui.activity.application)
+        val vm = testBotViewModel(ui.activity.application)
         val model = mutableStateOf(bot.copy(selected = null))
         ui.setContent {
             BotTheme {
@@ -105,7 +105,7 @@ class AgendaScreenTest {
     }
 
     @Test fun chatAllowsQuotingAnExistingMessageWithoutSendingIt() {
-        val vm = BotViewModel(ui.activity.application)
+        val vm = testBotViewModel(ui.activity.application)
         val msg = Message("q", "assistant", "周末可以去海边", System.currentTimeMillis())
         ui.setContent { BotTheme { BotScreen(ScreenState(bot = bot.copy(messages = listOf(msg)), destination = Destination.Chat), vm) } }
         ui.onNodeWithContentDescription("消息操作").performClick()

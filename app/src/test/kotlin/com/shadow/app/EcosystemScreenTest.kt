@@ -11,7 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import com.shadow.bot.*
 import com.shadow.app.life.JournalTestKeys
 import com.shadow.app.life.LocalLifeLaunch
@@ -62,7 +62,7 @@ class EcosystemScreenTest {
             override fun write(state: SavedState) = Unit
         })
         kotlinx.coroutines.runBlocking { repo.refresh() }
-        val vm = BotViewModel(compose.activity.application)
+        val vm = testBotViewModel(compose.activity.application)
         BotViewModel::class.java.getDeclaredField("repository").apply { isAccessible = true }.set(vm, repo)
         compose.runOnIdle { vm.navigate(Destination.OverviewSearch) }
         compose.setContent { BotTheme {
@@ -100,6 +100,7 @@ class EcosystemScreenTest {
         }
         assertEquals("b", repo.state.value.selected)
         assertEquals(Triple("b", "second", 50), calls.last())
+        assertFalse(calls.any { it.second == "first" })
         compose.runOnIdle {
             vm.navigate(Destination.OverviewSearch)
             vm.openOverviewWorks(roles.first(), "stale")
@@ -134,7 +135,7 @@ class EcosystemScreenTest {
     }
 
     @Test fun overviewSearchIsSeparateAndWorksWithoutConnectingTheAssistant() {
-        val vm = BotViewModel(compose.activity.application)
+        val vm = testBotViewModel(compose.activity.application)
         compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
         compose.onNodeWithContentDescription("搜索记录或事项").performClick()
         compose.onNodeWithContentDescription("搜索记录或事项").assertIsFocused().performTextInput("工资")
@@ -151,8 +152,8 @@ class EcosystemScreenTest {
     }
 
     @Test
-    @Config(application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    @Config(application = ShadowApp::class,
+        shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
     fun openingFullLifeResultsClearsFocusWithoutLosingTheSearchTerm() = withLifeTestServer(
         respond = { path ->
             if (path.startsWith("/api/search?")) 200 to
@@ -163,7 +164,7 @@ class EcosystemScreenTest {
         val app = compose.activity.application as ShadowApp
         val owner = testLifeSession(app, "overview-search").copy(apiBase = base)
         app.sessions.save(owner)
-        val vm = BotViewModel(app)
+        val vm = testBotViewModel(app)
         val launched = mutableListOf<Intent>()
         compose.setContent {
             CompositionLocalProvider(LocalLifeLaunch provides { intent, _ -> launched += intent }) {
@@ -218,7 +219,7 @@ class EcosystemScreenTest {
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
     fun overviewKeepsLifeAvailableAndWithdrawsInvestmentOnDisconnect() {
-        val vm = BotViewModel(compose.activity.application)
+        val vm = testBotViewModel(compose.activity.application)
         val entry = EcosystemProject("foliant", "Foliant", "投资", "", "投资", "近期成交")
         val initial = ScreenState(baseUrl = "https://example.com/", bot = BotState(connected = true))
         val state = mutableStateOf(initial)
@@ -322,7 +323,7 @@ class EcosystemScreenTest {
     }
 
     @Test fun pickerShowsAvailableProjectsAndOmitsLocalLaunchersAndLinks() {
-        val vm = BotViewModel(compose.activity.application)
+        val vm = testBotViewModel(compose.activity.application)
         val project = EcosystemProject("life", "Life", "生活记录", "", "", "近期餐食", weightTrend = true)
         val directory = ProjectDirectory("host", 0, listOf(project), nativeResources = true)
         compose.setContent { BotTheme { EcosystemScreen(ScreenState(destination = Destination.ResourcePicker,
@@ -387,7 +388,7 @@ class EcosystemScreenTest {
     }
 
     @Test fun overviewOffersOnlyCurrentSourcesEvenWhenTheServerListsOlderProjects() {
-        val vm = BotViewModel(compose.activity.application)
+        val vm = testBotViewModel(compose.activity.application)
         val garden = EcosystemProject("garden", "Garden", "私人创作", "", "", null)
         val directory = ProjectDirectory("host", 1, listOf(garden), projectActivity = true)
         compose.setContent { BotTheme { EcosystemScreen(ScreenState(bot = BotState(connected = true, projectDirectory = directory)), vm) } }
@@ -400,7 +401,7 @@ class EcosystemScreenTest {
     }
 
     @Test fun lifeDirectoryKeepsBothTheWorkspaceAndActivityOnlyGatewayAccessible() {
-        val vm = BotViewModel(compose.activity.application)
+        val vm = testBotViewModel(compose.activity.application)
         val life = EcosystemProject("life", "Life", "生活记录", "", "", null)
         val directory = ProjectDirectory("host", 1, listOf(life), projectActivity = true)
         compose.setContent { BotTheme {
@@ -441,7 +442,7 @@ class EcosystemScreenTest {
         compose.onNodeWithText("已核对原始材料").assertDoesNotExist()
     }
     @Test fun profileOpensTheAuthorizedInvestmentProjectWithItsOwnReturnRoute() {
-        val vm = BotViewModel(compose.activity.application)
+        val vm = testBotViewModel(compose.activity.application)
         val project = EcosystemProject("foliant", "Foliant", "投资", "", "投资", "近期成交")
         val bot = BotState(connected = true, projectDirectory = ProjectDirectory("host", 0, listOf(project)))
         compose.setContent { BotTheme { AccountSources(ScreenState(destination = Destination.Profile, bot = bot), vm) } }
@@ -459,16 +460,16 @@ class EcosystemScreenTest {
             calls.incrementAndGet()
             ResourceListPage("foliant","近期成交",listOf(ProjectRecord("同一笔测试成交","买入")),null)
         } as ProductApi
-        val store = java.lang.reflect.Proxy.newProxyInstance(StateStore::class.java.classLoader,arrayOf(StateStore::class.java)) { _, method, _ ->
-            check(method.name == "read")
-            SavedState()
-        } as StateStore
+        val store = object : StateStore {
+            override fun read() = SavedState()
+            override fun write(state: SavedState) = error("读取成交摘要不应写入会话。")
+        }
         val repo = BotRepository(api,store)
         val connected = BotState(connected=true,projectDirectory=dir)
         @Suppress("UNCHECKED_CAST")
         val bot = BotRepository::class.java.getDeclaredField("mutable").apply { isAccessible = true }.get(repo) as kotlinx.coroutines.flow.MutableStateFlow<BotState>
         bot.value = connected
-        val vm = BotViewModel(compose.activity.application)
+        val vm = testBotViewModel(compose.activity.application)
         BotViewModel::class.java.getDeclaredField("repository").apply { isAccessible=true }.set(vm,repo)
         val state = mutableStateOf(ScreenState(bot=connected))
         val visible = mutableStateOf(true)

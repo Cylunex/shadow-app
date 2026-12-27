@@ -94,6 +94,26 @@ class LifeWorkspaceActivity : ComponentActivity() {
             val launchChild = rememberLifeChildLauncher(this@LifeWorkspaceActivity)
             val target = intent.getStringExtra(GATEWAY_SESSION)
             var selectingCard by remember(homeOwner, target) { mutableStateOf(false) }
+            fun discuss(gateway: String, ref: com.shadow.bot.ResourceRef) {
+                if (selectingCard) return
+                selectingCard = true
+                notice = "正在核对生活记录来源…"
+                jobs.launch {
+                    try {
+                        val owner = withContext(Dispatchers.IO) { life.sessions.active() }
+                        check(owner != null && homeOwner == Triple(owner.accountId, owner.subjectId, owner.generation)) {
+                            "生活账号已切换，请从当前账号重新打开记录。"
+                        }
+                        returnVerifiedLifeCard(this@LifeWorkspaceActivity, owner, gateway, ref)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (e: Exception) {
+                        notice = (e as? IllegalStateException)?.message ?: "暂时无法连接助手，请重试。"
+                    } finally {
+                        selectingCard = false
+                    }
+                }
+            }
             val history = rememberSaveableStateHolder()
             var timelineDate by rememberSaveable { mutableStateOf<String?>(null) }
             var directoryDate by rememberSaveable { mutableStateOf<String?>(null) }
@@ -149,7 +169,6 @@ class LifeWorkspaceActivity : ComponentActivity() {
                                                 val collection=when(section){
                                                     HomeSection.Items->LifeCollection.Items;HomeSection.Plans->LifeCollection.Plans
                                                     HomeSection.Library->LifeCollection.Library
-                                                    else->LifeCollection.Health
                                                 }
                                                 LifeCollectionsActivity.intent(host,owner.accountId,owner.subjectId,collection,date=state.date)
                                             }
@@ -245,27 +264,9 @@ class LifeWorkspaceActivity : ComponentActivity() {
                             initialSubjectId = intent.getStringExtra(SUBJECT),
                             onTimeline = { day -> timelineDate = day.toString() },
                             datedWeightTrend = intent.getStringArrayListExtra(CARD_FEATURES)?.contains(com.shadow.bot.DATED_WEIGHT_TREND)==true,
-                            onDiscuss = target?.takeIf { callingActivity?.packageName == packageName }?.let { gateway -> { ref, _ ->
-                                if (!selectingCard) {
-                                    selectingCard = true
-                                    notice = "正在核对生活记录来源…"
-                                    jobs.launch {
-                                        try {
-                                            val owner = withContext(Dispatchers.IO) { life.sessions.active() }
-                                            check(owner != null && homeOwner == Triple(owner.accountId, owner.subjectId, owner.generation)) {
-                                                "生活账号已切换，请从当前账号重新打开记录。"
-                                            }
-                                            returnVerifiedLifeCard(this@LifeWorkspaceActivity, owner, gateway, ref)
-                                        } catch (cancel: CancellationException) {
-                                            throw cancel
-                                        } catch (e: Exception) {
-                                            notice = (e as? IllegalStateException)?.message ?: "暂时无法连接助手，请重试。"
-                                        } finally {
-                                            selectingCard = false
-                                        }
-                                    }
-                                }
-                            } },
+                            onDiscuss = target?.takeIf { callingActivity?.packageName == packageName }?.let { gateway ->
+                                { ref, _ -> discuss(gateway, ref) }
+                            },
                         )
                     }
                 }

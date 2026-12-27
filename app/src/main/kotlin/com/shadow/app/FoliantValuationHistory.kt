@@ -1,5 +1,6 @@
 package com.shadow.app
 
+import androidx.core.content.edit
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeJoin
 
@@ -187,8 +188,13 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                                     Text(series); Icon(Icons.Outlined.ArrowDropDown, "选择趋势指标")
                                 }
                                 DropdownMenu(choosing, { choosing = false }) {
-                                    choices.forEach { choice -> DropdownMenuItem(text = { Text(choice) },
-                                        onClick = { series = choice; prefs?.edit()?.putString("series", choice)?.apply(); choosing = false }) }
+                                    choices.forEach { choice ->
+                                        DropdownMenuItem(text = { Text(choice) }, onClick = {
+                                            series = choice
+                                            prefs?.edit { putString("series", choice) }
+                                            choosing = false
+                                        })
+                                    }
                                 }
                             }
                         }
@@ -204,7 +210,7 @@ private fun snapshotHistory(data: JSONObject): List<FoliantSnapshot> {
                             }
                             customEnd = date.takeUnless { it == latest && code != null }
                             period = if (customEnd == null) requireNotNull(code) else n
-                            if (customEnd == null) prefs?.edit()?.putInt("days", period)?.apply()
+                            if (customEnd == null) prefs?.edit { putInt("days", period) }
                             selected = null
                         }
                         if (through == null && data.optBoolean("truncated", base.size >= 365) && from <= base.first().day)

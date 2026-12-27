@@ -4,7 +4,7 @@ import com.shadow.app.ShadowFilterChip
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
@@ -175,7 +175,13 @@ private class TravelMapMemory {
                 Text("开启高德底图会启动高德地图 SDK，加载当前视野的地图。")
                 FlowRow {
                     TravelButton("高德隐私政策") {
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://lbs.amap.com/pages/privacy/"))) }
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, "https://lbs.amap.com/pages/privacy/".toUri()))
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            issue = "未找到可打开隐私政策的浏览器。"
+                        } catch (_: SecurityException) {
+                            issue = "系统不允许打开浏览器。"
+                        }
                     }
                     TravelButton("同意并打开") {
                         mapPreferences.edit { putBoolean("amap_consent_v1", true) }
@@ -313,7 +319,7 @@ private fun fittingPoints(layer:TravelLayer)=layer.pins.map{it.point}+layer.trac
     if(view==null){LaunchedEffect(Unit){failed()};return null}
     var map by remember { mutableStateOf<GoogleMap?>(null) }
     var fitted by remember(map) { mutableStateOf<TravelViewport?>(null) }
-    val saveCamera by rememberUpdatedState {
+    val saveCamera by rememberUpdatedState<() -> Unit> {
         fitted?.let { scope ->
             runCatching { map?.cameraPosition }.getOrNull()?.let { memory.googleCamera = SavedTravelCamera(scope, it) }
         }

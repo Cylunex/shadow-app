@@ -286,7 +286,7 @@ class SamsungSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker
       val content=if(recordVersion==version) samsungSyncDigest("$instance|$type|$id") to payload.toString() else null
       enqueue(command,content)
     }
-    fun pointVersion(point:HealthDataPoint)=(point.updateTime?:point.endTime?:point.startTime)?.toEpochMilli()?:version
+    fun pointVersion(point:HealthDataPoint)=(point.updateTime ?: point.endTime ?: point.startTime).toEpochMilli()
     fun permitted(type:DataType)=Permission.of(type,AccessType.READ) in samsungPermissions
     suspend fun attempt(key:String,block:suspend()->Unit){
       if(key in progress().completedTypes)return
@@ -301,7 +301,7 @@ class SamsungSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker
     }
     suspend fun archive(type:DataType,point:HealthDataPoint){
       val payload=samsungHealthPointPayload(type,point)
-      val identity=point.uid?:samsungSyncDigest(payload.toString()).take(32)
+      val identity = point.uid
       val clientId="samsung-archive-${typeKey(type)}-$identity"
       val encoded=payload.toString()
       val recordVersion=pointVersion(point)
@@ -319,7 +319,7 @@ class SamsungSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker
     }
     suspend fun archiveAggregates(type:DataType,operation:String,points:List<AggregatedData<*>>){points.forEach{point->
       val day=point.getStartLocalDateTime().toLocalDate()
-      add("archive","samsung-aggregate-${typeKey(type)}-$operation-$day",samsungAggregatePayload(type,operation,point.startTime?.toString(),point.endTime?.toString(),point.value))
+      add("archive","samsung-aggregate-${typeKey(type)}-$operation-$day",samsungAggregatePayload(type,operation,point.startTime.toString(),point.endTime.toString(),point.value))
     }}
 
     // Steps and active time share one daily projection; only advance their checkpoint together.
@@ -357,7 +357,8 @@ class SamsungSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker
 
     attempt(DataTypes.SLEEP){forEachDual(store,DataTypes.SLEEP,DataTypes.SLEEP.name,timeFilter,progress,saveProgress){point->
       archive(DataTypes.SLEEP,point)
-      val uid=point.uid?:return@forEachDual;val endTime=point.endTime?:return@forEachDual;var light=0L;var deep=0L;var rem=0L;var awake=0L
+      val uid = point.uid
+      val endTime=point.endTime?:return@forEachDual;var light=0L;var deep=0L;var rem=0L;var awake=0L
       point.getValue(DataType.SleepType.SESSIONS)?.forEach{sessionPoint->sessionPoint.stages?.forEach{stage->val minutes=Duration.between(stage.startTime,stage.endTime).toMinutes();when(stage.stage){DataType.SleepType.StageType.LIGHT->light+=minutes;DataType.SleepType.StageType.DEEP->deep+=minutes;DataType.SleepType.StageType.REM->rem+=minutes;DataType.SleepType.StageType.AWAKE->awake+=minutes;else->Unit}}}
       val total=point.getValue(DataType.SleepType.DURATION)?.toMinutes()?:Duration.between(point.startTime,endTime).toMinutes();val wake=endTime.atZone(zone).toLocalDate()
       add("sleep","samsung-sleep-$uid",JSONObject().put("wake_date",wake.toString()).put("time_zone",zone.id).put("started_at",point.startTime.toString()).put("ended_at",endTime.toString()).put("total_minutes",total).put("light_minutes",light).put("deep_minutes",deep).put("rem_minutes",rem).put("awake_minutes",awake),pointVersion(point))
@@ -365,7 +366,9 @@ class SamsungSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker
 
     attempt(DataTypes.EXERCISE){forEachDual(store,DataTypes.EXERCISE,DataTypes.EXERCISE.name,timeFilter,progress,saveProgress){point->
       archive(DataTypes.EXERCISE,point)
-      val uid=point.uid?:return@forEachDual;val started=point.startTime?:return@forEachDual;val sessionPoint=point.getValue(DataType.ExerciseType.SESSIONS)?.firstOrNull();val predefined=point.getValue(DataType.ExerciseType.EXERCISE_TYPE);val customTitle=point.getValue(DataType.ExerciseType.CUSTOM_TITLE)?.trim()?.takeIf{it.isNotBlank()};val mapping=samsungExerciseMapping(predefined?.name,customTitle)
+      val uid = point.uid
+      val started = point.startTime
+      val sessionPoint=point.getValue(DataType.ExerciseType.SESSIONS)?.firstOrNull();val predefined=point.getValue(DataType.ExerciseType.EXERCISE_TYPE);val customTitle=point.getValue(DataType.ExerciseType.CUSTOM_TITLE)?.trim()?.takeIf{it.isNotBlank()};val mapping=samsungExerciseMapping(predefined?.name,customTitle)
       val detail=JSONObject().put("source","samsung_health").putOpt("provider_type",predefined?.name).putOpt("custom_title",customTitle).put("excluded_from_activity",mapping.releaseEvent);sessionPoint?.autoDetected?.let{detail.put("auto_detected",it)}
       val payload=JSONObject().put("occurred_on",started.atZone(zone).toLocalDate().toString()).put("time_zone",zone.id).put("session_type",mapping.sessionType).put("started_at",started.toString()).put("detail",detail)
       sessionPoint?.let{runCatching{it.duration.toMinutes()}.getOrNull()?.let{value->payload.put("duration_minutes",value)};it.distance?.let{value->payload.put("distance_km",decimal(value.toDouble()/1000))};if(it.calories>0)payload.put("calories_kcal",decimal(it.calories.toDouble()));it.meanHeartRate?.let{value->payload.put("heart_rate_avg",value.toInt())}}
@@ -376,16 +379,16 @@ class SamsungSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker
       archive(DataTypes.BODY_COMPOSITION,point)
       val observations=JSONArray();point.getValue(DataType.BodyCompositionType.WEIGHT)?.let{observations.put(observation("weight",decimal(it.toDouble()),"kg","samsung:weight"))};point.getValue(DataType.BodyCompositionType.HEIGHT)?.let{observations.put(observation("height",decimal(it.toDouble()),"cm","samsung:height"))};point.getValue(DataType.BodyCompositionType.BODY_MASS_INDEX)?.let{observations.put(observation("bmi",decimal(it.toDouble()),"kg/m²","samsung:bmi"))};point.getValue(DataType.BodyCompositionType.BODY_FAT)?.let{observations.put(observation("body_fat",decimal(it.toDouble()),"%","samsung:body_fat"))};point.getValue(DataType.BodyCompositionType.BODY_FAT_MASS)?.let{observations.put(observation("fat_mass",decimal(it.toDouble()),"kg","samsung:fat_mass"))};(point.getValue(DataType.BodyCompositionType.FAT_FREE_MASS)?:point.getValue(DataType.BodyCompositionType.FAT_FREE))?.let{observations.put(observation("lean_mass",decimal(it.toDouble()),"kg","samsung:lean_mass"))};(point.getValue(DataType.BodyCompositionType.SKELETAL_MUSCLE_MASS)?:point.getValue(DataType.BodyCompositionType.SKELETAL_MUSCLE))?.let{observations.put(observation("skeletal_muscle",decimal(it.toDouble()),"kg","samsung:skeletal_muscle"))};point.getValue(DataType.BodyCompositionType.MUSCLE_MASS)?.let{observations.put(observation("muscle_mass",decimal(it.toDouble()),"kg","samsung:muscle_mass"))};point.getValue(DataType.BodyCompositionType.TOTAL_BODY_WATER)?.let{observations.put(observation("body_water",decimal(it.toDouble()),"kg","samsung:body_water"))};point.getValue(DataType.BodyCompositionType.BASAL_METABOLIC_RATE)?.let{observations.put(observation("bmr",decimal(it.toDouble()),"kcal/day","samsung:bmr"))}
       if (observations.length() > 0) {
-        val instant = point.startTime ?: return@forEachDual
+        val instant = point.startTime
         // Adding weight can change the projection without changing the original Samsung record version.
-        add("body", "samsung-body-${point.uid ?: instant.toEpochMilli()}",
+        add("body", "samsung-body-${point.uid}",
           bodyPayload(instant.atZone(zone).toLocalDate(), instant, zone, observations))
       }
     }}
 
     suspend fun vital(type:DataType.Readable<HealthDataPoint,ReadDataRequest.DualTimeBuilder<HealthDataPoint>>,prefix:String,values:(HealthDataPoint)->JSONArray){
       val dataType=type as DataType
-      attempt(dataType){forEachDual(store,type,dataType.name,timeFilter,progress,saveProgress){point->archive(dataType,point);val observations=values(point);if(observations.length()>0){val instant=point.startTime?:return@forEachDual;add("body","samsung-$prefix-${point.uid?:instant.toEpochMilli()}",bodyPayload(instant.atZone(zone).toLocalDate(),instant,zone,observations),pointVersion(point))}}}
+      attempt(dataType){forEachDual(store,type,dataType.name,timeFilter,progress,saveProgress){point->archive(dataType,point);val observations=values(point);if(observations.length()>0){val instant=point.startTime;add("body","samsung-$prefix-${point.uid}",bodyPayload(instant.atZone(zone).toLocalDate(),instant,zone,observations),pointVersion(point))}}}
     }
     vital(DataTypes.BLOOD_OXYGEN,"oxygen"){point->JSONArray().also{items->point.getValue(DataType.BloodOxygenType.OXYGEN_SATURATION)?.let{items.put(observation("spo2",decimal(it.toDouble()),"%","samsung:oxygen_saturation"))};point.getValue(DataType.BloodOxygenType.MIN_OXYGEN_SATURATION)?.let{items.put(observation("spo2",decimal(it.toDouble()),"%","samsung:min_oxygen_saturation"))};point.getValue(DataType.BloodOxygenType.MAX_OXYGEN_SATURATION)?.let{items.put(observation("spo2",decimal(it.toDouble()),"%","samsung:max_oxygen_saturation"))}}}
     vital(DataTypes.SKIN_TEMPERATURE,"skin-temperature"){point->JSONArray().also{items->point.getValue(DataType.SkinTemperatureType.SKIN_TEMPERATURE)?.let{items.put(observation("temperature",decimal(it.toDouble()),"°C","samsung:skin_temperature"))};point.getValue(DataType.SkinTemperatureType.MIN_SKIN_TEMPERATURE)?.let{items.put(observation("temperature",decimal(it.toDouble()),"°C","samsung:min_skin_temperature"))};point.getValue(DataType.SkinTemperatureType.MAX_SKIN_TEMPERATURE)?.let{items.put(observation("temperature",decimal(it.toDouble()),"°C","samsung:max_skin_temperature"))}}}

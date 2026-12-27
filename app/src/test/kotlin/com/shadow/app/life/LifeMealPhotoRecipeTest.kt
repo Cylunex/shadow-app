@@ -2,7 +2,6 @@ package com.shadow.app.life
 
 import androidx.work.WorkManager
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -22,8 +21,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[34],application=ShadowApp::class,instrumentedPackages=["androidx.security.crypto","com.shadow.life"],
-    shadows=[TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
+@Config(sdk=[34],application=ShadowApp::class,
+    shadows=[TestLifeEncryptedPreferences::class,JournalTestKeys::class])
 class LifeMealPhotoRecipeTest {
     @Test fun jsonLdPortionsAndCompleteRevisionsKeepUnchangedIngredientFacts(){
         val recipe=recipeFromJsonLd("""{"@graph":[{"@type":["Recipe"],"name":"拌豆腐","recipeYield":"4 份","recipeIngredient":["200 g 豆腐","少许盐"],"recipeInstructions":[{"@type":"HowToSection","name":"备料","itemListElement":[{"@type":"HowToStep","text":"切块"}]},{"text":"拌匀"}],"url":"https://example.com/food"}]}""","")

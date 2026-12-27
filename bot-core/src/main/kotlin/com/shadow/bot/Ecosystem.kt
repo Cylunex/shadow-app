@@ -196,7 +196,9 @@ fun parseResourceRef(row: JSONObject?, scope: Any? = null): ResourceRef? {
     val id = row.opt("id") as? String ?: return null
     if (scope != null && scope !is String) return null
     val parentId = if (row.has("parentId")) row.opt("parentId") as? String ?: return null else null
-    return try { ResourceRef(kind, id, scope as? String, parentId).takeUnless { (it.isLifeRecordCard || it.weightThrough != null) && scope == null } } catch (_: IllegalArgumentException) { null }
+    return try {
+        ResourceRef(kind, id, scope, parentId).takeUnless { (it.isLifeRecordCard || it.weightThrough != null) && scope == null }
+    } catch (_: IllegalArgumentException) { null }
 }
 
 data class ResourceField(val label: String, val value: String)

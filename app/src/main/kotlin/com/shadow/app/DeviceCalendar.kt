@@ -98,13 +98,15 @@ private fun copyAgenda(context: Context, page: AgendaPage, copies: List<Calendar
             }
         }
         if (ops.isNotEmpty()) {
-            val before = journal.edit()
-            indices.keys.forEach { before.putLong(it, -1L) }
-            check(before.commit())
+            check(journal.commitChanges {
+                indices.keys.forEach { putLong(it, -1L) }
+            })
             val results = context.contentResolver.applyBatch(CalendarContract.AUTHORITY, ops)
-            val after = journal.edit()
-            indices.forEach { (key, i) -> results.getOrNull(i)?.uri?.lastPathSegment?.toLongOrNull()?.let { after.putLong(key, it) } }
-            check(after.commit())
+            check(journal.commitChanges {
+                indices.forEach { (key, i) ->
+                    results.getOrNull(i)?.uri?.lastPathSegment?.toLongOrNull()?.let { putLong(key, it) }
+                }
+            })
         }
         copies.mapIndexed { i, copy ->
             val id = journal.getLong(keys[i], -1L)

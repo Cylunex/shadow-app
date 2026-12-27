@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.previewPan
 import com.shadow.app.ShadowCard
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
@@ -13,6 +14,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.core.graphics.createBitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.Bundle
@@ -171,7 +173,7 @@ private fun renderEvidence(file:OriginalFile,page:Int):Bitmap {
         require(page in 1..pdf.pageCount){"来源页码已失效。"}
         pdf.openPage(page-1).use{p->
             val scale=1600f/maxOf(p.width,p.height).coerceAtLeast(1)
-            return Bitmap.createBitmap((p.width*scale).roundToInt().coerceAtLeast(1),(p.height*scale).roundToInt().coerceAtLeast(1),Bitmap.Config.ARGB_8888)
+            return createBitmap((p.width * scale).roundToInt().coerceAtLeast(1), (p.height * scale).roundToInt().coerceAtLeast(1))
                 .also{it.eraseColor(Color.WHITE);p.render(it,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)}
         }
     }
@@ -193,11 +195,10 @@ private fun renderEvidence(file:OriginalFile,page:Int):Bitmap {
     var zoom by remember(image) { mutableFloatStateOf(1f) }
     var pan by remember(image) { mutableStateOf(Offset.Zero) }
     var viewport by remember(image) { mutableStateOf(IntSize.Zero) }
-    val gestures = rememberTransformableState { factor, move, _ ->
-        zoom = (zoom * factor).coerceIn(1f, 6f)
-        val x = viewport.width * (zoom - 1f) / 2f
-        val y = viewport.height * (zoom - 1f) / 2f
-        pan = Offset((pan.x + move.x).coerceIn(-x, x), (pan.y + move.y).coerceIn(-y, y))
+    val gestures = rememberTransformableState { centroid, factor, movement, _ ->
+        val next = (zoom * factor).coerceIn(1f, 6f)
+        pan = pan.previewPan(centroid, movement, viewport.width.toFloat(), viewport.height.toFloat(), zoom, next)
+        zoom = next
     }
     Box(Modifier.fillMaxWidth().aspectRatio(image.width.toFloat() / image.height).clipToBounds()
         .onSizeChanged { viewport = it }.transformable(gestures, canPan = { zoom > 1f })) {

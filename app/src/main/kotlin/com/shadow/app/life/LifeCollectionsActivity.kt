@@ -416,7 +416,7 @@ internal fun CollectionList(section: LifeCollection, refreshVersion: Any? = null
                         TextButton(onClick = { revision++ }) { Text("重新联网读取") }
                     }
                 }
-                if (showActions) item(key = "actions") { availableActions?.invoke() }
+                if (showActions) item(key = "actions") { availableActions() }
                 if (showAttention) item(key = "attention") {
                     Column {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

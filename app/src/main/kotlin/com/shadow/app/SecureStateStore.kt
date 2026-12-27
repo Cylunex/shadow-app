@@ -11,6 +11,7 @@ import com.shadow.bot.StateCodec
 import com.shadow.bot.StateStore
 import com.shadow.bot.Session
 import com.shadow.bot.sameConnection
+import com.shadow.life.EncryptedStorage
 import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -32,26 +33,37 @@ class SecureStateStore(context: Context) : StateStore {
     private val file = AtomicFile(File(root, "bot-session.enc"))
     private val drafts = AttachmentDraftFiles(root)
     private val alias = "shadow-bot-session-v1"
-    private fun key(keyAlias: String = alias): SecretKey = synchronized(keyLock) {
+
+    private fun AtomicFile.hasData() = baseFile.exists() || File(baseFile.path + ".bak").exists()
+
+    private fun key(keyAlias: String = alias, target: AtomicFile? = null): SecretKey = synchronized(keyLock) {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(keyAlias, null) as? SecretKey)?.let { return it }
+        check(target != null && !target.hasData() && !store.containsAlias(keyAlias)) {
+            "无法访问本机原密钥，已保留加密文件。"
+        }
         KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
             init(KeyGenParameterSpec.Builder(keyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
         }.generateKey()
     }
+    override val stateRevision: Long get() = synchronized(sessionLock) { revision }
+
     override fun read(): SavedState = synchronized(sessionLock) {
-        if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return SavedState()
+        if (!file.hasData()) return SavedState()
         val bytes = file.readFully()
         require(bytes.size > 28) { "本地会话文件损坏，请保留原文件后恢复。" }
         return StateCodec.decode(String(decryptStoredBytes(bytes, key()), Charsets.UTF_8))
     }
     override fun write(state: SavedState) = synchronized(sessionLock) {
+        // Even an interrupted write must force all repositories to check the file again.
+        revision++
         writeEncrypted(file, StateCodec.encode(state).toByteArray(Charsets.UTF_8))
     }
     override fun update(change: (SavedState) -> SavedState): SavedState = synchronized(sessionLock) { val current = read(); change(current).also { if (it != current) write(it) } }
     companion object {
         private val sessionLock = Any()
+        private var revision = 0L
         private val keyLock = Any()
     }
 
@@ -65,7 +77,7 @@ class SecureStateStore(context: Context) : StateStore {
 
     private fun writeEncrypted(target: AtomicFile, plaintext: ByteArray, keyAlias: String = alias) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key(keyAlias))
+        cipher.init(Cipher.ENCRYPT_MODE, key(keyAlias, target))
         val iv = cipher.iv
         val bytes = cipher.doFinal(plaintext)
         val stream = target.startWrite()
@@ -81,7 +93,7 @@ class SecureStateStore(context: Context) : StateStore {
     fun readPrivate(name: String): String? = synchronized(sessionLock) {
         val keyAlias = privateKeyAlias(name)
         val target = AtomicFile(File(root, "$name.enc"))
-        if (!target.baseFile.exists() && !File(target.baseFile.path + ".bak").exists()) return null
+        if (!target.hasData()) return null
         val bytes = target.readFully()
         require(bytes.size >= 28) { "本地文件损坏。" }
         return String(decryptStoredBytes(bytes, key(keyAlias)), Charsets.UTF_8)
@@ -143,19 +155,13 @@ class SecureStateStore(context: Context) : StateStore {
     override fun clearCacheFor(owner: Session): Boolean =
         synchronized(sessionLock) { super<StateStore>.clearCacheFor(owner) }
     override fun clearCache() = synchronized(sessionLock) { AtomicFile(File(root, "chat-cache.enc")).delete() }
-    @Suppress("DEPRECATION")
-    private fun encryptedStream(file: File): androidx.security.crypto.EncryptedFile {
-        val master = androidx.security.crypto.MasterKey.Builder(app)
-            .setKeyScheme(androidx.security.crypto.MasterKey.KeyScheme.AES256_GCM).build()
-        return androidx.security.crypto.EncryptedFile.Builder(app, file, master,
-            androidx.security.crypto.EncryptedFile.FileEncryptionScheme.AES256_GCM_HKDF_4KB).build()
-    }
+
     suspend fun saveDraftStream(id: String, input: java.io.InputStream) =
-        drafts.save(id, input) { encryptedStream(it).openFileOutput() }
+        drafts.save(id, input) { EncryptedStorage.writeDraft(app, it, drafts::canInitializeStreamKey) }
 
     fun draftSource(id: String) = com.shadow.bot.AttachmentSource {
         val file = drafts.stream(id)
-        if (file.exists()) encryptedStream(file).openFileInput() else readDraftFile(id).inputStream()
+        if (file.exists()) EncryptedStorage.readDraft(app, file) else readDraftFile(id).inputStream()
     }
 
     @Synchronized private fun readDraftFile(id: String): ByteArray {

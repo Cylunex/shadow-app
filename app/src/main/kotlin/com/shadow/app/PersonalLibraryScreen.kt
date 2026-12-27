@@ -1,8 +1,10 @@
 package com.shadow.app
 
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.maxLengthReject
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -286,20 +288,22 @@ import kotlinx.coroutines.withContext
     val titleStyle = MaterialTheme.typography.headlineMedium.copy(color = colors.onBackground, fontWeight = FontWeight.SemiBold)
     val bodyStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onBackground)
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        BasicTextField(note.title, { if (it.length <= PersonalLibraryFile.maxTitle) onChange(draft.copy(note = note.copy(title = it))) },
-            enabled = !busy, singleLine = true, textStyle = titleStyle, cursorBrush = SolidColor(colors.primary),
+        BasicTextField(state = rememberBoundTextField(note.title) { onChange(draft.copy(note = note.copy(title = it))) },
+            inputTransformation = InputTransformation.maxLengthReject(PersonalLibraryFile.maxTitle),
+            enabled = !busy, lineLimits = TextFieldLineLimits.SingleLine, textStyle = titleStyle, cursorBrush = SolidColor(colors.primary),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            keyboardActions = KeyboardActions(onNext = { bodyFocus.requestFocus() }),
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "标题" }, decorationBox = { input ->
+            onKeyboardAction = { bodyFocus.requestFocus() },
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "标题" }, decorator = { input ->
                 Box {
                     if (note.title.isEmpty()) Text("标题（选填）", style = titleStyle, color = colors.onSurfaceVariant)
                     input()
                 }
             })
         HorizontalDivider(thickness = .5.dp, color = colors.outlineVariant)
-        BasicTextField(note.body, { if (it.length <= PersonalLibraryFile.maxBody) onChange(draft.copy(note = note.copy(body = it))) },
+        BasicTextField(state = rememberBoundTextField(note.body) { onChange(draft.copy(note = note.copy(body = it))) },
+            inputTransformation = InputTransformation.maxLengthReject(PersonalLibraryFile.maxBody),
             enabled = !busy, textStyle = bodyStyle, cursorBrush = SolidColor(colors.primary),
-            modifier = Modifier.fillMaxWidth().weight(1f).focusRequester(bodyFocus).semantics { contentDescription = "正文" }, decorationBox = { input ->
+            modifier = Modifier.fillMaxWidth().weight(1f).focusRequester(bodyFocus).semantics { contentDescription = "正文" }, decorator = { input ->
                 Box {
                     if (note.body.isEmpty()) Text("正文", style = bodyStyle, color = colors.onSurfaceVariant)
                     input()

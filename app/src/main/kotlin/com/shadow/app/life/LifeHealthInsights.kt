@@ -129,7 +129,7 @@ internal suspend fun readInsightWeek(end:LocalDate,read:suspend (String)->JSONOb
         val gate=kotlinx.coroutines.sync.Semaphore(3)
         (6L downTo 0L).map {offset->async {
             val date=end.minusDays(offset)
-            if(knownEnd?.date==date)return@async knownEnd
+            if (knownEnd != null && knownEnd.date == date) return@async knownEnd
             try {
                 val raw=gate.withPermit{read("/api/health/daily/$date")}
                 require(raw.getString("occurred_on")==date.toString())

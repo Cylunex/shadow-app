@@ -363,7 +363,10 @@ private fun routePlot(record:WorkoutRecording):List<SessionPoint>{
       }
     }
   } else Text(label, style = MaterialTheme.typography.titleMedium, color = color)
-  if(count>1)Slider(value=index.toFloat(),onValueChange={onSelect(it.roundToInt().coerceIn(0,count-1))},
-    colors=SliderDefaults.colors(thumbColor=color,activeTrackColor=color),
-    valueRange=0f..(count-1).toFloat(),modifier=Modifier.fillMaxWidth().semantics{contentDescription="查看$kind"})
+  if (count > 1) Slider(
+    state = rememberLifeSlider(index.toFloat(), 0f..(count - 1).toFloat()),
+    onValueChange = { onSelect(it.roundToInt().coerceIn(0, count - 1)) },
+    colors = SliderDefaults.colors(thumbColor = color, activeTrackColor = color),
+    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "查看$kind" },
+  )
 }

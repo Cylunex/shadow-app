@@ -1,5 +1,14 @@
 package com.shadow.app
 
+import androidx.compose.material3.SheetState
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.BasicSecureTextField
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -16,7 +25,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
@@ -84,7 +92,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.VisualTransformation
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun ShadowTabs(tabs: Map<String, String>, selected: String?, onSelect: (String) -> Unit,
@@ -159,7 +166,7 @@ import androidx.compose.ui.text.input.VisualTransformation
     edgeColor: Color = MaterialTheme.colorScheme.background) {
     Box(Modifier.matchParentSize()) {
         val arrow = Modifier.size(width.coerceAtMost(20.dp)).background(edgeColor, CircleShape)
-        if (scroll.value > 0 && scroll.canScrollBackward) {
+        if (scroll.canScrollBackward) {
             Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, null, arrow.align(Alignment.CenterStart),
                 tint = MaterialTheme.colorScheme.primary)
         }
@@ -222,13 +229,23 @@ import androidx.compose.ui.text.input.VisualTransformation
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun rememberExpandedSheetState(canDismiss: Boolean = true): SheetState {
+    val allowDismiss by rememberUpdatedState(canDismiss)
+    return rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        confirmValueChange = { it != SheetValue.Hidden || allowDismiss },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun ShadowTextField(
     value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier,
     enabled: Boolean = true, readOnly: Boolean = false, label: (@Composable () -> Unit)? = null,
     placeholder: (@Composable () -> Unit)? = null, trailingIcon: (@Composable () -> Unit)? = null,
     supportingText: (@Composable () -> Unit)? = null, isError: Boolean = false,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
-    keyboardOptions: KeyboardOptions = KeyboardOptions.Default, keyboardActions: KeyboardActions = KeyboardActions.Default,
+    password: Boolean = false, revealPassword: Boolean = false,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default, onKeyboardAction: (() -> Unit)? = null,
     singleLine: Boolean = false, minLines: Int = 1, maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     imeAction: ImeAction = ImeAction.Unspecified,
 ) {
@@ -252,26 +269,46 @@ import androidx.compose.ui.text.input.VisualTransformation
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     fun finishEditing() { focus.clearFocus(); keyboard?.hide() }
-    val actions = if (keyboardActions == KeyboardActions.Default) KeyboardActions(
-        onDone = { finishEditing() },
-        onNext = { if (!focus.moveFocus(FocusDirection.Next)) finishEditing() },
-    ) else keyboardActions
-    BasicTextField(value, onValueChange, modifier = modifier.then(semantics)
-        .defaultMinSize(minWidth = TextFieldDefaults.MinWidth, minHeight = TextFieldDefaults.MinHeight),
-        enabled = enabled, readOnly = readOnly, interactionSource = interactions,
-        textStyle = LocalTextStyle.current.copy(color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = .38f)),
-        cursorBrush = SolidColor(if (isError) colors.error else colors.primary),
-        visualTransformation = visualTransformation, keyboardOptions = keyboardOptions.copy(imeAction = action), keyboardActions = actions,
-        singleLine = singleLine, minLines = minLines, maxLines = maxLines,
-        decorationBox = { field ->
-            TextFieldDefaults.DecorationBox(value = value, innerTextField = field, enabled = enabled, singleLine = singleLine,
-                visualTransformation = visualTransformation, interactionSource = interactions, isError = isError,
-                label = label, placeholder = placeholder, trailingIcon = trailingIcon, supportingText = supportingText,
-                container = {
-                    Box(Modifier.background(fill, shape)
-                        .border(if (focused) 1.5.dp else .7.dp, if (enabled) edge else edge.copy(alpha = .5f), shape))
-                })
-        })
+    val handler = KeyboardActionHandler { defaultAction ->
+        when {
+            onKeyboardAction != null -> onKeyboardAction()
+            action == ImeAction.Done -> finishEditing()
+            action == ImeAction.Next -> if (!focus.moveFocus(FocusDirection.Next)) finishEditing()
+            else -> defaultAction()
+        }
+    }
+    val state = rememberBoundTextField(value, onValueChange)
+    val limits = if (singleLine || password) TextFieldLineLimits.SingleLine
+        else TextFieldLineLimits.MultiLine(minLines, maxLines)
+    val fieldModifier = modifier.then(semantics)
+        .defaultMinSize(minWidth = TextFieldDefaults.MinWidth, minHeight = TextFieldDefaults.MinHeight)
+    val style = LocalTextStyle.current.copy(color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = .38f))
+    val cursor = SolidColor(if (isError) colors.error else colors.primary)
+    val decoration = TextFieldDefaults.decorator(
+        state = state, enabled = enabled, lineLimits = limits, outputTransformation = null,
+        interactionSource = interactions, isError = isError, label = label?.let { content -> { content() } },
+        placeholder = placeholder, trailingIcon = trailingIcon, supportingText = supportingText,
+        container = {
+            Box(Modifier.background(fill, shape)
+                .border(if (focused) 1.5.dp else .7.dp, if (enabled) edge else edge.copy(alpha = .5f), shape))
+        },
+    )
+    if (password) {
+        BasicSecureTextField(
+            state = state, modifier = fieldModifier, enabled = enabled, readOnly = readOnly,
+            interactionSource = interactions, textStyle = style, cursorBrush = cursor,
+            keyboardOptions = keyboardOptions.copy(imeAction = action, keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+            onKeyboardAction = handler, decorator = decoration,
+            textObfuscationMode = if (revealPassword) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
+        )
+    } else {
+        BasicTextField(
+            state = state, modifier = fieldModifier, enabled = enabled, readOnly = readOnly,
+            interactionSource = interactions, textStyle = style, cursorBrush = cursor,
+            keyboardOptions = keyboardOptions.copy(imeAction = action), onKeyboardAction = handler,
+            lineLimits = limits, decorator = decoration,
+        )
+    }
 }
 
 private class PageFrames(private val first: GraphicsLayer, private val second: GraphicsLayer, page: Any) {

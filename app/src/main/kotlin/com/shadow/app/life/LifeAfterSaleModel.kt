@@ -215,7 +215,7 @@ internal class LifeAfterSaleModel(application: Application, private val saved: S
         if (!ready || receipt != null) return
         doWork { account ->
             val target = detail?.case?.product ?: product
-            check(target?.id == form.getString("item") && target.record == form.getString("record") &&
+            check(target != null && target.id == form.getString("item") && target.record == form.getString("record") &&
                 target.currency == form.getString("currency")) { "商品来源已变化，请重新选择。" }
             store.enqueue(account,id,afterSaleCommand(form,detail?.case))
             observe(account)

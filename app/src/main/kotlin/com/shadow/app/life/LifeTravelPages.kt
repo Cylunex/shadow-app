@@ -3,7 +3,6 @@ package com.shadow.app.life
 import com.shadow.app.localTimestampLabel
 
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import com.shadow.app.ShadowCard
@@ -306,7 +305,7 @@ private val travelState=mapOf("candidate" to "候选","anchor" to "锚点","plan
                 ShadowTextField(value, change, modifier, label = { Text(label) },
                     singleLine = key !in setOf("body", "note", "tags"), keyboardOptions = KeyboardOptions(keyboardType = keyboard),
                     imeAction = if (next) ImeAction.Next else ImeAction.Unspecified,
-                    keyboardActions = if (key == "lat") KeyboardActions(onNext = { longitudeFocus.requestFocus() }) else KeyboardActions.Default,
+                    onKeyboardAction = if (key == "lat") ({ longitudeFocus.requestFocus() }) else null,
                     trailingIcon = if (coordinate) {
                         {
                             IconButton(onClick = { change(if (value.startsWith('-')) value.drop(1) else "-$value") },

@@ -105,11 +105,20 @@ internal object RealtimePush {
 }
 
 class BotPushService : PushService() {
-    override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) { runCatching { RealtimePush.endpoint(this, endpoint, instance) } }
-    override fun onMessage(message: PushMessage, instance: String) { runCatching { RealtimePush.wake(this, message, instance) } }
-    override fun onRegistrationFailed(reason: FailedReason, instance: String) { runCatching { RealtimePush.status(this, instance, "unavailable") } }
-    override fun onUnregistered(instance: String) { runCatching { RealtimePush.unregistered(this, instance) } }
-    override fun onTempUnavailable(instance: String) { runCatching { RealtimePush.status(this, instance, "unavailable") } }
+    override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) =
+        bestEffort("Register push endpoint") { RealtimePush.endpoint(this, endpoint, instance) }
+
+    override fun onMessage(message: PushMessage, instance: String) =
+        bestEffort("Handle push message") { RealtimePush.wake(this, message, instance) }
+
+    override fun onUnregistered(instance: String) =
+        bestEffort("Unregister push endpoint") { RealtimePush.unregistered(this, instance) }
+
+    override fun onRegistrationFailed(reason: FailedReason, instance: String) = unavailable(instance)
+    override fun onTempUnavailable(instance: String) = unavailable(instance)
+
+    private fun unavailable(instance: String) =
+        bestEffort("Update push status") { RealtimePush.status(this, instance, "unavailable") }
 }
 
 class PushRegistrationWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {

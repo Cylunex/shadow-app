@@ -11,7 +11,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
@@ -88,7 +88,7 @@ class DenseChartsTest {
         ui.onNode(hasText("22:00:14", substring = true) and hasText("次/分", substring = true)).assertIsDisplayed()
         ui.onNodeWithText("查看全段").performClick()
         ui.onNode(hasText("22:00:14", substring = true) and hasText("次/分", substring = true)).assertIsDisplayed()
-        ui.onNodeWithContentDescription("查看采样点").performSemanticsAction(SemanticsActions.SetProgress) { it(1799f) }
+        ui.onNodeWithContentDescription("查看采样点").performSemanticsAction(SemanticsActions.SetProgress) { org.junit.Assert.assertTrue(it(1799f)) }
         ui.onNode(hasText("22:29:59", substring = true) and hasText("次/分", substring = true)).assertIsDisplayed()
         ui.onNodeWithText("速度").performClick()
         ui.onNodeWithText("放大时段").performClick()

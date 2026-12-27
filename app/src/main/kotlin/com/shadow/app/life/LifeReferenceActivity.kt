@@ -3,6 +3,7 @@ package com.shadow.app.life
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -87,7 +88,7 @@ class LifeReferenceActivity : ComponentActivity() {
                     check(owner.accountId == exportOwner && owner.generation == exportGeneration) { "生活账号已切换。" }
                     val asset = article?.originals?.find { it.id == exportId } ?: error("原件已变更。")
                     check(article?.revision == originalRevision) { "原件修订已变化。" }
-                    exportLifeOriginal(app, owner, asset, Uri.parse(target), originals)
+                    exportLifeOriginal(app, owner, asset, target.toUri(), originals)
                     exportMessage = "原件已保存。"
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { exportMessage = "原件未能完整写入，请重新保存。" }

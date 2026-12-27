@@ -2,6 +2,7 @@ package com.shadow.app.life
 
 import android.content.Context
 import android.content.pm.PackageManager
+import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -93,7 +94,7 @@ internal suspend fun requestTravelRoad(context:Context,stops:List<TravelPoint>,k
 internal fun travelDirections(from:TravelPoint,to:TravelPoint):android.content.Intent{
     require(listOf(from,to).all{travelPoint(it.lat.toString(),it.lon.toString())!=null})
     fun pair(p:TravelPoint)=p.lat.toString()+","+p.lon.toString()
-    val uri=android.net.Uri.parse("https://www.google.com/maps/dir/").buildUpon().appendQueryParameter("api","1")
+    val uri = "https://www.google.com/maps/dir/".toUri().buildUpon().appendQueryParameter("api", "1")
         .appendQueryParameter("origin",pair(from)).appendQueryParameter("destination",pair(to)).build()
     return android.content.Intent(android.content.Intent.ACTION_VIEW,uri).setPackage("com.google.android.apps.maps")
 }

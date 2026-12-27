@@ -9,6 +9,9 @@ import com.shadow.app.life.LocalLifeLaunch
 import com.shadow.app.life.LIFE_SHELL_NAVIGATION
 import com.shadow.app.life.LifeShellDestination
 import android.os.Bundle
+import android.os.Build
+import android.content.pm.PackageManager
+import android.Manifest
 import android.net.Uri
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
@@ -56,7 +59,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -450,7 +452,7 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
         ),
     ).map { group -> group.filter { it.available } }.filter { it.isNotEmpty() }
     ModalBottomSheet(onDismissRequest = dismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberExpandedSheetState(),
         containerColor = MaterialTheme.colorScheme.surface) {
         LazyColumn(Modifier.navigationBarsPadding(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
             item { Text("聊天选项", Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.titleLarge) }
@@ -541,6 +543,27 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
     }
 }
 
+@androidx.annotation.RequiresApi(37)
+@Composable private fun LocalNetworkAccess() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val permission = Manifest.permission.ACCESS_LOCAL_NETWORK
+    fun allowed() = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    var granted by remember { mutableStateOf(allowed()) }
+    var denied by remember { mutableStateOf(false) }
+    val request = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        granted = it
+        denied = !it
+    }
+    androidx.lifecycle.compose.LifecycleResumeEffect(context) {
+        granted = allowed()
+        onPauseOrDispose { }
+    }
+    if (!granted) {
+        TextButton(onClick = { request.launch(permission) }) { Text("连接局域网服务时授权") }
+        if (denied) Text("可在系统设置中允许访问附近设备。使用公网服务无需此权限。")
+    }
+}
+
 @Composable private fun Settings(state: ScreenState, vm: BotViewModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val login = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
@@ -575,6 +598,7 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
                         singleLine = true, modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
                         imeAction = if (direct) ImeAction.Next else ImeAction.Done)
+                    if (Build.VERSION.SDK_INT >= 37) LocalNetworkAccess()
                 }
             }
             if (!direct) {
@@ -599,8 +623,7 @@ private data class ChatTool(val mark: Mark, val label: String, val available: Bo
                 item {
                     ShadowCard(padding = 16.dp) {
                         ShadowTextField(token, { token = it }, label = { Text(if (direct) "网关访问令牌" else "当前启动口令") },
-                            visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+                            password = true, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Button(onClick = { vm.connect(address, token, direct); token = "" },
                             enabled = !state.connecting && !state.storageError && !state.bot.busy && address.isNotBlank() && token.isNotBlank(),
                             modifier = Modifier.fillMaxWidth()) { Text(if (state.connecting) "正在连接…" else "连接") }

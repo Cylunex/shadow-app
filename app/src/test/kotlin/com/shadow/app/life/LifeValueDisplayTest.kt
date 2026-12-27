@@ -6,19 +6,17 @@ import android.graphics.Canvas
 import android.net.Uri
 import android.os.Looper
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.app.appearancePreferences
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.time.Duration
 import java.time.LocalDate
@@ -40,7 +38,7 @@ import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h700dp-mdpi", application = ShadowApp::class,
-    instrumentedPackages = ["androidx.security.crypto"], shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class])
+    shadows = [TestLifeEncryptedPreferences::class])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LifeValueDisplayTest {
     @get:Rule val ui = createEmptyComposeRule()
@@ -109,8 +107,7 @@ class LifeValueDisplayTest {
     }
 
     @Test
-    @Config(instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    @Config(shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
     fun savedLabOpensOnceAndReloadsByIdOutsideTheOriginalMetricFilter() {
         val requests = AtomicInteger()
         val resultId = "labobs_new"
@@ -165,8 +162,7 @@ class LifeValueDisplayTest {
     }
 
     @Test
-    @Config(instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    @Config(shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
     fun milestoneShortcutKeepsTheProjectOpenAndWaitsForVerifiedProgress() {
         val projectId = "life_project_shelf"
         val milestoneId = "milestone_delivery"
@@ -187,12 +183,7 @@ class LifeValueDisplayTest {
                 waitForText("里程碑 0 / 1")
                 ui.onNodeWithContentDescription("完成里程碑 · 调整书架").performClick()
                 waitForText("重新同步")
-                val command = runBlocking {
-                    withTimeout(5_000) {
-                        val submission = AndroidLifeJournalStore(app).submissions(owner).first { it.isNotEmpty() }.single()
-                        requireNotNull(app.database.commands().command(submission.commandId))
-                    }
-                }
+                val command = ui.awaitSubmittedCommand(app, owner)
                 val input = JSONObject(app.queue.commandBody(command)).getJSONObject("input")
                 assertEquals(5, input.getInt("expected_revision"))
                 assertTrue(input.getBoolean("preserve_links"))
@@ -789,8 +780,7 @@ class LifeValueDisplayTest {
     }
 
     @Test
-    @Config(instrumentedPackages = ["androidx.security.crypto","com.shadow.life"],
-        shadows = [TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
+    @Config(shadows = [TestLifeEncryptedPreferences::class,JournalTestKeys::class])
     fun dailyMealOpensItsExactFoodsAndKeepsReadOnlyPortionsWhenOffline() {
         val row = JSONObject("""
             {"id":"meal_fixture","revision":3,"occurred_on":"2026-11-16","time_zone":"Asia/Shanghai",
@@ -838,8 +828,7 @@ class LifeValueDisplayTest {
     }
 
     @Test
-    @Config(instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    @Config(shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
     fun repeatMealUsesActiveSourceAndKeepsTheEditedServingAfterRecreation() {
         val original = JSONObject("""{"state":"active","meal_id":"meal_example","revision":2,
             "meal_type":"lunch","occurred_on":"2026-10-31","time_zone":"Asia/Shanghai","occurred_at":null,"note":"旧备注",

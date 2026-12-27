@@ -30,6 +30,9 @@ internal class AttachmentDraftFiles(private val root: File) {
     fun legacy(id: String) = AtomicFile(base(id))
     fun stream(id: String) = File(base(id).path + ".stream")
 
+    // Called only when the shared streaming keyset is absent, after creating the directory.
+    fun canInitializeStreamKey(): Boolean = directory.list()?.none { it.endsWith(".stream") } == true
+
     suspend fun save(id: String, input: InputStream, encrypt: (File) -> OutputStream) {
         val context = currentCoroutineContext()
         context.ensureActive()

@@ -158,7 +158,7 @@ internal class LifeAssistantModel(application: Application,private val saved: Sa
                         }
                         refreshed.getOrThrow()
                         saved.get<String>("focusMessage")?.let { focusedMessage = readFocusedMessage(o, thread, assistantId(it)) }
-                        index.getOrThrow()
+                        index.exceptionOrNull()?.let { throw it }
                     }
                 }
             } catch(c:CancellationException){throw c}

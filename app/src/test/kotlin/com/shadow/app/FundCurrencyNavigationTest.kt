@@ -3,7 +3,7 @@ package com.shadow.app
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import org.json.JSONObject
 import org.junit.*
 import org.junit.runner.RunWith

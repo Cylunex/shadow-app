@@ -29,9 +29,18 @@ class LifeRecordingService:Service(){
  private var job:Job?=null
  @Volatile private var running=false
  private var owner:ProductSession?=null;private var sessionId="";private var index=0
- private var recorder:AudioRecord?=null
+ @Volatile private var recorder: AudioRecord? = null
+
+ private fun stopRecorder(audio: AudioRecord? = recorder) {
+    try {
+        audio?.stop()
+    } catch (_: IllegalStateException) {
+        // An interruption or service shutdown can race with segment finalization.
+    }
+ }
+
  private val handler=Handler(Looper.getMainLooper())
- private val accountWatch=object:Runnable{override fun run(){if(owner!=null&&!(application as ShadowApp).activeCaptureSession().sameCaptureOwner(owner)){running=false;recorder?.let{runCatching{it.stop()}};LifeRecordingState.status="interrupted";LifeRecordingState.message="账号已切换，录音已结束。";scope.launch{job?.join();withContext(Dispatchers.Main){stopSelf()}}}else handler.postDelayed(this,5000)}}
+ private val accountWatch=object:Runnable{override fun run(){if(owner!=null&&!(application as ShadowApp).activeCaptureSession().sameCaptureOwner(owner)){running=false;stopRecorder();LifeRecordingState.status="interrupted";LifeRecordingState.message="账号已切换，录音已结束。";scope.launch{job?.join();withContext(Dispatchers.Main){stopSelf()}}}else handler.postDelayed(this,5000)}}
  override fun onBind(intent:Intent?):IBinder?=null
  override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
     if (!intent.matchesCaptureOwner(application as ShadowApp)) {
@@ -45,8 +54,8 @@ class LifeRecordingService:Service(){
   }
   if (intent?.action == "resume" && LifeRecordingState.status != "paused") return START_NOT_STICKY
   when(intent?.action){
-   "pause"->{if(LifeRecordingState.status!="recording")return START_NOT_STICKY;running=false;recorder?.let{runCatching{it.stop()}};LifeRecordingState.status="paused";createNotification(true)}
-   "stop"->{running=false;recorder?.let{runCatching{it.stop()}};LifeRecordingState.status="finishing";scope.launch{job?.join();withContext(Dispatchers.Main){LifeRecordingState.status="idle";stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}}}
+   "pause"->{if(LifeRecordingState.status!="recording")return START_NOT_STICKY;running=false;stopRecorder();LifeRecordingState.status="paused";createNotification(true)}
+   "stop"->{running=false;stopRecorder();LifeRecordingState.status="finishing";scope.launch{job?.join();withContext(Dispatchers.Main){LifeRecordingState.status="idle";stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}}}
    else->{
     val app=application as ShadowApp;val current=app.activeCaptureSession()?:run{stopSelf();return START_NOT_STICKY}
     if(ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){stopSelf();return START_NOT_STICKY}
@@ -71,7 +80,7 @@ class LifeRecordingService:Service(){
   val rate=16000;val size=maxOf(AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT),8192)
   val audio=AudioRecord(MediaRecorder.AudioSource.MIC,rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,size)
   check(audio.state==AudioRecord.STATE_INITIALIZED){"Microphone unavailable"};recorder=audio
-  val recordingCallback=object:AudioManager.AudioRecordingCallback(){override fun onRecordingConfigChanged(configs:MutableList<AudioRecordingConfiguration>){if(configs.any{it.isClientSilenced}){running=false;LifeRecordingState.status="interrupted";LifeRecordingState.message="麦克风被系统或其他录音占用，录音已中断。";runCatching{audio.stop()}}}}
+  val recordingCallback=object:AudioManager.AudioRecordingCallback(){override fun onRecordingConfigChanged(configs:MutableList<AudioRecordingConfiguration>){if(configs.any{it.isClientSilenced}){running=false;LifeRecordingState.status="interrupted";LifeRecordingState.message="麦克风被系统或其他录音占用，录音已中断。";stopRecorder(audio)}}}
   audio.registerAudioRecordingCallback(ContextCompat.getMainExecutor(this),recordingCallback)
   val id="audio_${UUID.randomUUID().toString().replace("-","")}"
   val root=recordingDirectory(this,session);root.mkdirs();val file=File(root,"$id.pcm.enc");val metaFile=File(root,"$id.meta")
@@ -88,14 +97,14 @@ class LifeRecordingService:Service(){
      output.write(buffer,0,n);count+=n
     }
    }
-   runCatching{audio.stop()}
+   stopRecorder(audio)
    if(count<rate/5){if(count==0L||app.activeCaptureSession().sameCaptureOwner(session)){file.delete();metaFile.delete()};return}
    metadata.put("ended_at",start.plusNanos(count*1_000_000_000L/(rate*2)).toString())
    writeRecordingMetadata(metaFile,crypto.encryptLocal(session.accountId,session.subjectId,id,metadata.toString()))
    if(app.activeCaptureSession().sameCaptureOwner(session))enqueueRecording(this,app,session,file,metaFile,metadata)
   }finally{audio.unregisterAudioRecordingCallback(recordingCallback);audio.release();recorder=null}
  }
- override fun onDestroy(){handler.removeCallbacks(accountWatch);running=false;recorder?.let{runCatching{it.stop()}};scope.cancel();if(LifeRecordingState.status in setOf("recording","paused","finishing")){LifeRecordingState.status="interrupted";LifeRecordingState.message="录音服务已停止，请打开 Life 继续。"};super.onDestroy()}
+ override fun onDestroy(){handler.removeCallbacks(accountWatch);running=false;stopRecorder();scope.cancel();if(LifeRecordingState.status in setOf("recording","paused","finishing")){LifeRecordingState.status="interrupted";LifeRecordingState.message="录音服务已停止，请打开 Life 继续。"};super.onDestroy()}
 }
 internal fun recordingDirectory(context:Context,session:ProductSession)=File(context.filesDir,"recording-capture/${java.security.MessageDigest.getInstance("SHA-256").digest((session.accountId+"\u0000"+session.subjectId).toByteArray()).joinToString(""){"%02x".format(it)}}")
 private suspend fun enqueueRecording(context:Context,app:ShadowApp,session:ProductSession,file:File,meta:File,metadata:JSONObject,retainOriginal:Boolean=false){

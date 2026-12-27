@@ -152,7 +152,7 @@ private val Commitment.checkTime get() = nextCheckAt?.takeIf { it > 0 && !unboun
     }
     LaunchedEffect(item?.id, item?.version) { if (item != null) vm.markCommitmentViewed(item) }
     if (item != null) ModalBottomSheet(onDismissRequest = { actionId = null },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberExpandedSheetState(),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),

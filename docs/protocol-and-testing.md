@@ -4,8 +4,8 @@
 
 ## 工程
 
-- JDK 17，Gradle 8.13，AGP 8.13.2，Kotlin / Compose 编译插件 2.2.21，SDK 36，minSdk 29。
-- 固定现有缓存与本机其他 Android 项目已经采用的依赖组合；不在初期重建中追逐最新版本。
+- 编译使用 JDK 17，应用的 Robolectric 测试使用 JDK 21。Gradle Wrapper 9.9.4，AGP 9.5.3，Kotlin / Compose 编译插件 2.5.0。应用编译使用 SDK 37.1，库模块使用 SDK 37.0，应用 targetSdk 37、minSdk 29。跨模块依赖版本统一维护在 `gradle/libs.versions.toml`。
+- 在 Android 17 及以上使用局域网助手时，从连接页面按需授权访问局域网。通过公网登录无需此权限。
 - `local.properties` 保存本机 SDK 路径，已忽略。助手地址在连接设置中输入。内嵌 Life 的域服务、登录回调及可选设备能力使用独立的私有构建配置。[Life 配置与验收](life-replacement.md)
 - `app` 使用系统 `org.json`；纯 JVM `bot-core` 测试使用固定版本依赖，避免把重复的平台 JSON 类打入应用。
 - 保留应用 ID `com.shadow.app`、提升源码 versionCode。0.7.0（15）已在仓库外使用原发布签名签署并完成真机首次安装，签名与上一包一致；私钥、签名参数和 APK 由工作区 operations 管理，未写入源码。0.12.0 已验证覆盖升级、原登录保留和进程重启后的会话恢复。
@@ -17,6 +17,14 @@
 后续源码 0.16.0（26）新增 `browserHandoff` / `GET browser-sessions` / `POST browser/<id>` 与 `commitmentBrowse` / `GET commitment-page`。浏览器输入及截图不进入状态文件或待发队列，未知操作不自动重放；持续事项旧接口保持兼容。协议、敏感数据边界与 83 + 37 项验证见[浏览器接手与检索](bot-browser-handoff.md)。本批未部署或构建安装包。
 
 后续源码 0.15.0（25）增加[持续事项管理](bot-commitments.md)，通过 `commitmentDetails` 与 `GET commitments` 条件读取当前伙伴的有效委托，动作沿用 `POST commands` 和原编号／版本。旧服务保留聊天入口，未部署或构建安装包。
+
+## 加密存储兼容性
+
+应用通过 `life:data` 的 `EncryptedStorage` 使用 `dev.spght:encryptedprefs-core`。账号、设备同步、体脂秤、离线缓存和交接草稿继续使用原有偏好文件、Android Keystore 别名和 Tink 密钥集。流式附件仍以文件名作为关联数据，写入临时目录并原子移动时必须保留文件名。助手会话、私人文件和早期附件沿用原有 AES-GCM 格式。
+
+升级时直接读取原密文，不批量改写。发现非空偏好文件缺少密钥集、原密钥不可用或已有流式附件但密钥集丢失时，保留原件并报错。不要用清空偏好或重新生成密钥的方式恢复旧数据。跨设备拷贝文件无法替代原设备的密钥。
+
+`StorageCompatibilityTest` 仅用内存密钥库代替设备硬件，以合成数据验证 AndroidX JetSec 1.1.0 与当前实现双向读写。原 AndroidX 库只用于单元测试。真机升级验收需使用相同签名覆盖安装，保留应用数据，核对账号切换、旧草稿预览、编辑后重启和退出登录。
 
 ## 已接入的 Product v1
 
@@ -51,14 +59,14 @@
 
 本机待发送队列最多 20 条，单条最多 4000 UTF-16 字符；写盘成功后才发请求。回执未知时保留原 id、entryId、action、text、workId／commitmentId／memoryId 和 expectedVersion，不自动重放旧意图。409 保留原记录，核对后移除再提交新意图，不自动刷新版本重试。状态文件写入版本 6，保存会话、待发引用与聊天／工作／持续事项草稿，兼容读取版本 1–5；OIDC AuthState 与旧 Cookie 均在原加密边界内。换服务器或断开本机前先处理待发记录。草稿不进入系统 saved state，改为加密原子保存；已读取的附件原件另存加密文件。排队与消费草稿在同一次提交完成。待确认消息、事项与记忆命令保留原编号和目标版本。
 
-Android SEND / PROCESS_TEXT 的文字最多 4000 字符，选择伙伴后追加到已有草稿，合并超长则提示；SEND / SEND_MULTIPLE 还接收最多 8 个 content URI 附件，上传完成后留在草稿，不自动发送。
+Android SEND / PROCESS_TEXT 最多接收 4000 字符。选择伙伴后，分享文字作为独立材料预览，保留原草稿。默认「只问这次」仅在线使用，原文不写入草稿或待发队列。需要随附件发送时，选择「作为任务资料」。未开放 `scopedMaterial` 的连接会保留待处理的分享并提示用户。SEND / SEND_MULTIPLE 还接收最多 8 个 content URI 附件，与原草稿合计最多 8 个，上传完成后留在草稿，不自动发送。
 
 401 停止轮询，重连保留待发命令；本机断开只清除本机会话，不声称吊销服务端 Cookie。新角色与人格的跨端变更在刷新／回前台时回读。前台通常每 4 秒检查事件；支持生成预览时，选中聊天每秒更新正文与事件。后台停止前台轮询，用户可开启 WorkManager 定期检查，最短周期 15 分钟且不保证准时；服务端 Agent 不依赖手机在线。
 
 ## 验证
 
 ```sh
-./gradlew :bot-core:test :app:testDebugUnitTest :app:compileDebugKotlin :app:lintDebug
+./gradlew :bot-core:test testDebugUnitTest :app:lintDebug
 ```
 
 核心测试涵盖接收后丢回执、原 ID 重试、服务代次变化、游标失效、遗忘后快照替换、跨角色切换、持久化失败阻断发送、401 保留待发、Cookie 登录与不跟随重定向、协议参数与错误处理，以及工作版本冲突、遗忘后撤回详情和预览、旧状态迁移、首页摘要与分享草稿。

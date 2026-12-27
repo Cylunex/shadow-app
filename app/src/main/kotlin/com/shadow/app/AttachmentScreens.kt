@@ -1,5 +1,6 @@
 package com.shadow.app
 
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.draw.clip
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -216,6 +217,17 @@ internal val AttachmentDraft.canRetryUpload: Boolean
     }
 }
 
+/** Keep the content under the pinch centroid stationary, within the scaled viewport. */
+internal fun Offset.previewPan(
+    centroid: Offset, movement: Offset, width: Float, height: Float, fromZoom: Float, toZoom: Float,
+): Offset {
+    val anchor = if (centroid.isSpecified) centroid - Offset(width / 2f, height / 2f) else Offset.Zero
+    val moved = anchor + (this - anchor) * (toZoom / fromZoom) + movement
+    val maxX = width * (toZoom - 1f) / 2f
+    val maxY = height * (toZoom - 1f) / 2f
+    return Offset(moved.x.coerceIn(-maxX, maxX), moved.y.coerceIn(-maxY, maxY))
+}
+
 @Composable internal fun Modifier.previewZoom(content: Any): Modifier {
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     val measured = clipToBounds().onSizeChanged { viewport = it }
@@ -223,11 +235,10 @@ internal val AttachmentDraft.canRetryUpload: Boolean
         var zoom by remember { mutableFloatStateOf(1f) }
         var pan by remember { mutableStateOf(Offset.Zero) }
         val scope = rememberCoroutineScope()
-        val transform = rememberTransformableState { factor, movement, _ ->
-            zoom = (zoom * factor).coerceIn(1f, 5f)
-            val maxX = viewport.width * (zoom - 1f) / 2
-            val maxY = viewport.height * (zoom - 1f) / 2
-            pan = Offset((pan.x + movement.x).coerceIn(-maxX, maxX), (pan.y + movement.y).coerceIn(-maxY, maxY))
+        val transform = rememberTransformableState { centroid, factor, movement, _ ->
+            val next = (zoom * factor).coerceIn(1f, 5f)
+            pan = pan.previewPan(centroid, movement, viewport.width.toFloat(), viewport.height.toFloat(), zoom, next)
+            zoom = next
         }
         measured
             .transformable(transform, canPan = { zoom > 1f })

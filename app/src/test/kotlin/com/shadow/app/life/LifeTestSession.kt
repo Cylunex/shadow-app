@@ -1,5 +1,11 @@
 package com.shadow.app.life
 
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.async
+import kotlinx.coroutines.Dispatchers
+import com.shadow.life.PendingCommand
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import android.net.Uri
 import net.openid.appauth.AuthState
 import net.openid.appauth.AuthorizationServiceConfiguration
@@ -33,7 +39,7 @@ internal fun withLifeTestServer(respond: (String) -> Pair<Int, String>, test: (S
                 server.accept().use { socket ->
                     val input = socket.getInputStream().bufferedReader()
                     val path = input.readLine()?.split(' ')?.getOrNull(1) ?: return@use
-                    while (!input.readLine().isNullOrEmpty()) Unit
+                    input.skipHttpHeaders()
                     val (status, payload) = respond(path)
                     val body = payload.toByteArray()
                     socket.getOutputStream().apply {
@@ -47,5 +53,24 @@ internal fun withLifeTestServer(respond: (String) -> Pair<Int, String>, test: (S
         }
         try { test("http://127.0.0.1:${server.localPort}") }
         finally { server.close(); worker.join(1_000) }
+    }
+}
+
+internal fun java.io.BufferedReader.skipHttpHeaders() {
+    while (!readLine().isNullOrEmpty()) {
+        // Consume through the empty line, leaving the body untouched.
+    }
+}
+
+/** Advance the Compose test clock while Room observes the user's submission. */
+internal fun ComposeTestRule.awaitSubmittedCommand(app: ShadowApp, owner: ProductSession): PendingCommand {
+    waitForIdle()
+    return runBlocking {
+        val command = async(Dispatchers.IO) {
+            val submission = AndroidLifeJournalStore(app).submissions(owner).first { it.isNotEmpty() }.single()
+            requireNotNull(app.database.commands().command(submission.commandId))
+        }
+        waitUntil(10_000) { command.isCompleted }
+        command.await()
     }
 }

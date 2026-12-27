@@ -2,7 +2,7 @@ package com.shadow.app.life
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -62,7 +62,7 @@ class LifeTripExportActivity : ComponentActivity() {
             LaunchedEffect(active, target, format) {
                 if (active == null || target == null || format == null) return@LaunchedEffect
                 try {
-                    writeTripExport(app,active,tripId,format,Uri.parse(target))
+                    writeTripExport(app, active, tripId, format, target.toUri())
                     status = "已保存并回读核对${format.title}。"
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (error: IllegalStateException) { status = error.message ?: "导出未完成，请重试。" }

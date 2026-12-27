@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.commitChanges
 import com.shadow.life.LocalHandoff
 import com.shadow.life.ProductSession
 import com.shadow.life.QueueCrypto
@@ -116,7 +117,9 @@ internal class HomeHealthPreferences(private val app:ShadowApp,private val owner
     private fun decodeRanges(obj:JSONObject)=obj.keys().asSequence().onEach{require(metric.matches(it))}.associateWith{HomeHealthRange.read(obj.getJSONObject(it))}
     private fun write(hidden:Set<String>,refs:Map<String,HomeHealthRange>){
         val obj=JSONObject().put("hidden",JSONArray(hidden.sorted())).put("refs",JSONObject().apply{refs.forEach{(k,v)->put(k,v.json())}})
-        checked();check(prefs.edit().putString(id,crypto.encryptLocal(owner.accountId,owner.subjectId,id,obj.toString())).commit())
+        checked()
+        val encrypted = crypto.encryptLocal(owner.accountId, owner.subjectId, id, obj.toString())
+        check(prefs.commitChanges { putString(id, encrypted) })
     }
     companion object { private val lock=Any();internal val metric=Regex("[a-z][a-z0-9_]{0,99}") }
 }

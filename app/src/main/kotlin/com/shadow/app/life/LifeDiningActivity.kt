@@ -277,7 +277,7 @@ class LifeDiningActivity : ComponentActivity() {
             grams?.let { Text("每份 $it 克", style = MaterialTheme.typography.titleMedium) }
             energy?.let { Text("$it 千卡", color = Mark.Meal.ink, style = MaterialTheme.typography.labelLarge) }
         }))
-        if ((grams != null || energy != null) && portion?.optBoolean("estimated") == true) {
+        if ((grams != null || energy != null) && portion.optBoolean("estimated")) {
             DataCaption("份量与营养含估算")
         }
     }

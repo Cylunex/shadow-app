@@ -77,7 +77,8 @@ class OfflineAndReminderTest {
             "occurred_at":"2026-12-12T01:00:00Z","note":"晨起","effective":true}}""")
         val target = DayRecordTarget("health", "measurement", "measurement_001", null)
         val form = measurementCorrection(target, record)
-        assertThrows(IllegalArgumentException::class.java) { form.command(form.defaults) }
+        val unchanged = runCatching { form.command(form.defaults) }
+        org.junit.Assert.assertTrue(unchanged.exceptionOrNull() is IllegalArgumentException)
         val command = form.command(form.defaults + mapOf("primary" to "６５．２", "reason" to "录入错误"))
         assertEquals("health.correct_measurement", command.capability)
         assertEquals(3, command.input.getInt("expected_revision"))

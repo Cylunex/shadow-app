@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.commitChanges
 import com.shadow.life.InvestmentEvidence
 import com.shadow.life.InvestmentScene
 import com.shadow.life.ProductSession
@@ -153,7 +154,7 @@ internal class InvestmentDraftStore(private val app: ShadowApp, private val owne
         val encoded = JSONObject().put("version", newVersion).put("source", pages.source().toString())
         if (options.excludedRows.isNotEmpty() || options.confirmedDate != null || options.charges.isNotEmpty()) encoded.put("import_options", options.json())
         val sealed = crypto.encryptLocal(owner.accountId, owner.subjectId, key, encoded.toString())
-        check(prefs.edit().putString(key, sealed).commit()) { "草稿未能保存到本机。" }
+        check(prefs.commitChanges { putString(key, sealed) }) { "草稿未能保存到本机。" }
         newVersion
     }
 
@@ -168,7 +169,7 @@ internal class InvestmentDraftStore(private val app: ShadowApp, private val owne
     }
 
     private fun removeDraft() {
-        check(prefs.edit().remove(key).commit()) { "未能清除已结束的草稿，请重试。" }
+        check(prefs.commitChanges { remove(key) }) { "未能清除已结束的草稿，请重试。" }
     }
 
     private fun checkVersion(version: String?) {

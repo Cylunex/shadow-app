@@ -41,7 +41,7 @@ class OidcSessions(private val activity:Activity,private val store:SessionStore)
       val doc = configuration?.discoveryDoc?.docJson
       if(configuration==null || error!=null || doc?.optString("issuer")!=issuer.toString() ||
           listOf(configuration.authorizationEndpoint, configuration.tokenEndpoint).any {
-            it == null || !sameIssuerOrigin(URI(it.toString()), issuer)
+            !sameIssuerOrigin(URI(it.toString()), issuer)
           } || doc.optJSONArray("code_challenge_methods_supported")?.let { methods ->
             (0 until methods.length()).any { methods.optString(it) == "S256" }
           } != true || doc.optBoolean("require_pushed_authorization_requests")){callback(null);return@fetchFromIssuer}
@@ -84,9 +84,10 @@ class OidcSessions(private val activity:Activity,private val store:SessionStore)
   fun logout(value:ProductSession){
     store.revoke(value.accountId)
     executor.execute{
-      runCatching{
-        val state=AuthState.jsonDeserialize(value.authStateJson);val token=state.refreshToken?:return@runCatching
-        val endpoint=state.authorizationServiceConfiguration?.discoveryDoc?.docJson?.optString("revocation_endpoint")?.takeIf(String::isNotBlank)?:return@runCatching
+      try {
+        val state = AuthState.jsonDeserialize(value.authStateJson)
+        val token = state.refreshToken ?: return@execute
+        val endpoint=state.authorizationServiceConfiguration?.discoveryDoc?.docJson?.optString("revocation_endpoint")?.takeIf(String::isNotBlank) ?: return@execute
         val payload="token=${form(token)}&token_type_hint=refresh_token&client_id=${form(BuildConfig.SHADOW_OIDC_CLIENT_ID)}"
         require(sameIssuerOrigin(URI(endpoint), URI(BuildConfig.SHADOW_OIDC_ISSUER)))
         val connection = OidcConnections.openConnection(Uri.parse(endpoint))
@@ -99,6 +100,9 @@ class OidcSessions(private val activity:Activity,private val store:SessionStore)
         } finally {
           connection.disconnect()
         }
+      } catch (_: Exception) {
+        // Local logout has already succeeded. Never log the token or revocation response.
+        android.util.Log.w("OidcSessions", "Remote token revocation failed")
       }
     }
   }

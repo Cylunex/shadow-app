@@ -3,13 +3,12 @@ package com.shadow.app.life
 import android.app.Application
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.shadow.app.Destination
 import com.shadow.app.ScreenState
 import com.shadow.app.workspaceIntent
 import com.shadow.bot.BotState
 import com.shadow.bot.ResourcePage
-import com.shadow.bot.ResourceRef
 import com.shadow.life.ProductSession
 import org.json.JSONArray
 import org.json.JSONObject

@@ -3,7 +3,7 @@ package com.shadow.app.life
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import com.shadow.app.BotTheme
 import com.shadow.app.captureUiPage
 import com.shadow.life.ProductSession

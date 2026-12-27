@@ -4,10 +4,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -28,8 +27,7 @@ import java.time.LocalDate
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = ShadowApp::class, qualifiers = "w360dp-h740dp-mdpi",
-    instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-    shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
 class LifeDailyEntryActivityTest {
     @get:Rule val compose = createEmptyComposeRule()
 
@@ -77,10 +75,7 @@ class LifeDailyEntryActivityTest {
             }
             compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存记录"))
             compose.onNodeWithText("保存记录").performClick()
-            val row = runBlocking {
-                val submission = AndroidLifeJournalStore(app).submissions(owner).first { it.isNotEmpty() }.single()
-                requireNotNull(app.database.commands().command(submission.commandId))
-            }
+            val row = compose.awaitSubmittedCommand(app, owner)
             val payment = JSONObject(app.queue.commandBody(row)).getJSONObject("input").getJSONObject("payment")
             assertEquals("USD", payment.getString("currency"))
             assertEquals("15.1234", payment.getString("amount"))
@@ -114,10 +109,7 @@ class LifeDailyEntryActivityTest {
                 compose.onNodeWithText("暂时无法联网核实，沿用本次已确认的原币设置。").assertExists()
                 compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存记录"))
                 compose.onNodeWithText("保存记录").performClick()
-                val row = runBlocking {
-                    val item = AndroidLifeJournalStore(app).submissions(owner).first { it.isNotEmpty() }.single()
-                    requireNotNull(app.database.commands().command(item.commandId))
-                }
+                val row = compose.awaitSubmittedCommand(app, owner)
                 val payment = JSONObject(app.queue.commandBody(row)).getJSONObject("input").getJSONObject("payment")
                 assertEquals("USD", payment.getString("currency"))
                 assertEquals("15.1234", payment.getString("amount"))
@@ -145,10 +137,7 @@ class LifeDailyEntryActivityTest {
                 compose.onNodeWithText("确认作废").assertIsNotEnabled()
                 compose.onNodeWithText("作废原因（必填）").performTextInput("重复测量")
                 compose.onNodeWithText("确认作废").performScrollTo().performClick()
-                val row = runBlocking {
-                    val receipt = AndroidLifeJournalStore(app).submissions(owner).first { it.isNotEmpty() }.single()
-                    requireNotNull(app.database.commands().command(receipt.commandId))
-                }
+                val row = compose.awaitSubmittedCommand(app, owner)
                 val body = JSONObject(app.queue.commandBody(row))
                 assertEquals("health.void_measurement", body.getString("capability"))
                 assertEquals("measurement_sample", body.getJSONObject("input").getString("record_id"))
@@ -164,8 +153,9 @@ class LifeDailyEntryActivityTest {
         ActivityScenario.launch<LifeDailyEntryActivity>(LifeDailyEntryActivity.intent(app,owner,DailyEntry.Visit,trip,zone="Asia/Shanghai",visitPlaceTitle="临海站")).use{scene->
             awaitText("临海站");scene.recreate();awaitText("临海站")
             compose.onNodeWithText("临海站").performTextReplacement("临海站南口")
-            compose.onNode(hasScrollAction()).performScrollToNode(hasText("保存记录"));compose.onNodeWithText("保存记录").performClick()
-            val stored=runBlocking{val receipt=AndroidLifeJournalStore(app).submissions(owner).first{it.isNotEmpty()}.single();requireNotNull(app.database.commands().command(receipt.commandId))}
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存记录"))
+            compose.onNodeWithText("保存记录").performClick()
+            val stored = compose.awaitSubmittedCommand(app, owner)
             val row=JSONObject(app.queue.commandBody(stored)).getJSONObject("input")
             assertEquals("临海站南口",row.getString("place_name"));assertEquals(trip,row.getString("trip_id"))
             assertFalse(row.has("latitude"));assertFalse(row.has("place_id"));assertEquals("private",row.getString("visibility"))
@@ -199,10 +189,7 @@ class LifeDailyEntryActivityTest {
             }
             compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("保存记录"))
             compose.onNodeWithText("保存记录").performClick()
-            val row = runBlocking {
-                val submission = store.submissions(owner).first { it.isNotEmpty() }.single()
-                requireNotNull(app.database.commands().command(submission.commandId))
-            }
+            val row = compose.awaitSubmittedCommand(app, owner)
             val input = JSONObject(app.queue.commandBody(row)).getJSONObject("input")
             assertEquals(day.toString(), input.getString("occurred_on"))
             assertEquals("23.50", input.getJSONObject("payment").getString("amount"))

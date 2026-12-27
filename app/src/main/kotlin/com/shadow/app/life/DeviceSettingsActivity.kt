@@ -26,7 +26,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.health.connect.client.HealthConnectClient
@@ -60,15 +59,16 @@ import kotlinx.coroutines.withContext
 internal data class DeviceOwner(val id: String, val generation: Long, val subject: String)
 internal enum class DeviceCapture { Scale, Recording, Location }
 
-internal fun DeviceCapture.permissions(sdk: Int): List<String> = when (this) {
-    DeviceCapture.Scale -> if (sdk >= 31) listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-        else listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+internal fun DeviceCapture.permissions(): List<String> = when (this) {
+    DeviceCapture.Scale -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+    } else listOf(Manifest.permission.ACCESS_FINE_LOCATION)
     DeviceCapture.Recording -> listOf(Manifest.permission.RECORD_AUDIO)
     DeviceCapture.Location -> listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
 }
 
-internal fun DeviceCapture.allowed(sdk: Int, granted: (String) -> Boolean) =
-    if (this == DeviceCapture.Location) permissions(sdk).any(granted) else permissions(sdk).all(granted)
+internal fun DeviceCapture.allowed(granted: (String) -> Boolean) =
+    if (this == DeviceCapture.Location) permissions().any(granted) else permissions().all(granted)
 
 internal fun DeviceCapture.serviceIntent(context: Context, owner: DeviceOwner, stop: Boolean): Intent {
     val component = when (this) {
@@ -131,7 +131,7 @@ class DeviceSettingsActivity : ComponentActivity() {
         pendingCapture = null
         pendingOwner = null
         if (capture == null || expected == null || !matches(expected)) return@registerForActivityResult
-        if (capture.allowed(Build.VERSION.SDK_INT, ::granted)) control(capture, expected, false)
+        if (capture.allowed(::granted)) control(capture, expected, false)
         else notice = "系统权限未开启。可再次授权，或在系统应用设置中修改。"
     }
     private val healthPermission = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) {
@@ -220,17 +220,20 @@ class DeviceSettingsActivity : ComponentActivity() {
     }
 
     @Composable private fun MeasurementContent(current: DeviceOwner, devices: DeviceSyncStatus, progress: ScaleScanProgress?, openQueue: () -> Unit) {
-        LaunchedEffect(scaleRequest, progress, devices.scaleUpdatedAt) {
-            val requested = scaleRequest
-            if (requested != 0L) {
-                if (progress == null && devices.scaleUpdatedAt < requested) {
-                    delay(4000)
-                    notice = "暂未收到扫描状态，可以重新开始。"
-                }
+        val request = scaleRequest
+        val waiting = request > 0L && progress == null && devices.scaleUpdatedAt < request
+        var timedOut by remember(request) { mutableStateOf(false) }
+        LaunchedEffect(request, waiting) {
+            if (waiting) {
+                delay(4000)
+                timedOut = true
+            } else if (request != 0L && request == scaleRequest) {
                 scaleRequest = 0
             }
         }
-        ScaleMeasurementPanel(current, devices, progress, scaleRequest > 0L, notice, ::finish,
+        // A late device response supersedes only the timeout for this request.
+        val message = notice ?: if (waiting && timedOut) "暂未收到扫描状态，可以重新开始。" else null
+        ScaleMeasurementPanel(current, devices, progress, waiting && !timedOut, message, ::finish,
             reading = latestScaleReading(app, current, devices), profileConfigured = bodyProfile?.hasBodyProfile,
             openQueue = openQueue,
             healthHistory = {
@@ -306,10 +309,10 @@ class DeviceSettingsActivity : ComponentActivity() {
     private fun start(capture: DeviceCapture, current: DeviceOwner) {
         if (!matches(current)) return
         notice = null
-        if (capture.allowed(Build.VERSION.SDK_INT, ::granted)) return control(capture, current, false)
+        if (capture.allowed(::granted)) return control(capture, current, false)
         pendingCapture = capture
         pendingOwner = current
-        try { devicePermission.launch(capture.permissions(Build.VERSION.SDK_INT).toTypedArray()) }
+        try { devicePermission.launch(capture.permissions().toTypedArray()) }
         catch (_: RuntimeException) {
             pendingOwner = null
             pendingCapture = null
@@ -599,9 +602,7 @@ internal fun DeviceSyncStatus.healthUploadFor(owner: DeviceOwner): Long? =
                     TextButton(onClick = { reveal = !reveal }) { Text(if (reveal) "隐藏" else "显示") }
                 },
                 modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("S400 配对密钥") },
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false),
-                visualTransformation = if (reveal) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation())
+                password = true, revealPassword = reveal)
             OutlinedButton(enabled = valid, onClick = { if (onKey(keyInput)) { keyInput = ""; editingKey = false; reveal = false } }) { Text("保存密钥") }
         }
     } else Text("暂时无法读取本机秤档案。")

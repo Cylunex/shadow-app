@@ -296,7 +296,7 @@ internal fun LazyListScope.weightHistory(
                             if (status != null) HealthStatusTag(status)
                         }
                         DataCaption("每日末次测量 · 最近 ${last.date} · ${state.weights.size} 天有记录")
-                        if (status != null) settings?.reference("weight")?.let { DataCaption(it.description()) }
+                        if (status != null) settings.reference("weight")?.let { DataCaption(it.description()) }
                     }
                 }
             }

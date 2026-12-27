@@ -170,7 +170,8 @@ internal suspend fun <T> useLifeOriginal(app:ShadowApp, owner:ProductSession, as
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (!validRange) Text("片段范围已失效。", color = MaterialTheme.colorScheme.error)
             if (player != null && validRange) {
-                Slider(value = if (scrub >= 0f) scrub else position.toFloat(),
+                val displayed = if (scrub >= 0f) scrub else position.toFloat()
+                Slider(state = rememberLifeSlider(displayed, start.toFloat()..stopAt.toFloat()),
                     onValueChange = { scrub = it },
                     onValueChangeFinished = {
                         if (scrub >= 0f) {
@@ -180,9 +181,9 @@ internal suspend fun <T> useLifeOriginal(app:ShadowApp, owner:ProductSession, as
                             seekTo = selected
                             scrub = -1f
                         }
-                    }, valueRange = start.toFloat()..stopAt.toFloat(), modifier = Modifier.fillMaxWidth())
+                    }, modifier = Modifier.fillMaxWidth())
                 val duration = stopAt - start
-                Text("${clipTime((if (scrub >= 0f) scrub.toInt() else position) - start, duration)} / ${clipTime(duration, duration)}",
+                Text("${clipTime(displayed.toInt() - start, duration)} / ${clipTime(duration, duration)}",
                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
             }
         }

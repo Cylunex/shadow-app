@@ -5,7 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.life.HealthDataUsageActivity
@@ -44,8 +44,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], instrumentedPackages = ["androidx.security.crypto"],
-    shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class])
+@Config(sdk = [34],
+    shadows = [TestLifeEncryptedPreferences::class])
 class LifeSystemIntegrationTest {
     private val app get() = RuntimeEnvironment.getApplication()
     @get:Rule val compose = createEmptyComposeRule()
@@ -159,8 +159,7 @@ class LifeSystemIntegrationTest {
     }
 
     @Test
-    @Config(instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, com.shadow.app.life.JournalTestKeys::class])
+    @Config(shadows = [TestLifeEncryptedPreferences::class, com.shadow.app.life.JournalTestKeys::class])
     fun recordingNotificationOpensTheShadowWorkspaceAndTargetsItsOwnService() {
         val controller = Robolectric.buildService(LifeRecordingService::class.java).create()
         val service = controller.get()
@@ -231,8 +230,7 @@ class LifeSystemIntegrationTest {
     }
 
     @Test
-    @Config(instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, com.shadow.app.life.JournalTestKeys::class])
+    @Config(shadows = [TestLifeEncryptedPreferences::class, com.shadow.app.life.JournalTestKeys::class])
     fun collectingSharedTextTwiceKeepsOneEncryptedCommandForTheSelectedAccount() {
         val app = RuntimeEnvironment.getApplication() as ShadowApp
         if (!androidx.work.WorkManager.isInitialized()) {

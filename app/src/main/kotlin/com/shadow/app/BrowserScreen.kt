@@ -1,7 +1,6 @@
 package com.shadow.app
 
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.layout.ContentScale
 
@@ -32,8 +31,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.*
 
@@ -189,6 +186,7 @@ internal val BotState.currentBrowserPage: BrowserView?
             if (control.fillable) {
                 val type = control.type.lowercase()
                 val masked = type == "password"
+                val singleLine = control.tag.equals("input", ignoreCase = true)
                 val keyboard = when (type) {
                     "password" -> KeyboardType.Password
                     "email" -> KeyboardType.Email
@@ -199,11 +197,11 @@ internal val BotState.currentBrowserPage: BrowserView?
                 }
                 ShadowTextField(value, { if (it.length <= 10000) value = it }, enabled = enabled, modifier = Modifier.fillMaxWidth(),
                     label = { Text("填写内容（不保存）") },
-                    visualTransformation = if (masked) PasswordVisualTransformation() else VisualTransformation.None,
+                    password = masked,
                     keyboardOptions = KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = false),
-                    singleLine = control.tag.equals("input", ignoreCase = true),
-                    imeAction = if (control.tag.equals("input", ignoreCase = true)) ImeAction.Send else ImeAction.Default,
-                    keyboardActions = KeyboardActions(onSend = { fill() }))
+                    singleLine = singleLine,
+                    imeAction = if (singleLine) ImeAction.Send else ImeAction.Default,
+                    onKeyboardAction = if (singleLine) ({ fill() }) else null)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val actionPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)

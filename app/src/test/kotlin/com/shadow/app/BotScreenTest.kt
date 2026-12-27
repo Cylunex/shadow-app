@@ -15,7 +15,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import com.shadow.bot.*
 import org.junit.Assert.*
@@ -66,6 +66,14 @@ class BotScreenTest {
         assertEquals("正在处理", work.copy(outcomeStatus = "partial").statusLabel())
     }
 
+    @Test fun chatLimitNeverSplitsASurrogatePair() {
+        val prefix = "文".repeat(3999)
+        assertEquals(prefix, (prefix + "🙂").limitChatDraft())
+        assertEquals(prefix + "字", (prefix + "字更多").limitChatDraft())
+        val exact = prefix.dropLast(1) + "🙂"
+        assertEquals(exact, exact.limitChatDraft())
+    }
+
     @Test fun progressUndoKeepsTypedTextAndRejectsEditedOrAmbiguousSpans() {
         val hint = "进展如何？"
         assertEquals("先问一下，谢谢", removeSuggestion("先问一下，" + hint + "谢谢", hint))
@@ -110,7 +118,7 @@ class BotScreenTest {
         BotRole("creative", "c4", "灵感搭子", preview = "从你刚才的想法继续。", lastMessageAt = now - 2 * 86_400_000),
     )
     private val bot = BotState(connected = true, roles = roles, capabilities = setOf("createRole", "personas", "memories", "workDetails", "artifactText", "attachments"))
-    private fun model() = BotViewModel(compose.activity.application)
+    private fun model() = testBotViewModel(compose.activity.application)
     private fun drawScreen(): Bitmap = compose.runOnIdle {
         val view = compose.activity.window.decorView
         Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
@@ -155,8 +163,7 @@ class BotScreenTest {
     }
 
     @Test @Config(application = com.shadow.life.ShadowApp::class,
-        instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, com.shadow.app.life.JournalTestKeys::class])
+        shadows = [TestLifeEncryptedPreferences::class, com.shadow.app.life.JournalTestKeys::class])
     fun homePromotesRealReadingsAndPersistsCardOrderAcrossNavigation() {
         val app = compose.activity.application as com.shadow.life.ShadowApp
         app.getSharedPreferences("shadow_overview_layout", android.content.Context.MODE_PRIVATE).edit()
@@ -328,8 +335,7 @@ class BotScreenTest {
     }
 
     @Test @Config(application = com.shadow.life.ShadowApp::class,
-        instrumentedPackages = ["androidx.security.crypto"],
-        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class])
+        shadows = [TestLifeEncryptedPreferences::class])
     fun scaleRequestsPermissionInPlaceAndDoesNotStartForAChangedAccount() {
         val app = compose.activity.application as com.shadow.life.ShadowApp
         val session = com.shadow.app.life.testLifeSession(app, "inline_permission")
@@ -454,15 +460,30 @@ class BotScreenTest {
     @Test fun acceptingAMixedSharePreservesOtherDraftsAndChecksTheWholeSelection() {
         val file = AttachmentDraft("photo", "content://photos/one")
         val previous = AttachmentDraft("previous", "content://photos/previous")
-        val state = ScreenState(bot = bot, sharedText = "附件说明", sharedUris = listOf(file.uri), systemShare = true,
+        val supported = bot.copy(capabilities = bot.capabilities + "scopedMaterial")
+        val state = ScreenState(bot = supported, sharedText = "附件说明", sharedUris = listOf(file.uri), systemShare = true,
             drafts = mapOf("assistant" to "原文", "other" to "不变"), attachmentDrafts = mapOf("assistant" to listOf(previous)))
         val result = state.acceptShare("assistant", listOf(file))
         assertFalse(result.hasShare)
         assertFalse(result.systemShare)
-        assertEquals(mapOf("assistant" to "原文\n\n附件说明", "other" to "不变"), result.drafts)
+        assertEquals(state.drafts, result.drafts)
+        assertEquals("附件说明", result.materials.getValue("assistant").text)
+        assertEquals("once", result.materials.getValue("assistant").use)
         assertEquals(listOf(previous, file), result.attachmentDrafts["assistant"])
         assertThrows(IllegalArgumentException::class.java) {
-            state.copy(drafts = mapOf("assistant" to "文".repeat(4000))).acceptShare("assistant", listOf(file))
+            state.copy(bot = bot).acceptShare("assistant", listOf(file))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            state.copy(materials = result.materials).acceptShare("assistant", listOf(file))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            state.copy(sharedText = "文".repeat(4001)).acceptShare("assistant", listOf(file))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            state.acceptShare("assistant", emptyList())
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            state.acceptShare("assistant", listOf(previous))
         }
         assertThrows(IllegalArgumentException::class.java) {
             state.copy(attachmentDrafts = mapOf("assistant" to List(8) { previous.copy(id = "old-$it") }))
@@ -1020,9 +1041,21 @@ class BotScreenTest {
         compose.onNodeWithText(rows[0].text).assertDoesNotExist()
     }
 
+    @Test @Config(sdk = [37]) fun localNetworkPermissionIsOptionalForPublicLogin() {
+        val phone = org.robolectric.Shadows.shadowOf(compose.activity.application)
+        phone.denyPermissions(android.Manifest.permission.ACCESS_LOCAL_NETWORK)
+        val vm = model()
+        val settings = ScreenState(destination = Destination.Settings, baseUrl = "https://example.com/dsh/")
+        compose.setContent { BotTheme { BotScreen(settings, vm) } }
+        compose.onNodeWithText("连接局域网服务时授权").performScrollTo().assertIsEnabled()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("使用统一账号登录"))
+        compose.onNodeWithText("使用统一账号登录").assertIsEnabled()
+    }
+
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi") fun unifiedLoginIsPrimaryAndLegacySecretsStayCollapsed() {
         val vm = model()
         compose.setContent { BotTheme { BotScreen(ScreenState(destination = Destination.Settings, baseUrl = "https://example.com/dsh/"), vm) } }
+        compose.onNodeWithText("连接局域网服务时授权").assertDoesNotExist()
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("使用统一账号登录"))
         compose.onNodeWithText("使用统一账号登录").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithText("当前启动口令").assertDoesNotExist()

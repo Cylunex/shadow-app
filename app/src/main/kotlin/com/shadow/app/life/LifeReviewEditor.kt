@@ -190,8 +190,8 @@ import java.time.format.DateTimeFormatter
         if (score != null) TextButton(onClick = { change("") }, enabled = enabled) { Text("清除") }
         else TextButton(onClick = { change("5") }, enabled = enabled) { Text("评分") }
     }
-    if (score != null) Slider(value = score.toFloat(), onValueChange = { change(it.roundToInt().toString()) },
-        valueRange = 0f..10f, steps = 9, enabled = enabled)
+    if (score != null) Slider(state = rememberLifeSlider(score.toFloat(), 0f..10f, steps = 9),
+        onValueChange = { change(it.roundToInt().toString()) }, enabled = enabled)
 }
 
 @Composable internal fun ReportPicker(store:LifeReviewStore,pick:(org.json.JSONObject)->Unit) {

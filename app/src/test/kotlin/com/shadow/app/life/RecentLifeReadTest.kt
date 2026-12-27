@@ -3,7 +3,6 @@ package com.shadow.app.life
 import android.os.Looper
 import androidx.compose.ui.test.*
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import org.junit.Assert.*
 import org.junit.Rule
@@ -16,10 +15,10 @@ import java.time.Duration
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-    shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+@Config(sdk = [34], application = ShadowApp::class,
+    shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
 class RecentLifeReadTest {
-    @get:Rule val compose = androidx.compose.ui.test.junit4.createComposeRule()
+    @get:Rule val compose = androidx.compose.ui.test.junit4.v2.createComposeRule()
     @Test fun recentFailureIsNotAnEmptyThreeDayWindow() {
         val app = RuntimeEnvironment.getApplication() as ShadowApp
         val day=java.time.LocalDate.parse("2026-12-14")
@@ -31,7 +30,7 @@ class RecentLifeReadTest {
         }) { server ->
             val owner = testLifeSession(app, "recent-test").copy(apiBase = server)
             app.sessions.save(owner)
-            val vm = com.shadow.app.BotViewModel(app)
+            val vm = com.shadow.app.testBotViewModel(app)
             compose.setContent {
                 com.shadow.app.BotTheme {
                     com.shadow.app.LocalLifeOverview("",vm,com.shadow.app.ScreenState(),com.shadow.app.OverviewOwner(0,Result.success(owner)),{},day) {}

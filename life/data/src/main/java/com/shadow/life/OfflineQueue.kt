@@ -57,6 +57,39 @@ class OfflineQueue(private val database:ShadowDatabase,private val crypto:QueueC
     return database.commands().enqueue(PendingCommand(commandId,session.accountId,session.subjectId,capability,encrypted,createdAt=createdAt,encryptionVersion=1))
   }
 
+  /** Publish the command and retire its upload in the same transaction, before removing any file. */
+  suspend fun completeAttachment(session: ProductSession, attachment: PendingAttachment, version: String): PendingAttachment? {
+    require(attachment.accountId == session.accountId && attachment.subjectId == session.subjectId)
+    require(version.isNotBlank())
+    val id = attachment.commandId
+    val (capability, input) = attachmentSubmission(id, attachment.mediaType, attachment.displayName,
+      attachment.capturedOn, attachment.createdAt, attachmentMetadata(attachment), version)
+    val body = JSONObject().put("protocol", "shadow.command").put("capability", capability)
+      .put("command_id", id).put("input", input).toString()
+    val dao = database.commands()
+    val uploading = attachment.copy(state = "uploading", attempts = attachment.attempts + 1, failureReason = "")
+    return database.withTransaction {
+      if (dao.attachment(attachment.id) != uploading) return@withTransaction null
+      val inserted = enqueueCommand(session, id, capability, body, attachment.createdAt)
+      if (inserted <= 0) {
+        // A previous app version could stop between enqueueing the command and retiring the upload.
+        val old = dao.command(id)
+        if (old == null || old.accountId != session.accountId || old.subjectId != session.subjectId ||
+          old.capability != capability || commandBody(old) != body) {
+          dao.markAttachment(attachment.id, "blocked", "conflict")
+          return@withTransaction null
+        }
+      }
+      dao.markAttachment(attachment.id, "committed")
+      uploading.copy(state = "committed")
+    }
+  }
+
+  suspend fun removeCompletedAttachment(completed: PendingAttachment) {
+    require(completed.state == "committed")
+    removeTerminalAttachment(completed) {}
+  }
+
   suspend fun enqueueAttachment(session:ProductSession,id:String,commandId:String,mediaType:String,capturedOn:String,displayName:String,input:InputStream,file:File,captureMetadata:String=""):Long{
     val dao=database.commands()
     suspend fun alreadyQueued():Boolean {
@@ -145,21 +178,25 @@ class OfflineQueue(private val database:ShadowDatabase,private val crypto:QueueC
     var cleared = ids
     for (snapshot in dao.terminalAttachments(session.accountId,session.subjectId)) {
       if (snapshot.commandId in retained) continue
-      cleared += withContext(NonCancellable) {
-        database.withTransaction {
-          verify()
-          if (dao.attachment(snapshot.id) != snapshot) return@withTransaction 0
-          val removed = dao.clearTerminalAttachment(snapshot.id)
-          if (removed > 0 && !dao.hasAttachmentFile(snapshot.localPath)) {
-            val file = File(snapshot.localPath)
-            check(!file.exists() || file.delete()) { "未能清理本机附件，请重试。" }
-          }
-          removed
-        }
-      }
+      cleared += removeTerminalAttachment(snapshot, verify)
     }
     return cleared
   }
+
+  private suspend fun removeTerminalAttachment(snapshot: PendingAttachment, verify: () -> Unit): Int =
+    withContext(NonCancellable) {
+      val dao = database.commands()
+      database.withTransaction {
+        verify()
+        if (dao.attachment(snapshot.id) != snapshot) return@withTransaction 0
+        val removed = dao.clearTerminalAttachment(snapshot.id)
+        if (removed > 0 && !dao.hasAttachmentFile(snapshot.localPath)) {
+          val file = File(snapshot.localPath)
+          check(!file.exists() || file.delete()) { "未能清理本机附件，请重试。" }
+        }
+        removed
+      }
+    }
 
   suspend fun secureLegacy(session:ProductSession):Int{
     var secured=0

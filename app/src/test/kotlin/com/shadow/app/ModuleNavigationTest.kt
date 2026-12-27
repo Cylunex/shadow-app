@@ -6,7 +6,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import com.shadow.app.life.HomeHealthPreferences
 import com.shadow.app.life.HomeHealthRange
@@ -35,7 +35,7 @@ class ModuleNavigationTest {
 
     @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
     fun moduleSearchResultReturnsToTheQueryThenToTheOriginalTab() {
-        val vm = BotViewModel(compose.activity.application)
+        val vm = testBotViewModel(compose.activity.application)
         compose.runOnIdle { vm.navigate(Destination.Module(ShadowModule.Health)) }
         compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
         tab("趋势").performClick()
@@ -62,7 +62,7 @@ class ModuleNavigationTest {
     }
 
     @Test fun lifeFiltersAreVisibleAndDoNotApplyToOtherScopes() {
-        val vm = BotViewModel(compose.activity.application)
+        val vm = testBotViewModel(compose.activity.application)
         compose.runOnIdle { vm.navigate(Destination.OverviewSearch) }
         compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
         fun scope(label: String) = tab(label)
@@ -97,7 +97,7 @@ class ModuleNavigationTest {
     }
 
     @Test fun everyModuleOffersItsOwnTabsAndReturnsToTheOverview() {
-        val vm = BotViewModel(compose.activity.application)
+        val vm = testBotViewModel(compose.activity.application)
         appearancePreferences(compose.activity).edit().putString("theme", Appearance.Dark.name).apply()
         compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
         for ((module, layout) in moduleLayouts) {
@@ -123,7 +123,7 @@ class ModuleNavigationTest {
     }
 
     @Test fun moduleDirectoryFiltersAllTabsAndPinsWithoutLeavingCurrentTab() {
-        val vm = BotViewModel(compose.activity.application)
+        val vm = testBotViewModel(compose.activity.application)
         compose.runOnIdle { vm.navigate(Destination.Module(ShadowModule.Investment)) }
         compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
         tab("基金").performClick()
@@ -149,7 +149,7 @@ class ModuleNavigationTest {
     }
 
     @Test fun homeEditorReordersPinsAndAddsFunctionsWithoutLeavingTheSheet() {
-        val vm = BotViewModel(compose.activity.application)
+        val vm = testBotViewModel(compose.activity.application)
         val prefs = compose.activity.getSharedPreferences("shadow_overview_layout", 0)
         prefs.edit().putString("pins", "meal,training,invest/plans").apply()
         compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
@@ -171,7 +171,7 @@ class ModuleNavigationTest {
     }
 
     @Test fun newFeatureShortcutsCanBeFoundAndPinnedAcrossModules() {
-        val vm = BotViewModel(compose.activity.application)
+        val vm = testBotViewModel(compose.activity.application)
         compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
         compose.onNodeWithContentDescription("搜索记录或事项").performClick()
         compose.onNodeWithText("记录月历").assertIsDisplayed()
@@ -190,7 +190,7 @@ class ModuleNavigationTest {
     }
 
     @Test fun switchingModulesAndSearchingKeepsEachTabAndUpdatesTheHomeShortcuts() {
-        val vm = BotViewModel(compose.activity.application)
+        val vm = testBotViewModel(compose.activity.application)
         compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
         compose.onNodeWithText("今日概览").assertIsDisplayed()
         compose.onNodeWithText("记录退款").assertDoesNotExist()
@@ -227,8 +227,8 @@ class ModuleNavigationTest {
     }
 
     @Test
-    @Config(application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-        shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    @Config(application = ShadowApp::class,
+        shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
     fun healthModuleAndHomeRespectTheSameSavedReadingsAndPersonalTargets() = withLifeTestServer(
         respond = { path ->
             val day = LocalDate.now()
@@ -266,7 +266,7 @@ class ModuleNavigationTest {
         health.update("sleep_minutes", health.read(), true, HomeHealthRange(420.0, 540.0, "分钟", "自定范围"))
         app.deviceSync.recordScale(session.accountId, "65.3", "XMTZC05HM", System.currentTimeMillis(),
             subjectId = session.subjectId)
-        val vm = BotViewModel(app)
+        val vm = testBotViewModel(app)
         compose.runOnIdle { vm.navigate(Destination.Module(ShadowModule.Health)) }
         compose.setContent { BotTheme { BotScreen(vm.state.collectAsState().value, vm) } }
         tab("今日").assertIsSelected()
@@ -276,7 +276,7 @@ class ModuleNavigationTest {
         fun checkColor(text: String, tone: ShadowTone, darkBackground: Boolean = false) {
             val readings = mutableListOf<TextLayoutResult>()
             compose.onNodeWithText(text, useUnmergedTree = true)
-                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(readings) }
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { org.junit.Assert.assertTrue(it(readings)) }
             assertEquals(tone.inkFor(darkBackground), readings.single().layoutInput.style.color)
         }
         awaitText("8,572 步")

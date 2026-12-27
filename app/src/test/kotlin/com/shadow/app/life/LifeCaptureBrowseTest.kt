@@ -10,11 +10,10 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.InvestmentScene
 import com.shadow.life.InvestmentShake
 import com.shadow.life.ShadowApp
@@ -42,7 +41,7 @@ import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w320dp-h640dp-mdpi", application = ShadowApp::class,
-    instrumentedPackages = ["androidx.security.crypto"], shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class])
+    shadows = [TestLifeEncryptedPreferences::class])
 class LifeCaptureBrowseTest {
     @get:Rule val ui = createEmptyComposeRule()
 
@@ -147,7 +146,7 @@ class LifeCaptureBrowseTest {
                         val request = try { input.readLine() } catch (_: java.io.IOException) { null } ?: return@use
                         val uri = Uri.parse(request.substringAfter(' ').substringBefore(' '))
                         try {
-                            while (!input.readLine().isNullOrEmpty()) Unit
+                            input.skipHttpHeaders()
                         } catch (_: java.io.IOException) { return@use }
                         lastRead = uri.toString()
                         var code = 200

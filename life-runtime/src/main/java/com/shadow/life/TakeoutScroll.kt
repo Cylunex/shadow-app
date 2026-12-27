@@ -39,7 +39,9 @@ private suspend fun AccessibilityService.orderSwipeForward(width:Int,height:Int)
 internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductSession,pkg:String)=withContext(Dispatchers.Main){
  val account=owner.accountId
  val app=application as ShadowApp
- val initial=rootInActiveWindow?:error("当前页面不可读取");val window=initial.windowId;initial.recycle()
+ val initial = rootInActiveWindow ?: error("当前页面不可读取")
+ val window = initial.windowId
+ initial.releaseNode()
  val bounds=if(Build.VERSION.SDK_INT>=30)getSystemService(android.view.WindowManager::class.java).currentWindowMetrics.bounds else Rect(0,0,resources.displayMetrics.widthPixels,resources.displayMetrics.heightPixels)
  val width=bounds.width();val screenHeight=bounds.height()
  fun sourceRoot():AccessibilityNodeInfo {
@@ -52,14 +54,18 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
    else rootInActiveWindow
   }finally{available.forEach{it.recycle()}}
   checkNotNull(root){"当前页面不可读取"}
-  try{check(root.packageName?.toString()==pkg&&root.windowId==window){"订单页面已切换，采集已停止"};return root}catch(e:Throwable){root.recycle();throw e}
+  if (root.packageName?.toString() != pkg || root.windowId != window) {
+   root.releaseNode()
+   error("订单页面已切换，采集已停止")
+  }
+  return root
  }
  fun checkPage(){
   check(app.activeCaptureSession().sameCaptureOwner(owner)){"账号已切换，采集已停止"}
   check(CaptureAppPermissions.shake(this@collectTakeoutOrder,owner,pkg)){"摇一摇已关闭"}
   val power=getSystemService(android.os.PowerManager::class.java);val lock=getSystemService(android.app.KeyguardManager::class.java)
   check(power.isInteractive&&!lock.isKeyguardLocked){"锁屏后停止采集"}
-  sourceRoot().recycle()
+  sourceRoot().releaseNode()
  }
  suspend fun nativeFrame():List<OrderTextBox>?{
   checkPage()

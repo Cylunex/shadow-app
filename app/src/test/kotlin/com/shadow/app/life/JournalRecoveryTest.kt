@@ -4,10 +4,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -28,8 +27,7 @@ import java.time.LocalDate
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = ShadowApp::class, qualifiers = "w360dp-h740dp-mdpi",
-    instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-    shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+    shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
 class JournalRecoveryTest {
     @get:Rule val compose = createEmptyComposeRule()
 
@@ -123,12 +121,7 @@ class JournalRecoveryTest {
                 compose.onNodeWithText("64").assertExists()
                 compose.onNodeWithText("晨起").assertExists()
                 compose.onNodeWithText("保存更正").performScrollTo().performClick()
-                val row = runBlocking {
-                    val entry = kotlinx.coroutines.withTimeout(5000) {
-                        AndroidLifeJournalStore(app).submissions(owner).first { it.isNotEmpty() }.single()
-                    }
-                    requireNotNull(app.database.commands().command(entry.commandId))
-                }
+                val row = compose.awaitSubmittedCommand(app, owner)
                 val body = JSONObject(app.queue.commandBody(row)).getJSONObject("input")
                 assertEquals(3, body.getInt("expected_revision"))
                 assertEquals("64", body.getString("value"))
@@ -352,18 +345,20 @@ class JournalRecoveryTest {
                 compose.onNodeWithText("备注").performTextInput("新备注")
                 compose.onNodeWithText("更正原因（必填）").performTextInput("核对后修正")
                 compose.onNodeWithText("保存更正").performScrollTo().performClick()
-                runBlocking {
-                    val row=AndroidLifeJournalStore(app).submissions(owner).first { it.isNotEmpty() }.single()
-                    app.database.commands().setCommandState(row.commandId,"blocked","conflict")
-                }
+                val queued = compose.awaitSubmittedCommand(app, owner)
+                runBlocking { app.database.commands().setCommandState(queued.commandId, "blocked", "conflict") }
                 awaitText("读取最新版本")
                 val previous = reads.get()
-                compose.onNodeWithText("读取最新版本").performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
-                compose.waitUntil(5000) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)); reads.get()>previous }
-                compose.waitForIdle()
-                compose.onNodeWithText("读取最新版本").assertExists()
+                compose.onNodeWithText("读取最新版本").performScrollTo().assertIsEnabled().performClick()
+                // The server counts the request before returning its body. Wait for the editor
+                // to apply that response and re-enable editing, not just for the HTTP request.
+                compose.waitUntil(5000) {
+                    val ready = compose.onAllNodes(hasText("继续编辑") and isEnabled()).fetchSemanticsNodes()
+                    reads.get() > previous && ready.size == 1
+                }
+                compose.onNodeWithText("读取最新版本").assertIsEnabled()
                 compose.onNodeWithText("放弃修改").assertExists()
-                compose.onNodeWithText("继续编辑").performScrollTo().performClick()
+                compose.onNodeWithText("继续编辑").performScrollTo().assertIsEnabled().performClick()
                 awaitText("更正原因（必填）")
                 compose.onNodeWithText("核对后修正").assertExists()
             }
@@ -378,9 +373,10 @@ class JournalRecoveryTest {
         assertEquals("0", measurementValue("steps","0"))
         for (candidate in listOf("0","1000000000000000000","1,20","1e3","1.2345678")) {
             assertFalse(correctionChanged(false, candidate, "新备注", form.defaults))
-            assertThrows(IllegalArgumentException::class.java) {
-                form.command(form.defaults+mapOf("primary" to candidate,"reason" to "核对"))
+            val unchanged = runCatching {
+                form.command(form.defaults + mapOf("primary" to candidate, "reason" to "核对"))
             }
+            assertTrue(unchanged.exceptionOrNull() is IllegalArgumentException)
         }
     }
 

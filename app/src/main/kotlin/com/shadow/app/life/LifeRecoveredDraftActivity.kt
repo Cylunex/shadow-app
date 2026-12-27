@@ -1,5 +1,6 @@
 package com.shadow.app.life
 
+import com.shadow.app.commitChanges
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.lazy.itemsIndexed
 import com.shadow.app.ShadowTextField
@@ -51,7 +52,8 @@ internal class RecoveredEdits(private val app:ShadowApp,private val owner:Produc
         val updated=next.copy(version=prior.version+1)
         val raw=JSONObject().put("version",updated.version).put("command",updated.command).put("fields",JSONObject(updated.fields)).put("frozen",updated.frozen)
         app.checkLifeAccount(owner)
-        check(prefs.edit().putString(key,crypto.encryptLocal(owner.accountId,owner.subjectId,key,raw.toString())).commit()){"草稿未能保存到本机。"}
+        val encrypted = crypto.encryptLocal(owner.accountId, owner.subjectId, key, raw.toString())
+        check(prefs.commitChanges { putString(key, encrypted) }) { "草稿未能保存到本机。" }
         updated
     }
     private companion object{val lock=Any()}

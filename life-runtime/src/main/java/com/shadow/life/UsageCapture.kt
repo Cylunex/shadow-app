@@ -11,7 +11,7 @@ import java.time.Instant
 import org.json.JSONObject
 
 internal fun usageCaptureGranted(context: Context): Boolean = context.getSystemService(AppOpsManager::class.java)
-    .unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName) == AppOpsManager.MODE_ALLOWED
+    .checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName) == AppOpsManager.MODE_ALLOWED
 
 private const val USAGE_DAY_MILLIS = 86_400_000L
 

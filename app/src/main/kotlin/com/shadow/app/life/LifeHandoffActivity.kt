@@ -185,8 +185,8 @@ class LifeHandoffActivity : ComponentActivity() {
     }
     override fun onResume(){super.onResume();model.refresh()}
     @OptIn(ExperimentalMaterial3Api::class)
-    override fun onCreate(state:Bundle?){
-        super.onCreate(state)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         setContent { BotTheme {

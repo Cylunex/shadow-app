@@ -1,6 +1,9 @@
 package com.shadow.app.life
 
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -388,7 +391,7 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         clearImage()
         persistDraft(JSONObject(draft.toString()).put("asset", mealIdValue(image.id)).put("assetLabel", row.title))
     }
-    fun cameraUri(): android.net.Uri {
+    fun cameraUri(): Uri {
         val o = requireNotNull(owner)
         life.checkLifeAccount(o); clearCamera()
         val name = UUID.randomUUID().toString();saved["camera"]=name
@@ -399,16 +402,21 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
         val name=saved.get<String>("camera") ?: return
         saved["selectedCamera"]=name;consumePhoto()
     }
-    fun galleryResult(uri:android.net.Uri?) {
+    fun galleryResult(uri: Uri?) {
         if (uri?.scheme != "content") return
-        runCatching { life.contentResolver.takePersistableUriPermission(uri,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        try {
+            life.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: SecurityException) {
+            // Some document providers only grant temporary access.
+        }
         saved["selectedImage"]=uri.toString();consumePhoto()
     }
     fun cameraUnavailable() {clearCamera();message="无法打开相机，请从相册选择照片。"}
     private fun clearCamera(){ saved.remove<String>("camera")?.let { name -> viewModelScope.launch(Dispatchers.IO) { MealPhotoVault.cameraFile(life,name).delete() } };saved.remove<String>("selectedCamera") }
     private fun consumePhoto() {
         val o=owner ?: return
-        val cam=saved.get<String>("selectedCamera");val image=saved.get<String>("selectedImage")
+        val cam = saved.get<String>("selectedCamera")
+        val image = saved.get<String>("selectedImage")?.toUri()
         if ((cam==null && image==null) || readingPhoto?.isActive==true) return
         val id=commandId
         busy=true
@@ -417,7 +425,7 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
                 val local=withContext(Dispatchers.IO){
                     life.checkLifeAccount(o)
                     val data=if(cam!=null) MealPhotoVault.cameraFile(life,cam).inputStream()
-                        else requireNotNull(life.contentResolver.openInputStream(android.net.Uri.parse(image)))
+                        else requireNotNull(life.contentResolver.openInputStream(requireNotNull(image)))
                     photos.store(o,data)
                 }
                 if(owner==o && commandId==id && receipt==null && mode in setOf(MealAction.Create,MealAction.Photo)){
@@ -427,7 +435,14 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
             catch(e:Exception){message=(e as? IllegalArgumentException)?.message ?: (e as? IllegalStateException)?.message ?: "无法读取所选餐照，请重新选择。"}
             finally{
                 if(cam!=null) clearCamera()
-                if(image!=null) {saved.remove<String>("selectedImage");runCatching { life.contentResolver.releasePersistableUriPermission(android.net.Uri.parse(image),android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }}
+                if (image != null) {
+                    saved.remove<String>("selectedImage")
+                    try {
+                        life.contentResolver.releasePersistableUriPermission(image, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    } catch (_: SecurityException) {
+                        // The temporary grant may already have expired.
+                    }
+                }
                 busy=false
             }
         }

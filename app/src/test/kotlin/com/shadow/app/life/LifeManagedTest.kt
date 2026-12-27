@@ -2,12 +2,11 @@ package com.shadow.app.life
 
 import android.os.Looper
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ActivityScenario
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -32,8 +31,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-    shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+@Config(sdk = [34], application = ShadowApp::class,
+    shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
 class LifeManagedTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val day = LocalDate.of(2026,5,20)
@@ -158,7 +157,7 @@ class LifeManagedTest {
                     server.accept().use { socket ->
                         val request = socket.getInputStream().bufferedReader()
                         val path = request.readLine()?.split(" ")?.getOrNull(1) ?: return@use
-                        while (!request.readLine().isNullOrEmpty()) Unit
+                        request.skipHttpHeaders()
                         val found = path.startsWith("/api/life/owned-items?id=$id&")
                         val data = if (found) {
                             served.set(path)

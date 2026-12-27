@@ -13,7 +13,7 @@ import com.shadow.app.ShadowTextField
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -35,7 +35,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.shadow.app.BotTheme
 import com.shadow.bot.ResourceRef
@@ -72,12 +71,16 @@ class LifeImportActivity : ComponentActivity() {
             var picked by rememberSaveable { mutableStateOf<String?>(null) }
             val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                 if (uri?.scheme == "content") {
-                    runCatching { contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                    try {
+                        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    } catch (_: SecurityException) {
+                        // Some document providers only grant temporary access.
+                    }
                     picked = uri.toString()
                 }
             }
             LaunchedEffect(picked,owner,m.busy) {
-                if (!m.busy && owner != null) picked?.let { picked = null; m.picked(Uri.parse(it)) }
+                if (!m.busy && owner != null) picked?.let { picked = null; m.picked(it.toUri()) }
             }
             fun target(batch: String? = null,row: String? = null,file: String? = null) {
                 if (owner != null) child(intent(host,owner,batch,row,file))
@@ -237,7 +240,7 @@ private fun ImportSourcePage(m: LifeImportModel, pick: ()->Unit) {
         ShadowTextField(s.optString("account"),{ m.sourceField("account",it) },Modifier.fillMaxWidth(),label={ Text("来源账户（选填）") },singleLine=true)
         ShadowTextField(s.optString("zone"),{ m.sourceField("zone",it) },Modifier.fillMaxWidth(),label={ Text("交易时区") },singleLine=true)
         if(file) {
-            ShadowTextField(password,{ password=it; approveFile=false },Modifier.fillMaxWidth(),label={ Text("压缩包密码（选填）") },singleLine=true,visualTransformation=PasswordVisualTransformation())
+            ShadowTextField(password,{ password=it; approveFile=false },Modifier.fillMaxWidth(),label={ Text("压缩包密码（选填）") },singleLine=true,password = true)
             ShadowTextField(s.optString("member"),{ m.sourceField("member",it) },Modifier.fillMaxWidth(),label={ Text("包内账单路径（有多个文件时）") },singleLine=true)
         }
         Button(enabled=!m.busy && s.importText("uri")!=null,onClick={ if(file && !approveFile) approveFile=true else m.submitSource(password) }) {

@@ -1,6 +1,7 @@
 package com.shadow.app.life
 
 import android.net.Uri
+import com.shadow.app.commitChanges
 import com.shadow.life.ProductSession
 import com.shadow.life.ShadowApp
 import org.json.JSONArray
@@ -128,11 +129,15 @@ internal fun captureLocalAuto(app:ShadowApp,owner:ProductSession,pkg:String):Boo
 }
 internal fun captureSetLocalAuto(app:ShadowApp,owner:ProductSession,rule:JSONObject,enabled:Boolean){
     app.checkLifeAccount(owner)
-    val pkg=rule.getString("app_package");val key=captureRuleKey(owner,pkg);val edit=app.getSharedPreferences("activity_capture",0).edit()
-    if(enabled){
-        check(rule.getString("platform") in setOf("alipay","wechat") && rule.getBoolean("enabled") && rule.getBoolean("auto_accounting"))
-        val binding=JSONObject().put("life_subject",owner.subjectId).put("life_api",owner.apiBase).put("platform",rule.getString("platform")).put("source_account",rule.getString("source_account"))
-        edit.putString(key,binding.toString())
-    }else edit.remove(key)
-    check(edit.commit()){"本机付款识别设置未保存。"}
+    val key = captureRuleKey(owner, rule.getString("app_package"))
+    val prefs = app.getSharedPreferences("activity_capture", 0)
+    check(prefs.commitChanges {
+        if (enabled) {
+            val platform = rule.getString("platform")
+            check(platform in setOf("alipay", "wechat") && rule.getBoolean("enabled") && rule.getBoolean("auto_accounting"))
+            val binding = JSONObject().put("life_subject", owner.subjectId).put("life_api", owner.apiBase)
+                .put("platform", platform).put("source_account", rule.getString("source_account"))
+            putString(key, binding.toString())
+        } else remove(key)
+    }) { "本机付款识别设置未保存。" }
 }

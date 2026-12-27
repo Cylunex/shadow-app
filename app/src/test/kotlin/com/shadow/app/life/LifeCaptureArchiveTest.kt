@@ -8,7 +8,6 @@ import android.os.ParcelFileDescriptor
 import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ShadowApp
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -28,8 +27,8 @@ import java.util.Base64
 import java.util.zip.*
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[34],application=ShadowApp::class,instrumentedPackages=["androidx.security.crypto","com.shadow.life"],
-    shadows=[TestLifeMasterKeys::class,TestLifeEncryptedPreferences::class,JournalTestKeys::class])
+@Config(sdk=[34],application=ShadowApp::class,
+    shadows=[TestLifeEncryptedPreferences::class,JournalTestKeys::class])
 class LifeCaptureArchiveTest{
     private val day=LocalDate.parse("2026-10-30")
     @Test fun realLifeExportReadsBackFromSafAndOnlySelectedAudioIsRestoredToTheScopedEncryptedQueue()=runBlocking{

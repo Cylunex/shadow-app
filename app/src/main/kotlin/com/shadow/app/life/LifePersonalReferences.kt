@@ -1,6 +1,5 @@
 package com.shadow.app.life
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -83,8 +82,8 @@ internal fun PersonalAction.referenceValues(key: String, row: JSONObject): Map<S
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
             items(options) { (values, title, info) ->
-                ListItem(headlineContent = { Text(title) }, supportingContent = if (info.isEmpty()) null else ({ Text(info) }),
-                    modifier = Modifier.clickable { select(values, title) })
+                ListItem(onClick = { select(values, title) },
+                    supportingContent = if (info.isEmpty()) null else ({ Text(info) })) { Text(title) }
             }
             if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             else if (error != null) item { JournalError(requireNotNull(error)) { retry++ } }

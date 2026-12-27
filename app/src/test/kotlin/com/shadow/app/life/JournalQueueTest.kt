@@ -3,7 +3,6 @@ package com.shadow.app.life
 import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.shadow.app.TestLifeEncryptedPreferences
-import com.shadow.app.TestLifeMasterKeys
 import com.shadow.life.ProductSession
 import com.shadow.life.QueueCrypto
 import com.shadow.life.ShadowApp
@@ -35,8 +34,8 @@ class JournalTestKeys {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = ShadowApp::class, instrumentedPackages = ["androidx.security.crypto", "com.shadow.life"],
-    shadows = [TestLifeMasterKeys::class, TestLifeEncryptedPreferences::class, JournalTestKeys::class])
+@Config(sdk = [34], application = ShadowApp::class,
+    shadows = [TestLifeEncryptedPreferences::class, JournalTestKeys::class])
 class JournalQueueTest {
     @Test fun sameDraftHasOneEncryptedRowAndRetryKeepsItsOriginalIdAndOwner() = runBlocking {
         val app = RuntimeEnvironment.getApplication() as ShadowApp

@@ -1,6 +1,7 @@
 package com.shadow.app.life
 
 import android.net.Uri
+import com.shadow.app.commitChanges
 import com.shadow.life.ProductSession
 import com.shadow.life.QueueCrypto
 import com.shadow.life.ShadowApp
@@ -14,7 +15,7 @@ internal class TrainingDraftStore(private val app: ShadowApp) {
     private val cipher = QueueCrypto()
     private fun key(session: ProductSession, slot: String): String {
         val parts = listOf("strength-v1",session.accountId,session.subjectId,session.apiBase,slot).joinToString("\u0000")
-        return MessageDigest.getInstance("SHA-256").digest(parts.toByteArray()).joinToString("") { "%02x".format(it) }
+        return MessageDigest.getInstance("SHA-256").digest(parts.toByteArray()).toHexString()
     }
     fun read(session: ProductSession, slot: String): JSONObject? = synchronized(lock) {
         app.checkLifeAccount(session)
@@ -26,17 +27,17 @@ internal class TrainingDraftStore(private val app: ShadowApp) {
         if (current?.optString("command") != before?.optString("command") || current?.optLong("version") != before?.optLong("version"))
             throw TrainingDraftConflict()
         val id = key(session,slot)
-        val edit = preferences.edit()
-        if (after == null) edit.remove(id) else {
-            after.put("version",(before?.optLong("version") ?: 0) + 1)
-            edit.putString(id,cipher.encryptLocal(session.accountId,session.subjectId,id,after.toString()))
-        }
-        if (slot.startsWith("Session/")) {
-            val pointer = key(session,"recent-session")
-            if (after != null) edit.putString(pointer,cipher.encryptLocal(session.accountId,session.subjectId,pointer,slot))
-            else if (recent(session) == slot) edit.remove(pointer)
-        }
-        check(edit.commit()) { "训练草稿未能保存到本机。" }
+        check(preferences.commitChanges {
+            if (after == null) remove(id) else {
+                after.put("version", (before?.optLong("version") ?: 0) + 1)
+                putString(id, cipher.encryptLocal(session.accountId, session.subjectId, id, after.toString()))
+            }
+            if (slot.startsWith("Session/")) {
+                val pointer = key(session, "recent-session")
+                if (after != null) putString(pointer, cipher.encryptLocal(session.accountId, session.subjectId, pointer, slot))
+                else if (recent(session) == slot) remove(pointer)
+            }
+        }) { "训练草稿未能保存到本机。" }
     }
     fun recent(session: ProductSession): String? = synchronized(lock) {
         app.checkLifeAccount(session)

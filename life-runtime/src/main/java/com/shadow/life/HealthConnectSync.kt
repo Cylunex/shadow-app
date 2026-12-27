@@ -120,7 +120,9 @@ class HealthConnectSyncWorker(context:Context,params:WorkerParameters):Coroutine
         val cursor=source?.cursors?.firstOrNull{it.deviceId==deviceId&&it.recordType==spec.serverType}
         if(source?.permissionState=="rescan_required"&&cursor?.state=="active")return@runHealthSyncRound HealthRoundRead.Skip
         val epoch=HealthSyncPolicy.epoch(source?.syncEpoch,source?.fingerprint==fingerprint,source?.permissionState=="revoked")
-        val page=if(cursor?.cursor.isNullOrBlank()||cursor?.state!="active")bootstrap(client,spec,relevant,deviceId) else changes(client,spec,cursor!!.cursor!!,relevant,deviceId)
+        val token = cursor?.takeIf { it.state == "active" }?.cursor
+        val page = if (token.isNullOrBlank()) bootstrap(client, spec, relevant, deviceId)
+          else changes(client, spec, token, relevant, deviceId)
         if(page.expired){
           HealthRoundRead.Reset(sourceStateCommand(instanceKey,fingerprint,maxOf(epoch,source?.syncEpoch?.plus(1)?:1),"rescan_required","Health Connect changes token expired"))
         }else{
