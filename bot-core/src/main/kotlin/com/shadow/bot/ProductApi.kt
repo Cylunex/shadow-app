@@ -389,6 +389,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
     override suspend fun send(message: PendingCommand, generation: String): String {
         val body = JSONObject().put("id", message.id).put("generation", generation).put("action", message.action).put("entryId", message.entryId)
         if (message.action !in setOf("work.cancel", "work.confirm")) body.put("text", message.text)
+        message.sourceToForget?.let { body.put("sourceToForget", it) }
         message.material?.let { body.put("material", it.json()) }
         message.workId?.let { body.put("workId", it).put("expectedVersion", message.expectedVersion) }
         message.commitmentId?.let { body.put("commitmentId", it).put("expectedVersion", message.expectedVersion) }
@@ -480,6 +481,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
                 "第" + it.optInt("order") + "条 · 修订 " + it.optInt("revision") + " · " + it.string("phase") +
                     it.string("runId").takeIf(String::isNotBlank)?.let { run -> " · " + run }.orEmpty()
             }.orEmpty(),
+            dependencyIds = row.optJSONObject("recovery")?.optJSONArray("steps")?.objects()?.map { it.string("workId") }.orEmpty(),
             dependencyProgress = row.optJSONObject("recovery")?.optJSONArray("steps")?.objects()?.map {
                 it.string("step").ifBlank { "前置步骤" } + " · " + (if (it.has("usedRevision")) "使用 v" + it.optInt("usedRevision") + " / " else "") +
                     "当前 v" + it.optInt("revision") + (if (it.string("state") == "ready") " · 可用" else " · 待复核") +
@@ -511,7 +513,8 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
     }
     override suspend fun memory(id: String): MemoryDetail = request("memory/${encode(id)}").let { row ->
         MemoryDetail(parseMemory(row),
-            row.getJSONArray("sources").objects().map { MemorySource(it.getString("id"), it.string("text"), it.string("at"), it.optBoolean("truncated")) })
+            row.getJSONArray("sources").objects().map { MemorySource(it.getString("id"), it.string("text"), it.string("at"), it.optBoolean("truncated"), it.string("speaker")) },
+            row.optBoolean("canUndo"), row.string("learnedAt"), row.optInt("evidenceCount", -1))
     }
     override suspend fun saveContact(role: BotRole, archived: Boolean) {
         request("contact", JSONObject().put("entryId", role.id).put("version", role.contactVersion).put("archived", archived))

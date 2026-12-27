@@ -746,7 +746,8 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         }
         val events = api.events(cursor)
         if (events.generation != generation || events.resetRequired || events.changed || events.hasMore) refreshLocked()
-        else { cursor = events.cursor; mutable.value = mutable.value.copy(syncIssue = null) }
+        else if (events.cursor >= cursor) { cursor = events.cursor; mutable.value = mutable.value.copy(syncIssue = null) }
+        else refreshLocked()
     }
     // Allocate keys only for the incoming page, even after hundreds of earlier pages.
     private fun List<Message>.idsByRole(): Map<String, MutableSet<String>> {
@@ -797,6 +798,7 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
             check(page.entryId == entry && page.query.isEmpty())
             val loaded = mutable.value.messages
             val additions = newMessages(loaded, page.items)
+            if (page.next == before) throw ApiFailure(409, "历史分页位置没有前进，请重新读取。")
             if (additions.isNotEmpty()) historyExpanded = true
             mutable.value = mutable.value.copy(messages = if (additions.isEmpty()) loaded else additions + loaded,
                 historyCursor = page.next)
@@ -920,9 +922,9 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
             require(attachments.isEmpty() || "attachments" in mutable.value.capabilities) { "当前服务尚未启用附件消息。" }
             require(mutable.value.pending.size < 20) { "请先处理已有待发送消息。" }
             require(material == null || material.use == "task" && "scopedMaterial" in mutable.value.capabilities &&
-                resource == null && memoryEpoch >= 0 && material.expiresAt > System.currentTimeMillis()) { "材料已过期或当前服务不支持，请重新选择。" }
+                resource == null && !conversation.isNullOrBlank() && memoryEpoch >= 0 && material.expiresAt > System.currentTimeMillis()) { "材料已过期或当前服务不支持，请重新选择。" }
             val message = PendingCommand(UUID.randomUUID().toString(), entryId, text.trim(), System.currentTimeMillis(),
-                attachments = attachments, resource = resource, material = material?.copy(epoch = memoryEpoch))
+                attachments = attachments, resource = resource, material = material?.copy(epoch = memoryEpoch, conversationId = conversation))
             persist(mutable.value.pending + message, consume = message)
             queued = true
             onQueued()
@@ -939,6 +941,13 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         refreshLocked(refreshDetails = false)
         check(currentSession() && !mutable.value.needsLogin) { "助手连接已变化，请重新读取。" }
         require(mutable.value.roles.any { it.id == message.entryId }) { "原角色已不可用，消息尚未重发。" }
+        message.material?.let { item ->
+            require(item.epoch == memoryEpoch && item.expiresAt > System.currentTimeMillis() &&
+                mutable.value.selected == message.entryId && !item.conversationId.isNullOrBlank() &&
+                mutable.value.roles.any { it.id == message.entryId && it.conversationId == item.conversationId }) {
+                "材料或原会话已变化，请切回原伙伴核对，过期材料需重新选择。"
+            }
+        }
         require(message.supportedBy(mutable.value.capabilities, boundSession?.gateway != null)) { "当前服务未开放这项操作。" }
         try {
             api.send(message, requireNotNull(generation))
@@ -1151,17 +1160,17 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
         return result
     }
     suspend fun memory(id: String): MemoryDetail = guardedRead { api.memory(id) }
-    suspend fun submitMemory(item: MemoryItem, action: String, text: String): Boolean {
+    suspend fun submitMemory(item: MemoryItem, action: String, text: String, sourceToForget: String? = null): Boolean {
         var queued = false
         operation {
             require(mutable.value.pending.none { it.memoryId == item.id && !it.versionConflict }) { "请先核对这条记忆的待发操作。" }
-            require(action in setOf("memory.correct", "memory.quiet", "memory.forget"))
+            require(action in setOf("memory.correct", "memory.quiet", "memory.forget", "memory.undo", "memory.removeSource"))
             require(action != "memory.correct" || text.trim() != item.text.trim()) { "请先修改记忆内容。" }
             require(action != "memory.correct" || text.isNotBlank() && text.length <= 2000) { "更正内容须为 1–2000 字。" }
             require(mutable.value.pending.size < 20) { "请先处理已有待发记录。" }
             val entry = requireNotNull(mutable.value.selected)
             val command = PendingCommand(UUID.randomUUID().toString(), entry, if (action == "memory.correct") text.trim() else "", System.currentTimeMillis(),
-                action = action, expectedVersion = item.version, memoryId = item.id)
+                action = action, expectedVersion = item.version, memoryId = item.id, sourceToForget = sourceToForget)
             persist(mutable.value.pending + command)
             queued = true; transmit(command)
         }

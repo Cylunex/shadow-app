@@ -1479,10 +1479,10 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
     }
     fun moreMemories() { viewModelScope.launch { repository?.loadMemories(more = true) } }
     fun reloadMemories() { viewModelScope.launch { repository?.loadMemories() } }
-    fun editMemory(item: MemoryItem, action: String, text: String) {
+    fun editMemory(item: MemoryItem, action: String, text: String, sourceToForget: String? = null) {
         if (mutation?.isActive == true) return
         mutation = viewModelScope.launch {
-            if (repository?.submitMemory(item, action, text) == true) {
+            if (repository?.submitMemory(item, action, text, sourceToForget) == true) {
                 repository?.clearMemories()
                 repository?.loadMemories()
             }

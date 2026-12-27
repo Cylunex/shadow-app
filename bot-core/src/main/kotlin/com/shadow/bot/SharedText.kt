@@ -3,14 +3,15 @@ package com.shadow.bot
 import org.json.JSONObject
 
 data class ChatMaterial(val text: String, val use: String = "once", val id: String? = null, val role: String? = null,
-    val version: Long? = null, val epoch: Long? = null, val expiresAt: Long = System.currentTimeMillis() + 3600000L) {
+    val version: Long? = null, val epoch: Long? = null, val expiresAt: Long = System.currentTimeMillis() + 3600000L,
+    val conversationId: String? = null) {
     fun json() = JSONObject().put("use", use).put("kind", if (id == null) "external" else "message")
         .put("id", id).put("role", role).put("version", version).put("epoch", epoch)
-        .put("text", if (id == null) text else null).put("expiresAt", expiresAt)
+        .put("text", if (id == null) text else null).put("expiresAt", expiresAt).put("conversationId", conversationId)
     companion object {
         fun read(row: JSONObject) = ChatMaterial(row.optString("text", ""), row.getString("use"),
             row.optString("id").takeIf { it.isNotEmpty() }, row.optString("role").takeIf { it.isNotEmpty() },
-            if (row.has("version")) row.getLong("version") else null, row.getLong("epoch"), row.getLong("expiresAt"))
+            if (row.has("version")) row.getLong("version") else null, row.getLong("epoch"), row.getLong("expiresAt"), row.string("conversationId").ifEmpty { null })
     }
 }
 

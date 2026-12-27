@@ -73,7 +73,7 @@ import kotlinx.coroutines.launch
                     var value by remember(item) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(item.text)) }
                     OutlinedTextField(value, { value = it }, readOnly = true, enabled = !busy)
                     val range = value.selection
-                    TextButton(enabled = !busy && range.length in 1..2000, onClick = {
+                    TextButton(enabled = !busy && turns.isEmpty() && range.length in 1..2000, onClick = {
                         selection = item.text.substring(range.min, range.max)
                     }) { Text("引用选中部分") }
                 } else Text(item.text)
@@ -81,7 +81,7 @@ import kotlinx.coroutines.launch
                     TextButton(enabled = !busy, onClick = { run(AsideRequest(mode, sourceId = item.sourceId, offset = offset)) }) { Text("下一段") }
                 }
             }
-            if (selection.isNotBlank()) TextButton(enabled = !busy, onClick = { selection = "" }) {
+            if (selection.isNotBlank()) TextButton(enabled = !busy && turns.isEmpty(), onClick = { selection = "" }) {
                 Text("移除选区 · " + selection.take(80))
             }
             if (branch.isNotEmpty()) {
@@ -91,6 +91,7 @@ import kotlinx.coroutines.launch
             }
             if (turns.isNotEmpty()) TextButton(enabled = !busy, onClick = {
                 branch = turns
+                selection = ""
                 turns = emptyList()
                 question = ""
             }) { Text("保留对照，从原回答另问") }

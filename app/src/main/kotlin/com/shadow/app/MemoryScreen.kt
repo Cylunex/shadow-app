@@ -53,6 +53,8 @@ import androidx.compose.ui.unit.dp
             item {
                 ShadowCard(Modifier.shadowExpansion(), padding = 16.dp) {
                     Text(kinds[detail.item.kind] ?: "记忆", style = MaterialTheme.typography.labelLarge, color = Mark.Assistant.ink)
+                    if (detail.evidenceCount >= 0) Text("独立依据 · " + detail.evidenceCount)
+                    localTimestampLabel(detail.learnedAt)?.let { Text("获知于 " + it) }
                     if (detail.item.overridden) Text("已被新偏好替代")
                     if (detail.item.validTo.isNotBlank()) Text("有效期至 ${detail.item.validTo}")
                     SelectionContainer { Text(detail.item.text, style = MaterialTheme.typography.titleLarge) }
@@ -61,6 +63,10 @@ import androidx.compose.ui.unit.dp
                             ShadowFilterChip(action == value, { action = if (action == value) "" else value }, label = { Text(label) })
                         }
                     }
+                    if (detail.canUndo && "memoryRevisionActions" in state.bot.capabilities)
+                        InlineConfirmation("撤销本次编辑", "恢复上一版本", enabled = !changed && !state.bot.busy) {
+                            vm.editMemory(detail.item, "memory.undo", "")
+                        }
                     if (changed && !dirty) {
                         Text("有未保存的更正，点“更正”可继续。离开详情或执行其他操作会丢弃这些修改。",
                             style = MaterialTheme.typography.bodySmall)
@@ -80,6 +86,13 @@ import androidx.compose.ui.unit.dp
             if (detail.sources.isEmpty()) item { Text("这条记忆暂无可回查的来源。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             items(detail.sources, key = { it.id }) { source ->
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(when (source.speaker) { "user" -> "本人"; "external" -> "外部材料"; "fiction" -> "虚构"; else -> "历史来源" })
+                    if ("memoryRevisionActions" in state.bot.capabilities) {
+                        Text("移除原话会影响引用它的其他记忆，仅保留有独立依据的事实。", style = MaterialTheme.typography.bodySmall)
+                        InlineConfirmation("移除此来源", "确认停用原话及衍生内容", enabled = !changed && !state.bot.busy) {
+                            vm.editMemory(detail.item, "memory.removeSource", "", source.id)
+                        }
+                    }
                     EvidenceExcerpt(localTimestampLabel(source.at) ?: "原始依据", source.text)
                     if (source.truncated) Text("来源较长，仅展示前 4000 字。", style = MaterialTheme.typography.labelSmall)
                 }

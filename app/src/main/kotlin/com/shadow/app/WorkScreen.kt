@@ -356,7 +356,16 @@ internal data class WorkArtifactTarget(val entry: String, val workId: String, va
             }
         }
         if (detail.nextAction.isNotBlank()) item { Text(detail.nextAction) }
-        if (detail.dependencyProgress.isNotEmpty()) item { Text(detail.dependencyProgress.joinToString("\n")) }
+        detail.dependencyProgress.forEachIndexed { index, progress ->
+            item {
+                Column {
+                    Text(progress)
+                    detail.dependencyIds.getOrNull(index)?.takeIf(String::isNotBlank)?.let { id ->
+                        TextButton(onClick = { vm.openWork(id) }) { Text("查看或退回此步骤") }
+                    }
+                }
+            }
+        }
         if (detail.inputProgress.isNotEmpty()) item {
             var showInputs by rememberSaveable(work.id) { mutableStateOf(false) }
             Column {
