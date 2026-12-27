@@ -536,6 +536,7 @@ enum class LifeSearchResultDtoItemsEntryDomain(val wireValue: String) {
 
 @Serializable
 data class LifeSearchResultDtoItemsEntry(
+  @SerialName("capture_order_id") val captureOrderId: String? = null,
   @SerialName("domain") val domain: LifeSearchResultDtoItemsEntryDomain,
   @SerialName("kind") val kind: String,
   @SerialName("id") val id: String,
@@ -1522,6 +1523,9 @@ enum class MoneyPlanningResultDtoUseCyclesEntryUsesEntryState(val wireValue: Str
 
 @Serializable
 data class MoneyPlanningResultDtoUseCyclesEntryUsesEntry(
+  @SerialName("intake_item_id") val intakeItemId: String? = null,
+  @SerialName("stock_lot_id") val stockLotId: String? = null,
+  @SerialName("stock_revision") val stockRevision: Long? = null,
   @SerialName("id") val id: String,
   @SerialName("occurred_on") val occurredOn: String,
   @SerialName("quantity") val quantity: String,
@@ -4055,6 +4059,31 @@ enum class ActivitySourceResultDtoKind(val wireValue: String) {
 }
 
 @Serializable
+enum class ActivitySourceResultDtoPaymentResultOutcome(val wireValue: String) {
+  @SerialName("created") Created("created"),
+  @SerialName("linked") Linked("linked"),
+  @SerialName("unrecorded") Unrecorded("unrecorded"),
+  @SerialName("conflict") Conflict("conflict"),
+  @SerialName("saved") Saved("saved")
+}
+
+@Serializable
+data class ActivitySourceResultDtoPaymentResult(
+  @SerialName("source_id") val sourceId: String,
+  @SerialName("capture_id") val captureId: String,
+  @SerialName("platform") val platform: String,
+  @SerialName("outcome") val outcome: ActivitySourceResultDtoPaymentResultOutcome,
+  @SerialName("reason") val reason: String,
+  @SerialName("record_id") val recordId: String?,
+  @SerialName("record_revision") val recordRevision: Long?,
+  @SerialName("amount") val amount: String?,
+  @SerialName("record_amount") val recordAmount: String?,
+  @SerialName("payment_method") val paymentMethod: String?,
+  @SerialName("category") val category: String?,
+  @SerialName("refund_observed") val refundObserved: String?
+)
+
+@Serializable
 enum class ActivitySourceResultDtoLinkedLedgerState(val wireValue: String) {
   @SerialName("confirmed") Confirmed("confirmed"),
   @SerialName("draft") Draft("draft"),
@@ -4086,6 +4115,7 @@ data class ActivitySourceResultDto(
   @SerialName("latitude") val latitude: Double?,
   @SerialName("longitude") val longitude: Double?,
   @SerialName("accuracy_m") val accuracyM: Double?,
+  @SerialName("payment_result") val paymentResult: ActivitySourceResultDtoPaymentResult? = null,
   @SerialName("linked_ledger") val linkedLedger: ActivitySourceResultDtoLinkedLedger? = null,
   @SerialName("capture_order_id") val captureOrderId: String? = null,
   @SerialName("consumption_record_id") val consumptionRecordId: String? = null,
@@ -4174,7 +4204,58 @@ data class CaptureWorkspaceResultDtoRecordingsEntry(
 )
 
 @Serializable
+enum class CaptureWorkspaceResultDtoUngroupedPaymentsEntryOutcome(val wireValue: String) {
+  @SerialName("created") Created("created"),
+  @SerialName("linked") Linked("linked"),
+  @SerialName("unrecorded") Unrecorded("unrecorded"),
+  @SerialName("conflict") Conflict("conflict"),
+  @SerialName("saved") Saved("saved")
+}
+
+@Serializable
+data class CaptureWorkspaceResultDtoUngroupedPaymentsEntry(
+  @SerialName("source_id") val sourceId: String,
+  @SerialName("capture_id") val captureId: String,
+  @SerialName("platform") val platform: String,
+  @SerialName("outcome") val outcome: CaptureWorkspaceResultDtoUngroupedPaymentsEntryOutcome,
+  @SerialName("reason") val reason: String,
+  @SerialName("record_id") val recordId: String?,
+  @SerialName("record_revision") val recordRevision: Long?,
+  @SerialName("amount") val amount: String?,
+  @SerialName("record_amount") val recordAmount: String?,
+  @SerialName("payment_method") val paymentMethod: String?,
+  @SerialName("category") val category: String?,
+  @SerialName("refund_observed") val refundObserved: String?
+)
+
+@Serializable
+enum class CaptureWorkspaceResultDtoOrdersEntryPaymentResultOutcome(val wireValue: String) {
+  @SerialName("created") Created("created"),
+  @SerialName("linked") Linked("linked"),
+  @SerialName("unrecorded") Unrecorded("unrecorded"),
+  @SerialName("conflict") Conflict("conflict"),
+  @SerialName("saved") Saved("saved")
+}
+
+@Serializable
+data class CaptureWorkspaceResultDtoOrdersEntryPaymentResult(
+  @SerialName("source_id") val sourceId: String,
+  @SerialName("capture_id") val captureId: String,
+  @SerialName("platform") val platform: String,
+  @SerialName("outcome") val outcome: CaptureWorkspaceResultDtoOrdersEntryPaymentResultOutcome,
+  @SerialName("reason") val reason: String,
+  @SerialName("record_id") val recordId: String?,
+  @SerialName("record_revision") val recordRevision: Long?,
+  @SerialName("amount") val amount: String?,
+  @SerialName("record_amount") val recordAmount: String?,
+  @SerialName("payment_method") val paymentMethod: String?,
+  @SerialName("category") val category: String?,
+  @SerialName("refund_observed") val refundObserved: String?
+)
+
+@Serializable
 data class CaptureWorkspaceResultDtoOrdersEntry(
+  @SerialName("payment_result") val paymentResult: CaptureWorkspaceResultDtoOrdersEntryPaymentResult? = null,
   @SerialName("id") val id: String,
   @SerialName("platform") val platform: String,
   @SerialName("source_account") val sourceAccount: String,
@@ -4248,6 +4329,7 @@ data class CaptureWorkspaceResultDto(
   @SerialName("image_materials") val imageMaterials: List<CaptureWorkspaceResultDtoImageMaterialsEntry>? = null,
   @SerialName("recorded_meals") val recordedMeals: List<CaptureWorkspaceResultDtoRecordedMealsEntry>? = null,
   @SerialName("recordings") val recordings: List<CaptureWorkspaceResultDtoRecordingsEntry>,
+  @SerialName("ungrouped_payments") val ungroupedPayments: List<CaptureWorkspaceResultDtoUngroupedPaymentsEntry>? = null,
   @SerialName("orders") val orders: List<CaptureWorkspaceResultDtoOrdersEntry>,
   @SerialName("rules") val rules: List<CaptureWorkspaceResultDtoRulesEntry>,
   @SerialName("reviews") val reviews: List<CaptureWorkspaceResultDtoReviewsEntry>,
@@ -4256,6 +4338,59 @@ data class CaptureWorkspaceResultDto(
   @SerialName("transcription_available") val transcriptionAvailable: Boolean,
   @SerialName("screenshot_models") val screenshotModels: List<CaptureWorkspaceResultDtoScreenshotModelsEntry>? = null
 )
+
+@Serializable
+enum class ActivityOrderResultDtoPaymentResultOutcome(val wireValue: String) {
+  @SerialName("created") Created("created"),
+  @SerialName("linked") Linked("linked"),
+  @SerialName("unrecorded") Unrecorded("unrecorded"),
+  @SerialName("conflict") Conflict("conflict"),
+  @SerialName("saved") Saved("saved")
+}
+
+@Serializable
+data class ActivityOrderResultDtoPaymentResult(
+  @SerialName("source_id") val sourceId: String,
+  @SerialName("capture_id") val captureId: String,
+  @SerialName("platform") val platform: String,
+  @SerialName("outcome") val outcome: ActivityOrderResultDtoPaymentResultOutcome,
+  @SerialName("reason") val reason: String,
+  @SerialName("record_id") val recordId: String?,
+  @SerialName("record_revision") val recordRevision: Long?,
+  @SerialName("amount") val amount: String?,
+  @SerialName("record_amount") val recordAmount: String?,
+  @SerialName("payment_method") val paymentMethod: String?,
+  @SerialName("category") val category: String?,
+  @SerialName("refund_observed") val refundObserved: String?
+)
+
+@Serializable
+enum class ActivityOrderResultDtoDirection(val wireValue: String) {
+  @SerialName("expense") Expense("expense"),
+  @SerialName("income") Income("income"),
+  @SerialName("refund") Refund("refund"),
+  @SerialName("unknown") Unknown("unknown"),
+  @SerialName("conflict") Conflict("conflict")
+}
+
+@Serializable
+enum class ActivityOrderResultDtoPaymentCurrency(val wireValue: String) {
+  @SerialName("CNY") CNY("CNY"),
+  @SerialName("other") Other("other")
+}
+
+@Serializable
+enum class ActivityOrderResultDtoRefundScope(val wireValue: String) {
+  @SerialName("cumulative") Cumulative("cumulative"),
+  @SerialName("single") Single("single"),
+  @SerialName("unknown") Unknown("unknown")
+}
+
+@Serializable
+enum class ActivityOrderResultDtoRefundCurrency(val wireValue: String) {
+  @SerialName("CNY") CNY("CNY"),
+  @SerialName("other") Other("other")
+}
 
 @Serializable
 enum class ActivityOrderResultDtoStatus(val wireValue: String) {
@@ -4298,6 +4433,14 @@ data class ActivityOrderResultDtoTakeout(
 
 @Serializable
 data class ActivityOrderResultDto(
+  @SerialName("payment_result") val paymentResult: ActivityOrderResultDtoPaymentResult? = null,
+  @SerialName("direction") val direction: ActivityOrderResultDtoDirection? = null,
+  @SerialName("payment_method") val paymentMethod: String? = null,
+  @SerialName("payment_method_label") val paymentMethodLabel: String? = null,
+  @SerialName("payment_currency") val paymentCurrency: ActivityOrderResultDtoPaymentCurrency? = null,
+  @SerialName("refund_scope") val refundScope: ActivityOrderResultDtoRefundScope? = null,
+  @SerialName("refund_currency") val refundCurrency: ActivityOrderResultDtoRefundCurrency? = null,
+  @SerialName("refund_id") val refundId: String? = null,
   @SerialName("activity_id") val activityId: String,
   @SerialName("captured_at") val capturedAt: String? = null,
   @SerialName("time_zone") val timeZone: String? = null,

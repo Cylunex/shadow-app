@@ -37,6 +37,53 @@ class BotScreenTest {
         it.config.getOrNull(SemanticsActions.CustomActions).orEmpty().any { action -> action.label == label }
     }
 
+    @Test fun quotesRequireAnOnlineVersionedMessageInPlainChat() {
+        val project = Message("project", "assistant", "项目内答复", now, projectId = "life", version = 7)
+        val plain = project.copy(id = "plain", projectId = null, text = "可引用的答复")
+        val state = ScreenState(
+            destination = Destination.Chat,
+            bot = bot.copy(
+                selected = "assistant", messages = listOf(project),
+                capabilities = bot.capabilities + "scopedMaterial",
+            ),
+        )
+        assertTrue(state.canQuote(plain))
+        assertTrue(state.canQuote(plain.copy(role = "user")))
+        assertFalse(state.canQuote(project))
+        assertFalse(state.canQuote(plain.copy(version = null)))
+        assertFalse(state.copy(bot = state.bot.copy(offline = true)).canQuote(plain))
+        assertFalse(state.copy(bot = state.bot.copy(capabilities = emptySet())).canQuote(plain))
+        val vm = model()
+        compose.setContent { BotTheme { BotScreen(state, vm) } }
+        compose.onAllNodesWithContentDescription("消息操作").onFirst().performClick()
+        compose.onNodeWithText("引用到草稿").assertDoesNotExist()
+        compose.onNodeWithText("复制全文").assertIsDisplayed()
+    }
+
+    @Test fun tripConfirmationRequiresAPrivateEmptyComposerAndNeverConsumesQuotedMaterial() {
+        val entry = "assistant"
+        val message = Message("preview", "assistant", "邮件预览", now,
+            tripConfirmation = TripConfirmation("abcdef012345", now + 600_000))
+        val state = ScreenState(destination = Destination.Chat,
+            bot = bot.copy(selected = entry, messages = listOf(message)))
+        assertFalse(state.canConfirmTrip("other", message))
+        assertFalse(state.canConfirmTrip(entry, message.copy(projectId = "life")))
+        assertFalse(state.canConfirmTrip(entry, message.copy(tripConfirmation = TripConfirmation("abcdef012345", 1))))
+        assertFalse(state.copy(drafts = mapOf(entry to "未发草稿")).canConfirmTrip(entry, message))
+        val screen = mutableStateOf(state)
+        val vm = model()
+        compose.setContent { BotTheme { BotScreen(screen.value, vm) } }
+        val confirm = compose.onNodeWithText("确认发送这封邮件")
+        confirm.assertIsEnabled()
+        for (use in listOf("once", "task")) {
+            val material = ChatMaterial("独立引用", use, "original", "user", 1)
+            compose.runOnIdle { screen.value = state.copy(materials = mapOf(entry to material)) }
+            confirm.assertIsNotEnabled()
+            compose.runOnIdle { screen.value = state }
+            confirm.assertIsEnabled()
+        }
+    }
+
     @Test fun redraftRequiresAnEmptyComposerAndCurrentPlainChatMessage() {
         val entry = "assistant"
         val message = Message("m", "user", "合成消息", now, canRedraft = true)

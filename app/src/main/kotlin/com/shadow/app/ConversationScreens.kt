@@ -385,7 +385,7 @@ internal fun ScreenState.canRedraft(entry: String, message: Message): Boolean {
                             }
                         }
                         MessageBubble(message.text, message.role == "user", caption, message.attachments, vm, message.id, state.deviceManaged && "companionVoice" in state.bot.capabilities,
-                            message.resourceRef, message.resourceTitle, canQuote = !state.directGateway || "chat" in bot.capabilities,
+                            message.resourceRef, message.resourceTitle, canQuote = state.canQuote(message),
                             redraft = if (entry != null && state.canRedraft(entry, message))
                                 ({ vm.redraftMessage(entry, message) }) else null,
                             ask = if (scopeId != null && !bot.offline && !bot.needsLogin && message.role == "assistant" &&
@@ -396,12 +396,11 @@ internal fun ScreenState.canRedraft(entry: String, message: Message): Boolean {
                                 value = remaining > 0
                                 if (value) { kotlinx.coroutines.delay(remaining); value = false }
                             }
-                            if (active && message.role == "assistant" && !bot.offline && !bot.needsLogin &&
+                            if (active && entry != null && message.role == "assistant" && message.projectId == null &&
+                                !bot.offline && !bot.needsLogin &&
                                 (!state.directGateway || "chat" in bot.capabilities)) {
-                                Button(onClick = {
-                                    if (preview.until > System.currentTimeMillis()) vm.send("确认发送 " + preview.code)
-                                }, enabled = !state.connecting && !bot.busy && pending.isEmpty() && text.isEmpty() &&
-                                    state.attachmentDrafts[bot.selected].isNullOrEmpty() && state.resourceDrafts[bot.selected] == null) {
+                                Button(onClick = { vm.confirmTrip(entry, message) },
+                                    enabled = state.canConfirmTrip(entry, message)) {
                                     Text("确认发送这封邮件")
                                 }
                             }

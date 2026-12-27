@@ -64,6 +64,7 @@ internal val Destination.clearsChatSelection: Boolean
     get() = isHomeTab || this == Destination.OverviewSearch || this is Destination.Module
 typealias AttachmentDraft = com.shadow.bot.AttachmentDraft
 data class ReplyWait(val entryId: String, val lastReplyId: String?, val delayed: Boolean = false, val commandId: String? = null)
+private val tripConfirmationCommand = Regex("""确认发送\s+[a-f0-9]{12}""")
 
 data class ScreenState(val bot: BotState = BotState(), val destination: Destination = Destination.Ecosystem,
     val baseUrl: String = "", val loginName: String? = null, val directGateway: Boolean = false, val connecting: Boolean = false, val notice: String? = null,
@@ -89,6 +90,19 @@ data class ScreenState(val bot: BotState = BotState(), val destination: Destinat
         get() = bot.connected && !connecting && !bot.needsLogin && !bot.offline && bot.syncIssue == null
     internal val hasShare: Boolean
         get() = sharedText != null || sharedUris.isNotEmpty() || sharedResource != null
+
+    internal fun canQuote(message: Message): Boolean =
+        destination == Destination.Chat && assistantOnline && bot.selected != null &&
+            (!directGateway || "chat" in bot.capabilities) && "scopedMaterial" in bot.capabilities &&
+            message.projectId == null && message.version != null && message.text.isNotBlank() &&
+            (message.role == "user" || message.role == "assistant")
+
+    internal fun canConfirmTrip(entry: String, message: Message): Boolean =
+        destination == Destination.Chat && assistantOnline && bot.selected == entry && !bot.busy &&
+            (!directGateway || "chat" in bot.capabilities) && message.role == "assistant" &&
+            message.projectId == null && (message.tripConfirmation?.until ?: 0L) > System.currentTimeMillis() &&
+            drafts[entry].isNullOrEmpty() && materials[entry] == null && attachmentDrafts[entry].isNullOrEmpty() &&
+            resourceDrafts[entry] == null && bot.pending.none { it.entryId == entry }
 
     internal fun acceptShare(entry: String, added: List<AttachmentDraft>): ScreenState {
         require(!directGateway || "chat" in bot.capabilities) { "当前助手网关没有提供聊天功能。" }
@@ -661,7 +675,10 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             val prior = mutable.value.bot
             val reference = mutable.value.materials[bot.selected]
             if (bot.needsLogin || prior.asideScope != bot.asideScope || prior.selected != bot.selected ||
-                reference?.id != null && bot.messages.none { it.id == reference.id && it.role == reference.role && it.version == reference.version })
+                reference?.id != null && bot.messages.none {
+                    it.id == reference.id && it.role == reference.role && it.version == reference.version &&
+                        it.projectId == null
+                })
                 mutable.value = mutable.value.copy(materials = emptyMap(), temporaryAnswer = null)
             val current = if (bot.needsLogin) mutable.value.copy(bot = bot, devices = emptyList(), persona = null, personaDraft = null)
                 else mutable.value.copy(bot = bot)
@@ -1106,12 +1123,12 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         val entry = state.bot.selected ?: return
         if (state.destination != Destination.Chat || state.connecting || state.bot.needsLogin || !canDiscuss()) return
         val message = state.bot.messages.find { it.id == messageId && (it.role == "user") == own } ?: return
-        if (message.version == null || "scopedMaterial" !in state.bot.capabilities) {
-            shareError("请联网刷新或升级服务后再引用。")
+        if (!state.canQuote(message)) {
+            shareError(if (message.projectId != null) "项目消息不能引用到普通对话。" else "请联网刷新后再引用。")
             return
         }
-        mutable.value = state.copy(materials = state.materials + (entry to ChatMaterial(message.text,
-            id = message.id, role = message.role, version = message.version)), temporaryAnswer = null)
+        val reference = ChatMaterial(message.text, id = message.id, role = message.role, version = message.version)
+        mutable.value = state.copy(materials = state.materials + (entry to reference), temporaryAnswer = null)
     }
 
     fun collectMessage(messageId: String, own: Boolean) {
@@ -1571,6 +1588,12 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         mutable.value = state.copy(temporaryAnswer = null, materials = if (use == null) state.materials - entry
             else state.materials + (entry to item.copy(use = use)))
     }
+    internal fun confirmTrip(entry: String, message: Message) {
+        val state = mutable.value
+        val preview = message.tripConfirmation ?: return
+        if (state.canConfirmTrip(entry, message) && message in state.bot.messages) send("确认发送 " + preview.code)
+    }
+
     fun send(text: String) {
         stopSpeaking()
         if (mutable.value.connecting || mutation?.isActive == true) return
@@ -1581,6 +1604,10 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         val attachments = drafts.mapNotNull { it.uploaded }
         val resource = mutable.value.resourceDrafts[id]
         val material = mutable.value.materials[id]
+        if (material != null && tripConfirmationCommand.matches(text.trim())) {
+            shareError("请移除引用后单独确认发送邮件。")
+            return
+        }
         val repo = repository ?: return
         mutation = viewModelScope.launch {
             val owner = attachedSession ?: return@launch

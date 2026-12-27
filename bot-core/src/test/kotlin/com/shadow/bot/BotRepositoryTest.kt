@@ -1286,7 +1286,7 @@ class BotRepositoryTest {
             personaId = "persona-one"
             rows.add(Message("reply", "assistant", "report", 1, artifactId = "artifact-one",
                 projectId = "demo", tripConfirmation = TripConfirmation("abcdef012345", 5000)))
-            rows.add(Message("draft", "user", "plain text", 2, canRedraft = true))
+            rows.add(Message("draft", "user", "plain text", 2, canRedraft = true, version = 7))
         }
         val store = object : StateStore by Store() {
             var raw: String? = null
@@ -1308,6 +1308,9 @@ class BotRepositoryTest {
         assertEquals("artifact-one", cached.messages.first().artifactId)
         assertFalse(cached.messages.last().canRedraft)
         assertTrue(repo.state.value.messages.last().canRedraft)
+        assertNull(cached.messages.last().version)
+        assertEquals(7L, repo.state.value.messages.last().version)
+        api.rows[1] = api.rows[1].copy(version = 8)
         assertNotNull(repo.state.value.messages.first().tripConfirmation)
         repeat(3) { repo.refresh(silent = true) }
         assertEquals(4, store.reads)

@@ -37,6 +37,16 @@ class JournalRecoveryTest {
             compose.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty()
         }
     }
+
+    private fun clickEnabled(label: String) {
+        val button = hasText(label) and isEnabled()
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+            compose.onAllNodes(button).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(button).performScrollTo().performClick()
+    }
+
     @Test fun committedTargets() = runBlocking {
         val app = RuntimeEnvironment.getApplication() as ShadowApp
         val owner = testLifeSession(app, "review-journal")
@@ -101,9 +111,7 @@ class JournalRecoveryTest {
             app.sessions.save(owner)
             val target = DayRecordTarget("health","weight_sample","measurement_sample",null)
             ActivityScenario.launch<LifeDayDetailActivity>(LifeDayDetailActivity.intent(app,owner,target)).use { scene ->
-                awaitText("更正手动测量")
-                compose.waitUntil(5000) { compose.onAllNodes(hasText("更正手动测量") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithText("更正手动测量").performScrollTo().performClick()
+                clickEnabled("更正手动测量")
                 compose.onNodeWithText("测量值（kg）").performTextReplacement("63.000000")
                 compose.onNodeWithText("备注").performTextReplacement("晨起")
                 compose.onNodeWithText("更正原因（必填）").performTextInput("核对后修正")
@@ -114,13 +122,13 @@ class JournalRecoveryTest {
                 scene.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
                 rev.incrementAndGet()
                 scene.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
-                awaitText("继续编辑")
-                compose.onNodeWithText("继续编辑").performScrollTo().performClick()
+                clickEnabled("继续编辑")
                 awaitText("更正原因（必填）")
                 compose.onNodeWithText("核对后修正").assertExists()
                 compose.onNodeWithText("64").assertExists()
                 compose.onNodeWithText("晨起").assertExists()
-                compose.onNodeWithText("保存更正").performScrollTo().performClick()
+                // Rebasing the draft issues a new command ID. Wait for Room to check its receipt.
+                clickEnabled("保存更正")
                 val row = compose.awaitSubmittedCommand(app, owner)
                 val body = JSONObject(app.queue.commandBody(row)).getJSONObject("input")
                 assertEquals(3, body.getInt("expected_revision"))
@@ -332,9 +340,7 @@ class JournalRecoveryTest {
             app.sessions.save(owner)
             val target = DayRecordTarget("health","weight_sample","measurement_sample",null)
             ActivityScenario.launch<LifeDayDetailActivity>(LifeDayDetailActivity.intent(app,owner,target)).use {
-                awaitText("更正手动测量")
-                compose.waitUntil(5000) { compose.onAllNodes(hasText("更正手动测量") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithText("更正手动测量").performScrollTo().performClick()
+                clickEnabled("更正手动测量")
                 compose.onNodeWithText("测量值（kg）").performTextReplacement("0")
                 compose.onNodeWithText("体重须大于零。").assertExists()
                 compose.onNodeWithText("保存更正").assertIsNotEnabled()
@@ -344,7 +350,7 @@ class JournalRecoveryTest {
                 compose.onNodeWithText("测量值（kg）").performTextReplacement("63")
                 compose.onNodeWithText("备注").performTextInput("新备注")
                 compose.onNodeWithText("更正原因（必填）").performTextInput("核对后修正")
-                compose.onNodeWithText("保存更正").performScrollTo().performClick()
+                clickEnabled("保存更正")
                 val queued = compose.awaitSubmittedCommand(app, owner)
                 runBlocking { app.database.commands().setCommandState(queued.commandId, "blocked", "conflict") }
                 awaitText("读取最新版本")

@@ -106,8 +106,9 @@ class AgendaScreenTest {
 
     @Test fun chatAllowsQuotingAnExistingMessageWithoutSendingIt() {
         val vm = testBotViewModel(ui.activity.application)
-        val msg = Message("q", "assistant", "周末可以去海边", System.currentTimeMillis())
-        ui.setContent { BotTheme { BotScreen(ScreenState(bot = bot.copy(messages = listOf(msg)), destination = Destination.Chat), vm) } }
+        val msg = Message("q", "assistant", "周末可以去海边", System.currentTimeMillis(), version = 1)
+        val chat = bot.copy(messages = listOf(msg), capabilities = bot.capabilities + "scopedMaterial")
+        ui.setContent { BotTheme { BotScreen(ScreenState(bot = chat, destination = Destination.Chat), vm) } }
         ui.onNodeWithContentDescription("消息操作").performClick()
         ui.onNodeWithText("引用到草稿").assertHasClickAction()
     }
