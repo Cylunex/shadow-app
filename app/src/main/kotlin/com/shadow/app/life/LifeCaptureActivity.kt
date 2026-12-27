@@ -239,6 +239,10 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
     val dao=model.app.database.commands()
     val attachments by remember(owner) { dao.observeOrderAttachments(owner.accountId,owner.subjectId) }.collectAsState(emptyList())
     val commands by remember(owner) { dao.observeRecentCaptures(owner.accountId,owner.subjectId) }.collectAsState(emptyList())
+    val newestReceipt = commands.firstOrNull { it.commandId.startsWith("cmd_payment_") && it.state == "committed" }
+    LaunchedEffect(owner,section,newestReceipt?.commandId) {
+        if (section=="orders" && newestReceipt!=null) model.refreshOrderProgress(owner)
+    }
     val originals=w?.travelRows("image_materials").orEmpty()
     val orderProgress=remember(attachments,commands,originals,model.day) {
         orderCaptureProgress(attachments,commands,originals,model.day,model.zone)
@@ -271,7 +275,10 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                 TextButton(onClick = { showOlderProgress = !showOlderProgress }) { Text(if (showOlderProgress) "收起较早批次" else "查看全部 ${orderProgress.size} 批") }
             }
         }
-        if (w == null) return@LazyColumn
+        if (w == null) {
+            if (section == "archive") item { CaptureQueuePanel(model,owner,null) }
+            return@LazyColumn
+        }
         when(section){
             "archive"->item{archive();CaptureQueuePanel(model,owner,w)}
             "search"->item{Text("当前服务未提供来源搜索。")}
@@ -322,21 +329,23 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             }
             "orders"->{
                 val orders = w.travelRows("orders")
-                val shown = orders.filter { row -> when (orderFilter) {
-                    "待核对" -> row.optBoolean("conflict") || row.travelText("status") == "unknown" || row.travelText("fields")?.let{runCatching{JSONObject(it).opt("complete")==false}.getOrDefault(false)}==true
-                    "已关联账目" -> row.travelText("record_id") != null
-                    else -> true
-                } }
+                val ungrouped = w.ungroupedPayments()
+                val total = orders.size + ungrouped.size
+                val shown = orders.filter { it.matchesOrderFilter(orderFilter) }
+                val materials = ungrouped.filter { it.matches(orderFilter) }
                 item {
                     ShadowChipRow {
                         val labels = linkedMapOf("全部订单" to "全部", "待核对" to "待核对", "已关联账目" to "已关联")
                         for ((key, label) in labels) ShadowFilterChip(orderFilter == key, { orderFilter = key },
                             label = { Text(label, style = MaterialTheme.typography.labelMedium) })
                     }
-                    if (orders.isNotEmpty()) DataCaption("当天已加载 ${orders.size} 份订单材料")
+                    if (total > 0) DataCaption("当天已加载 $total 份订单材料")
                 }
-                if (shown.isEmpty()) item {
-                    ShadowEmptyState(Mark.Money, if (orders.isEmpty()) "当天没有订单材料。" else "当天没有符合筛选条件的订单。")
+                if (shown.isEmpty() && materials.isEmpty()) item {
+                    ShadowEmptyState(Mark.Money, if (total==0) "当天没有订单材料。" else "当天没有符合筛选条件的订单。")
+                }
+                items(materials, key = { "payment/" + it.captureId }) { result ->
+                    UngroupedPaymentCard(result) { open("activity_capture",result.captureId) }
                 }
                 items(shown, key = { "order/" + it.getString("id") }) { r ->
                     CaptureOrderCard(r) { open("capture_order", r.getString("id")) }
@@ -447,12 +456,16 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             }
             "activity_capture"->{
                 item {
+                    val payment = row.currentPayment()
+                    payment?.let { PaymentFacts(it,model.paymentReceipt) }
                     row.travelText("app_package")?.let { Text(lifeApplicationName(it), style = MaterialTheme.typography.labelMedium) }
                     if (row.getString("device_id") == "recording_processor") TravelButton("打开原始录音") { open("recording", row.getString("source_id")) }
                     row.travelText("library_item_id")?.let { id -> TravelButton("打开资料原件") { open("library_item", id) } }
                     row.travelText("capture_order_id")?.let { id -> TravelButton("查看归集订单") { open("capture_order", id) } }
-                    (row.travelText("consumption_record_id") ?: row.optJSONObject("linked_ledger")?.travelText("record_id"))?.let {
-                        id -> TravelButton("查看记账记录") { open("money_entry", id) }
+                    val ledger = if (payment != null) payment.recordId else row.travelText("consumption_record_id")
+                        ?: row.optJSONObject("linked_ledger")?.takeIf { it.travelText("state") == "confirmed" }?.travelText("record_id")
+                    ledger?.let {
+                        id -> TravelButton(if (payment == null) "查看记账记录" else "查看原账与更正本笔分类") { open("money_entry", id) }
                     }
                     row.travelText("related_consumption_record_id")?.let { id -> TravelButton("查看相关消费线索") { open("money_entry",id) } }
                 }
@@ -478,11 +491,13 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             }
             "capture_order"->{
                 item{
+                    val payment = row.currentPayment()
+                    payment?.let { PaymentFacts(it) }
                     if(row.optBoolean("conflict"))Text("多份来源存在冲突，请核对原始材料。")
                     val fields=remember(row){runCatching{JSONObject(row.getString("fields"))}.getOrNull()}
                     val currency = fields?.travelText("currency") ?: row.travelText("currency")
                     fun money(raw: String, code: String? = currency) = if (code == null) raw.decimalText() else lifeMoneyText(raw, code)
-                    for((key,label) in mapOf("merchant" to "商户","product" to "商品","paid_amount" to "实付","order_amount" to "订单金额","refund_amount" to "退款",
+                    for((key,label) in mapOf("merchant" to "商户","product" to "商品","payment_method_label" to "扣款方式","paid_amount" to "实付","order_amount" to "订单金额","refund_amount" to "退款观察",
                         "payment_time" to "付款时间","order_time" to "下单时间","order_id" to "订单号","transaction_id" to "交易号"))
                         fields?.travelText(key)?.let{Text("$label · ${if (key.endsWith("_amount")) money(it) else it}")}
                     fields?.let { details ->
@@ -503,7 +518,8 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                         takeout.travelText("packing_fee")?.let{Text("打包费 ${money(it, code)}")}
                         takeout.travelText("delivery_fee")?.let{Text("配送费 ${money(it, code)}")}
                     }
-                    row.travelText("record_id")?.let{id->TravelButton("查看记账记录"){open("money_entry",id)}}
+                    val ledger = if(payment!=null)payment.recordId else row.travelText("record_id")
+                    ledger?.let{id->TravelButton(if(payment==null)"查看记账记录" else "查看原账与更正本笔分类"){open("money_entry",id)}}
                     row.travelText("related_record_id")?.let{id->TravelButton("查看相关消费线索"){open("money_entry",id)}}
                     TravelHeading("原始材料 · ${row.getInt("source_count")} 条")
                     val sources=row.optJSONArray("source_ids")

@@ -3,6 +3,8 @@ package com.shadow.life
 internal val billPlatforms = mapOf("com.tencent.mm" to "wechat", "com.eg.android.AlipayGphone" to "alipay")
 internal fun shakeKey(account: String, pkg: String) = "bill_shake:${account}:${pkg}"
 
+internal val paidAmountLabels = setOf("实付金额","实付","实付款","实际支付","实际付款","支付金额","付款金额")
+
 // Remove gravity before comparing motion vectors, so the same wrist motion works
 // with the phone upright, flat or tilted. Require a reversal, not a single bump.
 internal class BillShakeGesture {
@@ -34,6 +36,8 @@ internal fun resemblesBillDetail(text: String): Boolean {
         labels.any { line == it || line.startsWith("$it：") || line.startsWith("$it:") }
     }
     val detail = lines.any { it in setOf("账单详情","交易详情","订单详情","支付详情","账单明细") }
-    return detail && hasLabel("交易号","交易单号","微信支付单号","支付宝交易号","订单号","订单编号") &&
-        hasLabel("支付时间","付款时间","交易时间","实付金额","实际支付","实付款","退款金额","当前状态","交易状态")
+    return detail && hasLabel("交易号","交易单号","微信支付单号","支付宝交易号","订单号","订单编号","原交易号","原交易单号") &&
+        hasLabel("支付时间","付款时间","交易时间",*paidAmountLabels.toTypedArray(),"退款金额","已退金额",
+            "已退款金额","累计已退","累计已退金额","累计退款","累计退款金额","累计已退款","累计已退款金额","退款总额",
+            "本次退款","本次退款金额","本次已退","单次退款金额","本笔退款金额","当前状态","交易状态")
 }

@@ -34,8 +34,16 @@ import java.time.ZoneId
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             DataCaption(meta)
             Text(title, style = MaterialTheme.typography.titleMedium)
-            if (paid != null) Text("实付 $paid" + fields.travelText("currency")?.let { " $it" }.orEmpty(), style = MaterialTheme.typography.titleLarge)
-            if (row.optBoolean("conflict")) Text("来源有冲突", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
+            val result = row.currentPayment()
+            if (result != null) {
+                PaymentFacts(result)
+                fields?.travelText("payment_method_label")?.let { DataCaption("页面扣款方式 · $it") }
+            }
+            else {
+                if (paid != null) Text("实付 $paid" + fields.travelText("currency")?.let { " $it" }.orEmpty(), style = MaterialTheme.typography.titleLarge)
+                if (row.optBoolean("conflict")) Text("来源有冲突", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
+                else if (row.matchesOrderFilter("待核对")) Text("待核对，请打开详情查看原文")
+            }
         }
     }
 }

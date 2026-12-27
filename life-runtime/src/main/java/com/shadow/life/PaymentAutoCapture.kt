@@ -5,10 +5,12 @@ import java.security.MessageDigest
 
 internal fun paymentAutoKey(account:String,pkg:String)="payment_auto:$account:$pkg"
 internal data class PaymentAutoRule(val platform:String,val sourceAccount:String)
-internal data class PaymentPageResult(val identity:String,val hasTransaction:Boolean,val complete:Boolean)
+internal data class PaymentPageResult(val identity:String,val transactionMarker:String?,val complete:Boolean){
+    val hasTransaction get()=transactionMarker!=null
+}
 
 /** A prefilter for collection. The server remains responsible for interpreting and booking money. */
-internal fun paymentResultPage(pkg:String,activity:String,text:String,rule:PaymentAutoRule):PaymentPageResult? {
+internal fun paymentResultPage(pkg:String,activity:String,text:String,rule:PaymentAutoRule,previousTransaction:String?=null):PaymentPageResult? {
     if(rule.platform !in setOf("wechat","alipay"))return null
     val lines=text.lineSequence().map(String::trim).filter(String::isNotBlank).toList()
     if(lines.any{it in setOf("账单详情","交易详情","账单列表","全部账单","订单详情","聊天","收款成功","退款成功")})return null
@@ -26,26 +28,57 @@ internal fun paymentResultPage(pkg:String,activity:String,text:String,rule:Payme
     fun values(labels:Set<String>):List<String> = lines.flatMapIndexed { i,line ->
         labels.flatMap{label->when{line==label||line=="$label："||line=="$label:"->listOfNotNull(lines.getOrNull(i+1));line.startsWith("$label：")||line.startsWith("$label:")->listOf(line.substring(label.length+1).trim());else->emptyList()}}
     }
-    val amounts=values(setOf("实付金额","实付款","实际支付","实际付款","支付金额","付款金额"))
-        .mapNotNull{Regex("^(?:[¥￥]\\s*)?(\\d{1,12}(?:\\.\\d{1,2})?)(?:\\s*元)?$").matchEntire(it)?.groupValues?.get(1)?.toBigDecimalOrNull()}.distinctBy{it.stripTrailingZeros()}
-    // A native result may show only a single prominent currency amount. Merchant pages need a labelled paid amount.
-    val heading=if(native&&amounts.isEmpty())lines.filter{Regex("^[¥￥]\\s*\\d{1,12}(?:\\.\\d{1,2})?(?:\\s*元)?$").matches(it)}.map{it.replace(Regex("[¥￥元\\s]"),"").toBigDecimal()}.distinctBy{it.stripTrailingZeros()} else emptyList()
-    val selected=if(amounts.isNotEmpty())amounts else heading
-    if(selected.size!=1||selected.single()<=BigDecimal.ZERO)return null
-    val ids=values(setOf("交易单号","交易号","微信支付单号","支付宝交易号")+(if(rule.platform=="alipay")setOf("订单号") else emptySet()))
-        .filter{Regex("^[A-Za-z0-9_-]{8,120}$").matches(it)}.distinct()
-    if(ids.size>1)return null
-    val identity=ids.singleOrNull()?.let{"trade:$it"}?:"page:${lines.filterNot{it.matches(Regex("\\d{1,2}:\\d{2}(?::\\d{2})?"))}.sorted().joinToString("|")}"
-    val time=values(setOf("支付时间","付款时间","交易时间")).any{Regex("^\\d{4}[-年]\\d{1,2}[-月]\\d{1,2}日? [0-9:]+$").matches(it)}
-    return PaymentPageResult(paymentCaptureHash("${rule.platform}:${rule.sourceAccount}:$identity"),ids.isNotEmpty(),ids.isNotEmpty()&&time)
+    val payments = values(paidAmountLabels)
+    val income = lines.any(incomeHeading::matches) || payments.any { it.startsWith("+") || it.startsWith("＋") } ||
+        values(setOf("收支","收/支","收支类型","收支方向","资金方向","交易方向","交易类型"))
+            .any { incomeHeading.matches(it) || it=="收款" }
+    val excluded = lines.any { it!="商家可扫码退款或查询交易" && marketing.containsMatchIn(it) }
+    val heading = if (native && payments.isEmpty() && !excluded)
+        lines.filter { amount.matches(it) && !it.startsWith("-") && !it.startsWith("−") }
+    else emptyList()
+    val selected = payments.ifEmpty { heading }
+    val amounts = selected.mapNotNull { amount.matchEntire(it)?.groupValues?.get(1)?.toBigDecimalOrNull()?.stripTrailingZeros() }
+        .distinct().sorted()
+    val issuedLabel = if (rule.platform=="wechat") "微信支付单号" else "支付宝交易号"
+    val ids = values(setOf("交易单号","交易号",issuedLabel)).filter(transaction::matches).distinct().sorted()
+    val orders = values(setOf("订单号","订单编号","商户订单号","商家订单号")).filter(transaction::matches).distinct().sorted()
+    val times = values(setOf("支付时间","付款时间","交易时间")).filter(timestamp::matches).distinct().sorted()
+    // Do not start a collection from a credit or contradictory result. A late conflict on a
+    // result we already saved must reach the same server-side review path as shake capture.
+    val conflict = income || amounts.size > 1 || ids.size > 1 || times.size > 1
+    val transactionMarker = ids.singleOrNull()?.let { paymentCaptureHash("${rule.platform}:${rule.sourceAccount}:$it") }
+    if (conflict && (transactionMarker==null || transactionMarker!=previousTransaction)) return null
+    if (amounts.any { it <= BigDecimal.ZERO }) return null
+    if (amounts.isEmpty() && !conflict && (!native || ids.isEmpty() || times.isEmpty())) return null
+    val currencies = values(setOf("币种","货币","交易币种","交易货币")).map { it.uppercase() }.distinct().sorted()
+    val currencyOnAmount = selected.any { amount.matches(it) && (it.contains('¥') || it.contains('￥') || it.endsWith("元")) }
+    val foreign = currencies.any { it !in setOf("CNY","RMB","人民币") } || foreignCurrency.containsMatchIn(text)
+    val cny = !foreign && (currencyOnAmount || currencies.isNotEmpty())
+    val method = values(setOf("支付方式","付款方式","扣款方式")).distinct().sorted()
+    // Only material evidence belongs in the key. Never hash the full tree or include ads/clocks.
+    val evidence = listOf(rule.platform, rule.sourceAccount, ids, orders, times, amounts, payments.isNotEmpty(),
+        currencyOnAmount, currencies, foreign, income, method)
+    val complete = !conflict && cny && amounts.size == 1 && ids.size == 1 && times.size == 1
+    return PaymentPageResult(paymentCaptureHash(evidence.toString()),transactionMarker,complete)
 }
+private val transaction = Regex("^[A-Za-z0-9_-]{8,120}$")
+private val timestamp = Regex("^\\d{4}[-年]\\d{1,2}[-月]\\d{1,2}日? \\d{1,2}:\\d{2}:\\d{2}$")
+private val amount = Regex("^[-−+＋]?\\s*(?:[¥￥]\\s*)?(\\d{1,12}(?:\\.\\d{1,2})?)(?:\\s*元)?$")
+private val incomeHeading = Regex("^(?:收入(?:金额)?|收款金额|本人收款|对方已?付款|我已收款|已收款|收款成功|[+＋])\\s*[:：]?\\s*(?:[+＋]?\\s*[¥￥]?\\s*\\d+(?:\\.\\d{1,2})?\\s*元?)?$")
+private val marketing = Regex("优惠|券|折扣|抵扣|红包|返现|返利|奖励|积分|订单总额|订单金额|原价|总价|余额|手续费|运费|配送费|退款|已退|立减|满减")
+private val foreignCurrency = Regex("\\b(?:USD|HKD|JPY|EUR|GBP|AUD|CAD|SGD|KRW)\\b|美元|港元|港币|日元|欧元|英镑|韩元|新加坡元|澳元|加元|\\$",RegexOption.IGNORE_CASE)
 internal fun paymentCaptureHash(value:String)=MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString(""){"%02x".format(it)}
 
-/** New content events extend one finite pass rather than cancelling it before it can read. */
+/** Coalesce content changes for one visit, including events after the final read. */
 internal class PaymentReadCycle {
     private var generation=0L
     private var target:String?=null
     fun select(key:String):Long {if(key!=target){target=key;generation++};return generation}
+    fun start(key:String,reentered:Boolean=false):Long? {
+        if(target==key && !reentered)return null
+        if(target==key)invalidate()
+        return select(key)
+    }
     fun current(key:String,token:Long)=target==key&&generation==token
     fun invalidate(){target=null;generation++}
 }

@@ -203,6 +203,14 @@ internal data class Shortcut(val title: String, val mark: Mark, val open: () -> 
                 Text("最近记录", style = MaterialTheme.typography.titleLarge)
                 if (showLifeRecords) {
                     DataCaption("生活")
+                    if (resumed && app != null && owner != null) key(owner) {
+                        RecentPayment(app, owner, day, recentRefresh) { id ->
+                            openLife { session ->
+                                if (id == null) LifeCaptureActivity.intent(context, session, date = day).putExtra("featureTab", "archive")
+                                else LifeCaptureActivity.intent(context,session,"activity_capture",id,day)
+                            }
+                        }
+                    }
                     if (sync.queued + sync.failed > 0) TextButton(onClick = { workspace(LifeWorkspacePage.Today) }) {
                         Text(listOfNotNull("待同步 ${sync.queued} 条".takeIf { sync.queued > 0 },
                             "需处理 ${sync.failed} 条".takeIf { sync.failed > 0 }).joinToString(" · ") + " · 打开生活")

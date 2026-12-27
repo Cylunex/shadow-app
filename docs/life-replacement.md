@@ -22,6 +22,18 @@ Shadow 0.25 的生活入口在「概览 → 进入生活」。账号直接登录
 
 33 项原导航在 Shadow 中对应的入口和操作可逐项查阅。[逐页对照](life-entry-audit.md)
 
+### 核对付款采集
+
+开启指定应用的付款识别后，每次进入结果页最多读取四轮。即使第一轮看似完整，交易号类型、实付、币种、时间、资金来源和收支方向仍有机会补齐。每份新证据单独存入账号的加密队列，断网重试沿用原请求。优惠券、余额和订单总额不能代替实付。
+
+在「概览 → 最近记录」查看当天最新付款。待同步时可打开本机队列。同步后，只有原回执和当前账目的来源、记录与修订都一致时，才显示本次新增或关联结果。点击可回查原文，再打开账目更正本笔分类。已有账目与新证据不符时，先核对差异。
+
+「采集 → 订单与规则 → 待核对」也包含缺币种、交易号或时间的付款材料。请回到付款应用打开单笔详情，展开字段后摇一摇补录。累计已退是页面观察值，实际到账需另查退款流水。仅保存材料不会自动催办。
+
+离线回归使用 `life-runtime/src/test/resources/payment-cases.json`。在已加载 Android 环境的项目目录执行
+`./gradlew --offline :life-runtime:testDebugUnitTest --tests 'com.shadow.life.Payment*' --tests 'com.shadow.life.BillShake*' :app:testDebugUnitTest --tests 'com.shadow.app.life.*Capture*' :app:assembleDebug :app:lintDebug`。
+真机验收请使用测试应用和合成页面，覆盖动态节点乱序、重复内容事件、切应用与窗口重建、锁屏撤权、切号、断网和进程重启。来源删除或账目修订后，旧卡片不能继续显示为本次新增。
+
 ### 完整替换标准
 
 以下是独立 Life 的完整对照表。表中仍待实现或待真机验证的项目应保留在交接清单。[原版导航图](https://github.com/Cylunex/shadow-life/blob/8cc7ea09af7919ef9c0a75d864c397ecd109b0c1/client/android/app/src/main/java/com/shadow/life/LifeNavigation.kt)

@@ -42,6 +42,7 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
     val draftChanged get() = edit != null && command == null && fields.toString() != initialFields
     var command by mutableStateOf(saved.get<String>("command"));private set
     var message by mutableStateOf<String?>(null);private set
+    var paymentReceipt by mutableStateOf<CapturePaymentResult?>(null);private set
     var removed by mutableStateOf(false);private set
     var busy by mutableStateOf(false);private set
     private var paging:Job?=null;private var reading:Job?=null;private var watch:Job?=null;private var write:Job?=null
@@ -66,21 +67,35 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
     }
 
     fun onForeground() {
-        if (!refreshing && reading?.isActive != true) load(showProgress = false)
+        if (!refreshing && reading?.isActive != true) {
+            if(edit==null && command==null && target?.kind in setOf("activity_capture","capture_order")) {
+                record=null
+                message=null
+            }
+            load(showProgress = false)
+        }
     }
 
+    private var orderReadVersion = 0L
     suspend fun refreshOrderProgress(account:ProductSession) {
         if (owner!=account || reading?.isActive==true || paging?.isActive==true || busy || edit!=null) return
         val date=day
+        val version = ++orderReadVersion
         try {
             val latest=get(account,captureDatePath(date,zone))
-            if (owner==account && date==day && !busy && reading?.isActive!=true && paging?.isActive!=true) {
+            if (version==orderReadVersion && owner==account && date==day && !busy && reading?.isActive!=true && paging?.isActive!=true) {
                 val current=workspace
                 workspace=if(current==null) latest else JSONObject(current.toString())
                     .put("image_materials",latest.optJSONArray("image_materials"))
+                    .put("ungrouped_payments",latest.optJSONArray("ungrouped_payments"))
                     .put("orders",latest.optJSONArray("orders"))
             }
-        } catch(e:CancellationException) { throw e } catch(_:Exception) { /* The last confirmed stages remain visible. */ }
+        } catch(e:CancellationException) { throw e } catch(e:Exception) {
+            if (version==orderReadVersion && owner==account && !e.isTemporaryLifeReadFailure()) {
+                workspace=null
+                issue=captureIssue(e)
+            }
+        }
     }
 
     fun ownerChanged() = load(showProgress = false)
@@ -88,6 +103,7 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
     var loadingInitial by mutableStateOf(false); private set
     var refreshing by mutableStateOf(false); private set
     private fun load(showProgress: Boolean) {
+        orderReadVersion++
         reading?.cancel()
         loadingInitial = if (target == null) workspace == null else record == null && !removed
         refreshing = showProgress && !loadingInitial
@@ -99,7 +115,7 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
                 if (account == null || account.accountId != saved.get<String>("owner") || account.subjectId != saved.get<String>("subject") ||
                     account.generation != saved.get<Long>("generation")) {
                     paging?.cancel(); watch?.cancel(); write?.cancel(); busy = false
-                    owner = null; record = null; caps = emptySet(); workspace = null
+                    owner = null; record = null; caps = emptySet(); workspace = null; paymentReceipt = null
                     activity = null; policy = null; insights = null; partial = emptyMap(); receipt = null
                     error("生活账号已切换，请重新打开采集。")
                 }
@@ -115,7 +131,12 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
                 }
                 withContext(Dispatchers.IO){app.checkLifeAccount(account)};owner=account
                 if (watch?.isActive != true) observe(account)
-            }catch(e:CancellationException){throw e}catch(e:Exception){issue=captureIssue(e)}
+            }catch(e:CancellationException){throw e}catch(e:Exception){
+                if (!e.isTemporaryLifeReadFailure()) {
+                    record=null;workspace=null;caps=emptySet();message=null
+                }
+                issue=captureIssue(e)
+            }
             finally {
                 if (isActive) {
                     loadingInitial = false
@@ -260,6 +281,8 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
             check(db.subjectId==a.subjectId&&db.accountId==a.accountId&&db.state=="committed");JSONObject(app.queue.receiptBody(db))}
         check(ack.getString("protocol")=="shadow.execution-result"&&ack.getString("command_id")==id&&ack.getString("status")=="committed"&&ack.getString("capability")==action.cap)
         val actual=ack.getJSONObject("actual_values")
+        var paymentMessage:String?=null
+        var verifiedPayment:CapturePaymentResult?=null
         val refs=ack.travelRows("resources")
         if(target!=null){
             if (action != CaptureEdit.Archive) check(refs.any{it.getString("id")==target.id})
@@ -280,8 +303,12 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
                     }
                 }
                 CaptureEdit.Expense->{
-                    val ledger=r.travelText("consumption_record_id");if(ledger!=null)check(refs.any{it.getString("id")==ledger})
-                    else check(refs.none{it.getString("type")=="consumption_record"})
+                    val current=r.currentPayment()
+                    paymentMessage=if(current!=null){
+                        check(current.captureId==target.id && current.sourceId==r.getString("source_id"))
+                        verifiedPayment=actual.paymentReceipt(current.captureId,current.sourceId)
+                        null
+                    }else if(!r.isNull("consumption_record_id"))"已关联原账" else "已保存材料，当前服务未确认入账。请打开完整详情重新采集。"
                 }
                 CaptureEdit.Protect->check(r.getBoolean("protected")==actual.getBoolean("protected"))
                 CaptureEdit.Retry->check(actual.getString("segment_id")==target.id)
@@ -329,7 +356,14 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
             }
         }
         if(owner!=a||command!=id)return
-        command=null;edit=null;receipt=null;fields=JSONObject();issue=null;message=if(removed)"已删除并核对来源" else if(action==CaptureEdit.Cleanup)"已清理 ${actual.getInt("cleaned")} 项，移除 ${actual.getInt("removed_audio_blobs")} 份原音" else if(action==CaptureEdit.Expense && record?.travelText("consumption_record_id")==null)"材料已核对，当前证据未生成消费。" else "已保存并回读"
+        paymentReceipt=verifiedPayment
+        command=null;edit=null;receipt=null;fields=JSONObject();issue=null
+        message=when{
+            removed -> "已删除并核对来源"
+            action==CaptureEdit.Cleanup -> "已清理 ${actual.getInt("cleaned")} 项，移除 ${actual.getInt("removed_audio_blobs")} 份原音"
+            action==CaptureEdit.Expense -> paymentMessage
+            else -> "已保存并回读"
+        }
         for(key in listOf("command","edit","fields"))saved.remove<String>(key)
     }
 }

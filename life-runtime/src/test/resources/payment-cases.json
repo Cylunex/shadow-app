@@ -1,0 +1,189 @@
+{
+  "title": "Shadow Life 付款证据合成回放样本",
+  "baseline": {
+    "life": "b938f994",
+    "app": "fd7ede1",
+    "reference": "ea07c243"
+  },
+  "instructions": "每组按给定次序送达，每帧用独立 source_id。用于离线测试，内容与尾号均为合成。target 是建议验收目标，现行表现见同目录报告。auto 表示模拟自动付款上下文，shake 表示主动详情补录。服务端测试逐帧直接提交，不假定 Android 会放行。",
+  "defaults": {
+    "capability": "life.ingest_activity",
+    "record_expenses": true,
+    "device_id": "device_synthetic",
+    "kind": "screen_text",
+    "title": "合成支付页",
+    "started_at": "2026-10-30T01:15:00Z",
+    "ended_at": "2026-10-30T01:15:00Z",
+    "time_zone": "Asia/Shanghai",
+    "source_account": "default",
+    "automatic_trigger": "payment_success",
+    "packages": {
+      "wechat": "com.tencent.mm",
+      "alipay": "com.eg.android.AlipayGphone"
+    }
+  },
+  "cases": [
+    {
+      "id": "P1",
+      "name": "营销金额先出现",
+      "platform": "wechat",
+      "frames": [
+        {
+          "source_id": "synthetic_P1_1",
+          "mode": "auto",
+          "text": "支付成功\n优惠券\n￥6.00\n交易单号：WX-TEST-A001\n支付时间：2026-10-30 09:10:00\n完成"
+        },
+        {
+          "source_id": "synthetic_P1_2",
+          "mode": "auto",
+          "text": "支付成功\n付款金额：￥38.00\n交易单号：WX-TEST-A001\n支付时间：2026-10-30 09:10:00\n完成"
+        }
+      ],
+      "target": "首帧只留材料。确认实付的下一帧到达后记一笔 38.00。若已有错误流水，标冲突，交给用户更正。"
+    },
+    {
+      "id": "P2",
+      "name": "详情存在明确收入和冲突字段",
+      "platform": "wechat",
+      "frames": [
+        {
+          "source_id": "synthetic_P2_1",
+          "mode": "shake",
+          "text": "账单详情\n+￥9.00\n收入\n交易成功\n交易单号：WX-TEST-B001\n支付时间：2026-10-30 09:11:00"
+        },
+        {
+          "source_id": "synthetic_P2_2",
+          "mode": "shake",
+          "text": "账单详情\n+￥9.00\n收入\n交易成功\n付款金额：￥9.00\n交易单号：WX-TEST-B001\n支付时间：2026-10-30 09:11:00"
+        }
+      ],
+      "target": "两帧都不得新增支出。第二帧应标方向冲突。"
+    },
+    {
+      "id": "P3",
+      "name": "币种迟到和重复送达",
+      "platform": "wechat",
+      "frames": [
+        {
+          "source_id": "synthetic_P3_1",
+          "mode": "auto",
+          "text": "支付成功\n付款金额：12.50\n交易单号：TEST-WX-001\n支付时间：2026-10-30 09:00:00\n完成"
+        },
+        {
+          "source_id": "synthetic_P3_2",
+          "mode": "auto",
+          "text": "支付成功\n付款金额：￥12.50\n交易单号：TEST-WX-001\n支付时间：2026-10-30 09:00:00\n完成"
+        },
+        {
+          "source_id": "synthetic_P3_3",
+          "mode": "auto",
+          "text": "支付成功\n付款金额：￥12.50\n交易单号：TEST-WX-001\n支付时间：2026-10-30 09:00:00\n完成"
+        }
+      ],
+      "target": "只留材料 → 新增一笔 12.50 → 关联原账。第二帧不能被手机端丢弃。"
+    },
+    {
+      "id": "P4",
+      "name": "同号不同身份标签",
+      "platform": "alipay",
+      "frames": [
+        {
+          "source_id": "synthetic_P4_1",
+          "mode": "auto",
+          "text": "支付宝\n支付成功\n付款金额：￥15.00\n订单号：TEST-ALI-002\n支付时间：2026-10-30 09:02:00\n完成"
+        },
+        {
+          "source_id": "synthetic_P4_2",
+          "mode": "auto",
+          "text": "支付宝\n支付成功\n付款金额：￥15.00\n支付宝交易号：TEST-ALI-002\n支付时间：2026-10-30 09:02:00\n完成"
+        }
+      ],
+      "target": "只留材料 → 新增一笔 15.00。支付成功页的订单号不能普遍等同于支付交易号。"
+    },
+    {
+      "id": "P5",
+      "name": "实付标签别名",
+      "platform": "wechat",
+      "frames": [
+        {
+          "source_id": "synthetic_P5_1",
+          "mode": "auto",
+          "text": "支付成功\n实付：￥36.60\n交易单号：WX-TEST-E001\n支付时间：2026-10-30 09:15:00\n完成"
+        },
+        {
+          "source_id": "synthetic_P5_2",
+          "mode": "auto",
+          "text": "支付成功\n实付金额：￥36.60\n交易单号：WX-TEST-E001\n支付时间：2026-10-30 09:15:00\n完成"
+        }
+      ],
+      "target": "两种明确字段按同一规则处理，最终一笔 36.60。需同时满足其余证据要求。"
+    },
+    {
+      "id": "P6",
+      "name": "支付方式已标注",
+      "platform": "wechat",
+      "frames": [
+        {
+          "source_id": "synthetic_P6_1",
+          "mode": "auto",
+          "text": "支付成功\n付款金额：￥32.90\n交易单号：WX-TEST-D001\n支付时间：2026-10-30 09:14:00\n付款方式：招商银行信用卡(1234)\n完成"
+        }
+      ],
+      "target": "一笔 32.90。保留微信渠道，展示用户可核对的银行卡资金来源，不自行推算余额。"
+    },
+    {
+      "id": "P7",
+      "name": "累计退款乱序",
+      "platform": "wechat",
+      "frames": [
+        {
+          "source_id": "synthetic_P7_1",
+          "mode": "auto",
+          "text": "支付成功\n付款金额：￥100.00\n交易单号：WX-TEST-C001\n支付时间：2026-10-30 09:13:00\n完成"
+        },
+        {
+          "source_id": "synthetic_P7_2",
+          "mode": "shake",
+          "text": "账单详情\n退款成功\n已退金额：20元\n交易单号：WX-TEST-C001"
+        },
+        {
+          "source_id": "synthetic_P7_3",
+          "mode": "shake",
+          "text": "账单详情\n退款成功\n已退金额：30元\n交易单号：WX-TEST-C001"
+        },
+        {
+          "source_id": "synthetic_P7_4",
+          "mode": "shake",
+          "text": "账单详情\n退款成功\n已退金额：20元\n交易单号：WX-TEST-C001"
+        }
+      ],
+      "target": "保留原支出 100。累计观察值最高 30，旧观察不得叠加。无独立到账证据，正式退款为 0。"
+    },
+    {
+      "id": "P8",
+      "name": "正常付款对照",
+      "platform": "wechat",
+      "frames": [
+        {
+          "source_id": "synthetic_P8_1",
+          "mode": "auto",
+          "text": "支付成功\n￥7.00\n交易单号：TEST-WX-007\n支付时间：2026-10-30 09:03:00\n完成"
+        }
+      ],
+      "target": "新增一笔 7.00。无其他金额或营销词时保留已有成功页能力。"
+    },
+    {
+      "id": "P9",
+      "name": "退款页负对照",
+      "platform": "wechat",
+      "frames": [
+        {
+          "source_id": "synthetic_P9_1",
+          "mode": "auto",
+          "text": "退款成功\n￥7.30\n交易单号：TEST-WX-008\n支付时间：2026-10-30 09:03:00\n完成"
+        }
+      ],
+      "target": "手机不触发自动记支出。即使直接送到服务端也无支出。"
+    }
+  ]
+}

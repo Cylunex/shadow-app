@@ -20,7 +20,7 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.time.LocalDate
 
-@Composable internal fun CaptureQueuePanel(model:LifeCaptureModel,owner:ProductSession,workspace:JSONObject){
+@Composable internal fun CaptureQueuePanel(model:LifeCaptureModel,owner:ProductSession,workspace:JSONObject?){
     val app=model.app
     val queue=remember(app,owner){app.queue.observeStatus(owner)}
     val status by queue.collectAsState(initial=QueueSummary(0,0,0,0,0))
@@ -28,8 +28,9 @@ import java.time.LocalDate
     var note by remember(owner){mutableStateOf<String?>(null)}
     var sync by remember(owner){mutableStateOf(runCatching{CaptureAppPermissions.sync(app,owner)}.getOrNull())}
     var visual by remember(owner){mutableStateOf(runCatching{CaptureAppPermissions.imageSettings(app,owner)}.getOrNull())}
-    val models=workspace.travelRows("screenshot_models").associate{it.getString("id") to it.getString("name")}
-    LaunchedEffect(owner,status){
+    val models=workspace?.travelRows("screenshot_models").orEmpty().associate{it.getString("id") to it.getString("name")}
+    LaunchedEffect(owner,status,workspace!=null){
+        if(workspace==null){local=emptyList();return@LaunchedEffect}
         local=try{withContext(Dispatchers.IO){
             app.checkLifeAccount(owner);val dao=app.database.commands()
             val text=dao.localCaptures(owner.accountId,owner.subjectId).flatMap{r->
@@ -41,15 +42,15 @@ import java.time.LocalDate
     }
     Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
         TravelHeading("本机同步")
-        Text("待同步 ${status.waiting} 条、${status.attachments} 份原件 · 已完成 ${status.completed}")
+        Text("待同步 ${status.waiting} 条、${status.attachments} 份原件 · 待核对回执 ${status.reconciling} 条 · 失败 ${status.failed} 条 · 已完成 ${status.completed}")
         sync?.let { checked -> com.shadow.app.ShadowSwitchRow("允许同步本账号采集材料", checked, { new -> runCatching {
             CaptureAppPermissions.sync(app,owner,new);sync=CaptureAppPermissions.sync(app,owner)
         }.onFailure { note = "同步设置保存失败，请重新打开。" } }) }
-        if(local.isNotEmpty()){var expand by rememberSaveable{mutableStateOf(false)}
+        if(workspace!=null && local.isNotEmpty()){var expand by rememberSaveable{mutableStateOf(false)}
             TravelButton(if(expand)"收起本机材料" else "查看本机待同步材料"){expand=!expand}
             if(expand)for(v in local)Text(v)
         }
-        visual?.let { current->
+        if(workspace!=null)visual?.let { current->
             TravelHeading("截图原件处理")
             fun save(mode:String,id:String){
                 runCatching{CaptureAppPermissions.imageSettings(app,owner,mode,id);visual=CaptureAppPermissions.imageSettings(app,owner)}
@@ -88,16 +89,33 @@ import java.time.LocalDate
     var detail by remember(owner,id){mutableStateOf<JSONObject?>(null)}
     var issue by remember(owner,id){mutableStateOf<String?>(null)}
     TravelButton(if(opened)"收起订单识别明细" else "核对订单识别明细"){opened=!opened;issue=null}
-    LaunchedEffect(owner,id,opened){if(opened)try{
+    LaunchedEffect(owner,id,opened,model.record){detail=null;issue=null;if(opened)try{
         detail=captureRead(model.app,owner,"/api/life/activities/${travelId(id)}/order").also{check(it.getString("activity_id")==id)}
     }catch(e:CancellationException){throw e}catch(_:Exception){issue="这条来源暂时无法解析为订单。"}}
     if(opened){issue?.let{Text(it)};detail?.let{r->
         for((key,label)in mapOf("merchant" to "商户","product" to "商品","order_id" to "订单号","transaction_id" to "交易号",
-            "paid_amount" to "实付","order_amount" to "订单金额","refund_amount" to "退款","payment_time" to "付款时间"))
+            "paid_amount" to "实付","order_amount" to "订单金额","refund_amount" to "退款观察","payment_time" to "付款时间",
+            "payment_method_label" to "扣款方式"))
             r.travelText(key)?.let{Text("$label · $it")}
         Text(captureState[r.getString("status")]?:"待核对")
         val issues=r.getJSONArray("issues");for(i in 0 until issues.length())Text(issues.getString(i))
-        if(!r.isNull("paid_amount") && r.getString("status")=="paid" && r.isNull("consumption_record_id") &&
-            CaptureEdit.Expense.cap in model.caps)TravelButton("按此付款来源补记消费"){model.begin(CaptureEdit.Expense,JSONObject())}
+        val current=r.currentPayment()
+        if(current!=null && model.record?.currentPayment()!=current) PaymentFacts(current)
+        val restored = model.record?.travelText("device_id")?.startsWith("restore_") == true
+        if (restored) {
+            DataCaption("这是备份恢复的副本，仅供查阅。需要记账时请重新采集付款详情。")
+        } else if(r.getString("status")=="paid" && r.isNull("consumption_record_id") && CaptureEdit.Expense.cap in model.caps){
+            if (r.canRequestPayment()) TravelButton("按此付款来源补记消费"){model.begin(CaptureEdit.Expense,JSONObject())}
+            else if (current==null || current.outcome=="unrecorded")
+                Text("请打开含收支方向、实付金额、币种、付款时间和交易号的单笔详情，展开后摇一摇重新采集。")
+        }
     }}
+}
+
+internal fun JSONObject.canRequestPayment(): Boolean {
+    val payment=currentPayment()
+    if(payment!=null && (payment.outcome!="saved" || payment.recordId!=null))return false
+    if(travelText("status")!="paid" || !isNull("consumption_record_id") || isNull("paid_amount") || isNull("payment_time"))return false
+    if(!isNull("takeout"))return !isNull("order_id")
+    return !isNull("transaction_id") && travelText("direction")=="expense" && travelText("payment_currency")=="CNY"
 }
