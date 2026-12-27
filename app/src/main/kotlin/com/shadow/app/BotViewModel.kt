@@ -647,7 +647,9 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
             if (bot.needsLogin || mutable.value.bot.selected != bot.selected || "attachments" !in bot.capabilities) thumbnails.evictAll()
             if (bot.needsLogin || spokenText != null && bot.messages.none { it.text == spokenText } || spokenMessage != null && bot.messages.none { it.id == spokenMessage && it.role == "assistant" }) stopSpeaking()
             val prior = mutable.value.bot
-            if (bot.needsLogin || prior.asideScope != bot.asideScope || prior.selected != bot.selected)
+            val reference = mutable.value.materials[bot.selected]
+            if (bot.needsLogin || prior.asideScope != bot.asideScope || prior.selected != bot.selected ||
+                reference?.id != null && bot.messages.none { it.id == reference.id && it.role == reference.role && it.version == reference.version })
                 mutable.value = mutable.value.copy(materials = emptyMap(), temporaryAnswer = null)
             val current = if (bot.needsLogin) mutable.value.copy(bot = bot, devices = emptyList(), persona = null, personaDraft = null)
                 else mutable.value.copy(bot = bot)
@@ -1016,7 +1018,8 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                     saveDrafts(mutable.value.copy(bot = bot).acceptShare(role.id, added))
                 }
             }) {
-                mutable.value = mutable.value.copy(bot = repo.state.value, chatOrigin = origin)
+                mutable.value = mutable.value.copy(bot = repo.state.value, chatOrigin = origin, temporaryAnswer = null,
+                    materials = mutable.value.materials.filterKeys { it == role.id })
                 navigate(Destination.Chat)
                 added.forEach { uploadAttachment(role.id, it) }
             }
@@ -1228,6 +1231,11 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                 navigate(Destination.ArtifactPreview)
             }
         }
+    }
+    suspend fun reviewWork(work: com.shadow.bot.Work): String {
+        val repo = requireNotNull(repository)
+        val nav = navigationEpoch
+        return repo.reviewWork(work).also { require(repository === repo && nav == navigationEpoch) }
     }
     fun submitWork(action: String) {
         if (mutable.value.connecting || mutation?.isActive == true) return
@@ -1540,6 +1548,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
         val id = mutable.value.bot.selected ?: return
         bufferText(DraftField.Chat, id, value, mutable.value.copy(drafts = mutable.value.drafts + (id to value)))
     }
+    fun dismissTemporary() { mutable.value = mutable.value.copy(temporaryAnswer = null) }
     fun chooseMaterial(use: String?) {
         val state = mutable.value
         val entry = state.bot.selected ?: return
@@ -1573,7 +1582,7 @@ class BotViewModel(application: Application, private val savedNavigation: SavedS
                     val result = repo.temporary(id, text, material)
                     if (repository === repo && nav == navigationEpoch && mutable.value.materials[id] == material &&
                         mutable.value.bot.selected == id && mutable.value.destination == Destination.Chat)
-                        mutable.value = mutable.value.copy(temporaryAnswer = id to result)
+                        mutable.value = mutable.value.copy(temporaryAnswer = id to result, materials = mutable.value.materials - id)
                 } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                 catch (_: Exception) { if (repository === repo && nav == navigationEpoch) shareError("本次问答不可用，材料未加入待发队列。") }
                 return@launch

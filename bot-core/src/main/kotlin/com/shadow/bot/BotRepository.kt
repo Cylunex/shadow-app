@@ -882,6 +882,16 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
             throw error
         }
     }
+    suspend fun reviewWork(work: Work): String {
+        val version = requireNotNull(generation)
+        val epoch = memoryEpoch
+        fun valid() = currentSession() && version == generation && epoch == memoryEpoch && mutable.value.run {
+            connected && !offline && !needsLogin && selected == work.entryId && "resultConfirmation" in capabilities &&
+                workDetail?.work == work
+        }
+        require(valid())
+        return api.reviewWork(work, version, epoch).also { require(valid()) }
+    }
     suspend fun temporary(entry: String, text: String, material: ChatMaterial): String {
         val version = requireNotNull(generation)
         val epoch = memoryEpoch
@@ -1067,9 +1077,9 @@ class BotRepository(private val api: ProductApi, private val store: StateStore, 
                 expected.version == detail.work.version) { "事项已更新，请核对后再操作。" }
             require(mutable.value.pending.none { it.workId == detail.work.id }) { "请先核对这项工作的待发操作。" }
             require(action in detail.allowedActions) { "当前状态不支持该操作。" }
-            require(action == "work.cancel" || text.isNotBlank() && text.length <= 4000) { "请填写 1–4000 字的补充要求。" }
+            require(action != "work.resume" || text.isNotBlank() && text.length <= 4000) { "请填写 1–4000 字的补充要求。" }
             require(mutable.value.pending.size < 20) { "请先处理已有待发记录。" }
-            val command = PendingCommand(UUID.randomUUID().toString(), detail.work.entryId, if (action == "work.cancel") "" else text.trim(),
+            val command = PendingCommand(UUID.randomUUID().toString(), detail.work.entryId, if (action != "work.resume") "" else text.trim(),
                 System.currentTimeMillis(), action, detail.work.id, detail.work.version)
             persist(mutable.value.pending + command, consume = command)
             queued = true

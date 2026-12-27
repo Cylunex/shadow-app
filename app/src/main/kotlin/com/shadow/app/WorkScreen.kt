@@ -323,6 +323,30 @@ internal data class WorkArtifactTarget(val entry: String, val workId: String, va
                     modifier = Modifier.fillMaxWidth()) { Text("继续处理") }
             }
         }
+        if (detail.confirmed) item { Text("已确认此版本") }
+        if ("work.confirm" in detail.allowedActions && "resultConfirmation" in state.bot.capabilities) item {
+            Button(onClick = { vm.submitWork("work.confirm") },
+                enabled = !state.bot.busy && !state.bot.needsLogin && pending.isEmpty()) { Text("确认此版本") }
+        }
+        if (work.state == "completed" && "resultConfirmation" in state.bot.capabilities) item {
+            key(work.id, work.version, state.bot.asideScope) {
+                val scope = rememberCoroutineScope()
+                var review by remember { mutableStateOf("") }
+                var reading by remember { mutableStateOf(false) }
+                Column {
+                    TextButton(enabled = !reading && !state.bot.offline && !state.bot.needsLogin, onClick = {
+                        reading = true
+                        scope.launch {
+                            try { review = vm.reviewWork(work) }
+                            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                            catch (_: Exception) { review = "无法复核，请刷新并核对前置步骤。" }
+                            finally { reading = false }
+                        }
+                    }) { Text(if (reading) "复核中…" else "独立复核摘录（只读）") }
+                    if (review.isNotBlank()) Text(review)
+                }
+            }
+        }
         if ("work.cancel" in detail.allowedActions) item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 InlineConfirmation("停止后续执行", "确认停止", enabled = !state.bot.busy && !state.bot.needsLogin && pending.isEmpty()) {

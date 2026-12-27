@@ -20,7 +20,7 @@ data class Message(val id: String, val role: String, val text: String, val at: L
 
 data class AsideTurn(val question: String, val text: String, val proof: String)
 data class AsideRequest(val mode: String = "ask", val question: String = "", val history: List<AsideTurn> = emptyList(),
-    val sourceId: String? = null, val offset: Int? = null)
+    val sourceId: String? = null, val offset: Int? = null, val selection: String? = null)
 data class AsideResponse(val turn: AsideTurn? = null, val text: String = "", val sources: List<String> = emptyList(),
     val sourceId: String? = null, val next: Int? = null, val offset: Int = 0)
 
@@ -61,7 +61,7 @@ data class PendingCommand(val id: String, val entryId: String, val text: String,
     val action: String = "message", val workId: String? = null, val expectedVersion: Long? = null, val attachments: List<Attachment> = emptyList(), val memoryId: String? = null, val commitmentId: String? = null,
     val resource: ResourceDraft? = null, val versionConflict: Boolean = false, val material: ChatMaterial? = null) {
     init {
-        require(action in setOf("message", "work.resume", "work.cancel", "memory.correct", "memory.quiet", "memory.forget") + commitmentActions)
+        require(action in setOf("message", "work.resume", "work.cancel", "work.confirm", "memory.correct", "memory.quiet", "memory.forget") + commitmentActions)
         require(when {
             action == "message" -> commitmentId == null && workId == null && memoryId == null && expectedVersion == null
             action.startsWith("commitment.") -> workId == null && memoryId == null && !commitmentId.isNullOrBlank() && expectedVersion != null && expectedVersion >= 0
@@ -72,7 +72,7 @@ data class PendingCommand(val id: String, val entryId: String, val text: String,
         require(action == "message" || resource == null)
         require(material == null || action == "message" && material.use == "task" && material.epoch != null)
     }
-    val label: String get() = when (action) { "work.resume" -> "继续事项"; "work.cancel" -> "取消事项"; "memory.correct" -> "更正记忆"; "memory.quiet" -> "以后少提"; "memory.forget" -> "遗忘记忆"; else -> if (action.startsWith("commitment.")) commitmentActionLabel(action) else "消息" }
+    val label: String get() = when (action) { "work.resume" -> "继续事项"; "work.cancel" -> "取消事项"; "work.confirm" -> "确认结果"; "memory.correct" -> "更正记忆"; "memory.quiet" -> "以后少提"; "memory.forget" -> "遗忘记忆"; else -> if (action.startsWith("commitment.")) commitmentActionLabel(action) else "消息" }
 }
 data class AttentionItem(val key: String, val sequence: Long, val version: Long)
 data class InboxItem(val entryId: String, val text: String, val at: Long, val activeWorks: Int, val messageId: String = "", val messageRole: String = "", val workSequence: Long = 0, val attentionSequence: Long = 0, val attentionKey: String = "", val attentionVersion: Long = 0,
@@ -81,7 +81,7 @@ fun PendingCommand.supportedBy(capabilities: Set<String>, directGateway: Boolean
     action == "message" -> (material == null || "scopedMaterial" in capabilities) && (!directGateway || "chat" in capabilities) && (attachments.isEmpty() || "attachments" in capabilities) &&
         (resource == null || "nativeResources" in capabilities && (resource.ref.lifeSourceScope == null || "lifeSource" in capabilities) &&
             resource.ref.supportsLifeCard(capabilities))
-    action.startsWith("work.") -> (!directGateway || "work" in capabilities) && "workDetails" in capabilities
+    action.startsWith("work.") -> (action != "work.confirm" || "resultConfirmation" in capabilities) && (!directGateway || "work" in capabilities) && "workDetails" in capabilities
     action.startsWith("commitment.") -> "commitmentDetails" in capabilities
     else -> "memoryActions" in capabilities
 }
@@ -94,7 +94,7 @@ data class WorkDetail(val work: Work, val plan: List<PlanStep>, val runs: List<W
     val allowedActions: Set<String>, val resultTruncated: Boolean, val planTruncated: Boolean, val resultDetail: String = "",
     val deliveryParts: Map<String, String> = emptyMap(), val related: List<String> = emptyList(),
     val timeline: WorkTimeline = WorkTimeline(), val inputProgress: List<String> = emptyList(),
-    val dependencyProgress: List<String> = emptyList(), val nextAction: String = "")
+    val dependencyProgress: List<String> = emptyList(), val nextAction: String = "", val confirmed: Boolean = false)
 data class ArtifactText(val id: String, val workId: String, val name: String, val text: String, val truncated: Boolean)
 data class PersonaCard(val id: String, val name: String, val displayName: String, val instructions: String, val inheritIdentity: Boolean)
 data class PersonaSettings(val entryId: String, val revision: Int, val active: String, val contactEnabled: Boolean, val cards: List<PersonaCard>)

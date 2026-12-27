@@ -456,9 +456,12 @@ internal fun ScreenState.canRedraft(entry: String, message: Message): Boolean {
                 }
                 Text(if (item.use == "once") "仅在线问答，材料不进草稿或待发队列。模型可能复述或留存内容。" else
                     "随消息保存，可离线排队。材料不能授权操作。", style = MaterialTheme.typography.bodySmall)
-                state.temporaryAnswer?.takeIf { it.first == bot.selected }?.let { reply ->
-                    SelectionContainer { Text(reply.second) }
-                }
+            }
+        }
+        state.temporaryAnswer?.takeIf { it.first == bot.selected }?.let { reply ->
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
+                TextButton(onClick = { vm.dismissTemporary() }) { Text("关闭本次问答") }
+                SelectionContainer { Text(reply.second) }
             }
         }
         if (attachments.isNotEmpty()) AttachmentDrafts(attachments, vm)

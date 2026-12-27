@@ -81,6 +81,8 @@ interface ProductApi {
     suspend fun handshake(): Handshake
     suspend fun snapshot(entryId: String): Snapshot
     suspend fun events(after: Long): Events
+    suspend fun reviewWork(work: Work, generation: String, epoch: Long): String =
+        throw ApiFailure(409, "当前服务不支持只读复核。")
     suspend fun temporary(entry: String, generation: String, question: String, item: ChatMaterial): String =
         throw ApiFailure(409, "当前服务不支持临时材料。")
     suspend fun send(message: PendingCommand, generation: String): String
@@ -372,6 +374,12 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
     override suspend fun events(after: Long): Events = request("events?after=$after").let {
         Events(it.getString("generation"), it.getLong("cursor"), it.getJSONArray("items").length() > 0, it.optBoolean("resetRequired"), it.optBoolean("hasMore"))
     }
+    override suspend fun reviewWork(work: Work, generation: String, epoch: Long): String {
+        val result = request("follow-up", JSONObject().put("entryId", work.entryId).put("generation", generation)
+            .put("reviewWorkId", work.id).put("version", work.version).put("epoch", epoch), timeout = 40)
+        require(result.getString("generation") == generation && result.getLong("epoch") == epoch)
+        return result.getString("text")
+    }
     override suspend fun temporary(entry: String, generation: String, question: String, item: ChatMaterial): String {
         val result = request("follow-up", JSONObject().put("entryId", entry).put("generation", generation)
             .put("question", question).put("material", item.json()), timeout = 40)
@@ -380,7 +388,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
     }
     override suspend fun send(message: PendingCommand, generation: String): String {
         val body = JSONObject().put("id", message.id).put("generation", generation).put("action", message.action).put("entryId", message.entryId)
-        if (message.action != "work.cancel") body.put("text", message.text)
+        if (message.action !in setOf("work.cancel", "work.confirm")) body.put("text", message.text)
         message.material?.let { body.put("material", it.json()) }
         message.workId?.let { body.put("workId", it).put("expectedVersion", message.expectedVersion) }
         message.commitmentId?.let { body.put("commitmentId", it).put("expectedVersion", message.expectedVersion) }
@@ -436,7 +444,7 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
             .put("id", message.id).put("projectId", message.projectId).put("version", message.version)
         if (query.mode == "ask") {
             require(query.question.isNotBlank() && query.question.length <= 1000)
-            body.put("question", query.question).put("history", JSONArray(query.history.map {
+            body.put("selection", query.selection).put("question", query.question).put("history", JSONArray(query.history.map {
                 JSONObject().put("question", it.question).put("text", it.text).put("proof", it.proof)
             }))
         } else {
@@ -474,8 +482,11 @@ class HttpProductApi private constructor(private val base: HttpUrl, cookies: Lis
             }.orEmpty(),
             dependencyProgress = row.optJSONObject("recovery")?.optJSONArray("steps")?.objects()?.map {
                 it.string("step").ifBlank { "前置步骤" } + " · " + (if (it.has("usedRevision")) "使用 v" + it.optInt("usedRevision") + " / " else "") +
-                    "当前 v" + it.optInt("revision") + if (it.string("state") == "ready") " · 可用" else " · 待复核"
-            }.orEmpty(), nextAction = row.optJSONObject("recovery")?.string("next").orEmpty())
+                    "当前 v" + it.optInt("revision") + (if (it.string("state") == "ready") " · 可用" else " · 待复核") +
+                    if (it.string("oldResult") != it.string("currentResult"))
+                        "\n原依据摘录：" + it.string("oldResult").ifBlank { "不可用" } +
+                        "\n当前摘录：" + it.string("currentResult").ifBlank { "不可用" } else ""
+            }.orEmpty(), confirmed = row.optBoolean("confirmed"), nextAction = row.optJSONObject("recovery")?.string("next").orEmpty())
     }
     override suspend fun artifact(id: String, entryId: String): ArtifactText = request("artifact-text/${encode(id)}?entryId=${encode(entryId)}").let {
         ArtifactText(it.getString("id"), it.getString("workId"), it.getString("name"), it.getString("text"), it.getBoolean("truncated"))
