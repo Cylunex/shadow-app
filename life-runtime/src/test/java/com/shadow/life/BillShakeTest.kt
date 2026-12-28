@@ -33,4 +33,14 @@ class BillShakeTest {
    assertFalse(resemblesBillDetail("聊天\n交易单号\n123456\n当前状态：支付成功"))
    assertTrue(resemblesBillDetail("账单详情\n交易单号\n123456\n当前状态：支付成功"))
  }
+ @Test fun alipayRefundDetailRequiresTheReceiptAndAnIntentionalShake(){
+   val page="返回\n全部账单\n账单详情\n+\n0.44\n退款成功\n查看原账单\n创建时间\n2026-01-10 12:30:00\n退款方式\n退款进度\n银行处理成功\n订单号\nTEST12345678\n商家订单号\nSHOP0001"
+   assertTrue(resemblesBillDetail(page,"alipay"))
+   assertTrue(resemblesBillDetail(page.replace("+\n0.44","+￥0.44"),"alipay"))
+   assertFalse(resemblesBillDetail(page,"wechat"))
+   for (label in listOf("查看原账单","退款成功","创建时间","退款方式","0.44","账单详情","\n订单号\n"))
+     assertFalse(resemblesBillDetail(page.replace(label,""),"alipay"))
+   assertFalse(resemblesBillDetail(page+"\n支付密码","alipay"))
+   assertNull(paymentResultPage("com.eg.android.AlipayGphone","com.alipay.Detail",page,PaymentAutoRule("alipay","default")))
+ }
 }

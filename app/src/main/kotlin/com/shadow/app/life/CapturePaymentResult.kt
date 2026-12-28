@@ -15,6 +15,7 @@ internal data class CapturePaymentResult(
     val category: String?,
     val refundObserved: String?,
     val relatedRecordId: String? = null,
+    val isRefund: Boolean = false,
 ) {
     fun matches(filter: String): Boolean = when (filter) {
         "待核对" -> outcome == "unrecorded" || outcome == "conflict"
@@ -32,7 +33,10 @@ internal data class CapturePaymentResult(
                 receipt.platform != platform || receipt.recordId != recordId || recordRevision == null ||
                 receipt.recordRevision != recordRevision || receipt.recordAmount != recordAmount ||
                 receipt.amount != amount || receipt.category != category || receipt.paymentMethod != paymentMethod ||
-                receipt.refundObserved != refundObserved -> "已关联原账"
+                receipt.refundObserved != refundObserved || receipt.isRefund != isRefund ||
+                receipt.relatedRecordId != relatedRecordId -> if (isRefund) "已关联退款" else "已关联原账"
+            isRefund && receipt.outcome == "created" -> "已新增退款"
+            isRefund -> "已关联退款，未重复入账"
             receipt.outcome == "created" -> "已新增支出"
             receipt.outcome == "linked" -> "已关联原账，未新增"
             else -> "已关联原账"

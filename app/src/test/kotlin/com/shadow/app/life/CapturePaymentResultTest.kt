@@ -32,4 +32,13 @@ class CapturePaymentResultTest {
         assertFalse(current.copy(outcome="saved").matches("待核对"))
         assertTrue(current.matches("已关联账目"))
     }
+    @Test fun refundReceiptsMustMatchBothTheRefundAndOriginalPayment() {
+        val refund = current.copy(isRefund=true,relatedRecordId="original_a")
+        val receipt = refund.copy(outcome="created")
+        assertEquals("已新增退款", refund.title(receipt))
+        assertEquals("已关联退款，未重复入账", refund.title(refund))
+        assertEquals("已关联退款", refund.title(receipt.copy(relatedRecordId="original_b")))
+        assertEquals("已关联退款", refund.title(receipt.copy(isRefund=false)))
+        assertEquals("待核对", refund.copy(outcome="conflict").title(receipt))
+    }
 }

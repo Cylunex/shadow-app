@@ -30,7 +30,7 @@ private fun JSONObject.paymentResult(): CapturePaymentResult? = runCatching {
         getString("outcome"), getString("reason"), travelText("record_id")?.let(::travelId),
         optInt("record_revision").takeIf { it > 0 }, travelText("amount"), travelText("record_amount"),
         travelText("payment_method"), travelText("category"), travelText("refund_observed"),
-        travelText("related_record_id")?.let(::travelId)
+        travelText("related_record_id")?.let(::travelId), optString("entry_type") == "refund"
     )
 }.getOrNull()
 
@@ -72,7 +72,7 @@ internal fun JSONObject.matchesOrderFilter(filter: String): Boolean {
             color = if (result.matches("待核对")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
         if (meta.isNotBlank()) DataCaption(meta)
         val amounts = listOfNotNull(
-            result.amount?.let { "材料实付 $it" },
+            result.amount?.let { if (result.isRefund) "本次退款 $it" else "材料实付 $it" },
             result.recordAmount?.let { "账目金额 $it" }
         ).joinToString(" · ")
         if (amounts.isNotBlank()) Text(amounts)

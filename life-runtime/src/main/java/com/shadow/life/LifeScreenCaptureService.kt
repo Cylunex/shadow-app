@@ -264,7 +264,7 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
      return
    }
    val text=readCapturePage(root,billOnly=true)
-   if(text==null || !resemblesBillDetail(text)){
+   if(text==null || !resemblesBillDetail(text, billPlatforms[pkg])){
      feedback("已识别摇动，未读到单笔账单详情；请点进一笔账单并展开交易号");return
    }
    feedback("已识别摇动，正在收录账单")
@@ -298,9 +298,14 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
    }
    if (pkg in billPlatforms && CaptureAppPermissions.shake(this, owner, pkg)) {
      val text = readPaymentFrame(pkg, window)
-     if (text != null && resemblesBillDetail(text) && sameWindow() && unlocked() &&
+     if (text != null && resemblesBillDetail(text, billPlatforms[pkg]) && sameWindow() && unlocked() &&
          app.activeCaptureSession().sameCaptureOwner(owner) && CaptureAppPermissions.shake(this, owner, pkg)) {
+       feedback("已识别摇动，正在收录账单")
        savePage(app, owner, pkg, text, true)
+       return
+     }
+     if (text?.lineSequence()?.any { it.trim() == "账单详情" } == true) {
+       feedback("未读到完整账单，请展开订单号、金额和时间后再摇一次。")
        return
      }
    }

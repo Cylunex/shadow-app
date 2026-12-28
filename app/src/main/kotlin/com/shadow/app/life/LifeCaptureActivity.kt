@@ -498,9 +498,10 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     val ledger = if (payment != null) payment.recordId else row.travelText("consumption_record_id")
                         ?: row.optJSONObject("linked_ledger")?.takeIf { it.travelText("state") == "confirmed" }?.travelText("record_id")
                     ledger?.let {
-                        id -> TravelButton(if (payment == null) "查看记账记录" else "查看原账与更正本笔分类") { open("money_entry", id) }
+                        id -> TravelButton(if (payment?.isRefund == true) "查看退款流水" else if (payment == null) "查看记账记录" else "查看原账与更正本笔分类") { open("money_entry", id) }
                     }
-                    if(payment!=null && ledger==null && "life.day" in model.caps)NearbyPayments(model,owner,row,open)
+                    if(payment?.isRefund==true) payment.relatedRecordId?.let { id -> TravelButton("查看原付款") { open("money_entry",id) } }
+                    if(payment!=null && !payment.isRefund && ledger==null && "life.day" in model.caps)NearbyPayments(model,owner,row,open)
                     row.travelText("related_consumption_record_id")?.let { id -> TravelButton("查看相关消费线索") { open("money_entry",id) } }
                 }
                 row.travelText("text")?.let { body -> item {
@@ -540,7 +541,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     val currency = fields?.travelText("currency") ?: row.travelText("currency")
                     fun money(raw: String, code: String? = currency) = if (code == null) raw.decimalText() else lifeMoneyText(raw, code)
                     for((key,label) in mapOf("merchant" to "商户","product" to "商品","payment_method_label" to "扣款方式","paid_amount" to "实付","order_amount" to "订单金额","refund_amount" to "退款观察",
-                        "payment_time" to "付款时间","order_time" to "下单时间","order_id" to "订单号","transaction_id" to "交易号"))
+                        "payment_time" to "付款时间","order_time" to (if(payment?.isRefund==true) "退款创建时间" else "下单时间"),"order_id" to "订单号","transaction_id" to "交易号"))
                         fields?.travelText(key)?.let{Text("$label · ${if (key.endsWith("_amount")) money(it) else it}")}
                     fields?.let { details ->
                         if (details.has("complete") && !details.optBoolean("complete")) Text("仍有截图分段待接收或识别。")
@@ -561,8 +562,9 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                         takeout.travelText("delivery_fee")?.let{Text("配送费 ${money(it, code)}")}
                     }
                     val ledger = if(payment!=null)payment.recordId else row.travelText("record_id")
-                    ledger?.let{id->TravelButton(if(payment==null)"查看记账记录" else "查看原账与更正本笔分类"){open("money_entry",id)}}
-                    row.travelText("related_record_id")?.let{id->TravelButton("查看相关消费线索"){open("money_entry",id)}}
+                    ledger?.let{id->TravelButton(if(payment?.isRefund==true)"查看退款流水" else if(payment==null)"查看记账记录" else "查看原账与更正本笔分类"){open("money_entry",id)}}
+                    if(payment?.isRefund==true) payment.relatedRecordId?.let { id -> TravelButton("查看原付款") { open("money_entry",id) } }
+                    else row.travelText("related_record_id")?.let{id->TravelButton("查看相关消费线索"){open("money_entry",id)}}
                     if(fields!=null && !row.optBoolean("conflict") && payment?.outcome!="conflict" &&
                         row.optString("status")!="cancelled" && canReviewMeal(fields)) OrderMeals(model,owner,fields,ledger)
                     TravelHeading("原始材料 · ${row.getInt("source_count")} 条")

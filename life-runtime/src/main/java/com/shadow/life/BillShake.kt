@@ -30,12 +30,19 @@ internal class BillShakeGesture {
 }
 
 // A gesture in a chat, a wallet home page or a list is not a request to upload its text.
-internal fun resemblesBillDetail(text: String): Boolean {
+internal fun resemblesBillDetail(text: String, platform: String? = null): Boolean {
     val lines = text.lineSequence().map(String::trim).toList()
     fun hasLabel(vararg labels: String) = lines.any { line ->
         labels.any { line == it || line.startsWith("$it：") || line.startsWith("$it:") }
     }
     val detail = lines.any { it in setOf("账单详情","交易详情","订单详情","支付详情","账单明细") }
+    // This Alipay receipt uses an unlabelled credit and 创建时间 instead of 支付时间.
+    if (platform == "alipay" && "账单详情" in lines && "退款成功" in lines &&
+        "查看原账单" in lines && hasLabel("创建时间") && hasLabel("退款方式") &&
+        hasLabel("订单号", "原交易号", "原交易单号") &&
+        lines.any { Regex("""[+＋]?\s*[¥￥]?\s*\d{1,12}\.\d{1,2}元?""").matches(it) }) {
+        return lines.none { it == "聊天" || it == "账单列表" || it.contains("验证码") || it.contains("支付密码") }
+    }
     return detail && hasLabel("交易号","交易单号","微信支付单号","支付宝交易号","订单号","订单编号","原交易号","原交易单号") &&
         hasLabel("支付时间","付款时间","交易时间",*paidAmountLabels.toTypedArray(),"退款金额","已退金额",
             "已退款金额","累计已退","累计已退金额","累计退款","累计退款金额","累计已退款","累计已退款金额","退款总额",

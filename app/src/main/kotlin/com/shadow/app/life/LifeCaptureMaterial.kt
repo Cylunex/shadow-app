@@ -102,6 +102,11 @@ import java.time.LocalDate
         val restored = model.record?.travelText("device_id")?.startsWith("restore_") == true
         if (restored) {
             DataCaption("这是备份恢复的副本，仅供查阅。需要记账时请重新采集付款详情。")
+        } else if(current?.isRefund == true && current.outcome == "unrecorded" && CaptureEdit.Expense.cap in model.caps) {
+            TravelButton("核对原付款并补记退款") {
+                model.begin(CaptureEdit.Expense,JSONObject())
+                model.save()
+            }
         } else if(r.getString("status")=="paid" && r.isNull("consumption_record_id") && CaptureEdit.Expense.cap in model.caps){
             if (r.canRequestPayment()) TravelButton("按此付款来源补记消费"){model.begin(CaptureEdit.Expense,JSONObject())}
             else if (current==null || current.outcome=="unrecorded")
