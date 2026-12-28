@@ -48,7 +48,8 @@ private fun <T> List<T>.toggle(value: T) = if (value !in this) this + value else
     }
     ShadowCard(padding = 14.dp) {
         val rule = settings.rule
-        val status = if (rule.enabled) rule.startMinute.takeoutTime() + " 至次日 " + rule.endMinute.takeoutTime() else "已关闭"
+        val until = if (rule.endMinute > rule.startMinute) " 至 " else " 至次日 "
+        val status = if (rule.enabled) rule.startMinute.takeoutTime() + until + rule.endMinute.takeoutTime() else "已关闭"
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Column {
                 Text("外卖提醒", style = MaterialTheme.typography.titleMedium)
@@ -84,7 +85,7 @@ private fun <T> List<T>.toggle(value: T) = if (value !in this) this + value else
     var start by remember { mutableStateOf(rule.startMinute.takeoutTime()) }
     var end by remember { mutableStateOf(rule.endMinute.takeoutTime()) }
     val startMinute = minute(start)?.takeIf { it in 1020L..1439L }
-    val endMinute = minute(end)?.takeIf { it in 0L..360L }
+    val endMinute = minute(end)?.takeIf { it in 0L..360L || (startMinute != null && it > startMinute) }
     val night = remember { takeoutNight(LocalDateTime.now()) }
     var day by remember { mutableStateOf(night) }
     val date = day.toString()
@@ -97,10 +98,10 @@ private fun <T> List<T>.toggle(value: T) = if (value !in this) this + value else
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ShadowTextField(start, { start = it }, Modifier.weight(1f), label = { Text("开始") },
                 singleLine = true, enabled = editable, isError = startMinute == null)
-            ShadowTextField(end, { end = it }, Modifier.weight(1f), label = { Text("次日结束") },
+            ShadowTextField(end, { end = it }, Modifier.weight(1f), label = { Text("结束") },
                 singleLine = true, enabled = editable, isError = endMinute == null)
         }
-        DataCaption("按手机当地时间，开始可设 17:00–23:59，结束可设 00:00–06:00。")
+        DataCaption("按手机当地时间，开始可设 17:00–23:59。结束可选当晚更晚的时间，或次日 00:00–06:00。")
         ShadowChipRow {
             for ((platform, name) in platformNames) ShadowFilterChip(platform in draft.platforms,
                 { draft = draft.copy(platforms = draft.platforms.toggle(platform)) }, label = { Text(name) }, enabled = editable)

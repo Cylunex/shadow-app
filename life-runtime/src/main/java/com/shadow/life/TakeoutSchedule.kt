@@ -17,7 +17,7 @@ val takeoutApps = mapOf(
 fun defaultTakeoutRule() = TakeoutRule(false, TakeoutPlatform.entries.toList(), 1200, 120,
     (1L..5L).toList(), true, emptyList(), emptyList())
 
-// All supported schedules finish by 06:00. Early morning belongs to the previous evening.
+// Overnight schedules finish by 06:00. Early morning belongs to the previous evening.
 fun takeoutNight(now: LocalDateTime): LocalDate =
     now.toLocalDate().minusDays(if (now.hour < 6) 1 else 0)
 
@@ -42,7 +42,12 @@ fun TakeoutRule.isWorkNight(day: LocalDate): Boolean = when {
 internal fun TakeoutRule.applies(pkg: String, now: LocalDateTime): Boolean {
     if (!enabled || takeoutApps[pkg] !in platforms) return false
     val minute = now.hour * 60 + now.minute
-    return (minute >= startMinute || minute < endMinute) && isWorkNight(takeoutNight(now))
+    val inWindow = when {
+        endMinute > startMinute -> minute >= startMinute && minute < endMinute
+        endMinute in 0L..360L -> minute >= startMinute || minute < endMinute
+        else -> false
+    }
+    return inWindow && isWorkNight(takeoutNight(now))
 }
 
 internal const val ROUND_MS = 15 * 60_000L

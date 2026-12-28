@@ -125,6 +125,23 @@ class TakeoutReminderTest {
         assertTrue(active.isWorkNight(LocalDate.parse("2028-05-08")))
     }
 
+    @Test fun weekdayEveningEndsOnTheSameDayWithoutReopeningAfterMidnight() {
+        val rule = active.copy(startMinute = 1110, endMinute = 1290)
+        for (pkg in takeoutApps.keys) {
+            fun at(date: String) = rule.applies(pkg, LocalDateTime.parse(date))
+            assertFalse(at("2026-12-28T18:29:59"))
+            assertTrue(at("2026-12-28T18:30"))
+            assertTrue(at("2026-12-28T21:29:59"))
+            assertFalse(at("2026-12-28T21:30"))
+            assertFalse(at("2026-12-28T23:59"))
+            assertFalse(at("2026-12-29T00:01"))
+            assertFalse(at("2026-12-26T19:00"))
+            assertFalse(at("2027-01-01T19:00"))
+            assertTrue(at("2027-01-31T19:00"))
+        }
+        assertFalse(rule.copy(endMinute = 1110).applies(mt, LocalDateTime.parse("2026-12-28T19:00")))
+    }
+
     @Test fun oneDecisionAcrossVendorsAndTwoRoundsAtMost() {
         val start = 42L
         val first = TakeoutRounds("2026-12-28").shown(start)
