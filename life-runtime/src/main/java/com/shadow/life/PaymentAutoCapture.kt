@@ -85,12 +85,16 @@ internal class PaymentReadCycle {
 
 internal interface CaptureTextNode {
     val visible:Boolean;val editable:Boolean;val secret:Boolean
+    val enabled:Boolean get()=true
+    val selected:Boolean get()=false
+    val focused:Boolean get()=false
+    val actionable:Boolean get()=false
     val text:String?;val description:String?;val childCount:Int
     fun child(index:Int):CaptureTextNode?
     fun release(){}
 }
 /** Reject partial trees: an unread child may contain an authentication input. */
-internal fun readCompleteCaptureText(root:CaptureTextNode,strict:Boolean):String? {
+internal fun readCompleteCaptureText(root:CaptureTextNode,strict:Boolean,controls:TakeoutControls?=null):String? {
     val queue=java.util.ArrayDeque<Pair<CaptureTextNode,Int>>();queue.add(root to 0)
     val lines=linkedSetOf<String>();var count=0;var length=0
     try{
@@ -99,10 +103,12 @@ internal fun readCompleteCaptureText(root:CaptureTextNode,strict:Boolean):String
             try{
                 if(++count>600||depth>64||node.childCount>100)return null
                 if(node.secret||strict&&node.visible&&node.editable)return null
+                if(controls!=null && node.visible && node.editable && node.focused)controls.editing=true
                 if(node.visible&&!node.editable){
                     for(value in listOfNotNull(node.text,node.description).map(String::trim).filter(String::isNotEmpty).distinct()){
                         length+=value.length;if(value.length>2048||length>12000)return null
                         lines.add(value)
+                        controls?.visit(value, node.enabled && node.actionable, node.selected)
                     }
                 }
                 for(i in 0 until node.childCount){val child=node.child(i)?:return null;queue.add(child to depth+1)}

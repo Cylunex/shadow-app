@@ -6,6 +6,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.*
 open class ShadowApp:Application(){
   val readCache by lazy { OfflineReadCache(this) }
+  val takeoutReminders by lazy { TakeoutReminders(this) }
+  open suspend fun fetchTakeoutContext(owner: ProductSession, date: String, zone: String): TakeoutContextDto? = null
   fun invalidateBrowseCache(session: ProductSession) {
     readCache.clear(session)
   }

@@ -235,7 +235,9 @@ internal val androidPackage = Regex("""[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z
                 "com.taobao.taobao" -> "淘宝"
                 "com.jingdong.app.mall" -> "京东"
                 "com.sankuai.meituan.takeoutnew" -> "美团外卖"
+                "com.sankuai.meituan" -> "美团"
                 "me.ele" -> "饿了么"
+                "me.ele.mall" -> "饿了么商城"
                 else -> "未知应用"
             }
         }

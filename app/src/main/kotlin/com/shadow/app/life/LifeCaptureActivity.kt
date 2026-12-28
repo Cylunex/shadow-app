@@ -281,6 +281,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             enabled = !model.loadingInitial && !model.busy) {
         LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         if (section != "archive") item(key="day"){JournalDateSelector(model.day,model::chooseDay);model.message?.let{Text(it)}}
+        if(section=="orders") item(key="takeout-reminders"){TakeoutReminderSettings(model.app, owner)}
         if(section=="orders" && orderProgress.isNotEmpty()) {
             item(key="order-progress-heading"){TravelHeading("长图同步与识别")}
             val shown = if (showOlderProgress) orderProgress else orderProgress.take(4)
@@ -602,7 +603,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             CaptureEdit.Rule->item{
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if(f.getInt("revision")==0){
-                        val apps=linkedMapOf("com.eg.android.AlipayGphone" to "支付宝","com.tencent.mm" to "微信","com.taobao.taobao" to "淘宝","com.jingdong.app.mall" to "京东","com.sankuai.meituan.takeoutnew" to "美团外卖","me.ele" to "饿了么")
+                        val apps=linkedMapOf("com.eg.android.AlipayGphone" to "支付宝","com.tencent.mm" to "微信","com.taobao.taobao" to "淘宝","com.jingdong.app.mall" to "京东","com.sankuai.meituan" to "美团","com.sankuai.meituan.takeoutnew" to "美团外卖","me.ele" to "饿了么","me.ele.mall" to "饿了么商城")
                         TravelTabs(apps,f.optString("app_package")){pkg->
                             val platform=when(pkg){"com.eg.android.AlipayGphone"->"alipay";"com.tencent.mm"->"wechat";"com.taobao.taobao"->"taobao";"com.jingdong.app.mall"->"jd";"com.sankuai.meituan.takeoutnew"->"meituan";else->"generic"}
                             model.set(JSONObject(f.toString()).put("app_package",pkg).put("platform",platform).put("local",false).put("screen",false).put("shake",false))

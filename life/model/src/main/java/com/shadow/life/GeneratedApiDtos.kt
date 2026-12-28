@@ -3757,6 +3757,35 @@ data class CaptureMomentsResultDto(
 )
 
 @Serializable
+enum class TakeoutContextDtoRulePlatformsEntry(val wireValue: String) {
+  @SerialName("meituan") Meituan("meituan"),
+  @SerialName("eleme") Eleme("eleme"),
+  @SerialName("taobao") Taobao("taobao")
+}
+
+@Serializable
+data class TakeoutContextDtoRule(
+  @SerialName("enabled") val enabled: Boolean,
+  @SerialName("platforms") val platforms: List<TakeoutContextDtoRulePlatformsEntry>,
+  @SerialName("start_minute") val startMinute: Long,
+  @SerialName("end_minute") val endMinute: Long,
+  @SerialName("weekdays") val weekdays: List<Long>,
+  @SerialName("china_holidays") val chinaHolidays: Boolean,
+  @SerialName("work_dates") val workDates: List<String>,
+  @SerialName("rest_dates") val restDates: List<String>
+)
+
+@Serializable
+data class TakeoutContextDto(
+  @SerialName("revision") val revision: Long,
+  @SerialName("rule") val rule: TakeoutContextDtoRule,
+  @SerialName("date") val date: String,
+  @SerialName("time_zone") val timeZone: String,
+  @SerialName("as_of") val asOf: String,
+  @SerialName("dinner_recorded") val dinnerRecorded: Boolean?
+)
+
+@Serializable
 enum class CaptureInsightsResultDtoGroupsEntryBehavior(val wireValue: String) {
   @SerialName("unknown") Unknown("unknown"),
   @SerialName("reading") Reading("reading"),

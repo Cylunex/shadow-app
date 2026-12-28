@@ -113,6 +113,7 @@ const models: [string, string][] = [
   ["library.get_item", "LibraryItemResultDto"],
   ["travel.get_trip", "TravelTripResultDto"],
   ["life.capture_moments", "CaptureMomentsResultDto"],
+  ["life.capture_takeout", "TakeoutContextDto"],
   ["life.capture_insights", "CaptureInsightsResultDto"],
   ["life.capture_policy", "CapturePolicyResultDto"],
   ["life.capture_search", "CaptureSearchResultDto"],

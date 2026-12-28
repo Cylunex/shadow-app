@@ -41,9 +41,12 @@ internal object BillShakeStatus{
 /** Explicitly allowed apps; takeout scrolling and screenshots require an intentional shake. */
 class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
  companion object {var active:LifeScreenCaptureService? by mutableStateOf(null);private set}
+ private val reminder by lazy { TakeoutController(this,scope,::unlocked) }
+ private var stopOwnerWatch:(()->Unit)?=null
  private var sessionPackage:String?=null
  private var sessionToken:String?=null
  private fun breakSession(){
+   reminder.leave()
    sessionToken=null
    sessionPackage=null
    pending?.cancel()
@@ -58,6 +61,7 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
    }
  }
  private val preferenceWatch=android.content.SharedPreferences.OnSharedPreferenceChangeListener{_,key->
+   if(key==null||key.startsWith("capture_app:")||key.startsWith("screen_packages_"))reminder.leave()
    if(key?.startsWith("payment_auto:")==true){autoCycle.invalidate();automatic?.cancel();automatic=null}
    if(key?.startsWith("bill_shake:")==true || key?.startsWith("capture_app:")==true || key?.startsWith("investment_shake:")==true)refreshShake()
  }
@@ -69,6 +73,12 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
    super.onServiceConnected();active=this
    listen(null)
    settings.registerOnSharedPreferenceChangeListener(preferenceWatch)
+   val app=application as ShadowApp
+   stopOwnerWatch?.invoke()
+   // Storage may still be locked when Android reconnects the service at boot.
+   stopOwnerWatch=runCatching { app.sessions.onSessionChange {
+     scope.launch(Dispatchers.Main) { reminder.changed(app.activeCaptureSession()) }
+   } }.getOrNull()
    refreshShake()
    refreshShakeWatch()
  }
@@ -89,6 +99,7 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
 
  private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
  private var pending:Job?=null
+ private var pendingPackage:String?=null
  private var automatic:Job?=null
  private var shakeWatch:Job?=null
  private var takeoutWork:Job?=null
@@ -224,6 +235,7 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
    val shaken=shakeMonitor.sample(event.timestamp/1_000_000,android.os.SystemClock.elapsedRealtime(),event.values[0],event.values[1],event.values[2])?:return
    if(!BillShakeStatus.sampling){BillShakeStatus.sampling=true;BillShakeStatus.message="已收到传感器数据，可摇动测试"}
    if(!shaken)return
+   reminder.leave()
    val app=application as ShadowApp
    val owner=app.activeCaptureSession()
    if(owner==null || owner.accountId!=account || !unlocked()){refreshShake();return}
@@ -315,14 +327,17 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
  override fun onAccessibilityEvent(event:AccessibilityEvent?){
    if(takeoutWork?.isActive==true)return
    if(event==null||event.eventType !in setOf(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,AccessibilityEvent.TYPE_WINDOWS_CHANGED))return
-   val app=application as ShadowApp;val session=app.activeCaptureSession()?:run{autoCycle.invalidate();automatic?.cancel();return}
+   val app=application as ShadowApp;val session=app.activeCaptureSession()?:run{autoCycle.invalidate();automatic?.cancel();breakSession();return}
    if(!unlocked()){autoCycle.invalidate();automatic?.cancel();breakSession();return}
    var name=event.packageName?.toString();var window=event.windowId
    if(event.eventType==AccessibilityEvent.TYPE_WINDOWS_CHANGED){
-     val root=rootInActiveWindow?:return
+     val root=rootInActiveWindow?:run{reminder.leave();return}
      name=root.packageName?.toString();window=root.windowId;root.releaseNode()
    }
-   val pkg=name?:return
+   val pkg=name?:run{reminder.leave();return}
+   if(pkg==packageName && event.eventType!=AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+       event.className?.toString()?.startsWith(packageName)!=true)return
+   reminder.window(session,pkg,window)
    if(event.eventType!=AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED&&automaticTarget!="${session.accountId}:$pkg:$window"){
      autoCycle.invalidate();automatic?.cancel();automatic=null
    }
@@ -346,14 +361,27 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
      return
    }
    if(!CaptureAppPermissions.screen(this@LifeScreenCaptureService,session,pkg))return
-   if(pending?.isActive==true)return
+   if(pkg in takeoutApps && (event.isPassword || isTakeoutPaymentWindow(orderActivity(pkg,window)))) {
+     reminder.leave()
+   } else if(pkg in takeoutApps) {
+     reminder.prepare(session,pkg,window)
+   }
+   if(pending?.isActive==true) {
+     if(pendingPackage==pkg || pkg !in takeoutApps ||
+        event.eventType==AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)return
+     pending?.cancel()
+   }
+   pendingPackage=pkg
    pending=scope.launch(Dispatchers.Main){
      delay(700)
      if(!app.activeCaptureSession().sameCaptureOwner(session)||!unlocked())return@launch
      if(!CaptureAppPermissions.screen(this@LifeScreenCaptureService,session,pkg))return@launch
-     val root=rootInActiveWindow?:return@launch
-     if(root.packageName?.toString()!=pkg){root.releaseNode();return@launch}
-     val text=readCapturePage(root)?:return@launch
+     val root=rootInActiveWindow?:run{reminder.leave();return@launch}
+     if(root.packageName?.toString()!=pkg){root.releaseNode();reminder.leave();return@launch}
+     val controls=reminder.controls(session,pkg,root.windowId)
+     val text=readCapturePage(root,controls=controls)
+     if(controls!=null)reminder.page(text,controls)
+     if(text==null)return@launch
      // Once read, keep the write alive across app changes. Only the waiting read may be superseded.
      pending=null
      try{savePage(app,session,pkg,text,false)}catch(e:CancellationException){throw e}catch(_:Exception){/* A later page event can retry. */}
@@ -385,11 +413,12 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
    last[key]=contentHash to now.epochSecond;if(last.size>50)last.remove(last.keys.first())
    if(shaken && app.activeCaptureSession().sameCaptureOwner(owner) && unlocked())feedback("账单已存手机，待同步。请在首页「最近记录」查看处理结果")
  }
- override fun onInterrupt(){takeoutWork?.cancel();pending?.cancel();automatic?.cancel();autoCycle.invalidate()}
+ override fun onInterrupt(){reminder.leave();takeoutWork?.cancel();pending?.cancel();automatic?.cancel();autoCycle.invalidate()}
  private fun disconnect(){
    takeoutWork?.cancel();takeoutWork=null
    shakeWatch?.cancel();shakeWatch=null
    settings.unregisterOnSharedPreferenceChangeListener(preferenceWatch)
+   stopOwnerWatch?.invoke();stopOwnerWatch=null
    listen(null);stopForeground(STOP_FOREGROUND_REMOVE);foreground=false
    if(active===this){active=null;BillShakeStatus.message="屏幕内容服务已断开，请检查系统后台限制与辅助服务开关"}
    autoCycle.invalidate();automatic?.cancel();breakSession()
@@ -405,14 +434,26 @@ internal fun AccessibilityNodeInfo.releaseNode() {
 }
 
 /** Takes ownership of the entire tree, including the root, even if reading fails. */
-internal fun readCapturePage(root:AccessibilityNodeInfo,billOnly:Boolean=false):String? = readCompleteCaptureText(AndroidCaptureTextNode(root),billOnly)
-private class AndroidCaptureTextNode(private val node:AccessibilityNodeInfo):CaptureTextNode{
+internal fun readCapturePage(root:AccessibilityNodeInfo,billOnly:Boolean=false,controls:TakeoutControls?=null):String? =
+ readCompleteCaptureText(AndroidCaptureTextNode(root,controls!=null),billOnly,controls)
+private class AndroidCaptureTextNode(private val node:AccessibilityNodeInfo,private val inspect:Boolean,
+                                     private val parentAction:Boolean=false,
+                                     private val disabledParent:Boolean=false):CaptureTextNode{
+ override val enabled get()=node.isEnabled && !disabledParent
+ @Suppress("DEPRECATION")
+ override val selected get()=node.isSelected||node.isChecked
+ override val focused get()=node.isFocused
+ override val actionable get()=parentAction||node.isClickable||node.className?.toString()?.endsWith("Button")==true
  override val visible get()=node.isVisibleToUser
  override val editable get()=node.isEditable
  override val secret get()=node.isPassword||(Build.VERSION.SDK_INT>=34&&node.isAccessibilityDataSensitive)
  override val text get()=node.text?.toString()
  override val description get()=node.contentDescription?.toString()
  override val childCount get()=node.childCount
- override fun child(index:Int)=node.getChild(index)?.let(::AndroidCaptureTextNode)
+ // A label can be inside a clickable container. Do not inherit actions from the whole page.
+ override fun child(index:Int)=node.getChild(index)?.let{
+   AndroidCaptureTextNode(it,inspect,inspect && enabled && node.isClickable && node.childCount<=4,
+     inspect && (disabledParent || (node.isClickable && !node.isEnabled)))
+ }
  override fun release() = node.releaseNode()
 }

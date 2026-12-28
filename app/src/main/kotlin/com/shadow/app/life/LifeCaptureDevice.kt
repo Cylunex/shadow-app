@@ -80,6 +80,7 @@ import com.shadow.life.ShadowApp
     },enabled=grant||enabled){Text(if(enabled)"关闭使用时段采集" else "启用使用时段采集")}
     Text(if(accessible)"屏幕采集服务已获系统授权" else "付款结果识别需启用 Shadow 屏幕采集服务")
     TextButton(onClick={settings(Settings.ACTION_ACCESSIBILITY_SETTINGS)}){Text("系统无障碍设置")}
+    current()?.let { TakeoutReminderSettings(app, it) }
 }
 @Composable internal fun CaptureStatusLine(app: ShadowApp, owner: ProductSession, source: String, title: String) {
     val flow = remember(app, owner, source) {

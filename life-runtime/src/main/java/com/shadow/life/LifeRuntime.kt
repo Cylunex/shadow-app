@@ -37,6 +37,7 @@ suspend fun ShadowApp.enqueueLifeCommand(
     val body = JSONObject().put("protocol", "shadow.command").put("capability", capability)
         .put("command_id", id).put("input", input)
     queue.enqueueCommand(session, id, capability, body.toString())
+    if (capability.endsWith("_meal")) takeoutReminders.invalidateDinner()
     if (scheduleSync) SyncScheduler.schedule(context, session.accountId)
     OperationReceipt(capability, id, queued = true)
 }

@@ -315,6 +315,8 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
         body ?: runCatching { app.queue.commandBody(command) }.getOrNull() else null
     try { app.queue.commit(command, receipt) }
     catch (_: QueueKeyUnavailableException) { app.database.commands().commitWithHealthRound(command, "") }
+    if (command.capability.endsWith("_meal") || command.capability == "life.set_takeout_reminder")
+      app.takeoutReminders.invalidateDinner()
     if(healthBody!=null)runCatching { app.captureDiagnostics.receipt(session,healthBody) }
     if (command.capability == "life.ingest_activity" && command.commandId.startsWith(USAGE_COMMAND_PREFIX)) {
       usagePreferences(app).edit().putLong(usageReceiptKey(session), System.currentTimeMillis()).apply()
