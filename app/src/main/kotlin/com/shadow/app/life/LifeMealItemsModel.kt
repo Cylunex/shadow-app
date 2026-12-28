@@ -142,10 +142,33 @@ internal class MealItemsModel(app: Application, private val saved: SavedStateHan
                     persistDraft(group.mealDraft(initialDraft(),sourceMeal))
                     saved["handoffApplied"] = true
                 }
+                val orderExpense=saved.get<String>("orderExpense")
+                if(orderExpense!=null && saved.get<Boolean>("orderApplied")!=true) {
+                    val id=mealIdValue(orderExpense)
+                    val record=readLifeApi(life,account,"/api/life/records/$id?sections=money"){it.readLifeJson()}
+                    val existing=if(mealId!=null)loadDetails(account) else null
+                    life.checkLifeAccount(account)
+                    if(existing!=null && existing.payments.any { it.recordId==id }) {
+                        saved["orderApplied"]=true
+                        message="这笔付款已关联本餐。"
+                    }else{
+                        val base=if(existing==null)initialDraft() else initialDraft().put("meal",existing.meal.id)
+                            .put("revision",existing.meal.revision).put("date",existing.meal.date.toString()).put("zone",existing.meal.zone)
+                        val value=withOrderExpense(base,id,record)
+                        if(existing!=null){
+                            mode=MealAction.LinkPayment
+                            saved["mode"]=MealAction.LinkPayment.name
+                            commandId=newId()
+                        }
+                        persistDraft(value)
+                        saved["initialDraft"]=value.toString()
+                        saved["orderApplied"]=true
+                    }
+                }
                 withContext(Dispatchers.IO) { photos.recover(account) }
                 visible = true
                 consumePhoto()
-                if (mode == null) loadDetails(account)
+                if (mode == null) { if(orderExpense==null || details==null)loadDetails(account) }
                 else if (observing?.isActive != true) observe(account)
             } catch (cancel: CancellationException) { throw cancel }
             catch (failure: Exception) {

@@ -41,10 +41,17 @@ internal object BillShakeStatus{
 /** Explicitly allowed apps; takeout scrolling and screenshots require an intentional shake. */
 class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
  companion object {var active:LifeScreenCaptureService? by mutableStateOf(null);private set}
+ private var sessionPackage:String?=null
+ private var sessionToken:String?=null
+ private fun breakSession(){
+   sessionToken=null
+   sessionPackage=null
+   pending?.cancel()
+ }
  private val screenState=object:BroadcastReceiver(){
    override fun onReceive(context:Context,intent:Intent){
      if(intent.action==Intent.ACTION_SCREEN_OFF){
-       autoCycle.invalidate();automatic?.cancel();pending?.cancel()
+       autoCycle.invalidate();automatic?.cancel();breakSession()
      }
      refreshShake()
      refreshShakeWatch()
@@ -304,7 +311,7 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
    if(takeoutWork?.isActive==true)return
    if(event==null||event.eventType !in setOf(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,AccessibilityEvent.TYPE_WINDOWS_CHANGED))return
    val app=application as ShadowApp;val session=app.activeCaptureSession()?:run{autoCycle.invalidate();automatic?.cancel();return}
-   if(!unlocked()){autoCycle.invalidate();automatic?.cancel();pending?.cancel();return}
+   if(!unlocked()){autoCycle.invalidate();automatic?.cancel();breakSession();return}
    var name=event.packageName?.toString();var window=event.windowId
    if(event.eventType==AccessibilityEvent.TYPE_WINDOWS_CHANGED){
      val root=rootInActiveWindow?:return
@@ -318,6 +325,12 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
      val activity=event.className?.toString().orEmpty()
      if(!activity.startsWith("android.")&&!activity.startsWith("androidx."))activityByWindow[window]=pkg to activity
      while(activityByWindow.size>20)activityByWindow.remove(activityByWindow.keys.first())
+   }
+   // Use a random token per foreground app. The source ID is also accepted by older servers.
+   if(event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+      pkg!=sessionPackage && pkg!="com.android.systemui" && event.className?.toString()?.startsWith(pkg)==true){
+     breakSession()
+     sessionPackage=pkg
    }
    if(pkg==packageName)return
    if(autoRule(session.accountId,pkg)!=null){
@@ -336,6 +349,8 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
      val root=rootInActiveWindow?:return@launch
      if(root.packageName?.toString()!=pkg){root.releaseNode();return@launch}
      val text=readCapturePage(root)?:return@launch
+     // Once read, keep the write alive across app changes. Only the waiting read may be superseded.
+     pending=null
      try{savePage(app,session,pkg,text,false)}catch(e:CancellationException){throw e}catch(_:Exception){/* A later page event can retry. */}
    }
  }
@@ -348,7 +363,9 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
    val account=owner.accountId
    if(paymentRule!=null&&(autoRule(account,name)!=paymentRule||!unlocked()))throw CancellationException("付款识别已关闭")
    val now=Instant.now()
-   val contentHash = sha256Hex(text)
+   if(sessionPackage!=name){ sessionPackage=name; sessionToken=null }
+   val token=sessionToken ?: java.util.UUID.randomUUID().toString().replace("-","").also { sessionToken=it }
+   val contentHash = sha256Hex(if(shaken||paymentRule!=null)text else token+text)
    val key = "${owner.subjectId}:${owner.apiBase}:$account:$name:${if(paymentRule!=null)"automatic" else if(shaken)"expense" else "observe"}"
    val previous=last[key]
    if(paymentRule==null&&previous!=null&&previous.first==contentHash&&now.epochSecond-previous.second<600){
@@ -356,7 +373,7 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
      return
    }
    val digest = sha256Hex("$key:${now.toEpochMilli()}:${java.util.UUID.randomUUID()}")
-   val item=JSONObject().put("source_id","screen_$digest").put("kind","screen_text").put("title",if(paymentRule!=null)"付款自动识别 · "+(if(paymentRule.platform=="wechat")"微信" else "支付宝") else if(shaken)"摇一摇补记 · "+(if(billPlatforms[name]=="wechat")"微信" else "支付宝") else text.lineSequence().first().take(200)).put("text",text).put("app_package",name).put("started_at",now.toString()).put("ended_at",now.toString()).put("time_zone",ZoneId.systemDefault().id)
+   val item=JSONObject().put("source_id","screen_${token}_$digest").put("kind","screen_text").put("title",if(paymentRule!=null)"付款自动识别 · "+(if(paymentRule.platform=="wechat")"微信" else "支付宝") else if(shaken)"摇一摇补记 · "+(if(billPlatforms[name]=="wechat")"微信" else "支付宝") else text.lineSequence().first().take(200)).put("text",text).put("app_package",name).put("started_at",now.toString()).put("ended_at",now.toString()).put("time_zone",ZoneId.systemDefault().id)
    if(paymentRule!=null)item.put("payment_context",JSONObject().put("platform",paymentRule.platform).put("source_account",paymentRule.sourceAccount).put("trigger","payment_success"))
    app.enqueueActivities(this,JSONArray().put(item),account,recordExpenses=shaken||paymentRule!=null,expectedOwner=owner,
        stableCommandId=if(shaken||paymentRule!=null)"cmd_payment_$digest" else null)
@@ -370,7 +387,7 @@ class LifeScreenCaptureService:AccessibilityService(), SensorEventListener {
    settings.unregisterOnSharedPreferenceChangeListener(preferenceWatch)
    listen(null);stopForeground(STOP_FOREGROUND_REMOVE);foreground=false
    if(active===this){active=null;BillShakeStatus.message="屏幕内容服务已断开，请检查系统后台限制与辅助服务开关"}
-   autoCycle.invalidate();automatic?.cancel();pending?.cancel()
+   autoCycle.invalidate();automatic?.cancel();breakSession()
  }
  override fun onUnbind(intent:Intent?):Boolean{disconnect();return super.onUnbind(intent)}
  override fun onDestroy(){disconnect();unregisterReceiver(screenState);paymentReader.shutdownNow();orderReader.close();scope.cancel();super.onDestroy()}

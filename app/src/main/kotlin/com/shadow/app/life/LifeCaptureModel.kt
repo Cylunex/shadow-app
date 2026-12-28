@@ -145,19 +145,49 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
             }
         }
     }
-    private suspend fun readDaily(account:ProductSession)=coroutineScope{
+    private suspend fun readDaily(account:ProductSession){
         check("life.capture_workspace" in caps){"当前账号无权查看采集。"}
-        val w=async{get(account,captureDatePath(day,zone))}
-        val extra=listOf(Triple("activities","life.activities","/api/life/activities?$query&limit=50"),
-            Triple("policy","life.capture_policy","/api/life/capture/policy"),Triple("insights","life.capture_insights","/api/life/capture/insights?$query&period=day"))
-            .filter{it.second in caps}.map{(k,_,path)->async{
-                try{Triple(k,get(account,path),null)}catch(e:CancellationException){throw e}catch(e:Exception){Triple(k,null,captureIssue(e))}
-            }}.awaitAll()
-        workspace=restorePages(account, true, w.await())
-        val records=extra.associate{it.first to it.second};activity=records["activities"]
-        activity = activity?.let { restorePages(account, false, it) }
-        policy=records["policy"];insights=records["insights"]
-        partial=extra.mapNotNull{(k,_,e)->e?.let{k to it}}.toMap()
+        val latest=restorePages(account,true,get(account,captureDatePath(day,zone)))
+        activity=null
+        policy=null
+        insights=null
+        partial=emptyMap()
+        workspace=latest
+        when(edit){
+            CaptureEdit.Policy->readSection(account,latest,"recordings")
+            CaptureEdit.Goal->readSection(account,latest,"reviews")
+            else->Unit
+        }
+    }
+
+    // Keep the extra queries tied to a visible tab. Changing the date, owner or
+    // workspace invalidates both successful reads and in-flight requests.
+    suspend fun readSection(account:ProductSession, snapshot:JSONObject, section:String){
+        val (name,capability,path)=when(section){
+            "activities"->Triple("activities","life.activities","/api/life/activities?$query&limit=50")
+            "recordings"->Triple("policy","life.capture_policy","/api/life/capture/policy")
+            "reviews"->Triple("insights","life.capture_insights","/api/life/capture/insights?$query&period=day")
+            else->return
+        }
+        if(capability !in caps || when(section) {
+            "activities"->activity!=null
+            "recordings"->policy!=null
+            else->insights!=null
+        })return
+        fun current()=workspace===snapshot && account==owner && capability in caps
+        try{
+            val data=get(account,path)
+            if(!current())return
+            val loaded=if(name=="activities")restorePages(account,false,data) else data
+            if(!current())return
+            partial=partial-name
+            when(name){
+                "activities"->activity=loaded
+                "policy"->policy=loaded
+                "insights"->insights=loaded
+            }
+        }catch(e:CancellationException){throw e}
+        catch(e:Exception){if(current())partial=partial+(name to captureIssue(e))}
     }
     fun chooseDay(date:LocalDate) {
         if (command != null || edit != null || loadingInitial || refreshing || busy || day == date) return
@@ -310,6 +340,7 @@ internal class LifeCaptureModel(application:Application,private val saved:SavedS
                         null
                     }else if(!r.isNull("consumption_record_id"))"已关联原账" else "已保存材料，当前服务未确认入账。请打开完整详情重新采集。"
                 }
+                CaptureEdit.Visibility->check(r.getBoolean("assistant_excluded")==fields.getBoolean("excluded") && r.getInt("revision")>fields.getInt("revision"))
                 CaptureEdit.Protect->check(r.getBoolean("protected")==actual.getBoolean("protected"))
                 CaptureEdit.Retry->check(actual.getString("segment_id")==target.id)
                 CaptureEdit.Classify->check(r.getInt("classification_revision")>fields.getInt("revision"))

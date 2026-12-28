@@ -14,6 +14,7 @@ internal data class CapturePaymentResult(
     val paymentMethod: String?,
     val category: String?,
     val refundObserved: String?,
+    val relatedRecordId: String? = null,
 ) {
     fun matches(filter: String): Boolean = when (filter) {
         "待核对" -> outcome == "unrecorded" || outcome == "conflict"

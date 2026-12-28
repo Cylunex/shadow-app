@@ -15,7 +15,15 @@ data class CommittedCommandRow(val commandId:String,val accountId:String,val sub
 private const val CAPTURE_CAPABILITIES =
   "'life.ingest_activity','life.capture_screenshot','life.register_recording','life.restore_activities','life.restore_recording','life.restore_screenshot'"
 
+data class UsageQueueCounts(val pending:Int, val failed:Int)
+
 @Dao interface CommandDao{
+  @Query("""select count(case when state in ('pending','uploading','unknown') then 1 end) pending,
+      count(case when state in ('failed','blocked') then 1 end) failed
+      from pending_commands where accountId=:account and subjectId=:subject and commandId glob 'cmd_usage_*'
+      and capability='life.ingest_activity' and state<>'committed'""")
+  fun observeUsageQueue(account:String,subject:String):Flow<UsageQueueCounts>
+
   @Query("select * from pending_commands where accountId=:account and subjectId=:subject and capability='life.record_meal' and encryptionVersion=1 and state in ('pending','uploading','unknown','blocked','failed','committed') order by createdAt desc limit 500")
   fun observeMeals(account:String,subject:String):Flow<List<PendingCommand>>
 

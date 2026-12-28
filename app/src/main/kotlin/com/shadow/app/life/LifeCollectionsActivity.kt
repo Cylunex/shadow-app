@@ -131,6 +131,9 @@ class LifeCollectionsActivity : ComponentActivity() {
                         else -> pages.SaveableStateProvider(active.accountId + "/" + active.subjectId + "/" + section.name) {
                             val sync = rememberJournalChanges(app, active)
                             CollectionList(section, refreshVersion = resumed to sync.revision,
+                                initialAttention=if(section==LifeCollection.Items)CollectionFocus.entries.firstOrNull {
+                                    it.deadline!=null && it.deadline==intent.getStringExtra("itemDeadline")
+                                } ?: CollectionFocus.All else CollectionFocus.All,
                                 offlineActions = if (selectExpense || ledger != null || section == LifeCollection.Search) null else ({
                                     CollectionActions(this@LifeCollectionsActivity, section, active, date, launchChild, offline = true)
                                 }), initialQuery = intent.getStringExtra("query").orEmpty(),
@@ -217,14 +220,14 @@ internal class CollectionRows {
 @Composable
 internal fun CollectionList(section: LifeCollection, refreshVersion: Any? = null, offlineActions: (@Composable () -> Unit)? = null, actions: (@Composable () -> Unit)? = null, browse: (suspend (LifeBrowseFilter,String,String?) -> CollectionPage)? = null, load: suspend (String, String?) -> CollectionPage,
     filtered: (suspend (String, String?, RecordOptions) -> CollectionPage)? = null,
-    thumbnail:(@Composable (String,Modifier)->Unit)?=null, initialQuery: String = "", initialFilter: LifeBrowseFilter? = null, open: (CollectionRow) -> Unit) {
+    thumbnail:(@Composable (String,Modifier)->Unit)?=null, initialQuery: String = "", initialFilter: LifeBrowseFilter? = null, initialAttention: CollectionFocus = CollectionFocus.All, open: (CollectionRow) -> Unit) {
     var text by rememberSaveable { mutableStateOf(initialQuery) }
     var query by rememberSaveable { mutableStateOf(initialQuery.trim()) }
     var revision by rememberSaveable { mutableIntStateOf(0) }
     var domain by rememberSaveable { mutableStateOf(initialFilter?.domain.orEmpty()) }
     var period by rememberSaveable { mutableStateOf(initialFilter?.period ?: BrowsePeriod.All) }
     var facts by rememberSaveable { mutableStateOf(initialFilter?.facts ?: (section == LifeCollection.Search && initialQuery.isNotBlank())) }
-    var attention by rememberSaveable(section) { mutableStateOf(CollectionFocus.All) }
+    var attention by rememberSaveable(section) { mutableStateOf(initialAttention) }
     val filter = initialFilter?.copy(facts = facts, domain = domain, period = period) ?: LifeBrowseFilter(facts,domain,period)
     var libraryType by rememberSaveable { mutableStateOf<String?>(null) }
     var due by rememberSaveable { mutableStateOf(ActionDue.All) }

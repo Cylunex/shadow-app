@@ -281,7 +281,11 @@ class SamsungSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker
     val instance="android-samsung-${samsungSyncDigest(android.provider.Settings.Secure.getString(applicationContext.contentResolver,android.provider.Settings.Secure.ANDROID_ID)?:"unknown").take(24)}"
     val timeFilter=LocalTimeFilter.of(start.atStartOfDay(),end.plusDays(1).atStartOfDay())
     val dateFilter=LocalDateFilter.of(start,end,true,true)
+    val diagnostic=runCatching { (applicationContext as ShadowApp).captureDiagnostics }.getOrNull()
+    val counts=mutableMapOf<String,Int>()
     suspend fun add(type:String,id:String,payload:JSONObject,recordVersion:Long=version){
+      if(type=="sleep" || type=="workout" || (type=="body" && payload.containsWeight()))
+        counts[type]=(counts[type]?:0)+1
       val command=healthDeviceRecordCommand(session.accountId,session.subjectId,"samsung",instance,fingerprint,type,id,recordVersion,payload,SAMSUNG_PARSE_VERSION)
       val content=if(recordVersion==version) samsungSyncDigest("$instance|$type|$id") to payload.toString() else null
       enqueue(command,content)
@@ -297,7 +301,19 @@ class SamsungSyncWorker(context:Context,params:WorkerParameters):CoroutineWorker
       catch(error:Exception){failed+=key;Log.w("SamsungSyncWorker","$key read failed",error)}
     }
     suspend fun attempt(type:DataType,block:suspend()->Unit){
-      if(permitted(type))attempt(type.name,block)
+      val kind=when(type){
+        DataTypes.SLEEP -> "sleep"
+        DataTypes.EXERCISE -> "workout"
+        DataTypes.BODY_COMPOSITION -> "body"
+        else -> null
+      }
+      if(kind==null){if(permitted(type))attempt(type.name,block);return}
+      if(!permitted(type)){diagnostic?.report(session,"samsung:$kind",issue="此项未授权");return}
+      if(type.name in progress().completedTypes)return
+      val start=System.currentTimeMillis()
+      attempt(type.name,block)
+      diagnostic?.report(session,"samsung:$kind",counts[kind]?:0,
+        if(type.name in failed)"读取未完成，等待断点重试" else null,attempted=start)
     }
     suspend fun archive(type:DataType,point:HealthDataPoint){
       val payload=samsungHealthPointPayload(type,point)

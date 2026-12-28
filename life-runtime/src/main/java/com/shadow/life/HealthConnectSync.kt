@@ -97,6 +97,15 @@ class HealthConnectSyncWorker(context:Context,params:WorkerParameters):Coroutine
     val instanceKey="android-hc-$deviceId"
     val relevant=granted.intersect(HealthConnectSync.permissions)
     val fingerprint=sha256(relevant.sorted().joinToString("\n"))
+    val diagnostic=runCatching { app.captureDiagnostics }.getOrNull()
+    val specs=listOf(
+      HealthSpec(WeightRecord::class,"body",HealthConnectEncoder::weight),
+      HealthSpec(StepsRecord::class,"steps_interval",HealthConnectEncoder::steps),
+      HealthSpec(SleepSessionRecord::class,"sleep",HealthConnectEncoder::sleep),
+      HealthSpec(ExerciseSessionRecord::class,"workout",HealthConnectEncoder::exercise)
+    )
+    for(spec in specs)if(spec.permission !in relevant && spec.serverType!="steps_interval")
+      diagnostic?.report(session,"health_connect:"+spec.serverType,issue="此项未授权")
     val source=try{fetchSource(session,fresh.accessToken,instanceKey)}catch(_:Exception){return@withContext Result.retry()}
     if(relevant.isEmpty()){
       if(source?.permissionState!="revoked"||source.fingerprint!=fingerprint){
@@ -106,12 +115,6 @@ class HealthConnectSyncWorker(context:Context,params:WorkerParameters):Coroutine
       }
       return@withContext Result.failure(workDataOf("reason" to "permissions_required"))
     }
-    val specs=listOf(
-      HealthSpec(WeightRecord::class,"body",HealthConnectEncoder::weight),
-      HealthSpec(StepsRecord::class,"steps_interval",HealthConnectEncoder::steps),
-      HealthSpec(SleepSessionRecord::class,"sleep",HealthConnectEncoder::sleep),
-      HealthSpec(ExerciseSessionRecord::class,"workout",HealthConnectEncoder::exercise)
-    )
     try{
       if(source?.permissionState=="revoked")store.current()?.takeIf{it.ready}?.let{store.save(it.copy(typeIndex=0))}
       val result=runHealthSyncRound(inputData.getString("start_request_id"),store){recordType->
@@ -121,8 +124,23 @@ class HealthConnectSyncWorker(context:Context,params:WorkerParameters):Coroutine
         if(source?.permissionState=="rescan_required"&&cursor?.state=="active")return@runHealthSyncRound HealthRoundRead.Skip
         val epoch=HealthSyncPolicy.epoch(source?.syncEpoch,source?.fingerprint==fingerprint,source?.permissionState=="revoked")
         val token = cursor?.takeIf { it.state == "active" }?.cursor
-        val page = if (token.isNullOrBlank()) bootstrap(client, spec, relevant, deviceId)
+        val start=System.currentTimeMillis()
+        val trace=diagnostic?.takeUnless { recordType=="steps_interval" }
+        val page=try {
+          if (token.isNullOrBlank()) bootstrap(client, spec, relevant, deviceId)
           else changes(client, spec, token, relevant, deviceId)
+        } catch(e:CancellationException) { throw e }
+        catch(e:Exception) {
+          trace?.report(session,"health_connect:$recordType",issue=when(e){
+            is SecurityException -> "权限已变化"
+            is HealthScanTooLargeException -> "读取量超过单轮上限"
+            else -> "读取未完成，等待重试"
+          },attempted=start)
+          throw e
+        }
+        trace?.report(session,"health_connect:$recordType",
+          page.records.count { it.optString("change_kind")=="upsert" },
+          if(page.expired)"变更游标已过期，等待重新读取" else null,attempted=start)
         if(page.expired){
           HealthRoundRead.Reset(sourceStateCommand(instanceKey,fingerprint,maxOf(epoch,source?.syncEpoch?.plus(1)?:1),"rescan_required","Health Connect changes token expired"))
         }else{

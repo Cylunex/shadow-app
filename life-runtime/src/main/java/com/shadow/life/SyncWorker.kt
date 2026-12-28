@@ -224,7 +224,7 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
         if(code in listOf(200,201)){
           val receiptText=activeConnection.inputStream.bufferedReader().use{it.readText()}
           if (validReceipt(receiptText, command)) {
-            commitVerified(app, session, command, receiptText)
+            commitVerified(app, session, command, receiptText,body)
             committedCommands++
             continue
           }
@@ -309,9 +309,13 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
     }
   }
 
-  private suspend fun commitVerified(app: ShadowApp, session: ProductSession, command: PendingCommand, receipt: String) {
+  private suspend fun commitVerified(app: ShadowApp, session: ProductSession, command: PendingCommand, receipt: String, body:String?=null) {
+    val healthBody=if(command.commandId.startsWith("cmd_samsung_") ||
+        (command.commandId.startsWith("cmd_hc_") && command.capability=="health.ingest_batch"))
+        body ?: runCatching { app.queue.commandBody(command) }.getOrNull() else null
     try { app.queue.commit(command, receipt) }
     catch (_: QueueKeyUnavailableException) { app.database.commands().commitWithHealthRound(command, "") }
+    if(healthBody!=null)runCatching { app.captureDiagnostics.receipt(session,healthBody) }
     if (command.capability == "life.ingest_activity" && command.commandId.startsWith(USAGE_COMMAND_PREFIX)) {
       usagePreferences(app).edit().putLong(usageReceiptKey(session), System.currentTimeMillis()).apply()
     }
@@ -355,7 +359,7 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
       if(response.optString("protocol")!="shadow.command-batch-result")return deferBatchReceipts(app, batch)
       val byId = uniqueBatchItems(response)
       var committed=0;var retry=false
-      for((command,_) in batch){
+      for((command,commandBody) in batch){
         val item=byId[command.commandId]
         if(item==null){
           dao.setCommandState(command.commandId, "unknown")
@@ -366,7 +370,7 @@ class SyncWorker(context:Context,params:WorkerParameters):CoroutineWorker(contex
         val result=item.optJSONObject("result")?.toString()
         val errorBody=item.optJSONObject("error")?.toString().orEmpty()
         when{
-          itemCode in listOf(200,201)&&result!=null&&validReceipt(result,command)->{commitVerified(app,session,command,result);committed++}
+          itemCode in listOf(200,201)&&result!=null&&validReceipt(result,command)->{commitVerified(app,session,command,result,commandBody);committed++}
           itemCode==503&&retryableNotApplied(errorBody)->{dao.setCommandState(command.commandId,"pending");showWriteFence(app,command);retry=true}
           isDeterministicCommandFailure(itemCode)->recordRejection(app,command,"blocked",itemCode,errorBody)
           itemCode in listOf(200,201)||itemCode==429||itemCode>=500->{

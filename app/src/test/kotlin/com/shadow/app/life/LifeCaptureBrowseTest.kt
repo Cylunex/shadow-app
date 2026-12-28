@@ -152,7 +152,7 @@ class LifeCaptureBrowseTest {
                         var code = 200
                         val response = when (uri.path) {
                             "/api/capabilities" -> JSONObject().put("subject_id", owner.subjectId).put("capabilities", JSONArray(
-                                listOf("life.capture_workspace", "life.capture_search", "life.capture_record").map { JSONObject().put("name", it) }))
+                                listOf("life.capture_workspace", "life.capture_search", "life.capture_record","life.capture_moments").map { JSONObject().put("name", it) }))
                             "/api/life/capture-workspace" -> workspace
                             "/api/life/activities/activity_second" -> JSONObject()
                                 .put("id","activity_second").put("kind","recording").put("device_id", "recording_processor")
@@ -171,6 +171,18 @@ class LifeCaptureBrowseTest {
                                 JSONObject().put("record_id","record_fixture").put("money_entry", JSONObject()
                                     .put("id","money_fixture").put("record_id","record_fixture").put("source_scale",2)
                                     .put("currency","CNY").put("amount","32.00").put("counterparty","街角书店账单"))
+                            }
+                            "/api/life/capture/moments" -> {
+                                check(uri.getQueryParameter("from_on")==day.toString())
+                                val expanded=uri.getQueryParameter("expand_id")!=null
+                                val entries=JSONArray()
+                                for(i in (if(expanded)listOf(1,2,3,4) else listOf(1,2,4)))entries.put(
+                                    JSONObject().put("id","source_$i").put("kind","screen_text")
+                                        .put("label","阅读片段 $i").put("matched",true).put("at","2026-11-30T02:00:00Z"))
+                                JSONObject().put("coverage","captured_intervals_only").put("observed_days",JSONArray().put(day.toString()))
+                                    .put("usage_days",JSONArray()).put("total",1).put("items",JSONArray().put(JSONObject()
+                                    .put("id","source_1").put("source_count",4).put("match_count",4).put("hidden_payments",1)
+                                    .put("first_at","2026-11-30T02:00:00Z").put("last_at","2026-11-30T02:00:10Z").put("sources",entries)))
                             }
                             "/api/life/capture/search" -> {
                                 check(uri.getQueryParameter("q") == "书店" && uri.getQueryParameter("from_on") == day.toString())
@@ -234,6 +246,13 @@ class LifeCaptureBrowseTest {
                 ui.onNodeWithContentDescription("搜索来源").performClick()
                 ui.onNodeWithText("搜索来源").assertIsDisplayed()
                 ui.onNodeWithText("原音").assertDoesNotExist()
+                awaitItem("group/source_1")
+                ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("按时间查看全部 4 条"))
+                ui.onNodeWithText("按时间查看全部 4 条").performClick()
+                awaitItem("source/source_3")
+                ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("阅读片段 3"))
+                ui.onNodeWithText("阅读片段 3").assertIsDisplayed()
+                ui.onNodeWithText("逐条搜索").performClick()
                 ui.onNodeWithContentDescription("原文或标题").performTextInput("书店")
                 ui.onNodeWithText("搜索采集来源").performClick()
                 awaitItem("activity_first")

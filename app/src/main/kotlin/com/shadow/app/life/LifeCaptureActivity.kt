@@ -233,6 +233,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
         f.put("screen",pkg.isNotEmpty() && CaptureAppPermissions.screen(model.app,owner,pkg))
         model.begin(CaptureEdit.Rule,f)
     }
+    val orderProgress=if(section=="orders"){
     val dao=model.app.database.commands()
     val attachments by remember(owner) { dao.observeOrderAttachments(owner.accountId,owner.subjectId) }.collectAsState(emptyList())
     val commands by remember(owner) { dao.observeRecentCaptures(owner.accountId,owner.subjectId) }.collectAsState(emptyList())
@@ -252,12 +253,30 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             while (true) { delay(15000); model.refreshOrderProgress(owner) }
         }
     }
+        orderProgress
+    }else emptyList()
     var orderFilter by rememberSaveable { mutableStateOf("全部订单") }
     var showOlderProgress by rememberSaveable(model.day) { mutableStateOf(false) }
     val tabPages = rememberSaveableStateHolder()
     tabPages.SaveableStateProvider(section) {
       key(model.day) {
-        if (section == "search" && "life.capture_search" in caps) CaptureSearchPanel(model, owner, open)
+        var grouped by rememberSaveable { mutableStateOf(section!="activities") }
+        val available=section in listOf("activities","reviews","search") && "life.capture_moments" in caps
+        if(available)ShadowChipRow{
+            ShadowFilterChip(grouped,{grouped=true},label={Text(if(section=="reviews")"凭证回顾" else "浏览片段")})
+            ShadowFilterChip(!grouped,{grouped=false},label={Text(when(section){
+                "activities"->"原始活动与补采"
+                "reviews"->"报告与时长"
+                else->"逐条搜索"
+            })})
+        }
+        LaunchedEffect(owner,w,section,available,grouped){
+            if(w!=null && !(available&&grouped))model.readSection(owner,w,section)
+        }
+        if(available && grouped) {
+            if(w!=null)CaptureMomentsPanel(model,owner,section=="reviews",open,devices)
+        }
+        else if (section == "search" && "life.capture_search" in caps) CaptureSearchPanel(model, owner, open)
         else ShadowRefresh(model.refreshing, model::resume, "刷新采集记录", Modifier.fillMaxSize(),
             enabled = !model.loadingInitial && !model.busy) {
         LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -312,7 +331,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     item {
                         ShadowCard(padding = 14.dp) {
                             LifeSectionTitle("当天的采集活动")
-                            ValueFacts(listOf("应用使用" to "${a.getLong("usage_seconds") / 60} 分钟",
+                            ValueFacts(listOf("应用使用" to usageDuration(a.getLong("usage_seconds")),
                                 "已采集活动" to "${a.getInt("total")} 条"))
                         }
                     }
@@ -322,7 +341,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     }
                     if(a.travelText("next_before_id")!=null)item{TravelButton("更多活动"){model.more(false)}}
                 }
-                if(model.activity==null&&model.partial["activities"]==null)item{Text("当前账号未授权查看活动明细。")}
+                if(model.activity==null&&model.partial["activities"]==null)item{if("life.activities" in caps)LinearProgressIndicator() else Text("当前账号未授权查看活动明细。")}
             }
             "orders"->{
                 val orders = w.travelRows("orders")
@@ -343,9 +362,11 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                 }
                 items(materials, key = { "payment/" + it.captureId }) { result ->
                     UngroupedPaymentCard(result) { open("activity_capture",result.captureId) }
+                    result.relatedRecordId?.let { id -> TravelButton("查看相关消费线索"){open("money_entry",id)} }
                 }
                 items(shown, key = { "order/" + it.getString("id") }) { r ->
                     CaptureOrderCard(r) { open("capture_order", r.getString("id")) }
+                    r.travelText("related_record_id")?.let { id -> TravelButton("查看相关消费线索"){open("money_entry",id)} }
                 }
                 val editable = CaptureEdit.Rule.cap in caps && "life.capture_record" in caps
                 val rules = w.travelRows("rules")
@@ -381,11 +402,15 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             "reviews"->{
                 if (w.travelRows("reviews").isEmpty()) item { ShadowEmptyState(Mark.Library, "当天还没有采集回顾。") }
                 if(CaptureEdit.Review.cap in caps)item{TravelButton("生成回顾"){model.begin(CaptureEdit.Review,JSONObject().put("period","day"))}}
-                items(w.travelRows("reviews")){r->TravelHeading(periods[r.getString("period")].orEmpty()+" · "+r.getString("from_on"))
-                    Text(if(r.getBoolean("stale"))"来源已变化，可重新生成。" else r.getString("body"))
-                    for(source in r.travelRows("source_refs"))TravelButton(source.getString("title")){open("activity_capture",source.getString("id"))}}
+                for(r in w.travelRows("reviews")){
+                    item{TravelHeading(periods[r.getString("period")].orEmpty()+" · "+r.getString("from_on"))
+                        Text(if(r.getBoolean("stale"))"来源已变化，可重新生成。" else r.getString("body"))}
+                    if(!r.getBoolean("stale"))items(r.travelRows("source_refs")){source->
+                        TravelButton(source.getString("title")){open("activity_capture",source.getString("id"))}
+                    }
+                }
                 model.partial["insights"]?.let{item{JournalError(it,model::resume)}}
-                if("life.capture_insights" in caps)item{CaptureAnalysis(model,owner)}
+                if(model.insights!=null)item{CaptureAnalysis(model,owner)}
             }
         }
         if(w.optBoolean("truncated") && section in listOf("orders","originals"))item{Text("当日列表达到服务显示上限。")}
@@ -409,7 +434,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     else Text(clockRange(model,row), style = MaterialTheme.typography.bodyMedium)
                 }
             }
-            discussion();model.message?.let{Text(it)}
+            if(!row.optBoolean("assistant_excluded"))discussion();model.message?.let{Text(it)}
         }
         when(target.kind){
             "recording"->{
@@ -475,6 +500,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     ledger?.let {
                         id -> TravelButton(if (payment == null) "查看记账记录" else "查看原账与更正本笔分类") { open("money_entry", id) }
                     }
+                    if(payment!=null && ledger==null && "life.day" in model.caps)NearbyPayments(model,owner,row,open)
                     row.travelText("related_consumption_record_id")?.let { id -> TravelButton("查看相关消费线索") { open("money_entry",id) } }
                 }
                 row.travelText("text")?.let { body -> item {
@@ -482,6 +508,14 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     androidx.compose.foundation.text.selection.SelectionContainer { Text(body) }
                 } }
                 item {
+                    if(row.getString("kind")=="screen_text" && CaptureEdit.Visibility.cap in model.caps) {
+                        val hidden=row.optBoolean("assistant_excluded")
+                        DataCaption("仅影响此页在片段、回顾和助手检索中的可见性，独立保存的订单和账目不变。")
+                        TravelButton(if(hidden)"恢复助手可见" else "不供助手使用"){
+                            model.begin(CaptureEdit.Visibility,JSONObject().put("excluded",!hidden).put("revision",row.getInt("revision")))
+                            model.save()
+                        }
+                    }
                     if(row.getString("kind")=="screen_text")CaptureOrderEvidence(model,owner,target.id)
                     if(!row.isNull("latitude"))Text("${row.getString("latitude")}, ${row.getString("longitude")} · 精度 ${row.getString("accuracy_m")} 米")
                     Text(listOfNotNull(behaviors[row.travelText("behavior")],domains[row.travelText("life_domain")],row.travelText("project_title")).joinToString(" · "))
@@ -510,7 +544,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                         fields?.travelText(key)?.let{Text("$label · ${if (key.endsWith("_amount")) money(it) else it}")}
                     fields?.let { details ->
                         if (details.has("complete") && !details.optBoolean("complete")) Text("仍有截图分段待接收或识别。")
-                        for(product in details.travelRows("items")) Text(listOfNotNull(
+                        for(product in details.optJSONArray("items")?.mealRows().orEmpty()) Text(listOfNotNull(
                             product.getString("name"),product.travelText("specification"),product.travelText("quantity")?.let{"×$it"},
                             product.travelText("paid_amount")?.let{"实付 ${money(it, product.travelText("currency") ?: currency)}"},
                             product.travelText("unit_price")?.let{"单价 ${money(it, product.travelText("currency") ?: currency)}"}
@@ -521,7 +555,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     fields?.optJSONObject("takeout")?.let{takeout->
                         Text(if(takeout.optBoolean("amounts_reconciled"))"外卖费用已核对" else "外卖费用待核对")
                         val code = takeout.travelText("currency") ?: currency
-                        for(dish in takeout.travelRows("items"))Text(listOfNotNull(dish.getString("name")+" ×"+dish.optString("quantity"),
+                        for(dish in takeout.optJSONArray("items")?.mealRows().orEmpty())Text(listOfNotNull(dish.getString("name")+" ×"+dish.optString("quantity"),
                             dish.travelText("paid_amount")?.let{"实付 ${money(it, dish.travelText("currency") ?: code)}"}).joinToString(" · "))
                         takeout.travelText("packing_fee")?.let{Text("打包费 ${money(it, code)}")}
                         takeout.travelText("delivery_fee")?.let{Text("配送费 ${money(it, code)}")}
@@ -529,6 +563,8 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     val ledger = if(payment!=null)payment.recordId else row.travelText("record_id")
                     ledger?.let{id->TravelButton(if(payment==null)"查看记账记录" else "查看原账与更正本笔分类"){open("money_entry",id)}}
                     row.travelText("related_record_id")?.let{id->TravelButton("查看相关消费线索"){open("money_entry",id)}}
+                    if(fields!=null && !row.optBoolean("conflict") && payment?.outcome!="conflict" &&
+                        row.optString("status")!="cancelled" && canReviewMeal(fields)) OrderMeals(model,owner,fields,ledger)
                     TravelHeading("原始材料 · ${row.getInt("source_count")} 条")
                     val sources=row.optJSONArray("source_ids")
                     if(sources==null)Text("当前服务只提供材料数量。")
@@ -614,6 +650,7 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
             }
             CaptureEdit.Cleanup->item{Text("依照当前账号保存期限，清理最多 50 条过期屏幕材料及 50 段过期原音。手动保留的内容继续保存。")}
             CaptureEdit.DeleteRecording->item{Text("删除原音与关联转写后，采集和回顾将无法再读取这段录音。")}
+            CaptureEdit.Visibility->item{Text("更新本页在片段、回顾与助手中的可见性。")}
             CaptureEdit.Archive->item{Text("将此条采集的正文和来源保存到生活资料。")}
             CaptureEdit.DeleteActivity->item{Text("确认删除本条采集的正文和衍生材料？独立的记账记录继续保留。")}
             CaptureEdit.Review->item{TravelTabs(periods,f.getString("period")){set("period",it)}}

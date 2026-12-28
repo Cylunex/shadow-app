@@ -17,6 +17,7 @@ open class ShadowApp:Application(){
   }).build()}
   val sessions by lazy { SessionStore(this) }
   val queue by lazy { OfflineQueue(database) }
+  val captureDiagnostics by lazy { CaptureDiagnostics(this) }
   val deviceSync by lazy { DeviceSyncStatusStore(this) }
   private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val localWriteHandler = CoroutineExceptionHandler { _, failure ->

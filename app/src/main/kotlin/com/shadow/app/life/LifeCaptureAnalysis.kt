@@ -191,7 +191,7 @@ internal fun goalFields(r:JSONObject?)=if(r==null)JSONObject().put("title","").p
     else JSONObject(r.toString()).put("minutes",r.getInt("target_minutes").toString()).put("active",true)
 @Composable internal fun CaptureAnalysis(model:LifeCaptureModel,owner:ProductSession){
     var period by rememberSaveable{mutableStateOf("day")}
-    var shown by remember(owner,model.day,period){mutableStateOf<JSONObject?>(null)};var issue by remember(owner,model.day,period){mutableStateOf<String?>(null)}
+    var shown by remember(owner,model.day,model.insights,period){mutableStateOf<JSONObject?>(null)};var issue by remember(owner,model.day,period){mutableStateOf<String?>(null)}
     LaunchedEffect(owner,model.day,model.insights,period){
         issue=null
         try{
@@ -206,7 +206,7 @@ internal fun goalFields(r:JSONObject?)=if(r==null)JSONObject().put("title","").p
         shown?.let{i->
             Text("${i.getString("from_on")} 至 ${LocalDate.parse(i.getString("to_on_exclusive")).minusDays(1)}，已采集 ${i.getInt("source_count")} 项")
             LifeMetricGrid(listOf("采集覆盖 · 去除重叠" to captureDuration(i.getLong("observed_seconds")),
-                "应用使用" to captureDuration(i.getLong("app_usage_seconds"))),
+                "应用使用" to usageDuration(i.getLong("app_usage_seconds"))),
                 itemColors = listOf(ShadowTone.Blue.ink, ShadowTone.Purple.ink))
             CaptureDurations("行为分布", ShadowTone.Blue, i.travelRows("groups").map { group ->
                 listOfNotNull(behaviors[group.getString("behavior")], domains[group.getString("life_domain")]).joinToString(" · ") to group.getLong("seconds")
@@ -236,6 +236,8 @@ internal fun goalFields(r:JSONObject?)=if(r==null)JSONObject().put("title","").p
     }
 }
 
+
+internal fun usageDuration(seconds:Long)=if(seconds>0)captureDuration(seconds) else "未收到完整时段"
 
 internal fun captureDuration(seconds: Long): String = when {
     seconds < 60 -> "$seconds 秒"

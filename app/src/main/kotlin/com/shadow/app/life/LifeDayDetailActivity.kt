@@ -256,6 +256,9 @@ class LifeDayDetailActivity : ComponentActivity() {
                                     item("correction") { panel.content() }
                                 }
                                 if (target.kind in setOf("money_entry","purchase")) purchaseRecordId?.let { source -> item {
+                                    if(canVoid)ReceiptOrders(app,session,source){kind,id->
+                                        launchChild(LifeCaptureActivity.intent(this@LifeDayDetailActivity,session,kind,id))
+                                    }
                                     TextButton(onClick={launchChild(LifeAmountEvidenceActivity.intent(this@LifeDayDetailActivity,session,source))}) { Text("核对金额依据") }
                                 } }
                                 if(target.kind=="library_annotation") item {

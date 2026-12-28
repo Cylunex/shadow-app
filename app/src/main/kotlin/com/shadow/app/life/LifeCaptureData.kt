@@ -34,6 +34,7 @@ internal fun recordingDuration(row:JSONObject):Int {
 }
 internal enum class CaptureEdit(val label:String,val cap:String) {
     Transcript("更正这一段转写","life.revise_transcript"),Rule("保存订单采集规则","life.set_order_capture"),
+    Visibility("更改助手可见性","life.set_capture_visibility"),
     Protect("更改录音保留状态","life.protect_capture"),Retry("重试转写","life.retry_recording"),Review("生成采集回顾","life.generate_activity_review"),
     Classify("更正活动分类","life.classify_activity"),Policy("保存处理与保留设置","life.set_capture_policy"),
     Archive("另存到生活资料","life.archive_activity"),
@@ -57,6 +58,11 @@ internal fun captureBody(action:CaptureEdit,row:JSONObject?,fields:JSONObject,da
             out.put("segment_id",segment.getString("id")).put("expected_revision",segment.getInt("revision")).put("spans",JSONArray(spans)).put("reason","按原音更正转写")
         }
         CaptureEdit.Retry->{val r=requireNotNull(row);require(r.getString("state")=="failed");out.put("segment_id",r.getString("id"))}
+        CaptureEdit.Visibility->{
+            val r=requireNotNull(row)
+            check(r.getString("kind")=="screen_text" && r.getInt("revision")==fields.getInt("revision"))
+            out.put("id",r.getString("id")).put("expected_revision",fields.getInt("revision")).put("excluded",fields.getBoolean("excluded"))
+        }
         CaptureEdit.Protect->{val r=requireNotNull(row);out.put("id",r.getString("id")).put("kind",if(r.has("spans"))"recording" else "activity").put("protected",!r.getBoolean("protected"))}
         CaptureEdit.Manual->{
             val title=fields.getString("title").trim();val minutes=fields.getString("minutes").trim().toIntOrNull()

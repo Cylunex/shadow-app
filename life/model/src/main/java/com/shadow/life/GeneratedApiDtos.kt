@@ -3700,6 +3700,63 @@ data class TravelTripResultDto(
 )
 
 @Serializable
+enum class CaptureMomentsResultDtoItemsEntrySourcesEntryKind(val wireValue: String) {
+  @SerialName("screen_text") ScreenText("screen_text"),
+  @SerialName("recording") Recording("recording"),
+  @SerialName("stay") Stay("stay"),
+  @SerialName("manual") Manual("manual"),
+  @SerialName("app_usage") AppUsage("app_usage")
+}
+
+@Serializable
+enum class CaptureMomentsResultDtoItemsEntrySourcesEntryAfterSaleStage(val wireValue: String) {
+  @SerialName("submitted") Submitted("submitted"),
+  @SerialName("processing") Processing("processing"),
+  @SerialName("return_approved") ReturnApproved("return_approved"),
+  @SerialName("refund_reported") RefundReported("refund_reported")
+}
+
+@Serializable
+data class CaptureMomentsResultDtoItemsEntrySourcesEntry(
+  @SerialName("id") val id: String,
+  @SerialName("at") val at: String,
+  @SerialName("kind") val kind: CaptureMomentsResultDtoItemsEntrySourcesEntryKind,
+  @SerialName("app_package") val appPackage: String?,
+  @SerialName("label") val label: String,
+  @SerialName("matched") val matched: Boolean,
+  @SerialName("payment") val payment: Boolean,
+  @SerialName("after_sale") val afterSale: Boolean,
+  @SerialName("after_sale_stage") val afterSaleStage: CaptureMomentsResultDtoItemsEntrySourcesEntryAfterSaleStage?,
+  @SerialName("order_id") val orderId: String?,
+  @SerialName("record_id") val recordId: String?,
+  @SerialName("related_record_id") val relatedRecordId: String?,
+  @SerialName("conflict") val conflict: Boolean
+)
+
+@Serializable
+data class CaptureMomentsResultDtoItemsEntry(
+  @SerialName("id") val id: String,
+  @SerialName("first_at") val firstAt: String,
+  @SerialName("last_at") val lastAt: String,
+  @SerialName("source_count") val sourceCount: Long,
+  @SerialName("match_count") val matchCount: Long,
+  @SerialName("hidden_payments") val hiddenPayments: Long,
+  @SerialName("sources") val sources: List<CaptureMomentsResultDtoItemsEntrySourcesEntry>,
+  @SerialName("next_source_id") val nextSourceId: String?
+)
+
+@Serializable
+data class CaptureMomentsResultDto(
+  @SerialName("items") val items: List<CaptureMomentsResultDtoItemsEntry>,
+  @SerialName("next_before_id") val nextBeforeId: String?,
+  @SerialName("total") val total: Long,
+  @SerialName("source_count") val sourceCount: Long,
+  @SerialName("observed_days") val observedDays: List<String>,
+  @SerialName("usage_days") val usageDays: List<String>,
+  @SerialName("coverage") val coverage: String
+)
+
+@Serializable
 enum class CaptureInsightsResultDtoGroupsEntryBehavior(val wireValue: String) {
   @SerialName("unknown") Unknown("unknown"),
   @SerialName("reading") Reading("reading"),
@@ -4071,6 +4128,7 @@ enum class ActivitySourceResultDtoPaymentResultOutcome(val wireValue: String) {
 data class ActivitySourceResultDtoPaymentResult(
   @SerialName("source_id") val sourceId: String,
   @SerialName("capture_id") val captureId: String,
+  @SerialName("related_record_id") val relatedRecordId: String? = null,
   @SerialName("platform") val platform: String,
   @SerialName("outcome") val outcome: ActivitySourceResultDtoPaymentResultOutcome,
   @SerialName("reason") val reason: String,
@@ -4123,6 +4181,7 @@ data class ActivitySourceResultDto(
   @SerialName("behavior") val behavior: String,
   @SerialName("life_domain") val lifeDomain: String,
   @SerialName("classification_origin") val classificationOrigin: String,
+  @SerialName("assistant_excluded") val assistantExcluded: Boolean? = null,
   @SerialName("revision") val revision: Long,
   @SerialName("classification_revision") val classificationRevision: Long,
   @SerialName("project_id") val projectId: String?,
@@ -4216,6 +4275,7 @@ enum class CaptureWorkspaceResultDtoUngroupedPaymentsEntryOutcome(val wireValue:
 data class CaptureWorkspaceResultDtoUngroupedPaymentsEntry(
   @SerialName("source_id") val sourceId: String,
   @SerialName("capture_id") val captureId: String,
+  @SerialName("related_record_id") val relatedRecordId: String? = null,
   @SerialName("platform") val platform: String,
   @SerialName("outcome") val outcome: CaptureWorkspaceResultDtoUngroupedPaymentsEntryOutcome,
   @SerialName("reason") val reason: String,
@@ -4241,6 +4301,7 @@ enum class CaptureWorkspaceResultDtoOrdersEntryPaymentResultOutcome(val wireValu
 data class CaptureWorkspaceResultDtoOrdersEntryPaymentResult(
   @SerialName("source_id") val sourceId: String,
   @SerialName("capture_id") val captureId: String,
+  @SerialName("related_record_id") val relatedRecordId: String? = null,
   @SerialName("platform") val platform: String,
   @SerialName("outcome") val outcome: CaptureWorkspaceResultDtoOrdersEntryPaymentResultOutcome,
   @SerialName("reason") val reason: String,
@@ -4352,6 +4413,7 @@ enum class ActivityOrderResultDtoPaymentResultOutcome(val wireValue: String) {
 data class ActivityOrderResultDtoPaymentResult(
   @SerialName("source_id") val sourceId: String,
   @SerialName("capture_id") val captureId: String,
+  @SerialName("related_record_id") val relatedRecordId: String? = null,
   @SerialName("platform") val platform: String,
   @SerialName("outcome") val outcome: ActivityOrderResultDtoPaymentResultOutcome,
   @SerialName("reason") val reason: String,

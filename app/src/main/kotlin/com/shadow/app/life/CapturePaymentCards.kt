@@ -29,7 +29,8 @@ private fun JSONObject.paymentResult(): CapturePaymentResult? = runCatching {
         getString("source_id"), travelId(getString("capture_id")), getString("platform"),
         getString("outcome"), getString("reason"), travelText("record_id")?.let(::travelId),
         optInt("record_revision").takeIf { it > 0 }, travelText("amount"), travelText("record_amount"),
-        travelText("payment_method"), travelText("category"), travelText("refund_observed")
+        travelText("payment_method"), travelText("category"), travelText("refund_observed"),
+        travelText("related_record_id")?.let(::travelId)
     )
 }.getOrNull()
 

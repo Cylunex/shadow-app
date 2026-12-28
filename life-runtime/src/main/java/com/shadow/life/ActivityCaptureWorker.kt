@@ -38,7 +38,17 @@ class ActivityCaptureWorker(context: Context, parameters: WorkerParameters) : Co
         val owner = app.activeCaptureSession()?.takeIf { it.accountId == account } ?: return Result.success()
         val scope = usageOwnerKey(owner)
         val scheduledScope = inputData.getString("scope")
-        if ((scheduledScope != null && scheduledScope != scope) || !canCapture(app, owner)) return Result.success()
+        if (scheduledScope != null && scheduledScope != scope) return Result.success()
+        if (!ActivityCaptureScheduler.enabled(app, account)) return Result.success()
+        if (!canCapture(app, owner)) {
+            val reason = when {
+                !app.getSystemService(UserManager::class.java).isUserUnlocked -> "等待设备解锁"
+                !usageCaptureGranted(app) -> "使用情况访问未授权"
+                else -> return Result.success()
+            }
+            runCatching { app.captureDiagnostics.report(owner,"usage",issue=reason) }
+            return Result.success()
+        }
 
         val zone = ZoneId.systemDefault()
         val now = Instant.now()
@@ -61,6 +71,9 @@ class ActivityCaptureWorker(context: Context, parameters: WorkerParameters) : Co
         val legacyTodayEnd = prefs.getString("$checkpoint:today_end", null)
             ?.takeIf { prefs.getString("$checkpoint:today_date", null) == today.toString() }
             ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
+        val diagnostic = runCatching { app.captureDiagnostics }.getOrNull()
+        val dates = mutableSetOf<LocalDate>()
+        var count = 0
         var queued = false
         return try {
             val rows = observedUsage(app, from, now.toEpochMilli(), closedSince)
@@ -68,6 +81,10 @@ class ActivityCaptureWorker(context: Context, parameters: WorkerParameters) : Co
                 .flatMap { it.splitByLocalDay(zone) }
                 .filter { backfill || it.start >= since }
                 .filter { !migrate || couldBeMissingFromDailyCapture(it, zone, today, legacyClosedDay, legacyTodayEnd) }
+                .onEach {
+                    count++
+                    if (backfill) dates += Instant.ofEpochMilli(it.start).atZone(zone).toLocalDate()
+                }
                 .usageRows(zone, app::usageCategory)
             for (batch in rows.chunked(100)) {
                 if (!canCapture(app, owner) || ZoneId.systemDefault() != zone) return Result.success()
@@ -79,10 +96,17 @@ class ActivityCaptureWorker(context: Context, parameters: WorkerParameters) : Co
             if (!backfill && canCapture(app, owner) && ZoneId.systemDefault() == zone) {
                 prefs.edit().putLong("$checkpoint:observed_until", now.toEpochMilli()).apply()
             }
+            diagnostic?.report(owner, "usage", count, days = dates.size.takeIf { backfill }, attempted = now.toEpochMilli())
             Result.success()
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            diagnostic?.report(owner, "usage", issue = when {
+                !usageCaptureGranted(app) -> "使用情况访问未授权"
+                !app.getSystemService(UserManager::class.java).isUserUnlocked -> "等待设备解锁"
+                queued -> "本轮入队未完成，等待重试"
+                else -> "本轮读取未完成，等待重试"
+            }, attempted = now.toEpochMilli())
             if (canCapture(app, owner)) Result.retry() else Result.success()
         } finally {
             if (queued && CaptureLocalSettings.canSync(app, app, account)) SyncScheduler.schedule(app, account)
@@ -161,7 +185,7 @@ object ActivityCaptureScheduler {
 
 internal const val USAGE_COMMAND_PREFIX = "cmd_usage_"
 internal fun usagePreferences(context: Context) = context.getSharedPreferences("activity_capture", Context.MODE_PRIVATE)
-private fun usageOwnerKey(owner: ProductSession) = sha256Hex(JSONArray(listOf(owner.accountId, owner.subjectId, owner.apiBase)).toString())
+internal fun usageOwnerKey(owner: ProductSession) = sha256Hex(JSONArray(listOf(owner.accountId, owner.subjectId, owner.apiBase)).toString())
 internal fun usageReceiptKey(owner: ProductSession) = "usage_receipt:${usageOwnerKey(owner)}"
 
 internal fun usageCaptureStart(today: LocalDate, zone: ZoneId, observedUntil: Instant?, backfill: Boolean,

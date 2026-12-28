@@ -214,6 +214,17 @@ internal fun deviceSources(data: JSONObject, zone: ZoneId = ZoneId.systemDefault
                     }
                 }
             }
+            item { DeviceSection("分项采集状态") {
+                val active=remember(app,owner){runCatching { owner.session(app) }.getOrNull()}
+                if(active!=null){
+                    for ((source,name) in listOf("samsung" to "Samsung Health","health_connect" to "Health Connect")) {
+                        Text(name,style=MaterialTheme.typography.titleSmall)
+                        for((type,label) in listOf("sleep" to "睡眠","workout" to "运动","body" to "体重"))
+                            CaptureStatusLine(app,active,"$source:$type",label)
+                    }
+                    DataCaption("回执只表示 Life 已接收对应样本。没有样本时，先核对原设备、数据类型授权与离线队列。")
+                }
+            } }
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("健康数据来源", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
