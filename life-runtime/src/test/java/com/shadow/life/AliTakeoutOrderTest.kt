@@ -94,6 +94,17 @@ class AliTakeoutOrderTest {
         assertTrue(takeoutEnded(twoItems + footer + fees, "eleme"))
     }
 
+    @Test fun tallerTotalOnTheRightCanStartAboveItsSummaryLabel() {
+        val summary = OrderTextBox(46,689,180,42,"价格明细,收起")
+        val paid = OrderTextBox(646,659,388,97,"总优惠¥2实付¥10")
+        val order = labels("订单号","123456789012","下单时间").map { it.copy(y = it.y + 1000) }
+        val body = order + summary + OrderTextBox(46,216,988,151,"配送费实付¥1原价¥3")
+        assertTrue(takeoutEnded(body + paid, "eleme"))
+        assertFalse(takeoutEnded(body + paid.copy(y = 520), "eleme"))
+        assertFalse(takeoutEnded(body + paid.copy(text = "配送费实付¥1"), "eleme"))
+        assertFalse(takeoutEnded(body + paid.copy(y = 1150), "eleme"))
+    }
+
     @Test fun repeatedPaidPricesCannotAlignUnrelatedProducts() {
         val first = item(800,"米饭") + item(989,"面条","2.00")
         val other = item(400,"豆浆") + item(589,"油条","2.00")

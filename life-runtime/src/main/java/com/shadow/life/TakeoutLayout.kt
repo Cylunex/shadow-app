@@ -131,12 +131,17 @@ internal fun takeoutEnded(boxes:List<OrderTextBox>,platform:String="meituan"):Bo
  val text=takeoutText(footer).replace(whitespace,"").replace("支付万式","支付方式")
  if(platform=="eleme"){
   if("价格明细,展开" in text || "价格明细，展开" in text || "订单信息,展开" in text || "订单信息，展开" in text)return false
-  // Delivery fees also have a paid label. Life reads the total in the summary before the order ID.
-  val summary=text.indexOf("价格明细")
-  if(summary<0)return false
-  val paid=text.indexOf("实付",summary)
-  val order=orderNumberPattern.find(text)?:return false
-  return paid in summary until order.range.first && ("下单时间" in text || "订单时间" in text)
+  if(!orderNumberPattern.containsMatchIn(text) || ("下单时间" !in text && "订单时间" !in text))return false
+  val summary=footer.firstOrNull{it.text.startsWith("价格明细")}?:return false
+  val orderY=footer.firstOrNull{it.text.startsWith("订单号") || it.text.startsWith("订单编号")}?.y?:return false
+  // The right-hand amount can be taller than its label and sort ahead of it.
+  // Match the row by its center, as Life does, without admitting a delivery fee above it.
+  return footer.any{b->
+   b.y<orderY && "实付" in b.text &&
+    (b.text.startsWith("实付") || b.text.startsWith("总优惠") || b===summary) &&
+    (b.y>=summary.y || (b.x>summary.x &&
+     abs((b.y+b.height/2f)-(summary.y+summary.height/2f))<minOf(b.height,summary.height)*.6f))
+  }
  }
  if(platform!="meituan")return orderNumberPattern.containsMatchIn(text)&&
   (text.contains("下单时间")||text.contains("订单时间"))&&text.contains("实付")
