@@ -31,4 +31,17 @@ class TakeoutNativeTextTest {
   val first=Node("¥0",bounds=box("",200,900,60));val second=Node("¥0",bounds=box("",400,900,60))
   assertEquals(listOf("¥0","¥0"),readTakeoutNodeBoxes(Node(children=listOf(first,second)),1080,2400)!!.map{it.text})
  }
+ @Test fun splitPaidDescriptionsAreOnlyParsedDuringAnAliOrderRead(){
+  val text="折\n合成商品,\n大杯\n× 1,\n实付\n¥\n6.50\n,原价¥9.00"
+  fun read(platform:String?,h:Int=190):List<String>{
+   val node=Node(description=text,bounds=box("",200,46,988,h))
+   val result=readTakeoutNodeBoxes(node,1080,2340,platform)!!
+   assertTrue(node.released)
+   return result.map{it.text}
+  }
+  assertEquals(listOf("合成商品（大杯）","实付¥6.50","×1"),read("eleme"))
+  assertTrue(read("meituan").isEmpty())
+  assertTrue(read(null).isEmpty())
+  assertTrue(read("eleme",600).isEmpty())
+ }
 }

@@ -68,6 +68,8 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
   check(power.isInteractive&&!lock.isKeyguardLocked){"锁屏后停止采集"}
   sourceRoot().releaseNode()
  }
+ val platform=takeoutPackages.getValue(pkg)
+ val orderPlatform=platform.takeIf{pkg in takeoutApps}
  suspend fun nativeFrame():List<OrderTextBox>?{
   checkPage()
   val refresh=takeoutContainer(pkg,orderActivity(pkg,window))
@@ -76,13 +78,12 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
    check(orderAccess.ensure(owner,pkg,window,shake=true)){"订单文字暂时无法刷新，未截屏，请稍后重试"}
   }
   try{
-   val result=orderReader.read{val root=sourceRoot();readTakeoutNodeBoxes(root,width,screenHeight,order=pkg in takeoutApps)}
+   val result=orderReader.read{val root=sourceRoot();readTakeoutNodeBoxes(root,width,screenHeight,orderPlatform)}
    checkPage()
    return result.takeIf{!refresh || orderAccess.fresh(pkg,window)}
   }finally{if(refresh)orderAccess.close()}
  }
  val activity=orderActivity(pkg,window)
- val platform=takeoutPackages.getValue(pkg)
  val platformName=when(platform){"meituan"->"美团";"jd"->"京东外卖";else->"淘宝闪购／饿了么"}
  check(!isTakeoutPaymentWindow(activity)){"请返回已下单的订单详情"}
  val candidate=attemptsNativeOrderText(pkg,activity)
@@ -102,6 +103,13 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
  var pendingSample:OrderImageSample?=null
  var stalled=0
  var combined=firstNative;var previous=firstNative;var offset=0;var pages=1;var stopNote:String?=null;var nextAllowed=true
+ // The overlay wakes every 800 ms. Re-evaluate the order only when its text changes.
+ var ended=false
+ var missingItems=false
+ fun updateOrderStatus(){
+  ended=takeoutEnded(combined,platform)
+  missingItems=platform=="eleme" && !hasPricedTakeoutItem(combined)
+ }
  var lastScreenshotAt=0L
  suspend fun imageFrame():Bitmap{
   delay((550L-(android.os.SystemClock.elapsedRealtime()-lastScreenshotAt)).coerceAtLeast(0L))
@@ -138,14 +146,12 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
   } finally { bitmap.recycle() }
  }
  try{
-  if(!native)captureViewport()
+  if(native)updateOrderStatus() else captureViewport()
   val deadline=android.os.SystemClock.elapsedRealtime()+300_000
   while(true){
    checkPage()
-   val ended=native&&takeoutEnded(combined,platform)
    nextAllowed=nextAllowed && (if(native) pages<12 else imageProgress.canReadNext && frames.sumOf{it.size.toLong()}<32_000_000)
    val note=if(!nextAllowed && (!native || pages>=12))"已到采集上限，请完成保存或取消" else stopNote
-   val missingItems=native && platform=="eleme" && !hasPricedTakeoutItem(combined)
    val mode=if(native)"${platformName}无障碍文字" else when(imageMode){
     OrderImageCaptureMode.SingleScreen->"已截当前一屏"
     OrderImageCaptureMode.Automatic->"自动滚动"
@@ -188,6 +194,7 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
     val newOffset=offset+delta
     if(newOffset+screenHeight>18000){stopNote="已到文字高度上限，请完成保存或取消";nextAllowed=false;continue}
     combined=mergeTakeoutBoxes(combined,next,newOffset,offset,screenHeight);offset=newOffset;previous=next
+    updateOrderStatus()
     pages++
    }else{
     if(captureViewport())stalled=0 else stalled++
@@ -201,7 +208,7 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
   android.util.Log.i("LifeShake","Order finish selected; pages=$pages; route=${if(native)"accessibility" else "long_screenshot"}")
   val now=Instant.now();val id="order_${UUID.randomUUID().toString().replace("-","")}"
   if(native){
-   val complete=takeoutEnded(combined,platform) && (platform!="eleme" || hasPricedTakeoutItem(combined))
+   val complete=ended && !missingItems
    val text=takeoutEnvelope(platform,width,offset+screenHeight,combined,complete)
    val item=JSONObject().put("source_id",id).put("kind","screen_text").put("title",if(complete)"${platformName}订单 · 无障碍" else "${platformName}订单 · 部分无障碍文字").put("text",text).put("app_package",pkg).put("started_at",now.toString()).put("ended_at",now.toString()).put("time_zone",ZoneId.systemDefault().id)
    app.enqueueActivities(this@collectTakeoutOrder,org.json.JSONArray().put(item),account,expectedOwner=owner)

@@ -15,30 +15,79 @@ private val scrollNoise = Regex("^[\\d\\s¥￥.×x]+$")
 internal val takeoutPackages=mapOf("me.ele" to "eleme","me.ele.mall" to "eleme","com.taobao.taobao" to "eleme","com.jingdong.app.mall" to "jd","com.sankuai.meituan" to "meituan","com.sankuai.meituan.takeoutnew" to "meituan")
 // General shopping apps still need visible takeout evidence.
 internal val dedicatedTakeoutPackages=setOf("me.ele","me.ele.mall","com.sankuai.meituan.takeoutnew")
+// Only set for fields decoded together from a single item. Never serialized to Life.
+internal enum class OrderItemPart { Title, Price, Quantity }
 internal data class OrderTextBox(val x:Int,val y:Int,val width:Int,val height:Int,val text:String,val viewId:String?=null,
-                                 val selected:Boolean=false){val bottom get()=y+height}
+                                 val selected:Boolean=false,val itemPart:OrderItemPart?=null){
+ val bottom get()=y+height
+ // Every field of a virtual item must be taken from the same viewport.
+ val mergeY get()=when(itemPart){
+  OrderItemPart.Title,OrderItemPart.Price -> bottom
+  OrderItemPart.Quantity -> y
+  null -> y+height/2
+ }
+}
 internal fun takeoutText(boxes:List<OrderTextBox>)=boxes.sortedWith(compareBy<OrderTextBox>{it.y}.thenBy{it.x}).joinToString("\n"){it.text}
 internal fun isTakeoutPage(boxes:List<OrderTextBox>,knownTakeoutApp:Boolean=false)=isTakeoutDetailText(takeoutText(boxes),knownTakeoutApp)
+
+private val deliveredEarly=Regex("""(?:尊敬的[^，,\n]{1,12}会员[，,])?已提前\d{1,3}分钟送达""")
+private fun aliDelivered(line:String)=line=="订单已送达" || line=="订单已送到指定位置" ||
+ ("提前" in line && deliveredEarly.matches(line))
+
+// No fee section yet. Require two distinct item rows with explicit positive paid prices.
+// A free utensil, a crossed-out price or the order total must not count as a dish.
+private fun hasTwoPaidRows(boxes:List<OrderTextBox>):Boolean {
+ var firstBottom:Int?=null
+ for(box in boxes){
+  if(box.itemPart!=OrderItemPart.Price || !box.text.startsWith("实付") || !positiveItemPrice.matches(box.text))continue
+  if(firstBottom!=null && box.y>=firstBottom)return true
+  firstBottom=box.bottom
+ }
+ return false
+}
+
 internal fun isNativeOrderPage(pkg:String,boxes:List<OrderTextBox>):Boolean {
  val platform=takeoutPackages[pkg] ?: return false
- val text=takeoutText(boxes)
- if(pkg in takeoutApps && boxes.any { box ->
-     box.text.trim().let { it.startsWith("立即支付") || it.startsWith("去结算") ||
-      it=="提交订单" || it=="确认下单" || it=="去支付" || it=="确认订单" }
-    })return false
- val compact=text.replace(whitespace,"")
- if(platform=="eleme" && "订单已送达" in compact && "价格明细" in compact &&
-    "实付" in compact && "配送费" in compact && ("打包费" in compact || "餐盒费" in compact) &&
-    "快递" !in compact && "确认收货" !in compact)return isTakeoutDetailText(text,true)
- if(pkg in dedicatedTakeoutPackages)return isTakeoutDetailText(text,true)
+ val checkoutGuard=pkg in takeoutApps
+ val ali=platform=="eleme"
+ val content=StringBuilder()
+ var delivered=false
+ var hasItems=false
+ val ordered=boxes.sortedWith(compareBy<OrderTextBox>{it.y}.thenBy{it.x})
+ for(box in ordered){
+  // Dish names and prices cannot supply a delivery heading, brand or checkout total.
+  if(ali && box.itemPart!=null){
+   hasItems=true
+   continue
+  }
+  val part=box.text.filterNot(Char::isWhitespace)
+  if(part in orderListTitles)return false
+  if(checkoutGuard && (part.startsWith("立即支付") || part.startsWith("去结算") ||
+     part=="提交订单" || part=="确认下单" || part=="去支付" || part=="确认订单"))return false
+  if(ali && aliDelivered(part)){
+   if(delivered)return false
+   delivered=true
+  }
+  content.append(part)
+ }
+ val compact=content.toString().replace("支付万式","支付方式")
+ if(ali){
+  if("快递" in compact || "确认收货" in compact)return false
+  if(delivered && "价格明细" in compact && "实付" in compact && "配送费" in compact &&
+     ("打包费" in compact || "餐盒费" in compact))return true
+  if(delivered && hasItems){
+   if("联系商家" in compact && ("打赏骑士" in compact || "打赏骑手" in compact) && hasTwoPaidRows(ordered))return true
+   if("价格明细" !in compact && !orderNumberPattern.containsMatchIn(compact))return false
+  }
+ }
+ if(pkg in dedicatedTakeoutPackages)return matchesTakeoutDetail(compact,true)
  val markers=when(platform){
   "eleme"->listOf("闪购","饿了么","蜂鸟")
   "jd"->listOf("京东外卖","京东秒送","达达配送","骑手正在配送")
-  else->return isTakeoutDetailText(text)
+  else->return matchesTakeoutDetail(compact,false)
  }
  // A full shopping app can show ordinary parcel orders in the same activity.
- if(markers.none(compact::contains))return false
- return isTakeoutDetailText(text,true)
+ return markers.any(compact::contains) && matchesTakeoutDetail(compact,true)
 }
 /** Classify visible native order text without recognizing pixels. */
 internal fun isTakeoutDetailText(raw:String,knownTakeoutApp:Boolean=false):Boolean {
@@ -48,7 +97,9 @@ internal fun isTakeoutDetailText(raw:String,knownTakeoutApp:Boolean=false):Boole
   if(part in orderListTitles)return false
   content.append(part)
  }
- val text=content.toString().replace("支付万式","支付方式")
+ return matchesTakeoutDetail(content.toString().replace("支付万式","支付方式"),knownTakeoutApp)
+}
+private fun matchesTakeoutDetail(text:String,knownTakeoutApp:Boolean):Boolean {
  val platform=knownTakeoutApp||listOf("闪购","饿了么","蜂鸟","美团").any(text::contains)
  if(!platform)return false
  val orderNumber=orderNumberPattern.containsMatchIn(text)
@@ -65,15 +116,28 @@ internal fun isTakeoutDetailText(raw:String,knownTakeoutApp:Boolean=false):Boole
 }
 private val positiveItemPrice=Regex("""(?:实付)?[¥￥](?:[1-9]\d{0,6}(?:\.\d{1,2})?|0\.(?:[1-9]\d?|0[1-9]))""")
 internal fun hasPricedTakeoutItem(boxes:List<OrderTextBox>):Boolean {
- val fees=boxes.filter{it.text.startsWith("配送费")||it.text=="打包费"||it.text.startsWith("价格明细")}.minOfOrNull{it.y}?:return false
- val amounts=boxes.filter{it.y<fees && positiveItemPrice.matches(it.text)}
- return boxes.any{q->q.y<fees && quantityPattern.matches(q.text) && amounts.any{p->
+ val fees=boxes.asSequence().filter{
+  it.itemPart==null && (it.text.startsWith("配送费")||it.text=="打包费"||it.text=="餐盒费"||it.text.startsWith("价格明细"))
+ }.minOfOrNull{it.y}?:return false
+ if(boxes.any{it.y<fees && it.itemPart==OrderItemPart.Price && positiveItemPrice.matches(it.text)})return true
+ val amounts=boxes.filter{it.y<fees && it.itemPart==null && positiveItemPrice.matches(it.text)}
+ return boxes.any{q->q.y<fees && q.itemPart==null && quantityPattern.matches(q.text) && amounts.any{p->
   p.x>q.x && p.y<=q.bottom && p.bottom>=q.y-2*q.height
  }}
 }
 internal fun takeoutEnded(boxes:List<OrderTextBox>,platform:String="meituan"):Boolean {
- val text=takeoutText(boxes).replace(whitespace,"").replace("支付万式","支付方式")
- if(platform=="eleme" && ("价格明细,展开" in text || "价格明细，展开" in text))return false
+ // A paid item is not the order total. Only use non-item fields to detect the footer.
+ val footer=if(platform=="eleme")boxes.filter{it.itemPart==null} else boxes
+ val text=takeoutText(footer).replace(whitespace,"").replace("支付万式","支付方式")
+ if(platform=="eleme"){
+  if("价格明细,展开" in text || "价格明细，展开" in text || "订单信息,展开" in text || "订单信息，展开" in text)return false
+  // Delivery fees also have a paid label. Life reads the total in the summary before the order ID.
+  val summary=text.indexOf("价格明细")
+  if(summary<0)return false
+  val paid=text.indexOf("实付",summary)
+  val order=orderNumberPattern.find(text)?:return false
+  return paid in summary until order.range.first && ("下单时间" in text || "订单时间" in text)
+ }
  if(platform!="meituan")return orderNumberPattern.containsMatchIn(text)&&
   (text.contains("下单时间")||text.contains("订单时间"))&&text.contains("实付")
  if(text.contains("商品费用"))return (text.contains("订单号码")||text.contains("订单号"))&&text.contains("下单时间")&&text.contains("支付方式")&&boxes.any{it.text=="合计"||it.text=="实付"}
@@ -82,6 +146,12 @@ internal fun takeoutEnded(boxes:List<OrderTextBox>,platform:String="meituan"):Bo
 }
 /** Finger moves upward so the next, lower section of the order becomes visible. */
 internal fun takeoutForwardSwipeY(height:Int)=height*.78f to height*.42f
+// Item prices repeat frequently. "实付" should not turn a number into an independent anchor.
+private fun OrderTextBox.isAnchor(text:String,noise:Regex):Boolean=when(itemPart){
+ OrderItemPart.Price,OrderItemPart.Quantity -> false
+ OrderItemPart.Title -> text.length>=2 && !noise.matches(text)
+ null -> text.length>=3 && !noise.matches(text)
+}
 /** Compare stable body anchors; status-bar time and node ordering are not scroll progress. */
 internal fun takeoutViewportUnchanged(previous:List<OrderTextBox>,next:List<OrderTextBox>,screenHeight:Int):Boolean {
  val body=(screenHeight*15/100)..(screenHeight*86/100)
@@ -90,7 +160,7 @@ internal fun takeoutViewportUnchanged(previous:List<OrderTextBox>,next:List<Orde
   for(box in boxes){
    if(box.y !in body)continue
    val text=box.text.replace(whitespace,"")
-   if(text.length>=3&&!viewportNoise.matches(text))groups.getOrPut(text){mutableListOf()}.add(box)
+   if(box.isAnchor(text,viewportNoise))groups.getOrPut(text){mutableListOf()}.add(box)
   }
   return groups
  }
@@ -111,12 +181,12 @@ private class OffsetVotes(val firstText:String) {
 
 /** Align by independent text anchors, not global string deduplication. Fixed toolbars have zero shift. */
 internal fun takeoutScrollOffset(previous:List<OrderTextBox>,next:List<OrderTextBox>,screenHeight:Int):Int? {
- val byText=next.groupBy{it.text}
+ val byText=next.asSequence().filter{it.isAnchor(it.text,scrollNoise)}.groupBy{it.text}
  val allowed=24..(screenHeight*4/5)
  // Keep the first observed shift on ties, even when a product appears many times.
  val votes=linkedMapOf<Int,OffsetVotes>()
  for(a in previous){
-  if(a.text.length<3||scrollNoise.matches(a.text))continue
+  if(!a.isAnchor(a.text,scrollNoise))continue
   for(b in byText[a.text] ?: continue){
    val shift=a.y-b.y
    if(shift !in allowed||abs(a.x-b.x)>=20)continue
@@ -140,8 +210,15 @@ internal fun takeoutScrollOffset(previous:List<OrderTextBox>,next:List<OrderText
  return if(independent)median else null
 }
 internal fun mergeTakeoutBoxes(old:List<OrderTextBox>,next:List<OrderTextBox>,offset:Int,previousOffset:Int,screenHeight:Int):List<OrderTextBox>{
- val cut=(offset+previousOffset+screenHeight)/2
- return old.filter{it.y+it.height/2<cut}+next.map{it.copy(y=it.y+offset)}.filter{it.y+it.height/2>=cut}
+ val middle=(offset+previousOffset+screenHeight)/2
+ // Avoid a cut on a virtual row's midpoint. Minor differences in scroll
+ // alignment could otherwise count the whole row twice or drop it entirely.
+ val cut=old.firstOrNull{it.itemPart==OrderItemPart.Quantity && abs(it.y-middle)<=12}
+  ?.bottom ?: middle
+ return buildList {
+  for(box in old)if(box.mergeY<cut)add(box)
+  for(box in next)if(box.mergeY+offset>=cut)add(box.copy(y=box.y+offset))
+ }
 }
 internal fun takeoutEnvelope(platform:String,width:Int,height:Int,boxes:List<OrderTextBox>,complete:Boolean):String{
  val blocks=JSONArray();boxes.forEach{blocks.put(JSONArray().put(it.x).put(it.y).put(it.width).put(it.height).put(it.text))}
