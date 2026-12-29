@@ -80,30 +80,39 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
  }
  val platform=takeoutPackages.getValue(pkg)
  val orderPlatform=platform.takeIf{pkg in takeoutApps}
- suspend fun nativeFrame(paging:Boolean=false):List<OrderTextBox>?{
+ suspend fun nativeFrame(refreshTree:Boolean=false,keepAccess:Boolean=false):List<OrderTextBox>?{
   checkPage()
   val refresh=takeoutContainer(pkg,orderActivity(pkg,window))
-  if(refresh && !orderAccess.ensure(owner,pkg,window,shake=true)){
-   // Paging has its own single recheck. Do not nest acquisition retries or lose earlier pages.
-   if(paging)return null
-   delay(360);checkPage()
-   check(orderAccess.ensure(owner,pkg,window,shake=true)){"订单文字暂时无法刷新，未截屏，请稍后重试"}
-  }
+  // Opening, paging and gap verification each own their retry budget.
+  if(refresh && !orderAccess.ensure(owner,pkg,window,shake=true))return null
   try{
-   val result=orderReader.read{val root=sourceRoot();readTakeoutNodeBoxes(root,width,screenHeight,orderPlatform)}
+   var restricted=false
+   val result=orderReader.read{
+    if(refreshTree && Build.VERSION.SDK_INT>=33 && isCacheEnabled){
+     // The window can stay focused while its virtual children are replaced. Invalidate
+     // only this order's subtree, never the service-wide cache or another window.
+     val root=sourceRoot()
+     try{if(!clearCachedSubtree(root))return@read null}finally{root.releaseNode()}
+    }
+    readTakeoutNodeBoxes(sourceRoot(),width,screenHeight,orderPlatform){restricted=true}
+   }
    checkPage()
+   check(!restricted){"当前页面含敏感信息或输入框，停止读取"}
    return result.takeIf{!refresh || orderAccess.fresh(pkg,window)}
-  }finally{if(refresh)orderAccess.close()}
+  }finally{if(refresh && !keepAccess)orderAccess.close()}
  }
  val activity=orderActivity(pkg,window)
  val platformName=when(platform){"meituan"->"美团";"jd"->"京东外卖";else->"淘宝闪购／饿了么"}
  check(!isTakeoutPaymentWindow(activity)){"请返回已下单的订单详情"}
  val candidate=attemptsNativeOrderText(pkg,activity)
- val firstNative=if(candidate)nativeFrame().orEmpty() else emptyList()
- if(platform=="eleme" && firstNative.any { it.text.startsWith("价格明细") && "展开" in it.text }){
-  error("请先展开「价格明细」和「订单信息」，再摇一摇。未截屏")
- }
- val native=isNativeOrderPage(pkg,firstNative)
+ val firstNative=if(candidate)readOrderStart(pkg,activity){refresh->
+  if(refresh){
+   check(orderActivity(pkg,window)==activity){"订单页面已切换，采集已停止"}
+   android.util.Log.i("LifeShake","Order opening recheck")
+  }
+  nativeFrame(refreshTree=refresh)
+ } else emptyList()
+ val native=firstNative.isNotEmpty()
  if(pkg in takeoutApps && !native)error("未读到单笔外卖订单，未截屏。请打开已下单的订单详情，显示商品和费用后再摇动")
  android.util.Log.i("LifeShake","Order route=${if(native)"accessibility" else "long_screenshot"}; activity=$activity; native_boxes=${firstNative.size}")
  val gap=if(native && platform=="eleme" && Build.VERSION.SDK_INT>=34 && takeoutContainer(pkg,activity))
@@ -132,19 +141,17 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
   if(aliPages)itemStatus=aliItemStatus(output)
  }
  suspend fun readGap(region:OrderOcrGap):OrderSupplement? {
-  suspend fun unchanged():Boolean {
-   if(control.terminal!=null || orderActivity(pkg,window)!=activity)return false
-   val current=nativeFrame()?:return false
-   return control.terminal==null && isNativeOrderPage(pkg,current) &&
-    orderOcrGap(current,width,screenHeight)==region && sameOrderAnchors(firstNative,current,region)
-  }
-  if(!unchanged())return null
-  val crop=orderScreenshot(window,region)
+  fun active()=control.terminal==null && orderActivity(pkg,window)==activity
+  val crop=try{
+   captureCheckedGap(pkg,firstNative,region,active=::active,
+    read={refresh->nativeFrame(refreshTree=refresh,keepAccess=true)},
+    capture={orderScreenshot(window,region)},release=Bitmap::recycle)
+  }finally{orderAccess.close()} ?: return null
   return try{
-   if(!unchanged())return null
+   if(!active())return null
    val lines=OrderOcrEngine.read(crop){assets.open("order-ocr/$it")}
    checkPage()
-   if(control.terminal==null)readOrderSupplement(region,lines) else null
+   if(active())readOrderSupplement(region,lines) else null
   }finally{crop.recycle()}
  }
  var lastScreenshotAt=0L
@@ -255,7 +262,7 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
    }
    if(control.terminal==OrderCaptureAction.Cancel)throw CancellationException("用户取消采集")
    if(native){
-    val result=readTakeoutPage(previous,screenHeight,allowRecheck=aliPages && !reread,read={nativeFrame(paging=aliPages)}){
+    val result=readTakeoutPage(previous,screenHeight,allowRecheck=aliPages && !reread,read={nativeFrame()}){
      if(control.terminal!=null)return@readTakeoutPage false
      delay(260)
      control.terminal==null

@@ -46,6 +46,28 @@ private fun hasTwoPaidRows(boxes:List<OrderTextBox>):Boolean {
  return false
 }
 
+private fun checkoutLabel(part:String)=part.startsWith("立即支付") || part.startsWith("去结算") ||
+ part=="提交订单" || part=="确认下单" || part=="去支付" || part=="确认订单"
+
+// Called only after an unsuccessful shake in an Ali mini-app. A partially mounted detail
+// may expose only its delivery header or a handful of leaves. Never follow a list into a detail.
+internal fun openingOrderMaySettle(boxes:List<OrderTextBox>):Boolean {
+ if(boxes.isEmpty())return true
+ var headers=0
+ var evidence=false
+ for(box in boxes){
+  if(box.itemPart!=null){evidence=true;continue}
+  val text=box.text.filterNot(Char::isWhitespace)
+  if(text in orderListTitles || checkoutLabel(text) || "快递" in text || "确认收货" in text)return false
+  if(aliDelivered(text)){
+   headers++
+   if(headers>1)return false
+  }
+  if(text.startsWith("价格明细") || text.startsWith("订单信息") || text=="打赏骑士" || text=="打赏骑手")evidence=true
+ }
+ return headers==1 || evidence || boxes.size<=2
+}
+
 internal fun isNativeOrderPage(pkg:String,boxes:List<OrderTextBox>):Boolean {
  val platform=takeoutPackages[pkg] ?: return false
  val checkoutGuard=pkg in takeoutApps
@@ -62,8 +84,7 @@ internal fun isNativeOrderPage(pkg:String,boxes:List<OrderTextBox>):Boolean {
   }
   val part=box.text.filterNot(Char::isWhitespace)
   if(part in orderListTitles)return false
-  if(checkoutGuard && (part.startsWith("立即支付") || part.startsWith("去结算") ||
-     part=="提交订单" || part=="确认下单" || part=="去支付" || part=="确认订单"))return false
+  if(checkoutGuard && checkoutLabel(part))return false
   if(ali && aliDelivered(part)){
    if(delivered)return false
    delivered=true

@@ -61,12 +61,16 @@ internal fun itemBoxes(box:OrderTextBox,name:String,count:String,price:String,al
 }
 
 /** Keep leaf text and coordinates, including repeated quantities and prices. */
-internal fun readTakeoutNodeBoxes(root:TakeoutTextNode,width:Int,height:Int,orderPlatform:String?=null):List<OrderTextBox>? {
+internal fun readTakeoutNodeBoxes(root:TakeoutTextNode,width:Int,height:Int,orderPlatform:String?=null,
+                                 onRestricted:()->Unit={}):List<OrderTextBox>? {
  val result=mutableListOf<OrderTextBox>();var visited=0;var length=0
  fun visit(node:TakeoutTextNode,depth:Int):Boolean {
   try{
    check(++visited<=(if(orderPlatform!=null) TAKEOUT_NODE_LIMIT else 600)&&depth<=64&&node.childCount<=100)
-   check(!node.secret&&!(node.visible&&node.editable))
+   if(node.secret || (node.visible && node.editable)){
+    onRestricted()
+    error("Restricted order node")
+   }
    var descendants=false
    for(i in 0 until node.childCount){val child=node.child(i)?:error("Incomplete accessibility tree");if(visit(child,depth+1))descendants=true}
    if(!node.visible)return descendants
@@ -89,7 +93,8 @@ internal fun readTakeoutNodeBoxes(root:TakeoutTextNode,width:Int,height:Int,orde
  return try{visit(root,0);joinTakeoutNumericRuns(result)}catch(_:Exception){null}
 }
 
-internal fun readTakeoutNodeBoxes(root:AccessibilityNodeInfo,width:Int,height:Int,orderPlatform:String?=null)=readTakeoutNodeBoxes(AndroidTakeoutNode(root),width,height,orderPlatform)
+internal fun readTakeoutNodeBoxes(root:AccessibilityNodeInfo,width:Int,height:Int,orderPlatform:String?=null,
+                                 onRestricted:()->Unit={})=readTakeoutNodeBoxes(AndroidTakeoutNode(root),width,height,orderPlatform,onRestricted)
 private class AndroidTakeoutNode(private val node:AccessibilityNodeInfo):TakeoutTextNode {
  override val visible get()=node.isVisibleToUser
  override val editable get()=node.isEditable

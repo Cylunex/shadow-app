@@ -18,8 +18,10 @@ class TakeoutNativeTextTest {
  }
  @Test fun rejectsAuthenticationAndIncompleteTreesAndSkipsBroadDescriptions(){
   val secret=Node("hidden",secret=true);val root=Node(children=listOf(secret))
-  assertNull(readTakeoutNodeBoxes(root,1080,2400));assertTrue(root.released&&secret.released)
-  assertNull(readTakeoutNodeBoxes(Node("input",editable=true),1080,2400))
+  var restricted=0
+  assertNull(readTakeoutNodeBoxes(root,1080,2400){restricted++});assertTrue(root.released&&secret.released)
+  assertNull(readTakeoutNodeBoxes(Node("input",editable=true),1080,2400){restricted++})
+  assertEquals(2,restricted)
   assertNull(readTakeoutNodeBoxes(Node(children=List(101){Node("too many")}),1080,2400))
   assertTrue(readTakeoutNodeBoxes(Node("商品\n实付¥10",bounds=box("",200,w=900,h=600)),1080,2400)!!.isEmpty())
  }
