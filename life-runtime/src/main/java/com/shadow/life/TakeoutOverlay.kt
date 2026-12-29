@@ -31,7 +31,7 @@ internal fun takeoutAdvice(stage: TakeoutStage, recorded: Boolean, start: Long):
 }
 
 /** No input focus, touch interception outside the card, or automated actions in the merchant app. */
-internal class TakeoutOverlay(private val service: AccessibilityService, private val decide: (TakeoutChoice) -> Unit) {
+internal class TakeoutOverlay(private val service: AccessibilityService, private val preview: Boolean = false, private val decide: (TakeoutChoice) -> Unit) {
     private val wm = service.getSystemService(WindowManager::class.java)
     private fun dp(n: Int) = (n * service.resources.displayMetrics.density).toInt()
     private fun shape(color: Int, radius: Int) = GradientDrawable().apply {
@@ -67,11 +67,20 @@ internal class TakeoutOverlay(private val service: AccessibilityService, private
         row.addView(button, LinearLayout.LayoutParams(0, dp(46), 1f))
     }
     init {
+        if (preview) button(main, "收起这条提醒", true) { decide(TakeoutChoice.Dismiss) }
+        else setupButtons()
+        setupSwipe()
+    }
+
+    private fun setupButtons() {
         button(main, "回桌面", true) { decide(TakeoutChoice.Home) }
         button(main, "这次继续") { decide(TakeoutChoice.Continue) }
         button(main, "更多") { main.visibility = View.GONE; more.visibility = View.VISIBLE }
         for (choice in listOf(TakeoutChoice.Dinner, TakeoutChoice.Other, TakeoutChoice.Wrong, TakeoutChoice.Pause))
             button(more, choice.label) { decide(choice) }
+    }
+
+    private fun setupSwipe() {
         var x = 0f
         var y = 0f
         view.setOnClickListener { decide(TakeoutChoice.Dismiss) }
@@ -85,7 +94,14 @@ internal class TakeoutOverlay(private val service: AccessibilityService, private
     }
 
     fun update(stage: TakeoutStage, recorded: Boolean, start: Long) {
-        val (heading, caption) = takeoutAdvice(stage, recorded, start)
+        val (heading, caption) = if (preview) {
+            val phase = when (stage) {
+                TakeoutStage.Checkout -> "确认订单"
+                TakeoutStage.Cart -> "购物车已有餐品"
+                else -> "选择餐品"
+            }
+            "试提醒 · $phase" to "已识别点餐动作，不影响今晚的提醒。"
+        } else takeoutAdvice(stage, recorded, start)
         if (title.text != heading) title.text = heading
         if (detail.text != caption) detail.text = caption
     }

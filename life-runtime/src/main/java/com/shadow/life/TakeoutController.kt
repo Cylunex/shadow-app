@@ -32,6 +32,24 @@ fun TakeoutReminders.diagnostics(owner: ProductSession, platform: TakeoutPlatfor
         " · 反馈误判 " + count("wrong") + (choice?.let { "\n最近选择 · $it" } ?: "")
 }
 
+/** Animated offers can emit subtree changes forever. Only slow down a settled page *after*
+ * an alert or on a confirmed history screen. Window transitions always get a fresh read. */
+internal class TakeoutReadPace {
+    private var notified = false
+    private var until = 0L
+    fun clear() { notified = false; until = 0L }
+    fun observed(scene: TakeoutScene, now: Long, handled: Boolean = false) {
+        if (handled) notified = true
+        until = when {
+            scene.stage == TakeoutStage.Ignore && scene.reason == "历史订单或配送" -> now + 25_000
+            notified && (scene.stage == TakeoutStage.Cart || scene.stage == TakeoutStage.Checkout) -> now + 25_000
+            else -> 0L
+        }
+    }
+    fun skip(now: Long, cardVisible: Boolean, entering: Boolean): Boolean =
+        !cardVisible && !entering && now < until
+}
+
 /** Main-thread state for one foreground window. No raw page text is stored in history or diagnostics. */
 internal class TakeoutController(
     private val service: LifeScreenCaptureService,
@@ -50,6 +68,15 @@ internal class TakeoutController(
     private var lastScene: TakeoutScene? = null
     private var shownStage = TakeoutStage.Ignore
     private var lastStatus = ""
+    private val pace = TakeoutReadPace()
+
+    fun skipUpdate(owner: ProductSession, pkg: String, id: Int, entering: Boolean): Boolean =
+        target?.same(owner, pkg, id) == true && pace.skip(android.os.SystemClock.elapsedRealtime(), card != null, entering)
+
+    private fun settle() {
+        hide()
+        if (target != null) service.orderAccess.close()
+    }
 
     private fun hide() {
         dwell?.cancel()
@@ -65,6 +92,7 @@ internal class TakeoutController(
         reading?.cancel()
         target = null
         lastScene = null
+        pace.clear()
         lastStatus = ""
         hide()
     }
@@ -73,15 +101,17 @@ internal class TakeoutController(
         if (target != null && !owner.sameCaptureOwner(target?.owner)) leave()
     }
 
+    fun otherWindow(owner: ProductSession, pkg: String, id: Int) = target?.same(owner, pkg, id) == false
+
     fun window(owner: ProductSession, pkg: String, id: Int) {
-        if (target?.same(owner, pkg, id) == false) leave()
+        if (otherWindow(owner, pkg, id)) leave()
     }
 
     // Called only after the existing per-app screen permission check, never on shake alone.
     fun prepare(owner: ProductSession, pkg: String, id: Int) {
         if (pkg !in takeoutApps) return
         val now = clock()
-        if (now.hour in 6..16) { leave(); return }
+        if (now.hour in 6..16 && !rules.testing(owner, pkg)) { if (target != null) leave(); return }
         val t = target ?: Target(owner.copy(authStateJson = ""), pkg, id, owner.takeoutKey()).also { target = it }
         if (refresh?.isActive != true && rules.due(owner, now)) {
             refresh = scope.launch(Dispatchers.Main) {
@@ -94,7 +124,10 @@ internal class TakeoutController(
         }
     }
 
-    private fun enabled(t: Target) = rules.local(t.owner).rule.applies(t.pkg, clock())
+    private fun enabled(t: Target) = rules.testing(t.owner, t.pkg) || rules.local(t.owner).rule.applies(t.pkg, clock())
+
+    fun wants(owner: ProductSession, pkg: String, window: Int) =
+        target?.let { it.same(owner, pkg, window) && enabled(it) } == true
 
     fun controls(owner: ProductSession, pkg: String, window: Int): TakeoutControls? {
         val t = target ?: return null
@@ -123,6 +156,13 @@ internal class TakeoutController(
     }
 
     private fun mark(t: Target, kind: String, reason: String) {
+        if (rules.testing(t.owner, t.pkg)) {
+            if (lastStatus != "$kind.$reason") {
+                lastStatus = "$kind.$reason"
+                android.util.Log.i("LifeOrders", "Preview ${t.platform}: $kind / $reason")
+            }
+            return
+        }
         if (lastStatus == "$kind.$reason") return
         lastStatus = "$kind.$reason"
         val key = t.stats
@@ -152,9 +192,13 @@ internal class TakeoutController(
                     return@launch
                 }
                 val controls = TakeoutControls()
-                val text = readCapturePage(root, controls = controls)
-                val scene = text?.let { takeoutScene(t.pkg, service.orderActivity(t.pkg, t.window), it, controls) }
-                    ?: TakeoutScene(TakeoutStage.Ignore, "内容不可读")
+                val activity = service.orderActivity(t.pkg, t.window)
+                val scene = withContext(Dispatchers.Default) {
+                    readCapturePage(root, controls = controls)?.let { takeoutScene(t.pkg, activity, it, controls) }
+                        ?: TakeoutScene(TakeoutStage.Ignore, "内容不可读")
+                }
+                if (target !== t || (takeoutContainer(t.pkg, activity) &&
+                    !service.orderAccess.fresh(t.pkg, t.window))) return@launch
                 dwell = null
                 reading?.cancel()
                 accept(t, scene, true)
@@ -166,6 +210,7 @@ internal class TakeoutController(
     private fun accept(t: Target, scene: TakeoutScene, stable: Boolean) {
         val changed = scene != lastScene
         lastScene = scene
+        pace.observed(scene, android.os.SystemClock.elapsedRealtime())
         if (!scene.actionable) {
             hide()
             mark(t, if (scene.reason == "内容不可读") "unreadable" else "ignore", scene.reason)
@@ -173,6 +218,27 @@ internal class TakeoutController(
         }
         if (!changed && !stable) return
         if (!valid(t)) { leave(); return }
+        if (rules.testing(t.owner, t.pkg)) {
+            if (scene.stage == TakeoutStage.Menu && !stable) { waitForSelection(t); return }
+            val key = t.platform to scene.stage
+            if (key in rules.trialShown) {
+                pace.observed(scene, android.os.SystemClock.elapsedRealtime(), handled = true)
+                return
+            }
+            hide()
+            val preview = TakeoutOverlay(service, preview = true) { settle() }
+            preview.update(scene.stage, false, rules.local(t.owner).rule.startMinute)
+            if (!preview.show()) { mark(t, "quiet", "当前窗口无法显示提醒"); return }
+            pace.observed(scene, android.os.SystemClock.elapsedRealtime(), handled = true)
+            rules.trialShown.add(key)
+            card = preview
+            mark(t, "shown", scene.reason)
+            timeout = scope.launch(Dispatchers.Main) {
+                delay(minOf(8000L, rules.previewRemaining(t.owner)))
+                settle()
+            }
+            return
+        }
         val night = takeoutNight(clock()).toString()
         val now = System.currentTimeMillis()
         val rounds = rules.prefs.rounds(t.key, night)
@@ -182,6 +248,7 @@ internal class TakeoutController(
             dwell = null
         }
         if (rounds.suppressed(now)) {
+            pace.observed(scene, android.os.SystemClock.elapsedRealtime(), handled = true)
             if (changed && !rounds.paused) {
                 val updated = rounds.continued(now)
                 if (updated != rounds) rules.prefs.storeRounds(t.key, updated)
@@ -201,17 +268,18 @@ internal class TakeoutController(
         val overlay = TakeoutOverlay(service) { choice -> decide(t, night, choice) }
         overlay.update(scene.stage, rules.recorded(t.owner, night), rules.local(t.owner).rule.startMinute)
         if (!overlay.show()) { mark(t, "quiet", "当前窗口无法显示提醒"); return }
+        pace.observed(scene, android.os.SystemClock.elapsedRealtime(), handled = true)
         card = overlay
         shownStage = scene.stage
         rules.prefs.storeRounds(t.key, rounds.shown(now))
         mark(t, "shown", "已提醒 · " + scene.reason)
-        timeout = scope.launch(Dispatchers.Main) { delay(10_000); hide() }
+        timeout = scope.launch(Dispatchers.Main) { delay(10_000); settle() }
     }
 
     private fun decide(t: Target, night: String, choice: TakeoutChoice) {
         if (target !== t || card == null) return
         val ok = runCatching { valid(t) && takeoutNight(clock()).toString() == night }.getOrDefault(false)
-        hide()
+        settle()
         if (!ok) return
         rules.prefs.edit().putString(t.stats + ".choice", choice.label).apply()
         when (choice) {

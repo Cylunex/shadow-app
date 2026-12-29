@@ -1,5 +1,7 @@
 package com.shadow.life
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.content.Context
 import android.net.ConnectivityManager
 import android.os.SystemClock
@@ -31,6 +33,25 @@ internal fun ProductSession.takeoutKey() = sha256Hex(listOf(apiBase, accountId, 
 /** Only settings are cached on disk. Dinner evidence never survives a session, timeout or failed read. */
 class TakeoutReminders internal constructor(private val app: ShadowApp) {
     internal val prefs by lazy { app.getSharedPreferences("takeout_reminders", Context.MODE_PRIVATE) }
+    // A local, short-lived field test. Does not consume real rounds or change the synced schedule.
+    private var trialOwner: ProductSession? = null
+    private var trialUntil by androidx.compose.runtime.mutableLongStateOf(0L)
+    internal val trialShown = mutableSetOf<Pair<TakeoutPlatform, TakeoutStage>>()
+
+    fun previewRemaining(owner: ProductSession): Long =
+        if (trialOwner.sameCaptureOwner(owner)) (trialUntil - SystemClock.elapsedRealtime()).coerceAtLeast(0) else 0L
+
+    fun preview(owner: ProductSession, start: Boolean) {
+        if (!app.activeCaptureSession().sameCaptureOwner(owner)) return
+        trialShown.clear()
+        trialOwner = if (start) owner.copy(authStateJson = "") else null
+        trialUntil = if (start) SystemClock.elapsedRealtime() + 300_000 else 0L
+    }
+
+    internal fun testing(owner: ProductSession, pkg: String): Boolean =
+        trialUntil > SystemClock.elapsedRealtime() && trialOwner.sameCaptureOwner(owner) &&
+            local(owner).rule.let { it.enabled && takeoutApps[pkg] in it.platforms }
+
     private val writes = Mutex()
     private val epoch = AtomicLong()
     private data class Cache(val owner: ProductSession, val value: TakeoutSettings)

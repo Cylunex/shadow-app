@@ -140,6 +140,21 @@ private fun <T> List<T>.toggle(value: T) = if (value !in this) this + value else
             Button(onClick = { next?.let(save) }, enabled = editable && next != null && next != rule) { Text("保存提醒") }
             TextButton(onClick = refresh) { Text("重新读取") }
         }
+        DataCaption("在饿了么和淘宝的部分页面会短暂开启触摸探索，保持单击和滑动。已有读屏服务时保留原设置。")
+        if (rule.enabled) {
+            var remaining by remember { mutableLongStateOf(app.takeoutReminders.previewRemaining(owner)) }
+            LaunchedEffect(remaining) {
+                if (remaining > 0) {
+                    kotlinx.coroutines.delay(remaining)
+                    remaining = app.takeoutReminders.previewRemaining(owner)
+                }
+            }
+            TextButton(onClick = {
+                app.takeoutReminders.preview(owner, remaining <= 0)
+                remaining = app.takeoutReminders.previewRemaining(owner)
+            }) { Text(if (remaining > 0) "结束试提醒" else "试提醒 5 分钟") }
+            DataCaption("试用期间打开已授权的平台，每个平台各阶段只提示一次，不改提醒时间、不占用正式次数。")
+        }
         HorizontalDivider()
         Text("本机识别情况", style = MaterialTheme.typography.titleSmall)
         if (LifeScreenCaptureService.active == null) Text("屏幕采集服务未连接，请检查系统无障碍设置。")

@@ -36,12 +36,13 @@ private suspend fun AccessibilityService.orderSwipeForward(width:Int,height:Int)
  if(!submitted&&c.isActive)c.resume(false)
 }
 /** An intentional shake starts a bounded session. Only explicit finish enqueues the captured material. */
-internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductSession,pkg:String)=withContext(Dispatchers.Main){
+internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductSession,pkg:String,originalWindow:Int)=withContext(Dispatchers.Main){
  val account=owner.accountId
  val app=application as ShadowApp
  val initial = rootInActiveWindow ?: error("当前页面不可读取")
  val window = initial.windowId
  initial.releaseNode()
+ check(originalWindow==window){"订单窗口已切换，请重新摇动"}
  val bounds=if(Build.VERSION.SDK_INT>=30)getSystemService(android.view.WindowManager::class.java).currentWindowMetrics.bounds else Rect(0,0,resources.displayMetrics.widthPixels,resources.displayMetrics.heightPixels)
  val width=bounds.width();val screenHeight=bounds.height()
  fun sourceRoot():AccessibilityNodeInfo {
@@ -69,15 +70,28 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
  }
  suspend fun nativeFrame():List<OrderTextBox>?{
   checkPage()
-  val result=orderReader.read{val root=sourceRoot();readTakeoutNodeBoxes(root,width,screenHeight)}
-  checkPage();return result
+  val refresh=takeoutContainer(pkg,orderActivity(pkg,window))
+  if(refresh && !orderAccess.ensure(owner,pkg,window,shake=true)){
+   delay(360);checkPage()
+   check(orderAccess.ensure(owner,pkg,window,shake=true)){"订单文字暂时无法刷新，未截屏，请稍后重试"}
+  }
+  try{
+   val result=orderReader.read{val root=sourceRoot();readTakeoutNodeBoxes(root,width,screenHeight,order=pkg in takeoutApps)}
+   checkPage()
+   return result.takeIf{!refresh || orderAccess.fresh(pkg,window)}
+  }finally{if(refresh)orderAccess.close()}
  }
  val activity=orderActivity(pkg,window)
  val platform=takeoutPackages.getValue(pkg)
  val platformName=when(platform){"meituan"->"美团";"jd"->"京东外卖";else->"淘宝闪购／饿了么"}
+ check(!isTakeoutPaymentWindow(activity)){"请返回已下单的订单详情"}
  val candidate=attemptsNativeOrderText(pkg,activity)
  val firstNative=if(candidate)nativeFrame().orEmpty() else emptyList()
+ if(platform=="eleme" && firstNative.any { it.text.startsWith("价格明细") && "展开" in it.text }){
+  error("请先展开「价格明细」和「订单信息」，再摇一摇。未截屏")
+ }
  val native=isNativeOrderPage(pkg,firstNative)
+ if(pkg in takeoutApps && !native)error("未读到单笔外卖订单，未截屏。请打开已下单的订单详情，显示商品和费用后再摇动")
  android.util.Log.i("LifeShake","Order route=${if(native)"accessibility" else "long_screenshot"}; activity=$activity; native_boxes=${firstNative.size}")
  val control=OrderCaptureControl();val overlay=OrderCaptureOverlay(this@collectTakeoutOrder,control,!native)
  val frames=mutableListOf<ByteArray>()
@@ -95,6 +109,7 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
   try{if(Build.VERSION.SDK_INT<34)delay(180);checkPage();lastScreenshotAt=android.os.SystemClock.elapsedRealtime();val bitmap=orderScreenshot(window);try{checkPage();check(frames.isEmpty() || bitmap.width==imageWidth&&bitmap.height==imageHeight){"屏幕尺寸已变化，请重新开始采集"};return bitmap}catch(e:Throwable){bitmap.recycle();throw e}}finally{overlay.visible(true)}
  }
  suspend fun captureViewport(waitForStill:Boolean=false):Boolean {
+  check(pkg !in takeoutApps)
   val bitmap=imageFrame()
   try {
    return withContext(Dispatchers.Default) {
@@ -130,12 +145,13 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
    val ended=native&&takeoutEnded(combined,platform)
    nextAllowed=nextAllowed && (if(native) pages<12 else imageProgress.canReadNext && frames.sumOf{it.size.toLong()}<32_000_000)
    val note=if(!nextAllowed && (!native || pages>=12))"已到采集上限，请完成保存或取消" else stopNote
+   val missingItems=native && platform=="eleme" && !hasPricedTakeoutItem(combined)
    val mode=if(native)"${platformName}无障碍文字" else when(imageMode){
     OrderImageCaptureMode.SingleScreen->"已截当前一屏"
     OrderImageCaptureMode.Automatic->"自动滚动"
     OrderImageCaptureMode.Manual->"手动慢滑，停稳收录"
    }
-   overlay.status("$mode · $pages 屏"+(note?.let{"\n$it"}?:if(ended)" · 已读到合计，可完成" else ""),nextAllowed=nextAllowed,mode=imageMode)
+   overlay.status("$mode · $pages 屏"+(note?.let{"\n$it"}?:if(missingItems)"\n餐品明细可能不全，完成只保存可读文字" else if(ended)" · 已读到合计，可完成" else ""),nextAllowed=nextAllowed,mode=imageMode)
    check(android.os.SystemClock.elapsedRealtime()<deadline){"采集等待超时，未保存"}
    val action=withTimeoutOrNull(800){control.awaitAction()}
    if(control.terminal==OrderCaptureAction.Cancel)throw CancellationException("用户取消采集")
@@ -185,7 +201,7 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
   android.util.Log.i("LifeShake","Order finish selected; pages=$pages; route=${if(native)"accessibility" else "long_screenshot"}")
   val now=Instant.now();val id="order_${UUID.randomUUID().toString().replace("-","")}"
   if(native){
-   val complete=takeoutEnded(combined,platform)
+   val complete=takeoutEnded(combined,platform) && (platform!="eleme" || hasPricedTakeoutItem(combined))
    val text=takeoutEnvelope(platform,width,offset+screenHeight,combined,complete)
    val item=JSONObject().put("source_id",id).put("kind","screen_text").put("title",if(complete)"${platformName}订单 · 无障碍" else "${platformName}订单 · 部分无障碍文字").put("text",text).put("app_package",pkg).put("started_at",now.toString()).put("ended_at",now.toString()).put("time_zone",ZoneId.systemDefault().id)
    app.enqueueActivities(this@collectTakeoutOrder,org.json.JSONArray().put(item),account,expectedOwner=owner)
