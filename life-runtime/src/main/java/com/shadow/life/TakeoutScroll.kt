@@ -38,8 +38,8 @@ private suspend fun AccessibilityService.orderScreenshot(window:Int,gap:OrderOcr
  if(Build.VERSION.SDK_INT>=34) takeScreenshotOfWindow(window,mainExecutor,callback)
  else { check(gap==null);takeScreenshot(Display.DEFAULT_DISPLAY,mainExecutor,callback) }
 }
-private suspend fun AccessibilityService.orderSwipeForward(width:Int,height:Int):Boolean=suspendCancellableCoroutine{c->
- val (startY,endY)=takeoutForwardSwipeY(height)
+private suspend fun AccessibilityService.orderSwipeForward(width:Int,height:Int,shortFirstPage:Boolean):Boolean=suspendCancellableCoroutine{c->
+ val (startY,endY)=takeoutForwardSwipeY(height,shortFirstPage)
  val path=Path().apply{moveTo(width*.5f,startY);lineTo(width*.5f,endY)}
  val gesture=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,650)).build()
  val submitted=dispatchGesture(gesture,object:AccessibilityService.GestureResultCallback(){override fun onCompleted(g:GestureDescription){if(c.isActive)c.resume(true)};override fun onCancelled(g:GestureDescription){if(c.isActive)c.resume(false)}},null)
@@ -80,10 +80,12 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
  }
  val platform=takeoutPackages.getValue(pkg)
  val orderPlatform=platform.takeIf{pkg in takeoutApps}
- suspend fun nativeFrame():List<OrderTextBox>?{
+ suspend fun nativeFrame(paging:Boolean=false):List<OrderTextBox>?{
   checkPage()
   val refresh=takeoutContainer(pkg,orderActivity(pkg,window))
   if(refresh && !orderAccess.ensure(owner,pkg,window,shake=true)){
+   // Paging has its own single recheck. Do not nest acquisition retries or lose earlier pages.
+   if(paging)return null
    delay(360);checkPage()
    check(orderAccess.ensure(owner,pkg,window,shake=true)){"订单文字暂时无法刷新，未截屏，请稍后重试"}
   }
@@ -117,15 +119,17 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
  var pendingSample:OrderImageSample?=null
  var stalled=0
  var combined=firstNative;var previous=firstNative;var offset=0;var pages=1;var stopNote:String?=null;var nextAllowed=true
+ val aliPages=native && platform=="eleme"
+ var reread=false
  // The overlay wakes every 800 ms. Re-evaluate the order only when its text changes.
  var ended=false
- var missingItems=false
+ var itemStatus=AliItemStatus.Present
  var output=combined
  fun updateOrderStatus(){
   output=supplement?.merge(combined)?:combined
   if(output===combined)supplement=null
   ended=takeoutEnded(combined,platform)
-  missingItems=platform=="eleme" && !hasPricedTakeoutItem(output)
+  if(aliPages)itemStatus=aliItemStatus(output)
  }
  suspend fun readGap(region:OrderOcrGap):OrderSupplement? {
   suspend fun unchanged():Boolean {
@@ -190,16 +194,17 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
     OrderImageCaptureMode.Automatic->"自动滚动"
     OrderImageCaptureMode.Manual->"手动慢滑，停稳收录"
    }
-   val canRead=gap!=null && pages==1 && missingItems
+   val canRead=gap!=null && pages==1 && !reread && itemStatus==AliItemStatus.Missing
    val tip=note?:when{
     canRead->"疑似漏菜。点本机识别截取订单窗口，只读缺行，图片不上传"
-    missingItems->"餐品明细可能不全，完成只保存可读文字"
+    itemStatus==AliItemStatus.AwaitingFees->"请继续翻页，读到费用后核对餐品"
+    itemStatus==AliItemStatus.Missing->"餐品明细可能不全，完成只保存可读文字"
     ended->"已读到合计，可完成"
     else->null
    }
    val preview=supplement?.let{"\n补读 ${it.name} ×${it.units} ${it.price}"+if(it.omittedOptions)"（规格未完整读取）" else ""}.orEmpty()
    overlay.status("$mode · $pages 屏"+preview+tip?.let{"\n$it"}.orEmpty(),nextAllowed=nextAllowed,mode=imageMode,
-    canRead=canRead,supplemented=supplement!=null)
+    canRead=canRead,supplemented=supplement!=null,reread=reread)
    check(android.os.SystemClock.elapsedRealtime()<deadline){"采集等待超时，未保存"}
    val action=withTimeoutOrNull(800){control.awaitAction()}
    if(control.terminal==OrderCaptureAction.Cancel)throw CancellationException("用户取消采集")
@@ -234,21 +239,42 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
     continue
    }
    stopNote=null
-   overlay.status("正在读取下一屏…",true)
+   overlay.status(if(reread)"正在重读本屏…" else "正在读取下一屏…",busy=true,reread=reread)
    checkPage()
-   if(!orderSwipeForward(width,screenHeight)){
-    if(native){stopNote="滚动被中断，可重试";continue}
-    imageMode=OrderImageCaptureMode.Manual;stopNote="滑动被中断，可手动慢滑或完成";continue
+   if(!reread){
+    // Leave more shared product rows on the first swipe, where a late banner can move the list.
+    if(!orderSwipeForward(width,screenHeight,shortFirstPage=aliPages && pages==1)){
+     if(native){
+      reread=aliPages
+      stopNote=if(reread)"滚动被中断，请重读本屏" else "滚动被中断，可重试"
+      continue
+     }
+     imageMode=OrderImageCaptureMode.Manual;stopNote="滑动被中断，可手动慢滑或完成";continue
+    }
+    delay(700)
    }
-   delay(700)
    if(control.terminal==OrderCaptureAction.Cancel)throw CancellationException("用户取消采集")
    if(native){
-    val next=nativeFrame()
-    if(next==null){stopNote="后续文字暂不可读，可重试下一屏或完成已有范围";continue}
-    if(takeoutViewportUnchanged(previous,next,screenHeight)){stopNote="画面未移动，可重试下一屏或完成保存";continue}
-    val delta=takeoutScrollOffset(previous,next,screenHeight)
-    if(delta==null){stopNote="文字未可靠对齐，请完成已有范围后补充采集";nextAllowed=false;continue}
-    val newOffset=offset+delta
+    val result=readTakeoutPage(previous,screenHeight,allowRecheck=aliPages && !reread,read={nativeFrame(paging=aliPages)}){
+     if(control.terminal!=null)return@readTakeoutPage false
+     delay(260)
+     control.terminal==null
+    }
+    if(control.terminal==OrderCaptureAction.Cancel)throw CancellationException("用户取消采集")
+    if(result !is TakeoutPageRead.Aligned){
+     reread=aliPages && result!=TakeoutPageRead.Stationary
+     stopNote=when{
+      result==TakeoutPageRead.Stationary->"画面未移动，可重试下一屏或完成保存"
+      reread && result==TakeoutPageRead.Unreadable->"文字暂不可读，请停稳后重读本屏"
+      reread->"未对齐，请往回滑一点，再点重读本屏"
+      result==TakeoutPageRead.Unreadable->"后续文字暂不可读，可重试下一屏或完成已有范围"
+      else->{nextAllowed=false;"文字未可靠对齐，请完成已有范围后补充采集"}
+     }
+     continue
+    }
+    reread=false
+    val next=result.boxes
+    val newOffset=offset+result.delta
     if(newOffset+screenHeight>18000){stopNote="已到文字高度上限，请完成保存或取消";nextAllowed=false;continue}
     combined=mergeTakeoutBoxes(combined,next,newOffset,offset,screenHeight);offset=newOffset;previous=next
     updateOrderStatus()
@@ -265,7 +291,7 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
   android.util.Log.i("LifeShake","Order finish selected; pages=$pages; route=${if(native)"accessibility" else "long_screenshot"}")
   val now=Instant.now();val id="order_${UUID.randomUUID().toString().replace("-","")}"
   if(native){
-   val complete=ended && !missingItems
+   val complete=ended && itemStatus==AliItemStatus.Present
    val text=takeoutEnvelope(platform,width,offset+screenHeight,output,complete)
    val source=if(supplement!=null)"无障碍＋本机 OCR" else "无障碍"
    val title="${platformName}订单 · "+if(complete)source else "部分${source}文字"

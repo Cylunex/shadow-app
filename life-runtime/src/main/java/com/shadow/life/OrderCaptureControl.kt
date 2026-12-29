@@ -35,6 +35,7 @@ internal class OrderCaptureOverlay(private val service:AccessibilityService,val 
   setOnClickListener{control.request(action);if(action==OrderCaptureAction.Cancel)close()}
  }
  private val next=button(if(images)"自动滚动" else "下一屏",if(images)OrderCaptureAction.Automatic else OrderCaptureAction.Next)
+ private val imageCapture=images
  private val manual=if(images)button("手动滑",OrderCaptureAction.Manual) else null
  private val read=if(offerOcr && !images)button("本机识别",OrderCaptureAction.ReadGap) else null
  private val undo=read?.let{button("撤销补读",OrderCaptureAction.UndoGap).apply{visibility=View.GONE}}
@@ -58,8 +59,12 @@ internal class OrderCaptureOverlay(private val service:AccessibilityService,val 
   manager.addView(view,WindowManager.LayoutParams(width,WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT).apply{gravity=Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL;y=dp(36)})
  }
  fun status(text:String,busy:Boolean=false,nextAllowed:Boolean=true,mode:OrderImageCaptureMode=OrderImageCaptureMode.SingleScreen,
-            canRead:Boolean=false,supplemented:Boolean=false,recognizing:Boolean=false){
-  label.text=text
+            canRead:Boolean=false,supplemented:Boolean=false,recognizing:Boolean=false,reread:Boolean=false){
+  if(label.text.toString()!=text)label.text=text
+  if(!imageCapture){
+   val action=if(reread)"重读本屏" else "下一屏"
+   if(next.text.toString()!=action)next.text=action
+  }
   next.isEnabled=!busy&&!recognizing&&nextAllowed&&mode!=OrderImageCaptureMode.Automatic
   manual?.isEnabled=nextAllowed&&mode!=OrderImageCaptureMode.Manual
   read?.visibility=if(canRead&&!supplemented&&!busy)View.VISIBLE else View.GONE

@@ -59,6 +59,24 @@ class OrderCaptureOverlayTest {
    assertEquals(listOf("下一屏","完成保存","取消"),buttons(service).map{button->button.text.toString()})
   }
  }
+ @Test fun unresolvedPageCanBeRereadWithoutOfferingOcrOrFinishing()=runBlocking{
+  val service=Robolectric.buildService(CaptureService::class.java).create().get()
+  val control=OrderCaptureControl()
+  OrderCaptureOverlay(service,control,offerOcr=true).use{overlay->
+   overlay.status("未对齐",reread=true)
+   val reread=buttons(service).single{it.text=="重读本屏"}
+   assertTrue(reread.isEnabled)
+   assertEquals(android.view.View.GONE,buttons(service).single{it.text=="本机识别"}.visibility)
+   reread.performClick()
+   assertEquals(OrderCaptureAction.Next,control.awaitAction())
+   assertNull(control.terminal)
+   overlay.status("重读中",busy=true,reread=true)
+   assertFalse(reread.isEnabled)
+   overlay.status("已恢复")
+   assertEquals("下一屏",reread.text.toString())
+   assertTrue(reread.isEnabled)
+  }
+ }
  @Test fun localOcrIsExplicitAndCanBeUndoneBeforeFinish()=runBlocking{
   val service=Robolectric.buildService(CaptureService::class.java).create().get()
   val control=OrderCaptureControl()

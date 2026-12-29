@@ -115,16 +115,22 @@ private fun matchesTakeoutDetail(text:String,knownTakeoutApp:Boolean):Boolean {
  return detailHeading&&(fees||orderNumber||quantityPattern.containsMatchIn(text))
 }
 private val positiveItemPrice=Regex("""(?:实付)?[¥￥](?:[1-9]\d{0,6}(?:\.\d{1,2})?|0\.(?:[1-9]\d?|0[1-9]))""")
-internal fun hasPricedTakeoutItem(boxes:List<OrderTextBox>):Boolean {
+internal enum class AliItemStatus { AwaitingFees, Missing, Present }
+
+// A long order can span several screens before the first fee. Only then is the
+// end of the item section known, so absence of a fee is not evidence of missing food.
+internal fun aliItemStatus(boxes:List<OrderTextBox>):AliItemStatus {
  val fees=boxes.asSequence().filter{
-  it.itemPart==null && (it.text.startsWith("配送费")||it.text=="打包费"||it.text=="餐盒费"||it.text.startsWith("价格明细"))
- }.minOfOrNull{it.y}?:return false
- if(boxes.any{it.y<fees && it.itemPart==OrderItemPart.Price && positiveItemPrice.matches(it.text)})return true
+  it.itemPart==null && (it.text.startsWith("配送费")||it.text=="打包费"||it.text=="包装费"||it.text=="餐盒费"||it.text.startsWith("价格明细"))
+ }.minOfOrNull{it.y}?:return AliItemStatus.AwaitingFees
+ if(boxes.any{it.y<fees && it.itemPart==OrderItemPart.Price && positiveItemPrice.matches(it.text)})return AliItemStatus.Present
  val amounts=boxes.filter{it.y<fees && it.itemPart==null && positiveItemPrice.matches(it.text)}
- return boxes.any{q->q.y<fees && q.itemPart==null && quantityPattern.matches(q.text) && amounts.any{p->
+ val paired=boxes.any{q->q.y<fees && q.itemPart==null && quantityPattern.matches(q.text) && amounts.any{p->
   p.x>q.x && p.y<=q.bottom && p.bottom>=q.y-2*q.height
  }}
+ return if(paired)AliItemStatus.Present else AliItemStatus.Missing
 }
+internal fun hasPricedTakeoutItem(boxes:List<OrderTextBox>)=aliItemStatus(boxes)==AliItemStatus.Present
 internal fun takeoutEnded(boxes:List<OrderTextBox>,platform:String="meituan"):Boolean {
  // A paid item is not the order total. Only use non-item fields to detect the footer.
  val footer=if(platform=="eleme")boxes.filter{it.itemPart==null} else boxes
@@ -150,7 +156,8 @@ internal fun takeoutEnded(boxes:List<OrderTextBox>,platform:String="meituan"):Bo
   (text.contains("安心权益")||text.contains("常见问题")||text.contains("订单信息"))
 }
 /** Finger moves upward so the next, lower section of the order becomes visible. */
-internal fun takeoutForwardSwipeY(height:Int)=height*.78f to height*.42f
+internal fun takeoutForwardSwipeY(height:Int,shortFirstPage:Boolean=false)=
+ height*(if(shortFirstPage).72f else .78f) to height*.42f
 // Item prices repeat frequently. "实付" should not turn a number into an independent anchor.
 private fun OrderTextBox.isAnchor(text:String,noise:Regex):Boolean=when(itemPart){
  OrderItemPart.Price,OrderItemPart.Quantity -> false
@@ -186,18 +193,26 @@ private class OffsetVotes(val firstText:String) {
 
 /** Align by independent text anchors, not global string deduplication. Fixed toolbars have zero shift. */
 internal fun takeoutScrollOffset(previous:List<OrderTextBox>,next:List<OrderTextBox>,screenHeight:Int):Int? {
- val byText=next.asSequence().filter{it.isAnchor(it.text,scrollNoise)}.groupBy{it.text}
+ // A wrapped variant may gain or lose spaces. Normalize for voting only, never
+ // change the saved item text or count the same label twice as independent evidence.
+ fun key(box:OrderTextBox)=if(box.text.any(Char::isWhitespace))box.text.filterNot(Char::isWhitespace) else box.text
+ val byText=mutableMapOf<String,MutableList<OrderTextBox>>()
+ for(b in next){
+  val text=key(b)
+  if(b.isAnchor(text,scrollNoise))byText.getOrPut(text){mutableListOf()}.add(b)
+ }
  val allowed=24..(screenHeight*4/5)
  // Keep the first observed shift on ties, even when a product appears many times.
  val votes=linkedMapOf<Int,OffsetVotes>()
  for(a in previous){
-  if(!a.isAnchor(a.text,scrollNoise))continue
-  for(b in byText[a.text] ?: continue){
+  val text=key(a)
+  if(!a.isAnchor(text,scrollNoise))continue
+  for(b in byText[text] ?: continue){
    val shift=a.y-b.y
    if(shift !in allowed||abs(a.x-b.x)>=20)continue
-   val bin=votes.getOrPut(shift){OffsetVotes(a.text)}
+   val bin=votes.getOrPut(shift){OffsetVotes(text)}
    bin.count++
-   if(a.text!=bin.firstText)bin.multipleTexts=true
+   if(text!=bin.firstText)bin.multipleTexts=true
   }
  }
  fun neighbors(shift:Int)=(shift-12)..(shift+12)
