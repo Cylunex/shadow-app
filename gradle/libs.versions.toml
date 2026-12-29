@@ -16,6 +16,7 @@ kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", versi
 ksp = { id = "com.google.devtools.ksp", version = "2.3.16" }
 
 [libraries]
+onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version = "1.21.1" }
 compose-bom = { module = "androidx.compose:compose-bom", version = "2026.12.00" }
 core-ktx = { module = "androidx.core:core-ktx", version = "1.20.0" }
 work-runtime = { module = "androidx.work:work-runtime", version = "2.12.0" }

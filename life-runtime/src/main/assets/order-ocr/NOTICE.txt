@@ -1,0 +1,14 @@
+PP-OCRv6 from PaddlePaddle / PaddleOCR, Apache License 2.0 (Apache-2.0.txt)
+https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx
+https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx
+
+Original inference archives
+https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/PP-OCRv6_tiny_det_onnx_infer.tar
+https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/PP-OCRv6_small_rec_onnx_infer.tar
+
+det.onnx is unchanged. Shadow modified rec.onnx to use FP16 weights, opset 12
+and ArgMax / ReduceMax outputs. vocab.txt is extracted from the recognizer
+configuration. See scripts/prepare-order-ocr.py for checksums and conversion.
+
+ONNX Runtime Android 1.21.1, Microsoft Corporation, MIT (onnxruntime-LICENSE.txt)
+https://github.com/microsoft/onnxruntime/tree/v1.21.1

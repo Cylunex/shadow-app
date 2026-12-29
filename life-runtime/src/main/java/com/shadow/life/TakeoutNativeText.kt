@@ -23,7 +23,7 @@ private val aliItem = Regex(
  """[×xX*][ \t]*([1-9]\d{0,2})[,，]\n实付\n([¥￥])\n(\d{1,6}(?:\.\d{1,2})?)""" +
  """(?:\n[,，]原价[¥￥]\d{1,6}(?:\.\d{1,2})?)?"""
 )
-private val nonItemTitles=setOf("打包费","包装费","餐盒费","配送费","总计","合计","总价","总优惠","实付","原价","价格明细")
+internal val nonItemTitles=setOf("打包费","包装费","餐盒费","配送费","总计","合计","总价","总优惠","实付","原价","价格明细")
 
 /** Subdivide a single virtual leaf within its actual bounds for the existing Life row format. */
 internal fun orderLeaf(box:OrderTextBox,ali:Boolean=true):List<OrderTextBox> {
@@ -48,7 +48,7 @@ internal fun orderLeaf(box:OrderTextBox,ali:Boolean=true):List<OrderTextBox> {
  return itemBoxes(box,label,units,"实付$symbol$paid",ali=true)
 }
 
-private fun itemBoxes(box:OrderTextBox,name:String,count:String,price:String,ali:Boolean):List<OrderTextBox> {
+internal fun itemBoxes(box:OrderTextBox,name:String,count:String,price:String,ali:Boolean):List<OrderTextBox> {
  val h=box.height/2
  // Rounded leaf bounds may overlap the next price by 1 px. Life uses the
  // quantity bottom as the start of the next row, so inset only that edge.

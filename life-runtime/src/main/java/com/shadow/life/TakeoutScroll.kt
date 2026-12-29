@@ -15,18 +15,28 @@ import java.time.ZoneId
 import java.util.UUID
 import org.json.JSONObject
 
-private suspend fun AccessibilityService.orderScreenshot(window:Int):Bitmap=suspendCancellableCoroutine{continuation->
+private fun Bitmap.copyOrderPixels(gap:OrderOcrGap?):Bitmap? {
+ if(gap==null)return copy(Bitmap.Config.ARGB_8888,false)
+ if(width!=gap.screenWidth || height!=gap.screenHeight)return null
+ val crop=Bitmap.createBitmap(this,gap.left,gap.top,gap.width,gap.height)
+ return try{crop.copy(Bitmap.Config.ARGB_8888,false)}finally{crop.recycle()}
+}
+private suspend fun AccessibilityService.orderScreenshot(window:Int,gap:OrderOcrGap?=null):Bitmap=suspendCancellableCoroutine{continuation->
  if(Build.VERSION.SDK_INT<30){continuation.resumeWithException(IllegalStateException("自动长页采集需要 Android 11，请分享系统长截图"));return@suspendCancellableCoroutine}
  val callback=object:AccessibilityService.TakeScreenshotCallback{
   override fun onSuccess(result:AccessibilityService.ScreenshotResult){
    val buffer=result.hardwareBuffer
-   val bitmap=try{Bitmap.wrapHardwareBuffer(buffer,result.colorSpace)?.let{try{it.copy(Bitmap.Config.ARGB_8888,false)}finally{it.recycle()}}}finally{buffer.close()}
+   val bitmap=try{
+    if(!continuation.isActive)return
+    Bitmap.wrapHardwareBuffer(buffer,result.colorSpace)?.let{try{it.copyOrderPixels(gap)}finally{it.recycle()}}
+   }catch(_:RuntimeException){null}finally{buffer.close()}
    if(bitmap==null){if(continuation.isActive)continuation.resumeWithException(IllegalStateException("截图不可读取"))}
-   else if(continuation.isActive)continuation.resume(bitmap) else bitmap.recycle()
+   else continuation.resume(bitmap){_,image,_->image.recycle()}
   }
   override fun onFailure(errorCode:Int){android.util.Log.w("LifeShake","Screenshot unavailable; code=$errorCode");if(continuation.isActive)continuation.resumeWithException(IllegalStateException("页面暂不可截图，请稍后重试或分享系统长截图"))}
  }
- if(Build.VERSION.SDK_INT>=34) takeScreenshotOfWindow(window,mainExecutor,callback) else takeScreenshot(Display.DEFAULT_DISPLAY,mainExecutor,callback)
+ if(Build.VERSION.SDK_INT>=34) takeScreenshotOfWindow(window,mainExecutor,callback)
+ else { check(gap==null);takeScreenshot(Display.DEFAULT_DISPLAY,mainExecutor,callback) }
 }
 private suspend fun AccessibilityService.orderSwipeForward(width:Int,height:Int):Boolean=suspendCancellableCoroutine{c->
  val (startY,endY)=takeoutForwardSwipeY(height)
@@ -94,7 +104,11 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
  val native=isNativeOrderPage(pkg,firstNative)
  if(pkg in takeoutApps && !native)error("未读到单笔外卖订单，未截屏。请打开已下单的订单详情，显示商品和费用后再摇动")
  android.util.Log.i("LifeShake","Order route=${if(native)"accessibility" else "long_screenshot"}; activity=$activity; native_boxes=${firstNative.size}")
- val control=OrderCaptureControl();val overlay=OrderCaptureOverlay(this@collectTakeoutOrder,control,!native)
+ val gap=if(native && platform=="eleme" && Build.VERSION.SDK_INT>=34 && takeoutContainer(pkg,activity))
+  orderOcrGap(firstNative,width,screenHeight) else null
+ val control=OrderCaptureControl();val overlay=OrderCaptureOverlay(this@collectTakeoutOrder,control,!native,offerOcr=gap!=null)
+ var supplement:OrderSupplement?=null
+ var attemptedOcr=false
  val frames=mutableListOf<ByteArray>()
  lateinit var imageProgress:OrderImageProgress
  var imageWidth=width;var imageHeight=screenHeight
@@ -106,9 +120,28 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
  // The overlay wakes every 800 ms. Re-evaluate the order only when its text changes.
  var ended=false
  var missingItems=false
+ var output=combined
  fun updateOrderStatus(){
+  output=supplement?.merge(combined)?:combined
+  if(output===combined)supplement=null
   ended=takeoutEnded(combined,platform)
-  missingItems=platform=="eleme" && !hasPricedTakeoutItem(combined)
+  missingItems=platform=="eleme" && !hasPricedTakeoutItem(output)
+ }
+ suspend fun readGap(region:OrderOcrGap):OrderSupplement? {
+  suspend fun unchanged():Boolean {
+   if(control.terminal!=null || orderActivity(pkg,window)!=activity)return false
+   val current=nativeFrame()?:return false
+   return control.terminal==null && isNativeOrderPage(pkg,current) &&
+    orderOcrGap(current,width,screenHeight)==region && sameOrderAnchors(firstNative,current,region)
+  }
+  if(!unchanged())return null
+  val crop=orderScreenshot(window,region)
+  return try{
+   if(!unchanged())return null
+   val lines=OrderOcrEngine.read(crop){assets.open("order-ocr/$it")}
+   checkPage()
+   if(control.terminal==null)readOrderSupplement(region,lines) else null
+  }finally{crop.recycle()}
  }
  var lastScreenshotAt=0L
  suspend fun imageFrame():Bitmap{
@@ -157,13 +190,37 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
     OrderImageCaptureMode.Automatic->"自动滚动"
     OrderImageCaptureMode.Manual->"手动慢滑，停稳收录"
    }
-   overlay.status("$mode · $pages 屏"+(note?.let{"\n$it"}?:if(missingItems)"\n餐品明细可能不全，完成只保存可读文字" else if(ended)" · 已读到合计，可完成" else ""),nextAllowed=nextAllowed,mode=imageMode)
+   val canRead=gap!=null && pages==1 && missingItems
+   val tip=note?:when{
+    canRead->"疑似漏菜。点本机识别截取订单窗口，只读缺行，图片不上传"
+    missingItems->"餐品明细可能不全，完成只保存可读文字"
+    ended->"已读到合计，可完成"
+    else->null
+   }
+   val preview=supplement?.let{"\n补读 ${it.name} ×${it.units} ${it.price}"+if(it.omittedOptions)"（规格未完整读取）" else ""}.orEmpty()
+   overlay.status("$mode · $pages 屏"+preview+tip?.let{"\n$it"}.orEmpty(),nextAllowed=nextAllowed,mode=imageMode,
+    canRead=canRead,supplemented=supplement!=null)
    check(android.os.SystemClock.elapsedRealtime()<deadline){"采集等待超时，未保存"}
    val action=withTimeoutOrNull(800){control.awaitAction()}
    if(control.terminal==OrderCaptureAction.Cancel)throw CancellationException("用户取消采集")
    if(control.terminal==OrderCaptureAction.Finish){
     if(!native && imageMode==OrderImageCaptureMode.Manual && nextAllowed)captureViewport()
     break
+   }
+   if(action==OrderCaptureAction.UndoGap){
+    supplement=null;stopNote=null;updateOrderStatus();continue
+   }
+   if(action==OrderCaptureAction.ReadGap && canRead){
+    overlay.status("正在本机识别缺行，图片不上传…",canRead=true,recognizing=true)
+    attemptedOcr=true
+    supplement=try{withTimeoutOrNull(8_000){readGap(gap)}}
+     catch(e:CancellationException){throw e}
+     catch(_:Exception){null}
+     catch(_:LinkageError){null}
+    checkPage()
+    updateOrderStatus()
+    stopNote=if(supplement==null)"缺行未能可靠核对，保留原文字。请保持页面不动或重新摇动" else null
+    continue
    }
    if(!nextAllowed)continue
    if(action==OrderCaptureAction.Manual || action==OrderCaptureAction.Automatic){
@@ -209,10 +266,17 @@ internal suspend fun LifeScreenCaptureService.collectTakeoutOrder(owner:ProductS
   val now=Instant.now();val id="order_${UUID.randomUUID().toString().replace("-","")}"
   if(native){
    val complete=ended && !missingItems
-   val text=takeoutEnvelope(platform,width,offset+screenHeight,combined,complete)
-   val item=JSONObject().put("source_id",id).put("kind","screen_text").put("title",if(complete)"${platformName}订单 · 无障碍" else "${platformName}订单 · 部分无障碍文字").put("text",text).put("app_package",pkg).put("started_at",now.toString()).put("ended_at",now.toString()).put("time_zone",ZoneId.systemDefault().id)
+   val text=takeoutEnvelope(platform,width,offset+screenHeight,output,complete)
+   val source=if(supplement!=null)"无障碍＋本机 OCR" else "无障碍"
+   val title="${platformName}订单 · "+if(complete)source else "部分${source}文字"
+   val item=JSONObject().put("source_id",id).put("kind","screen_text").put("title",title).put("text",text).put("app_package",pkg).put("started_at",now.toString()).put("ended_at",now.toString()).put("time_zone",ZoneId.systemDefault().id)
    app.enqueueActivities(this@collectTakeoutOrder,org.json.JSONArray().put(item),account,expectedOwner=owner)
-   BillShakeStatus.message=(if(complete)"${platformName}订单文字已保存，未使用截图或 OCR" else "已保存所选范围的订单文字；商品或订单信息可能不完整")+(stopNote?.let{"；$it"}?:"")
+   BillShakeStatus.message=when{
+    !complete->"已保存所选范围的订单文字，商品或订单信息可能不完整"
+    supplement!=null->"订单文字已保存，含本机补读的餐品，图片未上传"
+    attemptedOcr->"订单文字已保存，未采用本机识别结果"
+    else->"${platformName}订单文字已保存，未使用截图或 OCR"
+   }+(stopNote?.let{"；$it"}?:"")
   }else{
    val encoded=withContext(Dispatchers.Default){encodeOrderSegments(frames,imageProgress.segments,imageWidth,imageHeight)}
    checkPage();control.requireFinish()

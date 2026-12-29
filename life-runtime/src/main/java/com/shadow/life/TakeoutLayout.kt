@@ -226,7 +226,16 @@ internal fun mergeTakeoutBoxes(old:List<OrderTextBox>,next:List<OrderTextBox>,of
  }
 }
 internal fun takeoutEnvelope(platform:String,width:Int,height:Int,boxes:List<OrderTextBox>,complete:Boolean):String{
- val blocks=JSONArray();boxes.forEach{blocks.put(JSONArray().put(it.x).put(it.y).put(it.width).put(it.height).put(it.text))}
+ // Flash can insert a recommendation carousel above the merchant. A loose banner
+ // price there must not replace the first grouped item's ¥0 when Life pairs rows.
+ val firstItem=if(platform=="eleme")boxes.filter{it.itemPart==OrderItemPart.Title}.minOfOrNull{it.y} else null
+ val groupedStart=firstItem?.takeUnless{start->boxes.any{it.y<start && quantityPattern.matches(it.text)}}
+ val blocks=JSONArray()
+ for(box in boxes){
+  if(groupedStart!=null && box.itemPart==null && box.bottom<=groupedStart &&
+     (box.text.startsWith("¥") || box.text.startsWith("￥")) && positiveItemPrice.matches(box.text))continue
+  blocks.put(JSONArray().put(box.x).put(box.y).put(box.width).put(box.height).put(box.text))
+ }
  val text="life.takeout.v1\n"+JSONObject().put("platform",platform).put("width",width).put("height",height).put("complete",complete).put("blocks",blocks)
  check(text.length<=12000&&boxes.size<=500){"订单内容过长，请减少采集屏数后重试"};return text
 }

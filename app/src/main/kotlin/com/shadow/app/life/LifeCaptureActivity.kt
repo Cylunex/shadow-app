@@ -620,6 +620,8 @@ private fun secTime(ms:Int)="%d:%02d.%03d".format(ms/60000,(ms/1000)%60,ms%1000)
                     toggle("screen","采集该应用的可读屏幕文字")
                     if(f.optString("app_package") in CaptureAppPermissions.shakePackages)
                         toggle("shake","在该应用摇动手机收录单笔订单")
+                    if(f.optBoolean("shake") && f.optString("app_package") in setOf("me.ele","me.ele.mall","com.taobao.taobao"))
+                        Text("外卖默认读取文字。Android 14 及以上发现疑似漏菜时，可点「本机识别」截取订单窗口补读缺行。只保存订单文字，图片不上传。")
                     if(f.getString("platform") in setOf("wechat","alipay"))
                         toggle("local","在本机识别该应用的付款结果",f.getBoolean("enabled")&&f.getBoolean("auto_accounting"))
                 }

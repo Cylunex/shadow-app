@@ -59,6 +59,30 @@ class OrderCaptureOverlayTest {
    assertEquals(listOf("下一屏","完成保存","取消"),buttons(service).map{button->button.text.toString()})
   }
  }
+ @Test fun localOcrIsExplicitAndCanBeUndoneBeforeFinish()=runBlocking{
+  val service=Robolectric.buildService(CaptureService::class.java).create().get()
+  val control=OrderCaptureControl()
+  OrderCaptureOverlay(service,control,offerOcr=true).use{overlay->
+   val actions=buttons(service).associateBy{it.text.toString()}
+   val read=actions.getValue("本机识别")
+   val undo=actions.getValue("撤销补读")
+   overlay.status("缺行",canRead=true)
+   read.performClick()
+   assertEquals(OrderCaptureAction.ReadGap,control.awaitAction())
+   overlay.status("识别中",canRead=true,recognizing=true)
+   assertFalse(read.isEnabled || actions.getValue("下一屏").isEnabled || actions.getValue("完成保存").isEnabled)
+   assertTrue(actions.getValue("取消").isEnabled)
+   overlay.status("已补读",supplemented=true)
+   assertEquals(android.view.View.GONE,read.visibility)
+   assertEquals(android.view.View.VISIBLE,undo.visibility)
+   undo.performClick()
+   assertEquals(OrderCaptureAction.UndoGap,control.awaitAction())
+   assertNull(control.terminal)
+   overlay.status("下一屏")
+   assertEquals(android.view.View.GONE,undo.visibility)
+   assertEquals(android.view.View.GONE,read.visibility)
+  }
+ }
  @Test fun closeRemovesWindowBeforeFirstFrameAndIsIdempotent(){
   val service=Robolectric.buildService(CaptureService::class.java).create().get()
   val windows=Shadow.extract<ShadowWindowManagerImpl>(service.getSystemService(WindowManager::class.java))

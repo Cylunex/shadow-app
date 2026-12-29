@@ -47,6 +47,7 @@ dependencies {
     implementation(libs.serialization.json)
     implementation(libs.health.connect)
     implementation(libs.coroutines.android)
+    implementation(libs.onnxruntime.android)
     testImplementation(libs.junit)
     testImplementation(libs.androidx.test)
     testImplementation(libs.robolectric)
